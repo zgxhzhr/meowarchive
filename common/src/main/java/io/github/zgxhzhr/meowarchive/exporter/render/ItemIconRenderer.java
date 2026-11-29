@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.Lighting;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.opengl.GL11;
@@ -60,6 +61,11 @@ public final class ItemIconRenderer {
             BufferedImage image = target.read();
             if (image != null && isGui3d(mc, stack)) {
                 brighten(image, BLOCK_GAIN);
+            }
+            // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
+            float brightness = ExporterConfig.get().iconBrightness;
+            if (image != null && brightness != 1.0F) {
+                brighten(image, brightness);
             }
             return image;
         } catch (Throwable t) {
