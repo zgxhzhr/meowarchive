@@ -83,6 +83,11 @@ final class OffscreenTarget {
     }
 
     BufferedImage read() {
+        return read(1.0F);
+    }
+
+    /** 读出像素并按 brightness 对 RGB 做乘法；1.0 表示不改变。 */
+    BufferedImage read(float brightness) {
         ByteBuffer buffer = MemoryUtil.memAlloc(this.size * this.size * 4);
         try {
             GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
@@ -98,6 +103,11 @@ final class OffscreenTarget {
                     int g = row[x * 4 + 1] & 0xFF;
                     int b = row[x * 4 + 2] & 0xFF;
                     int a = row[x * 4 + 3] & 0xFF;
+                    if (brightness != 1.0F && a > 0) {
+                        r = Math.min(255, Math.round(r * brightness));
+                        g = Math.min(255, Math.round(g * brightness));
+                        b = Math.min(255, Math.round(b * brightness));
+                    }
                     if (a > 8) {
                         any = true;
                     }
