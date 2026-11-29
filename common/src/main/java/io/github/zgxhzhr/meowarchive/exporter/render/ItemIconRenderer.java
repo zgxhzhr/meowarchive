@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import com.mojang.blaze3d.platform.Lighting;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -42,12 +43,34 @@ public final class ItemIconRenderer {
                         if (image == null || ImageUtil.blank(image)) {
                             done.accept(null);
                         } else {
+                            applyBrightness(image);
                             done.accept(image);
                         }
                     });
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             done.accept(null);
+        }
+    }
+
+    /** 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，按配置倍数统一对 RGB 提亮。 */
+    private static void applyBrightness(BufferedImage image) {
+        float brightness = ExporterConfig.get().iconBrightness;
+        if (brightness == 1.0F) {
+            return;
+        }
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int argb = image.getRGB(x, y);
+                int a = argb >>> 24;
+                if (a == 0) {
+                    continue;
+                }
+                int r = Math.min(255, Math.round(((argb >> 16) & 0xFF) * brightness));
+                int g = Math.min(255, Math.round(((argb >> 8) & 0xFF) * brightness));
+                int b = Math.min(255, Math.round((argb & 0xFF) * brightness));
+                image.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+            }
         }
     }
 }
