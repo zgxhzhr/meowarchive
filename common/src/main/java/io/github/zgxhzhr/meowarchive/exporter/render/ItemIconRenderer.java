@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.model.ItemTransforms;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -65,7 +66,7 @@ public final class ItemIconRenderer {
             modelView.popPose();
             RenderSystem.applyModelViewMatrix();
 
-            return target.read();
+            return applyBrightness(target.read());
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
@@ -80,5 +81,32 @@ public final class ItemIconRenderer {
             }
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         }
+    }
+
+    /**
+     * 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
+     * 只对物品 / 方块图标生效，alpha 保持不变；亮度为 1.0 时原样返回。
+     */
+    private static BufferedImage applyBrightness(BufferedImage image) {
+        float brightness = ExporterConfig.get().iconBrightness;
+        if (image == null || brightness == 1.0F) {
+            return image;
+        }
+        int width = image.getWidth();
+        int height = image.getHeight();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int argb = image.getRGB(x, y);
+                int a = (argb >>> 24) & 0xFF;
+                if (a == 0) {
+                    continue;
+                }
+                int r = Math.min(255, Math.round(((argb >> 16) & 0xFF) * brightness));
+                int g = Math.min(255, Math.round(((argb >> 8) & 0xFF) * brightness));
+                int b = Math.min(255, Math.round((argb & 0xFF) * brightness));
+                image.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+            }
+        }
+        return image;
     }
 }
