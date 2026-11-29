@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
@@ -67,7 +68,11 @@ public final class ItemIconRenderer {
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             pose.popPose();
 
-            return target.read();
+            BufferedImage image = target.read();
+            if (image != null) {
+                applyBrightness(image);
+            }
+            return image;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
@@ -84,6 +89,27 @@ public final class ItemIconRenderer {
                             0.0F, 1000.0F, 21000.0F),
                     ProjectionType.ORTHOGRAPHIC);
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    /** 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，按配置倍数统一对 RGB 提亮。 */
+    private static void applyBrightness(BufferedImage image) {
+        float brightness = ExporterConfig.get().iconBrightness;
+        if (brightness == 1.0F) {
+            return;
+        }
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int argb = image.getRGB(x, y);
+                int a = argb >>> 24;
+                if (a == 0) {
+                    continue;
+                }
+                int r = Math.min(255, Math.round(((argb >> 16) & 0xFF) * brightness));
+                int g = Math.min(255, Math.round(((argb >> 8) & 0xFF) * brightness));
+                int b = Math.min(255, Math.round((argb & 0xFF) * brightness));
+                image.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+            }
         }
     }
 }
