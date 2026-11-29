@@ -51,6 +51,7 @@ public final class ExporterScreen extends Screen {
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton animatedButton;
+    private WoodSlider brightnessSlider;
     private WoodButton startButton;
 
     private int panelX;
@@ -172,6 +173,18 @@ public final class ExporterScreen extends Screen {
             animatedButton.setChecked(animated);
         }).withCheckBox(animated));
 
+        int resetW = 40;
+        brightnessSlider = addRenderableWidget(new WoodSlider(rightX, y + 125, rightW - resetW - 4,
+                Component.literal("图标亮度"), 0.5F, 3.0F, ExporterConfig.get().iconBrightness,
+                v -> String.format(Locale.ROOT, "%.2f×", v),
+                v -> ExporterConfig.get().iconBrightness = v));
+        addRenderableWidget(new WoodButton(rightX + rightW - resetW, y + 125, resetW, 20,
+                Component.literal("默认"), () -> {
+            ExporterConfig.get().iconBrightness = 1.0F;
+            brightnessSlider.setValueSilently(1.0F);
+            ExporterConfig.save();
+        }));
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;
@@ -202,6 +215,7 @@ public final class ExporterScreen extends Screen {
             return;
         }
         message = "";
+        ExporterConfig.save();
         String err = ExportService.get().start(baseRequest(mode));
         if (err != null) {
             message = err;
@@ -403,6 +417,13 @@ public final class ExporterScreen extends Screen {
     @Override
     public boolean isPauseScreen() {
         return false;
+    }
+
+    @Override
+    public void onClose() {
+        // 亮度滑条只在拖动时更新内存值，关闭界面时统一落盘。
+        ExporterConfig.save();
+        super.onClose();
     }
 
     private record NsEntry(String id, String name) {
