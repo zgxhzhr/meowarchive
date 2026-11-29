@@ -34,6 +34,8 @@ import java.util.Set;
 public final class ExporterScreen extends GuiScreen {
     private static final int ROW_H = 24;
     private static final int PAD = 14;
+    private static final float BRIGHTNESS_MIN = 0.5F;
+    private static final float BRIGHTNESS_MAX = 3.0F;
 
     private final List<NsEntry> namespaces = new ArrayList<>();
     private final Set<String> selected = new HashSet<>();
@@ -53,6 +55,12 @@ public final class ExporterScreen extends GuiScreen {
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton animatedButton;
+    private float iconBrightness = 1.0F;
+    private boolean brightnessDragging;
+    private int brightnessX;
+    private int brightnessY;
+    private int brightnessW;
+    private int brightnessH;
 
     private int panelX;
     private int panelY;
@@ -79,6 +87,7 @@ public final class ExporterScreen extends GuiScreen {
         this.buttonList.clear();
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
+        iconBrightness = ExporterConfig.get().iconBrightness;
         Set<String> contentNamespaces = RegistryScanner.contentNamespaces();
         Map<String, String> modIdByLower = new HashMap<>();
         for (String id : ClientPlatform.loadedModIds()) {
@@ -175,6 +184,16 @@ public final class ExporterScreen extends GuiScreen {
         }).withCheckBox(animated);
         buttonList.add(animatedButton);
 
+        int resetW = 42;
+        brightnessX = rightX;
+        brightnessY = y + 125;
+        brightnessW = rightW - resetW - 4;
+        brightnessH = 20;
+        buttonList.add(new WoodButton(12, rightX + rightW - resetW, y + 125, resetW, 20, "默认", () -> {
+            setIconBrightness(1.0F);
+            ExporterConfig.save();
+        }));
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;
@@ -204,6 +223,7 @@ public final class ExporterScreen extends GuiScreen {
             return;
         }
         message = "";
+        ExporterConfig.save();
         String err = ExportService.get().start(baseRequest(mode));
         if (err != null) {
             message = err;
@@ -270,8 +290,50 @@ public final class ExporterScreen extends GuiScreen {
 
         renderList(mouseX, mouseY);
         renderStatus();
+        renderBrightnessSlider(mouseX, mouseY);
 
         super.drawScreen(mouseX, mouseY, partialTicks);
+    }
+
+    /** 图标亮度滑条：上行标签与数值，下行轨道与手柄。 */
+    private void renderBrightnessSlider(int mouseX, int mouseY) {
+        boolean hovered = MeowArchiveStyle.inRect(brightnessX, brightnessY, brightnessW, brightnessH,
+                mouseX, mouseY);
+        MeowArchiveStyle.fill(brightnessX, brightnessY, brightnessX + brightnessW,
+                brightnessY + brightnessH,
+                hovered || brightnessDragging ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG);
+        MeowArchiveStyle.outline(brightnessX, brightnessY, brightnessW, brightnessH,
+                MeowArchiveStyle.PANEL_BORDER);
+
+        fontRenderer.drawString("图标亮度", brightnessX + 6, brightnessY + 4,
+                MeowArchiveStyle.TEXT_COLOR, false);
+        String value = String.format(Locale.ROOT, "%.2f×", iconBrightness);
+        fontRenderer.drawString(value, brightnessX + brightnessW - 6 - fontRenderer.getStringWidth(value),
+                brightnessY + 4, MeowArchiveStyle.ACCENT, false);
+
+        int trackX = brightnessX + 6;
+        int trackW = brightnessW - 12;
+        int trackY = brightnessY + 14;
+        MeowArchiveStyle.fill(trackX, trackY, trackX + trackW, trackY + 2, 0x40FFFFFF);
+        float progress = (iconBrightness - BRIGHTNESS_MIN) / (BRIGHTNESS_MAX - BRIGHTNESS_MIN);
+        int handleX = trackX + Math.round(progress * trackW);
+        MeowArchiveStyle.fill(handleX - 2, trackY - 2, handleX + 2, trackY + 4,
+                MeowArchiveStyle.ACCENT);
+        MeowArchiveStyle.outline(handleX - 3, trackY - 3, 7, 8, MeowArchiveStyle.PANEL_BORDER);
+    }
+
+    private void updateIconBrightness(int mouseX) {
+        int trackX = brightnessX + 6;
+        int trackW = brightnessW - 12;
+        float progress = Math.max(0.0F, Math.min(1.0F, (mouseX - trackX) / (float) trackW));
+        setIconBrightness(BRIGHTNESS_MIN + progress * (BRIGHTNESS_MAX - BRIGHTNESS_MIN));
+    }
+
+    /** 写回内存值（量化到 0.01），关闭界面或开始导出时再落盘。 */
+    private void setIconBrightness(float value) {
+        float clamped = Math.max(BRIGHTNESS_MIN, Math.min(BRIGHTNESS_MAX, value));
+        iconBrightness = Math.round(clamped * 100.0F) / 100.0F;
+        ExporterConfig.get().iconBrightness = iconBrightness;
     }
 
     private void renderList(int mouseX, int mouseY) {
@@ -370,6 +432,12 @@ public final class ExporterScreen extends GuiScreen {
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws java.io.IOException {
+        if (mouseButton == 0 && MeowArchiveStyle.inRect(brightnessX, brightnessY, brightnessW,
+                brightnessH, mouseX, mouseY)) {
+            brightnessDragging = true;
+            updateIconBrightness(mouseX);
+            return;
+        }
         if (mouseButton == 0 && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             int row = (mouseY - listY) / ROW_H;
             int idx = scroll + row;
@@ -382,6 +450,30 @@ public final class ExporterScreen extends GuiScreen {
             }
         }
         super.mouseClicked(mouseX, mouseY, mouseButton);
+    }
+
+    @Override
+    protected void mouseClickMove(int mouseX, int mouseY, int clickedMouseButton, long timeSinceLastClick) {
+        if (brightnessDragging) {
+            updateIconBrightness(mouseX);
+            return;
+        }
+        super.mouseClickMove(mouseX, mouseY, clickedMouseButton, timeSinceLastClick);
+    }
+
+    @Override
+    protected void mouseReleased(int mouseX, int mouseY, int state) {
+        if (brightnessDragging) {
+            brightnessDragging = false;
+            ExporterConfig.save();
+        }
+        super.mouseReleased(mouseX, mouseY, state);
+    }
+
+    @Override
+    public void onGuiClosed() {
+        ExporterConfig.save();
+        super.onGuiClosed();
     }
 
     @Override
