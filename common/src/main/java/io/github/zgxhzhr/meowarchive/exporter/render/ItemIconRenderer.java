@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -77,6 +78,8 @@ public final class ItemIconRenderer {
             BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
             byte[] row = new byte[size * 4];
             boolean any = false;
+            // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
+            float brightness = ExporterConfig.get().iconBrightness;
             for (int y = 0; y < size; y++) {
                 int srcRow = (size - 1 - y) * size * 4;
                 buffer.position(srcRow);
@@ -86,6 +89,11 @@ public final class ItemIconRenderer {
                     int g = row[x * 4 + 1] & 0xFF;
                     int b = row[x * 4 + 2] & 0xFF;
                     int a = row[x * 4 + 3] & 0xFF;
+                    if (brightness != 1.0F && a > 0) {
+                        r = Math.min(255, Math.round(r * brightness));
+                        g = Math.min(255, Math.round(g * brightness));
+                        b = Math.min(255, Math.round(b * brightness));
+                    }
                     if (a > 8) {
                         any = true;
                     }
