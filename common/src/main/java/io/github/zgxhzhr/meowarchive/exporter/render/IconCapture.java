@@ -8,6 +8,7 @@ import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.textures.TextureFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.CachedOrthoProjectionMatrixBuffer;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -142,6 +143,8 @@ public final class IconCapture {
     /** 把回读缓冲转成 ARGB BufferedImage，保留透明度。 */
     private static BufferedImage toImage(GpuBuffer.MappedView view, int size) {
         BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
+        float brightness = ExporterConfig.get().iconBrightness;
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
                 int v = view.data().getInt((x + y * size) * 4);
@@ -149,6 +152,11 @@ public final class IconCapture {
                 int b = (v >>> 16) & 0xFF;
                 int g = (v >>> 8) & 0xFF;
                 int r = v & 0xFF;
+                if (brightness != 1.0F && a > 0) {
+                    r = Math.min(255, Math.round(r * brightness));
+                    g = Math.min(255, Math.round(g * brightness));
+                    b = Math.min(255, Math.round(b * brightness));
+                }
                 image.setRGB(x, size - 1 - y, (a << 24) | (r << 16) | (g << 8) | b);
             }
         }
