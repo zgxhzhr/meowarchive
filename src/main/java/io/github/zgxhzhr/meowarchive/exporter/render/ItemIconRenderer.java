@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.entity.RenderItem;
@@ -56,6 +57,11 @@ public final class ItemIconRenderer {
             GL11.glDisable(GL11.GL_DEPTH_TEST);
 
             BufferedImage image = target.read();
+            // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
+            float brightness = ExporterConfig.get().iconBrightness;
+            if (image != null && brightness != 1.0F) {
+                brighten(image, brightness);
+            }
             if (image != null && rendersIn3D(stack)) {
                 brighten(image, BLOCK_GAIN);
             }

@@ -49,6 +49,7 @@ public final class ExporterScreen extends GuiScreen {
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton animatedButton;
+    private BrightnessSlider brightnessSlider;
 
     private int panelX;
     private int panelY;
@@ -171,6 +172,16 @@ public final class ExporterScreen extends GuiScreen {
         }).withCheckBox(animated);
         buttonList.add(animatedButton);
 
+        int resetW = 40;
+        brightnessSlider = new BrightnessSlider(rightX, y + 125, rightW - resetW - 4, 0.5F, 3.0F,
+                ExporterConfig.get().iconBrightness,
+                v -> ExporterConfig.get().iconBrightness = v);
+        buttonList.add(new WoodButton(12, rightX + rightW - resetW, y + 125, resetW, 20, "默认", () -> {
+            ExporterConfig.get().iconBrightness = 1.0F;
+            brightnessSlider.setValueSilently(1.0F);
+            ExporterConfig.save();
+        }));
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;
@@ -205,6 +216,7 @@ public final class ExporterScreen extends GuiScreen {
             return;
         }
         message = "";
+        ExporterConfig.save();
         String err = ExportService.get().start(baseRequest(mode));
         if (err != null) {
             message = err;
@@ -266,6 +278,7 @@ public final class ExporterScreen extends GuiScreen {
 
         renderList(mouseX, mouseY);
         renderStatus();
+        brightnessSlider.draw(mc, mouseX, mouseY);
 
         super.drawScreen(mouseX, mouseY, partialTicks);
     }
@@ -366,6 +379,9 @@ public final class ExporterScreen extends GuiScreen {
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws java.io.IOException {
+        if (mouseButton == 0 && brightnessSlider.mousePressed(mouseX, mouseY)) {
+            return;
+        }
         if (mouseButton == 0 && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             int row = (mouseY - listY) / ROW_H;
             int idx = scroll + row;
@@ -378,6 +394,27 @@ public final class ExporterScreen extends GuiScreen {
             }
         }
         super.mouseClicked(mouseX, mouseY, mouseButton);
+    }
+
+    @Override
+    protected void mouseClickMove(int mouseX, int mouseY, int clickedMouseButton, long timeSinceLastClick) {
+        if (clickedMouseButton == 0) {
+            brightnessSlider.mouseDragged(mouseX);
+        }
+        super.mouseClickMove(mouseX, mouseY, clickedMouseButton, timeSinceLastClick);
+    }
+
+    @Override
+    protected void mouseReleased(int mouseX, int mouseY, int state) {
+        brightnessSlider.mouseReleased();
+        super.mouseReleased(mouseX, mouseY, state);
+    }
+
+    @Override
+    public void onGuiClosed() {
+        // 亮度滑条只在拖动时更新内存值，关闭界面时统一落盘。
+        ExporterConfig.save();
+        super.onGuiClosed();
     }
 
     @Override
