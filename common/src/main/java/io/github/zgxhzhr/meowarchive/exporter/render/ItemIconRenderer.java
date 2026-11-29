@@ -5,6 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.block.model.ItemTransforms;
@@ -72,7 +73,13 @@ public final class ItemIconRenderer {
             RenderSystem.disableRescaleNormal();
             RenderSystem.disableAlphaTest();
 
-            return target.read();
+            BufferedImage image = target.read();
+            // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
+            float brightness = ExporterConfig.get().iconBrightness;
+            if (image != null && brightness != 1.0F) {
+                brighten(image, brightness);
+            }
+            return image;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
@@ -92,6 +99,25 @@ public final class ItemIconRenderer {
             // 还原 GUI 阶段的物品打光，避免影响后续 HUD / 界面绘制
             Lighting.setupFor3DItems();
             RenderSystem.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    /** 线性提亮，保留 alpha 与原图的明暗比例。 */
+    private static void brighten(BufferedImage image, float gain) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int argb = image.getRGB(x, y);
+                int a = argb >>> 24;
+                if (a == 0) {
+                    continue;
+                }
+                int r = Math.min(255, Math.round(((argb >> 16) & 0xFF) * gain));
+                int g = Math.min(255, Math.round(((argb >> 8) & 0xFF) * gain));
+                int b = Math.min(255, Math.round((argb & 0xFF) * gain));
+                image.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+            }
         }
     }
 
