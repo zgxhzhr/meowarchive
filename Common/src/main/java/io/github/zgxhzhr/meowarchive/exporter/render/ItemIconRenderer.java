@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.model.ItemTransforms;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -70,7 +71,8 @@ public final class ItemIconRenderer {
             modelView.popPose();
             RenderSystem.applyModelViewMatrix();
 
-            return target.read();
+            // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，读回像素时统一提亮。
+            return target.read(ExporterConfig.get().iconBrightness);
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
