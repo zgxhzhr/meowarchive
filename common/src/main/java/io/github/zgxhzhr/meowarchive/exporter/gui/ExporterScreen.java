@@ -31,6 +31,9 @@ import java.util.Set;
 public final class ExporterScreen extends Screen {
     private static final int ROW_H = 24;
     private static final int PAD = 14;
+    private static final float MIN_BRIGHTNESS = 0.5F;
+    private static final float MAX_BRIGHTNESS = 3.0F;
+    private static final float DEFAULT_BRIGHTNESS = 1.0F;
 
     private final List<NsEntry> namespaces = new ArrayList<>();
     private final Set<String> selected = new HashSet<>();
@@ -68,6 +71,10 @@ public final class ExporterScreen extends Screen {
     private int rightW;
     private int statusY;
     private int actionY;
+    private int brightX;
+    private int brightY;
+    private int brightW;
+    private boolean brightnessDragging;
 
     public ExporterScreen() {
         super(new TextComponent("Meow Archive Exporter"));
@@ -170,6 +177,15 @@ public final class ExporterScreen extends Screen {
             animatedButton.setChecked(animated);
         }).withCheckBox(animated));
 
+        int resetW = 40;
+        brightX = rightX;
+        brightY = y + 125;
+        brightW = rightW - resetW - 4;
+        addButton(new WoodButton(rightX + rightW - resetW, y + 125, resetW, 20, "默认", () -> {
+            ExporterConfig.get().iconBrightness = DEFAULT_BRIGHTNESS;
+            ExporterConfig.save();
+        }));
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;
@@ -197,6 +213,7 @@ public final class ExporterScreen extends Screen {
             return;
         }
         message = "";
+        ExporterConfig.save();
         String err = ExportService.get().start(baseRequest(mode));
         if (err != null) {
             message = err;
@@ -278,8 +295,37 @@ public final class ExporterScreen extends Screen {
 
         renderList(mouseX, mouseY);
         renderStatus();
+        renderBrightnessSlider(mouseX, mouseY);
 
         super.render(mouseX, mouseY, partialTick);
+    }
+
+    /** 图标亮度滑条：上行标签+数值，下行轨道+手柄。 */
+    private void renderBrightnessSlider(int mouseX, int mouseY) {
+        Font font = this.font;
+        float brightness = ExporterConfig.get().iconBrightness;
+        font.draw("图标亮度", brightX, brightY, MeowArchiveStyle.TEXT_COLOR);
+        String value = String.format(Locale.ROOT, "%.2f×", brightness);
+        font.draw(value, brightX + brightW - font.width(value), brightY, MeowArchiveStyle.SUBTEXT_COLOR);
+
+        int trackY = brightY + 12;
+        int trackH = 6;
+        MeowArchiveStyle.fill(brightX, trackY, brightX + brightW, trackY + trackH, 0xFF1A1510);
+        MeowArchiveStyle.outline(brightX, trackY, brightW, trackH, 0x558B5A2B);
+        float t = (brightness - MIN_BRIGHTNESS) / (MAX_BRIGHTNESS - MIN_BRIGHTNESS);
+        int handleX = brightX + Math.round(t * (brightW - 1));
+        MeowArchiveStyle.fill(brightX, trackY, handleX + 1, trackY + trackH, MeowArchiveStyle.ACCENT);
+        boolean hover = MeowArchiveStyle.inRect(brightX, brightY, brightW, 22, mouseX, mouseY);
+        int handleColor = hover || brightnessDragging ? 0xFFFFE082 : MeowArchiveStyle.PANEL_BORDER;
+        MeowArchiveStyle.fill(handleX - 1, trackY - 1, handleX + 2, trackY + trackH + 1, handleColor);
+    }
+
+    /** 按鼠标横坐标换算亮度值，范围 [MIN_BRIGHTNESS, MAX_BRIGHTNESS]，步进到 0.01。 */
+    private void applyBrightnessMouse(double mouseX) {
+        double t = brightW <= 1 ? 0.0 : (mouseX - brightX) / (brightW - 1.0);
+        t = Math.max(0.0, Math.min(1.0, t));
+        float next = Math.round((MIN_BRIGHTNESS + (MAX_BRIGHTNESS - MIN_BRIGHTNESS) * t) * 100.0F) / 100.0F;
+        ExporterConfig.get().iconBrightness = Math.max(MIN_BRIGHTNESS, Math.min(MAX_BRIGHTNESS, next));
     }
 
     private void renderList(int mouseX, int mouseY) {
@@ -375,6 +421,11 @@ public final class ExporterScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0 && MeowArchiveStyle.inRect(brightX, brightY, brightW, 22, mouseX, mouseY)) {
+            brightnessDragging = true;
+            applyBrightnessMouse(mouseX);
+            return true;
+        }
         if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             int row = (int) ((mouseY - listY) / ROW_H);
             int idx = scroll + row;
@@ -387,6 +438,21 @@ public final class ExporterScreen extends Screen {
             }
         }
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (brightnessDragging) {
+            applyBrightnessMouse(mouseX);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        brightnessDragging = false;
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
@@ -403,6 +469,13 @@ public final class ExporterScreen extends Screen {
     @Override
     public boolean isPauseScreen() {
         return false;
+    }
+
+    @Override
+    public void onClose() {
+        // 亮度滑条只在拖动时更新内存值，关闭界面时统一落盘。
+        ExporterConfig.save();
+        super.onClose();
     }
 
     private static final class NsEntry {
