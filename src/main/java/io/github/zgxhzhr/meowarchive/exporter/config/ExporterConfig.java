@@ -23,6 +23,8 @@ public final class ExporterConfig {
     public String effectNeutral = "BUFF";
     public boolean embedIcons = true;
     public boolean animatedIcons = true;
+    /** 物品 / 方块图标亮度倍数（读回后对 RGB 做乘法），默认 1.0 不改变。 */
+    public float iconBrightness = 1.0F;
 
     public static ExporterConfig get() {
         if (instance == null) {
@@ -51,6 +53,10 @@ public final class ExporterConfig {
         if (cfg.sizes == null || cfg.sizes.isEmpty()) {
             cfg.sizes = new ArrayList<>(Arrays.asList(32, 128));
         }
+        if (cfg.iconBrightness <= 0.0F) {
+            cfg.iconBrightness = 1.0F;
+        }
+        cfg.iconBrightness = Math.max(0.5F, Math.min(3.0F, cfg.iconBrightness));
         instance = cfg;
         save();
     }
