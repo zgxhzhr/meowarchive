@@ -22,7 +22,6 @@ public final class ExporterConfig {
     public String effectNeutral = "BUFF";
     public boolean embedIcons = true;
     /** 是否额外输出合并文件 &lt;ns&gt;_all.json。默认关闭：预览页直接由内存数据生成，不依赖该文件。 */
-    public boolean writeAllJson = false;
     /** 是否额外导出动画 GIF（物品）。默认开启。 */
     public boolean animatedIcons = true;
     /** 物品 / 方块图标亮度倍数（读回后对 RGB 做乘法），默认 1.0 不改变。 */
