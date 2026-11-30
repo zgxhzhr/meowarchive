@@ -71,6 +71,10 @@ public final class LmsWriter {
             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"), lines);
         }
         // 合并文件：物品 → 实体 → 效果依次排列，每条补 kind 字段
+        // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
+        if (!ExporterConfig.get().writeAllJson) {
+            return;
+        }
         TreeSet<String> namespaces = new TreeSet<>();
         namespaces.addAll(items.keySet());
         namespaces.addAll(entities.keySet());
