@@ -4,7 +4,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.item.ItemBlock;
 
@@ -53,26 +52,26 @@ public final class LmsWriter {
             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_entities.json"),
                     entityLines(entry.getValue(), includeIcons));
         }
-        for (Map.Entry<String, List<Target>> entry : effects.entrySet()) {
-            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"),
-                    effectLines(entry.getValue(), includeIcons, neutralAs));
-        }
+//         for (Map.Entry<String, List<Target>> entry : effects.entrySet()) {
+//             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"),
+//                     effectLines(entry.getValue(), includeIcons, neutralAs));
+//         }
         // 合并文件：物品 → 实体 → 效果依次排列，每条补 kind 字段
-        // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
-        if (!ExporterConfig.get().writeAllJson) {
-            return;
-        }
-        TreeSet<String> namespaces = new TreeSet<>();
-        namespaces.addAll(items.keySet());
-        namespaces.addAll(entities.keySet());
-        namespaces.addAll(effects.keySet());
-        for (String ns : namespaces) {
-            List<JsonObject> lines = new ArrayList<>();
-            appendMerged(lines, items.get(ns), includeIcons, neutralAs);
-            appendMerged(lines, entities.get(ns), includeIcons, neutralAs);
-            appendMerged(lines, effects.get(ns), includeIcons, neutralAs);
-            writeJsonl(root.resolve(ns).resolve(ns + "_all.json"), lines);
-        }
+//         // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
+//         if (!ExporterConfig.get().writeAllJson) {
+//             return;
+//         }
+//         TreeSet<String> namespaces = new TreeSet<>();
+//         namespaces.addAll(items.keySet());
+//         namespaces.addAll(entities.keySet());
+//         namespaces.addAll(effects.keySet());
+//         for (String ns : namespaces) {
+//             List<JsonObject> lines = new ArrayList<>();
+//             appendMerged(lines, items.get(ns), includeIcons, neutralAs);
+//             appendMerged(lines, entities.get(ns), includeIcons, neutralAs);
+//             appendMerged(lines, effects.get(ns), includeIcons, neutralAs);
+//             writeJsonl(root.resolve(ns).resolve(ns + "_all.json"), lines);
+//         }
     }
 
     private static List<Target> group(Map<String, List<Target>> map, String ns) {
