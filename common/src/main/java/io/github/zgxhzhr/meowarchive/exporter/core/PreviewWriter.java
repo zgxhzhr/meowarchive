@@ -3,7 +3,6 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.world.item.BlockItem;
 
@@ -99,10 +98,8 @@ public final class PreviewWriter {
         } else {
             noVisualLine.append(noVisual.size()).append(" 条：").append(String.join("、", noVisual));
         }
-        String allNote = ExporterConfig.get().writeAllJson ? " · " + ns + "_all.json" : "";
         return TEMPLATE
                 .replace("__NS__", esc(ns))
-                .replace("__ALLNOTE__", allNote)
                 .replace("__TOTAL__", String.valueOf(targets.size()))
                 .replace("__ITEMS__", String.valueOf(items))
                 .replace("__BLOCKS__", String.valueOf(blocks))
@@ -330,7 +327,7 @@ public final class PreviewWriter {
             .empty{color:#7d6f60;font-style:italic;grid-column:1/-1;padding:40px;text-align:center}
             </style></head><body>
             <header><h1>__NS__ · 交付预览</h1>
-            <div class="info">__TOTAL__ 条资料 · 图标 __WITHICON__/__TOTAL__ __ALLNOTE__</div>
+            <div class="info">__TOTAL__ 条资料 · 图标 __WITHICON__/__TOTAL__</div>
             <div class="bar">
             <button class="tab active" data-k="all">全部</button>
             <button class="tab" data-k="item">物品 / 方块</button>
