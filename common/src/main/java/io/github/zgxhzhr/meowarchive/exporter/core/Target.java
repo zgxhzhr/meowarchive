@@ -30,6 +30,8 @@ public final class Target {
     public final Map<Integer, BufferedImage> icons = new LinkedHashMap<>();
     /** 物品 / 流体：平面动画模型导出的 GIF 字节，按图标尺寸存放。 */
     public final Map<Integer, byte[]> animatedGifs = new LinkedHashMap<>();
+    /** 流体：单面静止贴图的动画 GIF 字节（小图标用），按图标尺寸存放。 */
+    public final Map<Integer, byte[]> stillAnimatedGifs = new LinkedHashMap<>();
     public String nameZh = "";
     public String nameEn = "";
     public String creativeTab = "未知";
