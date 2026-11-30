@@ -217,11 +217,11 @@ public final class PreviewWriter {
                 o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
                 o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
                 o.addProperty("Icon", folded(t, 128));
-                o.addProperty("IconSmall", folded(t, 32));
+                o.addProperty("IconSmall", foldedStillIcon(t, 32));
                 o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
                 o.addProperty("iconMode", "nearest");
                 o.addProperty("IconStill", foldedStill(t, 128));
-                o.addProperty("IconStillSmall", foldedStill(t, 32));
+                o.addProperty("IconStillSmall", foldedStillIcon(t, 32));
                 o.addProperty("stillIconSource", t.stillIcons.isEmpty() ? "" : t.fluidStillIconSource);
             }
         }
@@ -252,6 +252,15 @@ public final class PreviewWriter {
             return "";
         }
         return "<base64 " + ImageUtil.base64(image).length() + " chars>";
+    }
+
+    /** 流体单面静止图标：有 GIF 时标注 gif 长度，否则沿用 PNG 折叠说明。 */
+    private static String foldedStillIcon(Target t, int size) {
+        byte[] gif = t.stillAnimatedGifs.get(size);
+        if (gif != null) {
+            return "<gif " + (4 * ((gif.length + 2) / 3)) + " chars>";
+        }
+        return foldedStill(t, size);
     }
 
     private static String displayName(Target t) {

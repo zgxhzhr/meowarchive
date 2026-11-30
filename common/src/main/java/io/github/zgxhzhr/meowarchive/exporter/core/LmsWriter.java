@@ -209,7 +209,7 @@ public final class LmsWriter {
         return itemIcon(t, size, includeIcons);
     }
 
-    /** 流体小图标：用单面静止纹理，缺失时退回立体图。 */
+    /** 流体小图标：动画静止贴图优先输出 GIF，其次平面 PNG，最后退回立体图。 */
     private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
         String still = stillBase64(t, size, includeIcons);
         return still.isEmpty() ? cubeIcon(t, size, includeIcons) : still;
@@ -226,6 +226,10 @@ public final class LmsWriter {
     private static String stillBase64(Target t, int size, boolean includeIcons) {
         if (!includeIcons) {
             return "";
+        }
+        byte[] gif = t.stillAnimatedGifs.get(size);
+        if (gif != null) {
+            return ImageUtil.base64Gif(gif);
         }
         var image = t.stillIcons.get(size);
         return image == null ? "" : ImageUtil.base64(image);
