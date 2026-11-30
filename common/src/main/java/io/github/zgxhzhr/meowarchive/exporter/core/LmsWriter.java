@@ -174,7 +174,7 @@ public final class LmsWriter {
         o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
         o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
         o.addProperty("Icon", cubeIcon(t, 128, includeIcons));
-        o.addProperty("IconSmall", cubeIcon(t, 32, includeIcons));
+        o.addProperty("IconSmall", stillSmallIcon(t, 32, includeIcons));
         o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
         o.addProperty("iconMode", "nearest");
         // 平面图标（静止贴图/桶）也保留一份
@@ -205,6 +205,12 @@ public final class LmsWriter {
     /** 流体主图标：动画流体的 GIF 优先，其余维持 PNG。 */
     private static String cubeIcon(Target t, int size, boolean includeIcons) {
         return itemIcon(t, size, includeIcons);
+    }
+
+    /** 流体小图标：用单面静止纹理，缺失时退回立体图。 */
+    private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
+        String still = stillBase64(t, size, includeIcons);
+        return still.isEmpty() ? cubeIcon(t, size, includeIcons) : still;
     }
 
     private static String base64(Target t, int size, boolean includeIcons) {

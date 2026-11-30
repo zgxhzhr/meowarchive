@@ -104,15 +104,6 @@ public final class ExportService {
             return "无法创建输出目录：" + e.getMessage();
         }
         log.add("开始导出 " + targets.size() + " 条 → " + output);
-        if (req.mode == ExportMode.JSON_ONLY) {
-            try {
-                LmsWriter.write(output, targets, false, ExporterConfig.get().effectNeutral);
-                PreviewWriter.write(output, targets);
-                finish("仅 JSON 导出完成");
-            } catch (IOException e) {
-                fail("写 JSON 失败：" + e.getMessage());
-            }
-        }
         return null;
     }
 
@@ -216,6 +207,8 @@ public final class ExportService {
                 message = "单个图标导出完成（仅写入 PNG）";
             } else if (request.mode == ExportMode.ICONS_ONLY) {
                 message = "图标导出完成";
+            } else if (request.mode == ExportMode.JSON_ONLY) {
+                message = "仅 JSON 导出完成";
             } else {
                 message = "导出完成";
             }
@@ -228,10 +221,13 @@ public final class ExportService {
     }
 
     private boolean writePng(Target target, int size, BufferedImage image, String suffix) {
+        if (request.mode == ExportMode.JSON_ONLY) {
+            return true;
+        }
         try {
             Path dir = output.resolve(target.namespace()).resolve("icons");
             Files.createDirectories(dir);
-            Path file = dir.resolve(target.path() + suffix + "_" + size + ".png");
+            Path file = dir.resolve(fileBase(target) + suffix + "_" + size + ".png");
             Files.write(file, ImageUtil.png(image));
             return true;
         } catch (IOException e) {
@@ -239,6 +235,11 @@ public final class ExportService {
             log.add("写图失败：" + target.id + "：" + e.getMessage());
             return false;
         }
+    }
+
+    /** 注册名可能带子目录（如 dust/brick_dust），落盘前统一压平成安全文件名。 */
+    private static String fileBase(Target target) {
+        return target.path().replace('/', '_');
     }
 
     /** 平面动画物品：合成 GIF 落盘并缓存字节，供 JSON / 预览页直接内嵌。 */
@@ -286,10 +287,13 @@ public final class ExportService {
     }
 
     private boolean writeGif(Target target, int size, byte[] gif) {
+        if (request.mode == ExportMode.JSON_ONLY) {
+            return true;
+        }
         try {
             Path dir = output.resolve(target.namespace()).resolve("icons");
             Files.createDirectories(dir);
-            Files.write(dir.resolve(target.path() + "_" + size + ".gif"), gif);
+            Files.write(dir.resolve(fileBase(target) + "_" + size + ".gif"), gif);
             return true;
         } catch (IOException e) {
             failures.putIfAbsent(target.id.toString(), "写 GIF 失败：" + e.getMessage());
@@ -300,7 +304,7 @@ public final class ExportService {
 
     private void finish(String message) {
         try {
-            if (request.mode == ExportMode.FULL) {
+            if (request.mode == ExportMode.FULL || request.mode == ExportMode.JSON_ONLY) {
                 LmsWriter.write(output, targets, true, ExporterConfig.get().effectNeutral);
                 PreviewWriter.write(output, targets);
             }
