@@ -192,6 +192,10 @@ public final class ExportService {
                     image = flat;
                     target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
                 }
+                if (size == 32 && "texture".equals(target.fluidStillIconSource)) {
+                    // 小图标用的单面静止贴图也导出 GIF
+                    exportFluidStillAnimated(target, size);
+                }
                 done.accept(image);
             });
         }
@@ -333,15 +337,38 @@ public final class ExportService {
         }
     }
 
-    private boolean writeGif(Target target, int size, byte[] gif) {
+    /** 动画流体单面静止贴图：只取静止贴图逐帧合成 GIF，供小图标内嵌。 */
+    private void exportFluidStillAnimated(Target target, int size) {
+        if (!ExporterConfig.get().animatedIcons) {
+            return;
+        }
+        try {
+            AnimatedIconRenderer.AnimatedIcon icon = FluidCubeAnimator.renderFlat(target, size);
+            if (icon == null) {
+                return;
+            }
+            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
+            if (writeGif(target, size, gif, "_still")) {
+                target.stillAnimatedGifs.put(size, gif);
+                log.add("动图 " + target.id + " @still" + size + "：" + icon.frames.size() + " 帧");
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("流体静止 GIF 导出失败: {}", target.id, t);
+        }
+    }
 
+    private boolean writeGif(Target target, int size, byte[] gif) {
+        return writeGif(target, size, gif, "");
+    }
+
+    private boolean writeGif(Target target, int size, byte[] gif, String suffix) {
         if (request.mode == ExportMode.JSON_ONLY) {
             return true;
         }
         try {
             Path dir = output.resolve(target.namespace()).resolve("icons");
             Files.createDirectories(dir);
-            Files.write(dir.resolve(fileBase(target) + "_" + size + ".gif"), gif);
+            Files.write(dir.resolve(fileBase(target) + suffix + "_" + size + ".gif"), gif);
             return true;
         } catch (IOException e) {
             failures.putIfAbsent(target.id.toString(), "写 GIF 失败：" + e.getMessage());
