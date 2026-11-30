@@ -4,7 +4,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.world.item.BlockItem;
 
@@ -54,31 +53,31 @@ public final class LmsWriter {
                     .forEach(t -> lines.add(entityJson(t, includeIcons)));
             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_entities.json"), lines);
         }
-        for (var entry : effects.entrySet()) {
-            List<JsonObject> lines = new ArrayList<>();
-            entry.getValue().stream()
-                    .sorted(Comparator.comparing(t -> t.id.toString()))
-                    .forEach(t -> lines.add(effectJson(t, includeIcons, neutralAs)));
-            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"), lines);
-        }
+//         for (var entry : effects.entrySet()) {
+//             List<JsonObject> lines = new ArrayList<>();
+//             entry.getValue().stream()
+//                     .sorted(Comparator.comparing(t -> t.id.toString()))
+//                     .forEach(t -> lines.add(effectJson(t, includeIcons, neutralAs)));
+//             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"), lines);
+//         }
         // 合并文件：物品 → 实体 → 效果依次排列，每条补 kind 字段
-        // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
-        if (!ExporterConfig.get().writeAllJson) {
-            return;
-        }
-        var namespaces = new java.util.TreeSet<String>();
-        namespaces.addAll(items.keySet());
-        namespaces.addAll(entities.keySet());
-        namespaces.addAll(effects.keySet());
-        for (String ns : namespaces) {
-            List<JsonObject> lines = new ArrayList<>();
-            for (Map<String, List<Target>> group : List.of(items, entities, effects)) {
-                group.getOrDefault(ns, List.of()).stream()
-                        .sorted(Comparator.comparing(t -> t.id.toString()))
-                        .forEach(t -> lines.add(mergedJson(t, includeIcons, neutralAs)));
-            }
-            writeJsonl(root.resolve(ns).resolve(ns + "_all.json"), lines);
-        }
+//         // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
+//         if (!ExporterConfig.get().writeAllJson) {
+//             return;
+//         }
+//         var namespaces = new java.util.TreeSet<String>();
+//         namespaces.addAll(items.keySet());
+//         namespaces.addAll(entities.keySet());
+//         namespaces.addAll(effects.keySet());
+//         for (String ns : namespaces) {
+//             List<JsonObject> lines = new ArrayList<>();
+//             for (Map<String, List<Target>> group : List.of(items, entities, effects)) {
+//                 group.getOrDefault(ns, List.of()).stream()
+//                         .sorted(Comparator.comparing(t -> t.id.toString()))
+//                         .forEach(t -> lines.add(mergedJson(t, includeIcons, neutralAs)));
+//             }
+//             writeJsonl(root.resolve(ns).resolve(ns + "_all.json"), lines);
+//         }
     }
 
     private static JsonObject mergedJson(Target t, boolean includeIcons, String neutralAs) {
