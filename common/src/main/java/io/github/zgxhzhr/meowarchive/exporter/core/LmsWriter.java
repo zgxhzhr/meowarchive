@@ -72,6 +72,10 @@ public final class LmsWriter {
             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_fluids.json"), lines);
         }
         // 合并文件：物品 → 实体 → 效果 → 流体依次排列，每条补 kind 字段
+        // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
+        if (!ExporterConfig.get().writeAllJson) {
+            return;
+        }
         var namespaces = new java.util.TreeSet<String>();
         namespaces.addAll(items.keySet());
         namespaces.addAll(entities.keySet());
