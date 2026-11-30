@@ -19,7 +19,7 @@ import java.util.List;
  * 动画流体的立体方块图标：把静止贴图（顶面）与流动贴图（侧面）各自的动画帧
  * 按 tick 时间轴合成，逐帧复用 {@link FluidIconRenderer#composeCube}。
  *
- * <p>只处理立体方块（Icon / IconSmall），平面静止图标保持静态 PNG。
+ * <p>另外提供单面静止贴图（小图标 IconSmall / IconStillSmall）的动画帧合成。
  */
 public final class FluidCubeAnimator {
     private static final int MAX_TICKS = 1200;
@@ -75,6 +75,47 @@ public final class FluidCubeAnimator {
             return new AnimatedIconRenderer.AnimatedIcon(frames, delays);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("流体动画图标异常: {}", target.id, t);
+            return null;
+        }
+    }
+
+    /** 动画流体的单面静止图标：只取静止贴图的帧序列；静态贴图返回 null。 */
+    public static AnimatedIconRenderer.AnimatedIcon renderFlat(Target target, int size) {
+        try {
+            Layer still = load(target.stillTexture, target.fluidColor, size);
+            if (still == null || still.frames.size() <= 1) {
+                return null;
+            }
+            List<BufferedImage> frames = new ArrayList<>();
+            List<Integer> delays = new ArrayList<>();
+            BufferedImage previous = null;
+            int run = 0;
+            int distinct = 0;
+            for (int tick = 0; tick < still.period; tick++) {
+                BufferedImage frame = still.frameAt(tick);
+                if (previous != null && same(previous, frame)) {
+                    run++;
+                    continue;
+                }
+                if (previous != null) {
+                    frames.add(previous);
+                    delays.add(run * 50);
+                    distinct++;
+                }
+                previous = frame;
+                run = 1;
+            }
+            if (previous != null) {
+                frames.add(previous);
+                delays.add(run * 50);
+                distinct++;
+            }
+            if (distinct < 2) {
+                return null;
+            }
+            return new AnimatedIconRenderer.AnimatedIcon(frames, delays);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("流体静止动画图标异常: {}", target.id, t);
             return null;
         }
     }
