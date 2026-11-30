@@ -23,6 +23,8 @@ public final class ExporterConfig {
     public List<Integer> sizes = new ArrayList<>(Arrays.asList(32, 128));
     public String effectNeutral = "BUFF";
     public boolean embedIcons = true;
+    /** 是否额外输出合并文件 &lt;ns&gt;_all.json。默认关闭：预览页直接由内存数据生成，不依赖该文件。 */
+    public boolean writeAllJson = false;
     public boolean animatedIcons = true;
     /** 物品 / 方块图标亮度倍数（读回后对 RGB 做乘法），默认 1.0 不改变。 */
     public float iconBrightness = 1.0F;
