@@ -14,6 +14,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextComponent;
+import net.minecraft.network.chat.TranslatableComponent;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -72,7 +73,7 @@ public final class ExporterScreen extends Screen {
     private int actionY;
 
     public ExporterScreen() {
-        super(new TextComponent("Meow Archive Exporter"));
+        super(new TranslatableComponent("screen.meowarchive.exporter"));
     }
 
     @Override
