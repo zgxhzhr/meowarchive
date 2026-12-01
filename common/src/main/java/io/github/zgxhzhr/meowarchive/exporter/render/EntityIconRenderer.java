@@ -59,7 +59,7 @@ public final class EntityIconRenderer {
             float scale = Math.min(fit / (bbH * 1.25F), fit / (bbW * 2.6F));
 
             // y 向上：把模型脚底放在画布底部附近，身体向上生长，保证整只实体都在画布内。
-            BufferedImage raw = draw(entity, canvas, canvas / 2.0F, canvas * 0.06F, scale);
+            BufferedImage raw = drawFit(entity, canvas, canvas * 0.06F, scale);
             if (raw == null) {
                 return null;
             }
@@ -98,6 +98,52 @@ public final class EntityIconRenderer {
     }
 
     /** 裁出实际内容并缩放到目标尺寸：水平居中、底边对齐。 */
+    /**
+     * 反复缩小比例重绘，直到模型完整落进画布。
+     * 碰撞箱远小于实际模型的实体（泰坦类）在初始比例下可能整块落在画布外，
+     * draw 返回空不代表没有模型，必须继续缩小再测，否则会被误判成无模型。
+     */
+    private static BufferedImage drawFit(Entity entity, int canvas, float anchorY, float scale) {
+        BufferedImage raw = null;
+        boolean clipped = false;
+        for (int attempt = 0; attempt < 18; attempt++) {
+            raw = draw(entity, canvas, canvas / 2.0F, anchorY, scale);
+            int[] probe = raw == null ? null : contentBox(raw);
+            if (probe == null) {
+                scale *= 0.5F;
+                continue;
+            }
+            clipped = probe[0] <= 0 || probe[1] <= 0
+                    || probe[2] >= canvas - 1 || probe[3] >= canvas - 1;
+            if (!clipped) {
+                return raw;
+            }
+            scale *= 0.5F;
+        }
+        if (raw == null) {
+            return null;
+        }
+        // 兜底：仍贴边时继续收缩，直到内容完整落入画布。
+        for (int guard = 0; guard < 6 && clipped; guard++) {
+            int[] probe = contentBox(raw);
+            if (probe == null) {
+                break;
+            }
+            clipped = probe[0] <= 0 || probe[1] <= 0
+                    || probe[2] >= canvas - 1 || probe[3] >= canvas - 1;
+            if (!clipped) {
+                break;
+            }
+            scale *= 0.7F;
+            BufferedImage retry = draw(entity, canvas, canvas / 2.0F, anchorY, scale);
+            if (retry == null) {
+                break;
+            }
+            raw = retry;
+        }
+        return raw;
+    }
+
     private static BufferedImage frame(BufferedImage raw, int size) {
         int[] box = contentBox(raw);
         if (box == null) {
