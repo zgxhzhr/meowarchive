@@ -10,6 +10,7 @@ import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
@@ -35,7 +36,9 @@ public final class ExporterScreen extends Screen {
     private static final int PAD = 14;
 
     private final List<NsEntry> namespaces = new ArrayList<>();
+    private final List<NsEntry> filteredNamespaces = new ArrayList<>();
     private final Set<String> selected = new HashSet<>();
+    private EditBox nsSearch;
     private ExportMode mode = ExportMode.FULL;
     private boolean items = true;
     private boolean entities = true;
@@ -118,12 +121,21 @@ public final class ExporterScreen extends Screen {
         rightX = contentRight - rightW;
         listX = contentLeft;
         listW = rightX - 12 - listX;
-        listY = contentTop + 13;
+        listY = contentTop + 33;
 
         actionY = panelY + panelH - PAD - 20;
         statusY = actionY - 30;
         listH = Math.max(36, statusY - 8 - listY);
         visibleRows = Math.max(2, listH / ROW_H);
+
+        nsSearch = addRenderableWidget(new EditBox(font, listX, contentTop + 13, listW, 16,
+                new TextComponent("搜索命名空间")));
+        nsSearch.setMaxLength(64);
+        nsSearch.setResponder(text -> {
+            scroll = 0;
+            refreshNamespaces();
+        });
+        refreshNamespaces();
 
         int y = contentTop + 13;
         modeButton = addRenderableWidget(new WoodButton(rightX, y, rightW, 20, modeLabel(), () -> {
@@ -165,7 +177,7 @@ public final class ExporterScreen extends Screen {
 
         addRenderableWidget(new WoodButton(rightX, y + 100, half, 20,
                 new TextComponent("单个图标…"), () ->
-                Minecraft.getInstance().setScreen(new TargetPickerScreen(this, baseRequest(ExportMode.SINGLE_ICON)))));
+                Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
         animatedButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y + 100, half, 20,
                 new TextComponent("动图导出"), () -> {
             animated = !animated;
@@ -211,10 +223,6 @@ public final class ExporterScreen extends Screen {
             message = "至少选择一种类型";
             return;
         }
-        if (!size32 && !size128) {
-            message = "至少选择一个尺寸";
-            return;
-        }
         message = "";
         ExporterConfig.save();
         String err = ExportService.get().start(baseRequest(mode));
@@ -235,6 +243,27 @@ public final class ExporterScreen extends Screen {
         if (effects) {
             request.kinds.add(Target.Kind.EFFECT);
         }
+        if (size32) {
+            request.sizes.add(32);
+        }
+        if (size128) {
+            request.sizes.add(128);
+        }
+        return request;
+    }
+
+    /**
+     * 单个导出的选择器需要浏览全部命名空间与类型，不能沿用主界面当前的勾选，
+     * 否则只能看到默认选中的那一个命名空间。
+     */
+    private ExportRequest pickerRequest() {
+        ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
+        for (NsEntry entry : namespaces) {
+            request.namespaces.add(entry.id);
+        }
+        request.kinds.add(Target.Kind.ITEM);
+        request.kinds.add(Target.Kind.ENTITY);
+        request.kinds.add(Target.Kind.EFFECT);
         if (size32) {
             request.sizes.add(32);
         }
@@ -286,7 +315,7 @@ public final class ExporterScreen extends Screen {
 
         // 分区标题
         font.draw(pose, "命名空间", listX, contentTop, MeowArchiveStyle.HEADER_COLOR);
-        String count = "已选 " + selected.size() + "/" + namespaces.size();
+        String count = "已选 " + selected.size() + " · 显示 " + filteredNamespaces.size() + "/" + namespaces.size();
         font.draw(pose, count, listX + listW - font.width(count), contentTop,
                 MeowArchiveStyle.SUBTEXT_COLOR);
         font.draw(pose, "导出选项", rightX, contentTop, MeowArchiveStyle.HEADER_COLOR);
@@ -302,19 +331,19 @@ public final class ExporterScreen extends Screen {
         MeowArchiveStyle.fill(pose, listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
         MeowArchiveStyle.outline(pose, listX, listY, listW, listH, 0x558B5A2B);
 
-        if (namespaces.isEmpty()) {
-            font.draw(pose, "没有可导出的命名空间", listX + 8, listY + 8,
-                    MeowArchiveStyle.SUBTEXT_COLOR);
+        if (filteredNamespaces.isEmpty()) {
+            font.draw(pose, namespaces.isEmpty() ? "没有可导出的命名空间" : "没有匹配的命名空间",
+                    listX + 8, listY + 8, MeowArchiveStyle.SUBTEXT_COLOR);
             return;
         }
 
         MeowArchiveStyle.enableScissor(Minecraft.getInstance(), listX, listY, listW, listH);
         for (int row = 0; row < visibleRows; row++) {
             int idx = scroll + row;
-            if (idx >= namespaces.size()) {
+            if (idx >= filteredNamespaces.size()) {
                 break;
             }
-            NsEntry entry = namespaces.get(idx);
+            NsEntry entry = filteredNamespaces.get(idx);
             int rowY = listY + row * ROW_H;
             boolean on = selected.contains(entry.id);
             boolean hover = MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY);
@@ -333,7 +362,7 @@ public final class ExporterScreen extends Screen {
         }
         MeowArchiveStyle.disableScissor();
 
-        int contentH = namespaces.size() * ROW_H;
+        int contentH = filteredNamespaces.size() * ROW_H;
         if (contentH > listH) {
             int trackH = listH - 4;
             int thumbH = Math.max(16, trackH * listH / contentH);
@@ -394,8 +423,8 @@ public final class ExporterScreen extends Screen {
         if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             int row = (int) ((mouseY - listY) / ROW_H);
             int idx = scroll + row;
-            if (idx < namespaces.size()) {
-                String id = namespaces.get(idx).id;
+            if (idx < filteredNamespaces.size()) {
+                String id = filteredNamespaces.get(idx).id;
                 if (!selected.remove(id)) {
                     selected.add(id);
                 }
@@ -407,9 +436,9 @@ public final class ExporterScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-        if (namespaces.size() > visibleRows
+        if (filteredNamespaces.size() > visibleRows
                 && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
-            scroll = Math.max(0, Math.min(namespaces.size() - visibleRows,
+            scroll = Math.max(0, Math.min(filteredNamespaces.size() - visibleRows,
                     scroll - (int) Math.signum(scrollY)));
             return true;
         }
@@ -425,6 +454,18 @@ public final class ExporterScreen extends Screen {
     public void onClose() {
         ExporterConfig.save();
         super.onClose();
+    }
+
+    private void refreshNamespaces() {
+        String query = nsSearch == null ? "" : nsSearch.getValue().trim().toLowerCase(Locale.ROOT);
+        filteredNamespaces.clear();
+        for (NsEntry entry : namespaces) {
+            if (query.isEmpty()
+                    || entry.id.toLowerCase(Locale.ROOT).contains(query)
+                    || entry.name.toLowerCase(Locale.ROOT).contains(query)) {
+                filteredNamespaces.add(entry);
+            }
+        }
     }
 
     private record NsEntry(String id, String name) {
