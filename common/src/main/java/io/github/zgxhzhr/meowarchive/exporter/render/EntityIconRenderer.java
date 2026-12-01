@@ -90,33 +90,52 @@ public final class EntityIconRenderer {
             float center = canvas / 2.0F;
             float modelHeight = bbH;
 
-            IconCapture.renderAsync(canvas, graphics -> {
-                PoseStack pose = graphics.pose();
-                pose.pushPose();
-                pose.translate(center, center, 0.0F);
-                pose.scale(scale, -scale, scale);
-                // 模型原点在脚底、身体向上延伸，先下移半个身高让内容落在画布内
-                pose.translate(0.0F, -modelHeight / 2.0F, 0.0F);
-                if (options.pitch != 0.0F) {
-                    pose.mulPose(Axis.XP.rotationDegrees(options.pitch));
-                }
-                Lighting.setupForEntityInInventory();
-                mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, 0.0F, pose,
-                        mc.renderBuffers().bufferSource(), FULL_BRIGHT);
-                graphics.flush();
-                Lighting.setupFor3DItems();
-                pose.popPose();
-            }, raw -> {
-                if (raw == null || ImageUtil.blank(raw)) {
-                    done.accept(null);
-                } else {
-                    done.accept(finish(raw, size, options));
-                }
-            });
+            capture(entity, options, size, canvas, center, modelHeight, scale, 0, done);
         } catch (Throwable t) {
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("实体渲染异常 " + source.getType(), t);
             done.accept(null);
         }
+    }
+
+    /**
+     * 异步捕获一张图标；内容为空或贴边（碰撞箱远小于实际模型的泰坦类在初始比例下
+     * 会整块落在画布外）时把比例减半重试，直到模型完整落进画布。
+     */
+    private static void capture(Entity entity, EntityRenderOptions options, int size,
+                                int canvas, float center, float modelHeight,
+                                float scale, int attempt, Consumer<BufferedImage> done) {
+        Minecraft mc = Minecraft.getInstance();
+        IconCapture.renderAsync(canvas, graphics -> {
+            PoseStack pose = graphics.pose();
+            pose.pushPose();
+            pose.translate(center, center, 0.0F);
+            pose.scale(scale, -scale, scale);
+            // 模型原点在脚底、身体向上延伸，先下移半个身高让内容落在画布内
+            pose.translate(0.0F, -modelHeight / 2.0F, 0.0F);
+            if (options.pitch != 0.0F) {
+                pose.mulPose(Axis.XP.rotationDegrees(options.pitch));
+            }
+            Lighting.setupForEntityInInventory();
+            mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, 0.0F, pose,
+                    mc.renderBuffers().bufferSource(), FULL_BRIGHT);
+            graphics.flush();
+            Lighting.setupFor3DItems();
+            pose.popPose();
+        }, raw -> {
+            int[] probe = raw == null ? null : ImageUtil.bounds(raw);
+            boolean blank = raw == null || ImageUtil.blank(raw);
+            boolean clipped = probe != null && (probe[0] <= 0 || probe[1] <= 0
+                    || probe[2] >= canvas - 1 || probe[3] >= canvas - 1);
+            if ((blank || clipped) && attempt < 18) {
+                capture(entity, options, size, canvas, center, modelHeight, scale * 0.5F, attempt + 1, done);
+                return;
+            }
+            if (blank) {
+                done.accept(null);
+            } else {
+                done.accept(finish(raw, size, options));
+            }
+        });
     }
 
     /** 默认朝向：原版（LivingEntityRenderer）模型按 +Z 建模，取 330° 得到三分之四正面；
