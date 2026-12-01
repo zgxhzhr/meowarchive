@@ -79,22 +79,27 @@ public final class EntityIconRenderer {
                 float probeScale = probeSize * 0.7F / Math.max(Math.max(bbH, bbW), 0.2F);
                 int[] box = null;
                 boolean clipped = false;
-                for (int attempt = 0; attempt < 3; attempt++) {
+                // 持续缩小 probe 比例，直到模型完整落进画布。
+                // 注意：probe 为空不等于“没有模型”——碰撞箱远小于实际模型的实体（泰坦类）在初始比例下
+                // 可能整块都在画布外，此时必须继续缩小再测，否则会被误判成 noVisual。
+                for (int attempt = 0; attempt < 18; attempt++) {
                     BufferedImage probe = draw(entity, probeSize, yaw, options.pitch,
                             probeSize / 2.0F, probeSize / 2.0F, probeScale, options.brightness);
-                    if (probe == null) {
-                        return null;
+                    int[] candidate = probe == null ? null : robustBounds(probe);
+                    if (candidate == null) {
+                        probeScale *= 0.5F;
+                        continue;
                     }
-                    box = robustBounds(probe);
-                    if (box == null) {
-                        return null;
-                    }
+                    box = candidate;
                     clipped = box[0] <= 0 || box[1] <= 0
                             || box[2] >= probeSize - 1 || box[3] >= probeSize - 1;
                     if (!clipped) {
                         break;
                     }
                     probeScale *= 0.5F;
+                }
+                if (box == null) {
+                    return null;
                 }
                 float contentW = box[2] - box[0] + 1;
                 float contentH = box[3] - box[1] + 1;
@@ -104,8 +109,21 @@ public final class EntityIconRenderer {
                 tx = size / 2.0F - ((box[0] + box[2]) / 2.0F - probeSize / 2.0F) * scaleRatio;
                 ty = size * 0.94F - (box[3] - probeSize / 2.0F) * scaleRatio;
                 image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                // 若最终换算仍全部落在画布外（比例估偏），继续缩小再画。
+                for (int guard = 0; guard < 6 && image == null; guard++) {
+                    scale *= 0.5F;
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                }
                 if (image == null) {
                     return null;
+                }
+                // 兜底：probe 用尽仍贴边时，以脚底为锚点继续收缩，直到内容完整落入画布。
+                for (int guard = 0; guard < 6 && clipped && touchesEdge(image); guard++) {
+                    scale *= 0.7F;
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                    if (image == null) {
+                        return null;
+                    }
                 }
                 if (clipped) {
                     ExporterLog.LOG.warn("自动构图仍触边 type={} size={} probe={} box={} scale={}",
@@ -361,6 +379,13 @@ public final class EntityIconRenderer {
             }
         }
         return x1 < 0 || y1 < 0 ? bounds(image) : new int[]{x0, y0, x1, y1};
+    }
+
+    /** 内容是否贴到画布边缘（自动构图后仍贴边说明模型被裁掉了）。 */
+    private static boolean touchesEdge(BufferedImage image) {
+        int[] box = bounds(image);
+        return box != null && (box[0] <= 0 || box[1] <= 0
+                || box[2] >= image.getWidth() - 1 || box[3] >= image.getHeight() - 1);
     }
 
     private static float clamp(float value, float min, float max) {
