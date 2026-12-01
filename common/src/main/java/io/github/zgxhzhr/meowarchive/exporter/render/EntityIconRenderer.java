@@ -155,27 +155,48 @@ public final class EntityIconRenderer {
             float modelHeight = bbH;
 
             mc.gameRenderer.getLighting().setupFor(Lighting.Entry.ENTITY_IN_UI);
-            IconCapture.renderAsync(canvas, scale, scale, true, false, center, center,
-                    (pose, buffers) -> {
-                        // 模型原点在脚底、身体向上延伸，先下移半个身高让内容落在画布内
-                        pose.translate(0.0F, -modelHeight / 2.0F, 0.0F);
-                        if (options.pitch != 0.0F) {
-                            pose.mulPose(new org.joml.Matrix4f()
-                                    .rotationX((float) Math.toRadians(options.pitch)));
-                        }
-                        dispatcher.render(entity, 0.0, 0.0, 0.0, 0.0F, pose, buffers, FULL_BRIGHT);
-                    },
-                    image -> {
-                        if (image == null || ImageUtil.blank(image)) {
-                            done.accept(null);
-                            return;
-                        }
-                        done.accept(finish(image, size, options));
-                    });
+            capture(entity, dispatcher, options, size, canvas, center, modelHeight, scale, 0, done);
         } catch (Throwable t) {
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("实体渲染异常 " + source.getType(), t);
             done.accept(null);
         }
+    }
+
+    /**
+     * 异步捕获一张图标；内容为空或贴边（碰撞箱远小于实际模型的泰坦类在初始比例下
+     * 会整块落在画布外）时把比例减半重试，直到模型完整落进画布。
+     */
+    private static void capture(Entity entity, EntityRenderDispatcher dispatcher, EntityRenderOptions options,
+                                int size, int canvas, float center, float modelHeight,
+                                float scale, int attempt, Consumer<BufferedImage> done) {
+        Minecraft mc = Minecraft.getInstance();
+        mc.gameRenderer.getLighting().setupFor(Lighting.Entry.ENTITY_IN_UI);
+        IconCapture.renderAsync(canvas, scale, scale, true, false, center, center,
+                (pose, buffers) -> {
+                    // 模型原点在脚底、身体向上延伸，先下移半个身高让内容落在画布内
+                    pose.translate(0.0F, -modelHeight / 2.0F, 0.0F);
+                    if (options.pitch != 0.0F) {
+                        pose.mulPose(new org.joml.Matrix4f()
+                                .rotationX((float) Math.toRadians(options.pitch)));
+                    }
+                    dispatcher.render(entity, 0.0, 0.0, 0.0, 0.0F, pose, buffers, FULL_BRIGHT);
+                },
+                image -> {
+                    int[] probe = image == null ? null : ImageUtil.bounds(image);
+                    boolean blank = image == null || ImageUtil.blank(image);
+                    boolean clipped = probe != null && (probe[0] <= 0 || probe[1] <= 0
+                            || probe[2] >= canvas - 1 || probe[3] >= canvas - 1);
+                    if ((blank || clipped) && attempt < 18) {
+                        capture(entity, dispatcher, options, size, canvas, center, modelHeight,
+                                scale * 0.5F, attempt + 1, done);
+                        return;
+                    }
+                    if (blank) {
+                        done.accept(null);
+                    } else {
+                        done.accept(finish(image, size, options));
+                    }
+                });
     }
 
     /** 裁剪到内容、按画布比例缩放，再叠加缩放/偏移/亮度/阴影/背景。 */
