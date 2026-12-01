@@ -74,8 +74,10 @@ public final class EntityIconRenderer {
             entity.tickCount = Math.max(0, options.tick);
             normalizeSpawnState(entity);
 
-            // 只做一次 GL 绘制，画在放大一倍的画布上（翅膀、披风、尾巴超出碰撞箱也裁不到），
-            // 再在纯 Java 侧裁出真实内容、缩放居中。多次重绘容易把上一轮内容带进下一张纹理。
+            // 先画在放大一倍的画布上（翅膀、披风、尾巴超出碰撞箱也裁不到），
+            // 再在纯 Java 侧裁出真实内容、缩放居中。
+            // 反复缩小比例重绘，直到模型完整落进画布：碰撞箱远小于实际模型的实体（泰坦类）
+            // 在初始比例下可能整块落在画布外，draw 返回空或内容触边都不代表没有模型，继续缩小再测。
             int canvas = Math.max(size * 2, 128);
             float bbH = Math.max(entity.getBbHeight(), 0.2F);
             float bbW = Math.max(entity.getBbWidth(), 0.2F);
@@ -83,9 +85,42 @@ public final class EntityIconRenderer {
             float center = canvas / 2.0F;
             float modelHeight = bbH;
 
-            BufferedImage raw = draw(entity, canvas, center, center, scale, modelHeight, options.pitch);
+            BufferedImage raw = null;
+            boolean clipped = false;
+            for (int attempt = 0; attempt < 18; attempt++) {
+                raw = draw(entity, canvas, center, center, scale, modelHeight, options.pitch);
+                int[] probe = raw == null ? null : ImageUtil.bounds(raw);
+                if (probe == null) {
+                    scale *= 0.5F;
+                    continue;
+                }
+                clipped = probe[0] <= 0 || probe[1] <= 0
+                        || probe[2] >= canvas - 1 || probe[3] >= canvas - 1;
+                if (!clipped) {
+                    break;
+                }
+                scale *= 0.5F;
+            }
             if (raw == null) {
                 return null;
+            }
+            // 兜底：仍贴边时继续收缩，直到内容完整落入画布。
+            for (int guard = 0; guard < 6 && clipped; guard++) {
+                int[] probe = ImageUtil.bounds(raw);
+                if (probe == null) {
+                    break;
+                }
+                clipped = probe[0] <= 0 || probe[1] <= 0
+                        || probe[2] >= canvas - 1 || probe[3] >= canvas - 1;
+                if (!clipped) {
+                    break;
+                }
+                scale *= 0.7F;
+                BufferedImage retry = draw(entity, canvas, center, center, scale, modelHeight, options.pitch);
+                if (retry == null) {
+                    break;
+                }
+                raw = retry;
             }
             return finish(raw, size, options);
         } catch (Throwable t) {
