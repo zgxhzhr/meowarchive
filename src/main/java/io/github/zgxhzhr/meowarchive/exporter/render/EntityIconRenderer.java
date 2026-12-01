@@ -50,6 +50,12 @@ public final class EntityIconRenderer {
             float tx = size / 2.0F;
             float ty = size * 0.94F;
             BufferedImage image = draw(entity, size, yaw, tx, ty, scale);
+            // 碰撞箱远小于实际模型的实体（泰坦类）在初始比例下可能整块落在画布外，
+            // draw 返回空不代表没有模型，继续缩小重试。
+            for (int guard = 0; guard < 18 && image == null; guard++) {
+                scale *= 0.5F;
+                image = draw(entity, size, yaw, tx, ty, scale);
+            }
             if (image == null) {
                 return null;
             }
