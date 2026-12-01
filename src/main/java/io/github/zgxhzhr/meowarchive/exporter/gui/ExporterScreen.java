@@ -7,6 +7,7 @@ import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.GuiTextField;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.nio.file.Path;
@@ -30,7 +31,9 @@ public final class ExporterScreen extends GuiScreen {
     private static final float BRIGHTNESS_MAX = 3.0F;
 
     private final List<NsEntry> namespaces = new ArrayList<>();
+    private final List<NsEntry> filteredNamespaces = new ArrayList<>();
     private final Set<String> selected = new HashSet<>();
+    private GuiTextField nsSearch;
     private ExportMode mode = ExportMode.FULL;
     private boolean items = true;
     private boolean entities = true;
@@ -119,12 +122,17 @@ public final class ExporterScreen extends GuiScreen {
         rightX = contentRight - rightW;
         listX = contentLeft;
         listW = rightX - 12 - listX;
-        listY = contentTop + 13;
+        listY = contentTop + 33;
 
         actionY = panelY + panelH - PAD - 20;
         statusY = actionY - 30;
         listH = Math.max(36, statusY - 8 - listY);
         visibleRows = Math.max(2, listH / ROW_H);
+
+        nsSearch = new GuiTextField(0, fontRenderer, listX, contentTop + 13, listW, 16);
+        nsSearch.setMaxStringLength(64);
+        nsSearch.setFocused(true);
+        refreshNamespaces();
 
         int y = contentTop + 13;
         modeButton = new WoodButton(1, rightX, y, rightW, 20, modeLabel(), () -> {
@@ -168,7 +176,7 @@ public final class ExporterScreen extends GuiScreen {
         addButton(size128Button);
 
         addButton(new WoodButton(7, rightX, y + 100, half, 20, "单个图标…",
-                () -> mc.displayGuiScreen(new TargetPickerScreen(this, baseRequest(ExportMode.SINGLE_ICON)))));
+                () -> mc.displayGuiScreen(new TargetPickerScreen(this, pickerRequest()))));
         animatedButton = new WoodButton(11, rightX + rightW - half, y + 100, half, 20, "动图导出", () -> {
             animated = !animated;
             ExporterConfig.get().animatedIcons = animated;
@@ -216,10 +224,6 @@ public final class ExporterScreen extends GuiScreen {
             message = "至少选择一种类型";
             return;
         }
-        if (!size32 && !size128) {
-            message = "至少选择一个尺寸";
-            return;
-        }
         message = "";
         ExporterConfig.save();
         String err = ExportService.get().start(baseRequest(mode));
@@ -240,6 +244,27 @@ public final class ExporterScreen extends GuiScreen {
         if (effects) {
             request.kinds.add(Target.Kind.EFFECT);
         }
+        if (size32) {
+            request.sizes.add(32);
+        }
+        if (size128) {
+            request.sizes.add(128);
+        }
+        return request;
+    }
+
+    /**
+     * 单个导出的选择器需要浏览全部命名空间与类型，不能沿用主界面当前的勾选，
+     * 否则只能看到默认选中的那一个命名空间。
+     */
+    private ExportRequest pickerRequest() {
+        ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
+        for (NsEntry entry : namespaces) {
+            request.namespaces.add(entry.id);
+        }
+        request.kinds.add(Target.Kind.ITEM);
+        request.kinds.add(Target.Kind.ENTITY);
+        request.kinds.add(Target.Kind.EFFECT);
         if (size32) {
             request.sizes.add(32);
         }
@@ -290,11 +315,17 @@ public final class ExporterScreen extends GuiScreen {
         MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 25);
 
         fontRenderer.drawString("命名空间", listX, contentTop, MeowArchiveStyle.HEADER_COLOR);
-        String count = "已选 " + selected.size() + "/" + namespaces.size();
+        String count = "已选 " + selected.size() + " · 显示 " + filteredNamespaces.size()
+                + "/" + namespaces.size();
         fontRenderer.drawString(count, listX + listW - fontRenderer.getStringWidth(count), contentTop,
                 MeowArchiveStyle.SUBTEXT_COLOR);
         fontRenderer.drawString("导出选项", rightX, contentTop, MeowArchiveStyle.HEADER_COLOR);
 
+        nsSearch.drawTextField(mouseX, mouseY, partialTicks);
+        if (nsSearch.getText().isEmpty()) {
+            fontRenderer.drawString("搜索命名空间名或 id", listX + 4, contentTop + 17,
+                    MeowArchiveStyle.SUBTEXT_COLOR);
+        }
         renderList(mouseX, mouseY);
         renderStatus();
         renderBrightnessSlider(mouseX, mouseY);
@@ -347,19 +378,19 @@ public final class ExporterScreen extends GuiScreen {
         MeowArchiveStyle.fill(listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
         MeowArchiveStyle.outline(listX, listY, listW, listH, 0x558B5A2B);
 
-        if (namespaces.isEmpty()) {
-            fontRenderer.drawString("没有可导出的命名空间", listX + 8, listY + 8,
-                    MeowArchiveStyle.SUBTEXT_COLOR);
+        if (filteredNamespaces.isEmpty()) {
+            fontRenderer.drawString(namespaces.isEmpty() ? "没有可导出的命名空间" : "没有匹配的命名空间",
+                    listX + 8, listY + 8, MeowArchiveStyle.SUBTEXT_COLOR);
             return;
         }
 
         MeowArchiveStyle.enableScissor(mc, listX, listY, listW, listH);
         for (int row = 0; row < visibleRows; row++) {
             int idx = scroll + row;
-            if (idx >= namespaces.size()) {
+            if (idx >= filteredNamespaces.size()) {
                 break;
             }
-            NsEntry entry = namespaces.get(idx);
+            NsEntry entry = filteredNamespaces.get(idx);
             int rowY = listY + row * ROW_H;
             boolean on = selected.contains(entry.id);
             boolean hover = MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY);
@@ -380,7 +411,7 @@ public final class ExporterScreen extends GuiScreen {
         }
         MeowArchiveStyle.disableScissor();
 
-        int contentH = namespaces.size() * ROW_H;
+        int contentH = filteredNamespaces.size() * ROW_H;
         if (contentH > listH) {
             int trackH = listH - 4;
             int thumbH = Math.max(16, trackH * listH / contentH);
@@ -439,6 +470,9 @@ public final class ExporterScreen extends GuiScreen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int mouseButton) {
+        if (nsSearch.mouseClicked(mouseX, mouseY, mouseButton)) {
+            return true;
+        }
         if (mouseButton == 0 && MeowArchiveStyle.inRect(brightnessX, brightnessY, brightnessW,
                 brightnessH, mouseX, mouseY)) {
             brightnessDragging = true;
@@ -448,8 +482,8 @@ public final class ExporterScreen extends GuiScreen {
         if (mouseButton == 0 && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             int row = (int) ((mouseY - listY) / ROW_H);
             int idx = scroll + row;
-            if (idx < namespaces.size()) {
-                String id = namespaces.get(idx).id;
+            if (idx < filteredNamespaces.size()) {
+                String id = filteredNamespaces.get(idx).id;
                 if (!selected.remove(id)) {
                     selected.add(id);
                 }
@@ -484,9 +518,27 @@ public final class ExporterScreen extends GuiScreen {
     }
 
     @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (nsSearch.keyPressed(keyCode, scanCode, modifiers)) {
+            refreshNamespaces();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char codePoint, int modifiers) {
+        if (nsSearch.charTyped(codePoint, modifiers)) {
+            refreshNamespaces();
+            return true;
+        }
+        return super.charTyped(codePoint, modifiers);
+    }
+
+    @Override
     public boolean mouseScrolled(double delta) {
-        if (delta != 0 && namespaces.size() > visibleRows) {
-            scroll = Math.max(0, Math.min(namespaces.size() - visibleRows,
+        if (delta != 0 && filteredNamespaces.size() > visibleRows) {
+            scroll = Math.max(0, Math.min(filteredNamespaces.size() - visibleRows,
                     scroll - (int) Math.signum(delta)));
             return true;
         }
@@ -496,6 +548,19 @@ public final class ExporterScreen extends GuiScreen {
     @Override
     public boolean doesGuiPauseGame() {
         return false;
+    }
+
+    private void refreshNamespaces() {
+        String query = nsSearch == null ? "" : nsSearch.getText().trim().toLowerCase(Locale.ROOT);
+        filteredNamespaces.clear();
+        for (NsEntry entry : namespaces) {
+            if (query.isEmpty()
+                    || entry.id.toLowerCase(Locale.ROOT).contains(query)
+                    || entry.name.toLowerCase(Locale.ROOT).contains(query)) {
+                filteredNamespaces.add(entry);
+            }
+        }
+        scroll = 0;
     }
 
     private static final class NsEntry {
