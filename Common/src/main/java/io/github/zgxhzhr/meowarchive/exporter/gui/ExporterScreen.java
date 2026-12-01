@@ -72,7 +72,7 @@ public final class ExporterScreen extends Screen {
     private int actionY;
 
     public ExporterScreen() {
-        super(Component.literal("Meow Archive Exporter"));
+        super(Component.translatable("screen.meowarchive.exporter"));
     }
 
     @Override
