@@ -40,6 +40,8 @@ import java.util.Map;
 public final class ExportService {
     private static final ExportService INSTANCE = new ExportService();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    /** JSON 固定输出两种尺寸的图标字段，尺寸勾选只决定是否落地图片文件。 */
+    private static final int[] ALL_ICON_SIZES = {32, 128};
 
     private boolean running;
     private boolean capturing;
@@ -139,7 +141,7 @@ public final class ExportService {
         Target target = targets.get(index);
         currentLabel = displayName(target);
         int pendingSize = -1;
-        for (int size : request.sizes) {
+        for (int size : ALL_ICON_SIZES) {
             if (!target.icons.containsKey(size) && !skippedSizes.contains(target.id + "#" + size)) {
                 pendingSize = size;
                 break;
@@ -294,6 +296,10 @@ public final class ExportService {
         if (request.mode == ExportMode.JSON_ONLY) {
             return true;
         }
+        // 尺寸勾选只控制文件是否落地，图标仍会渲染供 JSON 内嵌。
+        if (!request.sizes.contains(size)) {
+            return true;
+        }
         try {
             Path dir = output.resolve(target.namespace()).resolve("icons");
             Files.createDirectories(dir);
@@ -377,6 +383,10 @@ public final class ExportService {
 
     private boolean writeGif(Target target, int size, byte[] gif, String suffix) {
         if (request.mode == ExportMode.JSON_ONLY) {
+            return true;
+        }
+        // 与 PNG 一致：尺寸勾选只控制 GIF 文件是否落地。
+        if (!request.sizes.contains(size)) {
             return true;
         }
         try {
