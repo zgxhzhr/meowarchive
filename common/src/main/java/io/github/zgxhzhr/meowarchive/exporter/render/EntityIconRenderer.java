@@ -35,6 +35,12 @@ public final class EntityIconRenderer {
     private EntityIconRenderer() {
     }
 
+    /**
+     * 批量导出入口。部分模组的生物裸建后要走过出场动画才显形（首帧埋在地下或整体隐藏），
+     * 首帧为空时按不同姿态帧再试，取内容最多的一帧；正常实体只渲染一次。
+     */
+    private static final int[] SPAWN_FRAME_TICKS = {40, 80, 160, 240};
+
     public static BufferedImage render(EntityType<?> type, int size) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
@@ -49,7 +55,38 @@ public final class EntityIconRenderer {
         if (entity == null) {
             return null;
         }
-        return render(entity, size, new EntityRenderOptions());
+        BufferedImage first = render(entity, size, new EntityRenderOptions());
+        if (first != null) {
+            return first;
+        }
+        BufferedImage best = null;
+        int bestPixels = 0;
+        for (int tick : SPAWN_FRAME_TICKS) {
+            EntityRenderOptions options = new EntityRenderOptions();
+            options.tick = tick;
+            BufferedImage image = render(entity, size, options);
+            if (image == null) {
+                continue;
+            }
+            int pixels = contentPixels(image);
+            if (pixels > bestPixels) {
+                bestPixels = pixels;
+                best = image;
+            }
+        }
+        if (best == null) {
+            // 所有姿态帧都为空：记录实体状态，便于区分“真无模型”与“被渲染器跳过”。
+            try {
+                String renderer = mc.getEntityRenderDispatcher().getRenderer(entity).getClass().getName();
+                ExporterLog.LOG.warn("实体所有姿态帧均为空 type={} renderer={} invisible={} removed={} alive={} health={} maxHealth={} bb={}x{}",
+                        type, renderer, entity.isInvisible(), entity.isRemoved(), entity.isAlive(),
+                        entity instanceof LivingEntity le ? le.getHealth() : -1.0F,
+                        entity instanceof LivingEntity le2 ? le2.getMaxHealth() : -1.0F,
+                        entity.getBbWidth(), entity.getBbHeight());
+            } catch (Throwable ignored) {
+            }
+        }
+        return best;
     }
 
     /**
@@ -83,22 +120,27 @@ public final class EntityIconRenderer {
                 float probeScale = probeSize * 0.7F / Math.max(Math.max(bbH, bbW), 0.2F);
                 int[] box = null;
                 boolean clipped = false;
-                for (int attempt = 0; attempt < 3; attempt++) {
+                // 持续缩小 probe 比例，直到模型完整落进画布。
+                // 注意：probe 为空不等于“没有模型”——碰撞箱远小于实际模型的实体（泰坦类）在初始比例下
+                // 可能整块都在画布外，此时必须继续缩小再测，否则会被误判成 noVisual。
+                for (int attempt = 0; attempt < 18; attempt++) {
                     BufferedImage probe = draw(entity, probeSize, yaw, options.pitch,
                             probeSize / 2.0F, probeSize / 2.0F, probeScale, options.brightness);
-                    if (probe == null) {
-                        return null;
+                    int[] candidate = probe == null ? null : robustBounds(probe);
+                    if (candidate == null) {
+                        probeScale *= 0.5F;
+                        continue;
                     }
-                    box = robustBounds(probe);
-                    if (box == null) {
-                        return null;
-                    }
+                    box = candidate;
                     clipped = box[0] <= 0 || box[1] <= 0
                             || box[2] >= probeSize - 1 || box[3] >= probeSize - 1;
                     if (!clipped) {
                         break;
                     }
                     probeScale *= 0.5F;
+                }
+                if (box == null) {
+                    return null;
                 }
                 float contentW = box[2] - box[0] + 1;
                 float contentH = box[3] - box[1] + 1;
@@ -108,8 +150,21 @@ public final class EntityIconRenderer {
                 tx = size / 2.0F - ((box[0] + box[2]) / 2.0F - probeSize / 2.0F) * scaleRatio;
                 ty = size * 0.94F - (box[3] - probeSize / 2.0F) * scaleRatio;
                 image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                // 若最终换算仍全部落在画布外（比例估偏），继续缩小再画。
+                for (int guard = 0; guard < 6 && image == null; guard++) {
+                    scale *= 0.5F;
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                }
                 if (image == null) {
                     return null;
+                }
+                // 兜底：probe 用尽仍贴边时，以脚底为锚点继续收缩，直到内容完整落入画布。
+                for (int guard = 0; guard < 6 && clipped && touchesEdge(image); guard++) {
+                    scale *= 0.7F;
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                    if (image == null) {
+                        return null;
+                    }
                 }
                 if (clipped) {
                     ExporterLog.LOG.warn("自动构图仍触边 type={} size={} probe={} box={} scale={}",
@@ -149,11 +204,10 @@ public final class EntityIconRenderer {
      * 只调用模组自带的公开 setter，不做 Minecraft 内部字段反射。
      */
     private static void normalizeSpawnState(Entity entity) {
-        for (String name : new String[]{"setHasSpawned", "setSpawned"}) {
+        for (String name : new String[]{"setSpawn", "setHasSpawned", "setSpawned", "setInitialized"}) {
             try {
                 Method setter = entity.getClass().getMethod(name, boolean.class);
                 setter.invoke(entity, true);
-                return;
             } catch (NoSuchMethodException ignored) {
                 // 该实体没有这个开关，继续试下一个
             } catch (Throwable ignored) {
@@ -195,6 +249,15 @@ public final class EntityIconRenderer {
         entity.setNoGravity(true);
         entity.tickCount = Math.max(0, options.tick);
         normalizeSpawnState(entity);
+        // 裸建实体常见的“未初始化状态”：被标成隐身，或生命值还是 0（处于死亡态）。
+        // 部分渲染器遇到这两种状态会直接不画，截图中就是全透明。
+        entity.setInvisible(false);
+        if (entity instanceof LivingEntity living) {
+            living.deathTime = 0;
+            if (living.getHealth() <= 0.0F) {
+                living.setHealth(Math.max(1.0F, living.getMaxHealth()));
+            }
+        }
     }
 
     private static BufferedImage draw(Entity entity, int size, float yaw, float pitch,
@@ -262,6 +325,7 @@ public final class EntityIconRenderer {
             }
             return any ? image : null;
         } catch (Throwable t) {
+            ExporterLog.LOG.warn("实体离屏渲染异常 type={} size={}", entity.getType(), size, t);
             return null;
         } finally {
             if (buffers != null) {
@@ -400,6 +464,26 @@ public final class EntityIconRenderer {
         return Math.max(min, Math.min(max, value));
     }
 
+    /** 不透明像素数量，用于多帧比较哪一帧模型露出得最多。 */
+    private static int contentPixels(BufferedImage image) {
+        int count = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) >>> 24) > 8) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /** 内容是否贴到画布边缘（自动构图后仍贴边说明模型被裁掉了）。 */
+    private static boolean touchesEdge(BufferedImage image) {
+        int[] box = bounds(image);
+        return box != null && (box[0] <= 0 || box[1] <= 0
+                || box[2] >= image.getWidth() - 1 || box[3] >= image.getHeight() - 1);
+    }
+
     /** 渲染前的实体状态快照，渲染后还原，避免影响世界里正在展示的实体。 */
     private static final class Snapshot {
         private final double x;
@@ -417,6 +501,9 @@ public final class EntityIconRenderer {
         private final double dy;
         private final double dz;
         private final boolean living;
+        private final boolean invisible;
+        private final float health;
+        private final int deathTime;
 
         private Snapshot(Entity entity) {
             this.x = entity.getX();
@@ -427,6 +514,7 @@ public final class EntityIconRenderer {
             this.yHeadRot = entity.getYHeadRot();
             this.noGravity = entity.isNoGravity();
             this.tickCount = entity.tickCount;
+            this.invisible = entity.isInvisible();
             var movement = entity.getDeltaMovement();
             this.dx = movement.x;
             this.dy = movement.y;
@@ -436,10 +524,14 @@ public final class EntityIconRenderer {
                 this.yHeadRotO = living.yHeadRotO;
                 this.yBodyRot = living.yBodyRot;
                 this.yBodyRotO = living.yBodyRotO;
+                this.health = living.getHealth();
+                this.deathTime = living.deathTime;
             } else {
                 this.yHeadRotO = 0.0F;
                 this.yBodyRot = 0.0F;
                 this.yBodyRotO = 0.0F;
+                this.health = 0.0F;
+                this.deathTime = 0;
             }
         }
 
@@ -455,10 +547,13 @@ public final class EntityIconRenderer {
             entity.setDeltaMovement(dx, dy, dz);
             entity.setNoGravity(noGravity);
             entity.tickCount = tickCount;
+            entity.setInvisible(invisible);
             if (living && entity instanceof LivingEntity living) {
                 living.yHeadRotO = yHeadRotO;
                 living.yBodyRot = yBodyRot;
                 living.yBodyRotO = yBodyRotO;
+                living.setHealth(health);
+                living.deathTime = deathTime;
             }
             entity.setOldPosAndRot();
         }
