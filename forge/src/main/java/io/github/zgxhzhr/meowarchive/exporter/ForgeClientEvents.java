@@ -29,7 +29,9 @@ public final class ForgeClientEvents {
     }
 
     private static void clientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
+        if (event.phase == TickEvent.Phase.START) {
+            // 必须在原版处理选取方块之前跑，才能吞掉中键并打开单实体界面
+            SingleEntityPicker.tick();
             return;
         }
         ExportService.get().tick();
@@ -49,7 +51,13 @@ public final class ForgeClientEvents {
      * 这里改为拦截聊天输入里的 /meowarchive，效果与客户端命令一致。
      */
     private static void clientChat(ClientChatEvent event) {
-        if (!"/meowarchive".equals(event.getMessage().trim())) {
+        String message = event.getMessage().trim();
+        if ("/meowarchive entity".equals(message)) {
+            event.setCanceled(true);
+            SingleEntityPicker.openForCrosshair();
+            return;
+        }
+        if (!"/meowarchive".equals(message)) {
             return;
         }
         event.setCanceled(true);

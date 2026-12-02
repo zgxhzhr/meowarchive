@@ -3,11 +3,14 @@ package io.github.zgxhzhr.meowarchive.exporter;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.gui.ExporterScreen;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.client.command.v1.ClientCommandManager;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.itemgroup.FabricItemGroupBuilder;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
@@ -25,10 +28,37 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
                 .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
                 .appendItems(stacks -> stacks.add(new ItemStack(ModItems.MIAO_WU_JI)))
                 .build();
+        ClientTickEvents.START_CLIENT_TICK.register(client -> SingleEntityPicker.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            ensureCommands();
             ExportService.get().tick();
             AutoExport.tick();
         });
         HudRenderCallback.EVENT.register((pose, tickDelta) -> ExportService.get().onHudRender(pose));        ExporterLog.LOG.info("Meow Archive Exporter ready");
+    }
+
+    /**
+     * 1.17.1 的 fabric-command-api-v1 没有 ClientCommandRegistrationCallback，
+     * 直接往 ClientCommandManager.DISPATCHER 注册；断线重连后分发器可能被重建，所以每 tick 检查一次。
+     */
+    private static void ensureCommands() {
+        try {
+            if (ClientCommandManager.DISPATCHER.getRoot().getChild("meowarchive") != null) {
+                return;
+            }
+            ClientCommandManager.DISPATCHER.register(
+                    ClientCommandManager.literal("meowarchive")
+                            .executes(context -> {
+                                Minecraft.getInstance().setScreen(new ExporterScreen());
+                                return 1;
+                            })
+                            .then(ClientCommandManager.literal("entity")
+                                    .executes(context -> {
+                                        SingleEntityPicker.openForCrosshair();
+                                        return 1;
+                                    })));
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("注册 /meowarchive 命令失败: {}", t.toString());
+        }
     }
 }
