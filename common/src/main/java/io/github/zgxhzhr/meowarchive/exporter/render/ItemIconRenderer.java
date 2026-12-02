@@ -9,6 +9,7 @@ import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
@@ -53,11 +54,14 @@ public final class ItemIconRenderer {
             Lighting.setupForFlatItems();
             pose.translate(0.0F, 0.0F, 150.0F);
             pose.scale(16.0F, -16.0F, 16.0F);
-            var model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
+            // 带附魔光效的物品，光效偏移随游戏时间变化，静态图标里就是随机噪点；导出统一去掉光效
+            ItemStack iconStack = stack.copy();
+            iconStack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, false);
+            var model = mc.getItemRenderer().getModel(iconStack, mc.level, mc.player, 0);
             if (model.isGui3d()) {
                 RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
             }
-            mc.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose,
+            mc.getItemRenderer().render(iconStack, ItemDisplayContext.GUI, false, pose,
                     mc.renderBuffers().bufferSource(), 15728880,
                     OverlayTexture.NO_OVERLAY, model);
             graphics.flush();
