@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.client;
 
+import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import net.minecraftforge.fml.common.FMLCommonHandler;
@@ -27,6 +28,11 @@ public final class ClientEvents {
 
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase == TickEvent.Phase.START) {
+            // 中键拾取要在原版处理“选取方块”之前执行，命中实体时先吞掉中键
+            SingleEntityPicker.tick();
+            return;
+        }
         if (event.phase != TickEvent.Phase.END) {
             return;
         }

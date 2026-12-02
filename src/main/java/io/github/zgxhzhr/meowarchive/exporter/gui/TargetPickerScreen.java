@@ -49,6 +49,7 @@ public final class TargetPickerScreen extends GuiScreen {
     private WoodButton itemsButton;
     private WoodButton entitiesButton;
     private WoodButton effectsButton;
+    private WoodButton fluidsButton;
     private String selectedNamespace = "";
     private boolean nsOpen;
     private int nsScroll;
@@ -123,7 +124,7 @@ public final class TargetPickerScreen extends GuiScreen {
         buttonList.add(nsButton);
 
         int gap = 4;
-        int kindW = (contentW - gap * 2) / 3;
+        int kindW = (contentW - gap * 3) / 4;
         int kindY = panelY + 77;
         itemsButton = new WoodButton(2, contentLeft, kindY, kindW, 20, "物品",
                 () -> toggleKind(Target.Kind.ITEM)).withCheckBox(kinds.contains(Target.Kind.ITEM));
@@ -134,6 +135,9 @@ public final class TargetPickerScreen extends GuiScreen {
         effectsButton = new WoodButton(4, contentLeft + (kindW + gap) * 2, kindY, kindW, 20, "效果",
                 () -> toggleKind(Target.Kind.EFFECT)).withCheckBox(kinds.contains(Target.Kind.EFFECT));
         buttonList.add(effectsButton);
+        fluidsButton = new WoodButton(6, contentLeft + (kindW + gap) * 3, kindY, kindW, 20, "流体",
+                () -> toggleKind(Target.Kind.FLUID)).withCheckBox(kinds.contains(Target.Kind.FLUID));
+        buttonList.add(fluidsButton);
 
         actionY = panelY + panelH - PAD - 20;
         gridY = panelY + 102;
@@ -159,6 +163,7 @@ public final class TargetPickerScreen extends GuiScreen {
         itemsButton.setChecked(kinds.contains(Target.Kind.ITEM));
         entitiesButton.setChecked(kinds.contains(Target.Kind.ENTITY));
         effectsButton.setChecked(kinds.contains(Target.Kind.EFFECT));
+        fluidsButton.setChecked(kinds.contains(Target.Kind.FLUID));
         nsOpen = false;
         rebuildNamespaces();
         scroll = 0;
@@ -367,6 +372,14 @@ public final class TargetPickerScreen extends GuiScreen {
         } else if (target.kind == Target.Kind.EFFECT) {
             MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15,
                     0xFF000000 | (target.color & 0xFFFFFF));
+        } else if (target.kind == Target.Kind.FLUID) {
+            if (target.bucket != null && target.bucket.getItem() != null) {
+                mc.getRenderItem().renderItemAndEffectIntoGUI(target.bucket, x, y);
+            } else {
+                int rgb = target.fluidColor < 0 ? 0x3F76E4 : target.fluidColor;
+                MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15,
+                        0xFF000000 | (rgb & 0xFFFFFF));
+            }
         } else {
             // 老版本没有统一的刷怪蛋，实体用首字母色块占位
             MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15, 0xFF1F4040);
