@@ -48,6 +48,7 @@ public final class TargetPickerScreen extends Screen {
     private WoodButton itemsButton;
     private WoodButton entitiesButton;
     private WoodButton effectsButton;
+    private WoodButton fluidsButton;
     private String selectedNamespace = "";
     private boolean nsOpen;
     private int nsScroll;
@@ -119,7 +120,7 @@ public final class TargetPickerScreen extends Screen {
         }));
 
         int gap = 4;
-        int kindW = (contentW - gap * 2) / 3;
+        int kindW = (contentW - gap * 3) / 4;
         int kindY = panelY + 77;
         itemsButton = addRenderableWidget(new WoodButton(contentLeft, kindY, kindW, 20,
                 Component.literal("物品"), () -> toggleKind(Target.Kind.ITEM))
@@ -130,6 +131,9 @@ public final class TargetPickerScreen extends Screen {
         effectsButton = addRenderableWidget(new WoodButton(contentLeft + (kindW + gap) * 2, kindY, kindW, 20,
                 Component.literal("效果"), () -> toggleKind(Target.Kind.EFFECT))
                 .withCheckBox(kinds.contains(Target.Kind.EFFECT)));
+        fluidsButton = addRenderableWidget(new WoodButton(contentLeft + (kindW + gap) * 3, kindY, kindW, 20,
+                Component.literal("流体"), () -> toggleKind(Target.Kind.FLUID))
+                .withCheckBox(kinds.contains(Target.Kind.FLUID)));
 
         actionY = panelY + panelH - PAD - 20;
         gridY = panelY + 102;
@@ -155,6 +159,7 @@ public final class TargetPickerScreen extends Screen {
         itemsButton.setChecked(kinds.contains(Target.Kind.ITEM));
         entitiesButton.setChecked(kinds.contains(Target.Kind.ENTITY));
         effectsButton.setChecked(kinds.contains(Target.Kind.EFFECT));
+        fluidsButton.setChecked(kinds.contains(Target.Kind.FLUID));
         nsOpen = false;
         rebuildNamespaces();
         scroll = 0;
@@ -337,6 +342,9 @@ public final class TargetPickerScreen extends Screen {
 
         if (hovered != null) {
             ItemStack stack = hovered.kind == Target.Kind.ITEM ? hovered.stack : null;
+            if (hovered.kind == Target.Kind.FLUID && hovered.bucket != null && !hovered.bucket.isEmpty()) {
+                stack = hovered.bucket;
+            }
             if (stack != null) {
                 graphics.renderTooltip(font, stack, mouseX, mouseY);
             } else {
@@ -350,6 +358,14 @@ public final class TargetPickerScreen extends Screen {
     private void renderIcon(GuiGraphics graphics, Target target, int x, int y) {
         switch (target.kind) {
             case ITEM -> graphics.renderItem(target.stack, x, y);
+            case FLUID -> {
+                if (target.bucket != null && !target.bucket.isEmpty()) {
+                    graphics.renderItem(target.bucket, x, y);
+                } else {
+                    int rgb = target.fluidColor < 0 ? 0x3F76E4 : target.fluidColor;
+                    graphics.fill(x + 1, y + 1, x + 15, y + 15, 0xFF000000 | (rgb & 0xFFFFFF));
+                }
+            }
             case EFFECT -> graphics.fill(x + 1, y + 1, x + 15, y + 15,
                     0xFF000000 | (target.color & 0xFFFFFF));
             default -> {
