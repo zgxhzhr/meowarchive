@@ -32,11 +32,13 @@ public final class LmsWriter {
         Map<String, List<Target>> items = new LinkedHashMap<>();
         Map<String, List<Target>> entities = new LinkedHashMap<>();
         Map<String, List<Target>> effects = new LinkedHashMap<>();
+        Map<String, List<Target>> fluids = new LinkedHashMap<>();
         for (Target target : targets) {
             switch (target.kind) {
                 case ITEM -> items.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
                 case ENTITY -> entities.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
                 case EFFECT -> effects.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
+                case FLUID -> fluids.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
             }
         }
         for (var entry : items.entrySet()) {
@@ -60,6 +62,13 @@ public final class LmsWriter {
 //                     .forEach(t -> lines.add(effectJson(t, includeIcons, neutralAs)));
 //             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"), lines);
 //         }
+        for (var entry : fluids.entrySet()) {
+            List<JsonObject> lines = new ArrayList<>();
+            entry.getValue().stream()
+                    .sorted(Comparator.comparing(t -> t.id.toString()))
+                    .forEach(t -> lines.add(fluidJson(t, includeIcons)));
+            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_fluids.json"), lines);
+        }
         // 合并文件：物品 → 实体 → 效果依次排列，每条补 kind 字段
 //         // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
 //         if (!ExporterConfig.get().writeAllJson) {
@@ -85,6 +94,7 @@ public final class LmsWriter {
             case ITEM -> itemJson(t, includeIcons);
             case ENTITY -> entityJson(t, includeIcons);
             case EFFECT -> effectJson(t, includeIcons, neutralAs);
+            case FLUID -> fluidJson(t, includeIcons);
         };
         o.addProperty("kind", t.kind.name().toLowerCase(java.util.Locale.ROOT));
         return o;
@@ -152,6 +162,29 @@ public final class LmsWriter {
         return o;
     }
 
+    /** 流体：名字、着色、桶与静止贴图，图标优先来自立体方块。 */
+    private static JsonObject fluidJson(Target t, boolean includeIcons) {
+        JsonObject o = new JsonObject();
+        o.addProperty("name", displayName(t));
+        o.addProperty("Englishname", t.nameEn);
+        o.addProperty("mod", t.namespace());
+        o.addProperty("registerName", t.id.toString());
+        o.addProperty("color", t.fluidColor);
+        o.addProperty("bucket", t.bucket.isEmpty()
+                ? "" : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(t.bucket.getItem()).toString());
+        o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
+        o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
+        o.addProperty("Icon", cubeIcon(t, 128, includeIcons));
+        o.addProperty("IconSmall", stillSmallIcon(t, 32, includeIcons));
+        o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
+        o.addProperty("iconMode", "nearest");
+        // 平面图标（静止贴图/桶）也保留一份
+        o.addProperty("IconStill", stillBase64(t, 128, includeIcons));
+        o.addProperty("IconStillSmall", stillBase64(t, 32, includeIcons));
+        o.addProperty("stillIconSource", t.stillIcons.isEmpty() ? "" : t.fluidStillIconSource);
+        return o;
+    }
+
     /** 优先中文名，缺失时回退英文名，避免只有 en_us 的模组导出空 name。 */
     private static String displayName(Target t) {
         return t.nameZh.isEmpty() ? t.nameEn : t.nameZh;
@@ -170,11 +203,34 @@ public final class LmsWriter {
         return image == null ? "" : ImageUtil.base64(image);
     }
 
+    /** 流体主图标：动画流体的 GIF 优先，其余维持 PNG。 */
+    private static String cubeIcon(Target t, int size, boolean includeIcons) {
+        return itemIcon(t, size, includeIcons);
+    }
+
+    /** 流体小图标：动画静止贴图优先输出 GIF，其次平面 PNG，最后退回立体图。 */
+    private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
+        String still = stillBase64(t, size, includeIcons);
+        return still.isEmpty() ? cubeIcon(t, size, includeIcons) : still;
+    }
+
     private static String base64(Target t, int size, boolean includeIcons) {
         if (!includeIcons) {
             return "";
         }
         var image = t.icons.get(size);
+        return image == null ? "" : ImageUtil.base64(image);
+    }
+
+    private static String stillBase64(Target t, int size, boolean includeIcons) {
+        if (!includeIcons) {
+            return "";
+        }
+        byte[] gif = t.stillAnimatedGifs.get(size);
+        if (gif != null) {
+            return ImageUtil.base64Gif(gif);
+        }
+        var image = t.stillIcons.get(size);
         return image == null ? "" : ImageUtil.base64(image);
     }
 
