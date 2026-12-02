@@ -3,14 +3,26 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.math.Quaternion;
+import com.mojang.math.Vector3f;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import org.lwjgl.opengl.GL11;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /**
  * 实体图标：客户端离屏渲染。
@@ -43,6 +55,7 @@ public final class EntityIconRenderer {
             entity.setNoGravity(true);
             entity.tickCount = 20;
             normalizeSpawnState(entity);
+            normalizeGrowth(entity);
 
             // 只做一次 GL 绘制，画在放大一倍的画布上（翅膀、披风、尾巴超出碰撞箱也裁不到），
             // 再在纯 Java 侧裁出真实内容、缩放居中。多次重绘容易把上一轮内容带进下一张纹理。
@@ -64,6 +77,142 @@ public final class EntityIconRenderer {
     }
 
     /**
+     * 用指定参数渲染实体。传入世界实体时不会改变其可见状态（内部做快照还原）。
+     */
+    public static BufferedImage render(Entity entity, int size, EntityRenderOptions options) {
+        if (entity == null || options == null || size <= 0) {
+            return null;
+        }
+        Snapshot snapshot = Snapshot.of(entity);
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            float yaw = options.yaw == null ? resolveYaw(mc, entity) : options.yaw;
+            prepare(entity, yaw, options);
+
+            float bbH = Math.max(entity.getBbHeight(), 0.2F);
+            float bbW = Math.max(entity.getBbWidth(), 0.2F);
+            float margin = clamp(options.margin, 0.4F, 1.0F);
+            float fit = size * margin;
+            float scale = Math.min(fit / bbH, fit / (bbW * 2.2F));
+            float maxScale = size * 1.2F;
+
+            float tx = size / 2.0F;
+            // 1.16.5 的离屏投影是 y 向上，ty 表示脚底离画布底边的距离（6%）；读像素时会上下翻转。
+            float ty = size * 0.06F;
+            BufferedImage image;
+            if (options.autoFit) {
+                // 先在更大的画布上测出模型实际占据的像素范围，再一次性换算比例与位置。
+                // 不依赖碰撞箱宽度估比例，也不假设“模型底边=原点”：部分渲染器会把模型画在原点下方。
+                float target = size * margin;
+                int probeSize = Math.max(size * 2, 256);
+                float probeScale = probeSize * 0.7F / Math.max(Math.max(bbH, bbW), 0.2F);
+                int[] box = null;
+                boolean clipped = false;
+                // 持续缩小 probe 比例，直到模型完整落进画布。
+                // 注意：probe 为空不等于“没有模型”——碰撞箱远小于实际模型的实体在初始比例下
+                // 可能整块都在画布外，此时必须继续缩小再测，否则会被误判成无模型。
+                for (int attempt = 0; attempt < 18; attempt++) {
+                    BufferedImage probe = draw(entity, probeSize, yaw, options.pitch,
+                            probeSize / 2.0F, probeSize / 2.0F, probeScale, options.brightness);
+                    int[] candidate = probe == null ? null : robustBounds(probe);
+                    if (candidate == null) {
+                        probeScale *= 0.5F;
+                        continue;
+                    }
+                    box = candidate;
+                    clipped = box[0] <= 0 || box[1] <= 0
+                            || box[2] >= probeSize - 1 || box[3] >= probeSize - 1;
+                    if (!clipped) {
+                        break;
+                    }
+                    probeScale *= 0.5F;
+                }
+                if (box == null) {
+                    return null;
+                }
+                float contentW = box[2] - box[0] + 1;
+                float contentH = box[3] - box[1] + 1;
+                float scaleRatio = Math.min(Math.min(target / contentW, target / contentH),
+                        maxScale / probeScale);
+                scale = probeScale * scaleRatio;
+                tx = size / 2.0F - ((box[0] + box[2]) / 2.0F - probeSize / 2.0F) * scaleRatio;
+                // probe 边界是翻转后的图像坐标（y 向下）；换算成 y 向上的 ty，使底边落在 94% 处。
+                ty = size * 0.06F + (box[3] - probeSize / 2.0F) * scaleRatio;
+                image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                // 若最终换算仍全部落在画布外（比例估偏），继续缩小再画。
+                for (int guard = 0; guard < 6 && image == null; guard++) {
+                    scale *= 0.5F;
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                }
+                if (image == null) {
+                    return null;
+                }
+                // 兜底：probe 用尽仍贴边时，以脚底为锚点继续收缩，直到内容完整落入画布。
+                for (int guard = 0; guard < 6 && clipped && touchesEdge(image); guard++) {
+                    scale *= 0.7F;
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                    if (image == null) {
+                        return null;
+                    }
+                }
+                if (clipped) {
+                    ExporterLog.LOG.warn("自动构图仍触边 type={} size={} probe={} box={} scale={}",
+                            entity.getType(), size, probeSize, java.util.Arrays.toString(box), scale);
+                }
+            } else {
+                image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                if (image == null) {
+                    return null;
+                }
+            }
+
+            // 用户缩放/偏移：绕画布中心缩放，再整体平移
+            if (options.zoom != 1.0F || options.offsetX != 0.0F || options.offsetY != 0.0F) {
+                float zx = size / 2.0F + (tx - size / 2.0F) * options.zoom + options.offsetX * size;
+                // y 向上：正 offsetY 表示向上，直接加在 ty 上
+                float zy = size / 2.0F + (ty - size / 2.0F) * options.zoom + options.offsetY * size;
+                float zs = scale * options.zoom;
+                BufferedImage zoomed = draw(entity, size, yaw, options.pitch, zx, zy, zs,
+                        options.brightness);
+                if (zoomed != null) {
+                    image = zoomed;
+                    tx = zx;
+                    ty = zy;
+                }
+            }
+
+            return finish(image, size, options, tx, ty);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            snapshot.restore(entity);
+        }
+    }
+
+    /** 渲染前后对实体的位置/朝向/帧计数做快照与还原。 */
+    private static void prepare(Entity entity, float yaw, EntityRenderOptions options) {
+        entity.setPos(0.0, 0.0, 0.0);
+        entity.yRot = yaw;
+        entity.yRotO = yaw;
+        entity.xRot = 0.0F;
+        entity.xRotO = 0.0F;
+        float headYaw = options.headYaw == null ? yaw : options.headYaw;
+        entity.setYHeadRot(headYaw);
+        if (entity instanceof LivingEntity) {
+            LivingEntity living = (LivingEntity) entity;
+            living.yBodyRot = yaw;
+            living.yBodyRotO = yaw;
+            living.yHeadRot = headYaw;
+            living.yHeadRotO = headYaw;
+        }
+        entity.setDeltaMovement(0.0, 0.0, 0.0);
+        entity.setNoGravity(true);
+        entity.tickCount = Math.max(0, options.tick);
+        normalizeSpawnState(entity);
+        normalizeGrowth(entity);
+    }
+
+    /**
      * 模型朝向：原版（LivingEntityRenderer）模型按 +Z 建模，30° 得到三分之四正面；
      * GeckoLib 等自定义渲染器的模型按 -Z 建模，同一变换下 30° 正好转到正侧面，
      * 取 15° 才能让脸朝向镜头（此前对它们沿用 150°，导致整体背对镜头）。
@@ -71,6 +220,32 @@ public final class EntityIconRenderer {
     private static float resolveYaw(Minecraft mc, Entity entity) {
         return mc.getEntityRenderDispatcher().getRenderer(entity) instanceof LivingEntityRenderer
                 ? 30.0F : 15.0F;
+    }
+
+    /**
+     * 该实体的渲染器是否继承了 GeckoLib（3.x 或 4.x）的实体渲染器。
+     * GeckoLib 的 GeoEntityRenderer 继承 EntityRenderer、内部不做 -1 翻转，
+     * 因此外层不能再套与原生一致的 Y 翻转，否则会上下颠倒。
+     * 用反射判断，避免对 GeckoLib 产生编译期硬依赖。
+     */
+    private static boolean appliesOwnYFlip(Entity entity) {
+        try {
+            Object renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(entity);
+            Class<?> type = renderer.getClass();
+            while (type != null) {
+                if (type.getName().startsWith("software.bernie.geckolib")) {
+                    return true;
+                }
+                for (Class<?> itf : type.getInterfaces()) {
+                    if (itf.getName().startsWith("software.bernie.geckolib")) {
+                        return true;
+                    }
+                }
+                type = type.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     /** 统一设置实体的朝向（身体、头、历史角度一起改，避免插值产生偏转）。 */
@@ -100,7 +275,7 @@ public final class EntityIconRenderer {
         BufferedImage raw = null;
         boolean clipped = false;
         for (int attempt = 0; attempt < 18; attempt++) {
-            raw = draw(entity, canvas, canvas / 2.0F, anchorY, scale);
+            raw = draw(entity, canvas, entity.yRot, 0.0F, canvas / 2.0F, anchorY, scale, 1.0F);
             int[] probe = raw == null ? null : contentBox(raw);
             if (probe == null) {
                 scale *= 0.5F;
@@ -128,7 +303,8 @@ public final class EntityIconRenderer {
                 break;
             }
             scale *= 0.7F;
-            BufferedImage retry = draw(entity, canvas, canvas / 2.0F, anchorY, scale);
+            BufferedImage retry = draw(entity, canvas, entity.yRot, 0.0F, canvas / 2.0F, anchorY, scale,
+                    1.0F);
             if (retry == null) {
                 break;
             }
@@ -290,10 +466,47 @@ public final class EntityIconRenderer {
         }
     }
 
-    private static BufferedImage draw(Entity entity, int size, float tx, float ty, float scale) {
+    /**
+     * MCreator 的"成长型"实体把模型缩放存在同步数据 growTick 里：
+     * 未生成时默认是负值（本模组 -600 / -1100），渲染时缩放 = 基础值 + growTick * 0.02，
+     * 在默认值下恰好为 0，模型被整体缩成零，离屏截出来就是全透明。
+     * 这里把 growTick 置 0，让模型以基础体型出现；找不到该字段的实体直接跳过。
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void normalizeGrowth(Entity entity) {
+        try {
+            Field accessorField = null;
+            Class<?> type = entity.getClass();
+            while (type != null && accessorField == null) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers())
+                            && "DATA_growTick".equalsIgnoreCase(field.getName())
+                            && EntityDataAccessor.class.isAssignableFrom(field.getType())) {
+                        accessorField = field;
+                        break;
+                    }
+                }
+                type = type.getSuperclass();
+            }
+            if (accessorField == null) {
+                return;
+            }
+            EntityDataAccessor<?> accessor = (EntityDataAccessor<?>) accessorField.get(null);
+            if (accessor != null) {
+                SynchedEntityData data = entity.getEntityData();
+                data.set((EntityDataAccessor) accessor, Integer.valueOf(0));
+            }
+        } catch (Throwable ignored) {
+            // 非成长型实体或同步数据不可写时忽略
+        }
+    }
+
+    private static BufferedImage draw(Entity entity, int size, float yaw, float pitch, float tx, float ty,
+                                      float scale, float brightness) {
         Minecraft mc = Minecraft.getInstance();
         OffscreenTarget target = null;
         MultiBufferSource.BufferSource buffers = null;
+        boolean pushedModelView = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -301,9 +514,15 @@ public final class EntityIconRenderer {
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.enableDepthTest();
-            RenderSystem.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+            float b = clamp(brightness, 0.1F, 2.0F);
+            RenderSystem.color4f(b, b, b, 1.0F);
             // 实体渲染按左下原点建模，这里用 y 向上的投影，读取像素时再做上下翻转。
             ItemIconRenderer.setProjection(size, false);
+            // 部分自定义渲染器（如 GeckoLib）会改动全局 modelview 且未完全还原，
+            // 这里用固定管线的栈把本次绘制包起来，结束时恢复，避免污染后续绘制。
+            RenderSystem.matrixMode(GL11.GL_MODELVIEW);
+            RenderSystem.pushMatrix();
+            pushedModelView = true;
 
             // 独立缓冲区：共享的 GUI 缓冲区里还有待提交的 HUD 顶点，
             // 一起冲进来会在图标边角留下碎片。
@@ -311,9 +530,19 @@ public final class EntityIconRenderer {
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
-            // 投影已经是 y 向上，读取像素时又做了一次行翻转，这里不能再翻 y，否则图标上下颠倒。
-            pose.scale(scale, scale, scale);
-            mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, entity.yRot, 0.0F, pose,
+            // 投影已经是 y 向上，读取像素时又做了一次行翻转，原版 LivingEntityRenderer
+            // 内部的 scale(-1,-1,1) 已让模型正立，这里不能再翻 y，否则图标上下颠倒；
+            // 但 GeckoLib 的 GeoEntityRenderer 不做内部翻转，需要额外翻一次 y 才正立。
+            pose.scale(scale, appliesOwnYFlip(entity) ? -scale : scale, scale);
+            // 末影龙的渲染器完全无视传入的 yaw，而是按自身的飞行轨迹数组决定朝向；
+            // 裸建实体没有轨迹数据，水平角度就永远不变，这里自己绕 Y 轴转。
+            if (entity instanceof EnderDragon) {
+                pose.mulPose(new Quaternion(new Vector3f(0.0F, 1.0F, 0.0F), yaw, true));
+            }
+            if (pitch != 0.0F) {
+                pose.mulPose(new Quaternion(new Vector3f(1.0F, 0.0F, 0.0F), pitch, true));
+            }
+            mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, yaw, 0.0F, pose,
                     buffers, 0xF000F0);
             buffers.endBatch();
             pose.popPose();
@@ -331,10 +560,197 @@ public final class EntityIconRenderer {
             if (target != null) {
                 target.close();
             }
+            RenderSystem.matrixMode(GL11.GL_MODELVIEW);
+            if (pushedModelView) {
+                RenderSystem.popMatrix();
+            }
             Minecraft main = Minecraft.getInstance();
             main.getMainRenderTarget().bindWrite(true);
             ItemIconRenderer.restoreProjection(main);
             RenderSystem.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    /** 背景与阴影在 Java2D 侧合成，避免在 3D 离屏里再搭一套 GUI 渲染。 */
+    private static BufferedImage finish(BufferedImage image, int size, EntityRenderOptions options,
+                                        float tx, float ty) {
+        if (options.transparent && !options.shadow) {
+            return image;
+        }
+        BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = out.createGraphics();
+        try {
+            if (!options.transparent) {
+                g.setColor(new Color(options.background, true));
+                g.fillRect(0, 0, size, size);
+            }
+            if (options.shadow) {
+                int[] box = bounds(image);
+                int contentW = box == null ? (int) (size * 0.4F) : box[2] - box[0] + 1;
+                int w = Math.max(6, (int) (contentW * 0.9F));
+                int h = Math.max(3, (int) (w * 0.22F));
+                int cx = box == null ? (int) tx : (box[0] + box[2]) / 2;
+                // ty 是 y 向上坐标，换成图像坐标（y 向下）后脚底在 size - ty
+                int cy = size - (int) ty - h / 2;
+                g.setColor(new Color(0, 0, 0, 72));
+                g.fillOval(cx - w / 2, cy - h / 2, w, h);
+            }
+            g.drawImage(image, 0, 0, null);
+        } finally {
+            g.dispose();
+        }
+        return out;
+    }
+
+    /** 返回内容边界 {x0, y0, x1, y1}，无内容返回 null。 */
+    private static int[] bounds(BufferedImage image) {
+        int x0 = Integer.MAX_VALUE;
+        int y0 = Integer.MAX_VALUE;
+        int x1 = -1;
+        int y1 = -1;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) >>> 24) > 8) {
+                    if (x < x0) {
+                        x0 = x;
+                    }
+                    if (x > x1) {
+                        x1 = x;
+                    }
+                    if (y < y0) {
+                        y0 = y;
+                    }
+                    if (y > y1) {
+                        y1 = y;
+                    }
+                }
+            }
+        }
+        return x1 < 0 ? null : new int[]{x0, y0, x1, y1};
+    }
+
+    /**
+     * 自动构图用的稳健边界：忽略过淡的像素，以及只占极少像素的行/列。
+     * 部分模组渲染器会在画布边缘画很淡的光晕/特效面片，普通 bounds 会把它当成主体。
+     */
+    private static int[] robustBounds(BufferedImage image) {
+        int w = image.getWidth();
+        int h = image.getHeight();
+        int[] cols = new int[w];
+        int[] rows = new int[h];
+        int maxCol = 0;
+        int maxRow = 0;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if ((image.getRGB(x, y) >>> 24) > 24) {
+                    cols[x]++;
+                    rows[y]++;
+                }
+            }
+        }
+        for (int v : cols) {
+            maxCol = Math.max(maxCol, v);
+        }
+        for (int v : rows) {
+            maxRow = Math.max(maxRow, v);
+        }
+        if (maxCol == 0 || maxRow == 0) {
+            return bounds(image);
+        }
+        int colMin = Math.max(2, (int) (maxCol * 0.02F));
+        int rowMin = Math.max(2, (int) (maxRow * 0.02F));
+        int x0 = w;
+        int y0 = h;
+        int x1 = -1;
+        int y1 = -1;
+        for (int x = 0; x < w; x++) {
+            if (cols[x] >= colMin) {
+                x0 = Math.min(x0, x);
+                x1 = Math.max(x1, x);
+            }
+        }
+        for (int y = 0; y < h; y++) {
+            if (rows[y] >= rowMin) {
+                y0 = Math.min(y0, y);
+                y1 = Math.max(y1, y);
+            }
+        }
+        return x1 < 0 || y1 < 0 ? bounds(image) : new int[]{x0, y0, x1, y1};
+    }
+
+    /** 内容是否贴到画布边缘（自动构图后仍贴边说明模型被裁掉了）。 */
+    private static boolean touchesEdge(BufferedImage image) {
+        int[] box = bounds(image);
+        return box != null && (box[0] <= 0 || box[1] <= 0
+                || box[2] >= image.getWidth() - 1 || box[3] >= image.getHeight() - 1);
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    /** 渲染前的实体状态快照，渲染后还原，避免影响世界里正在展示的实体。 */
+    private static final class Snapshot {
+        private final double x;
+        private final double y;
+        private final double z;
+        private final float yRot;
+        private final float xRot;
+        private final float yHeadRot;
+        private final float yHeadRotO;
+        private final float yBodyRot;
+        private final float yBodyRotO;
+        private final boolean noGravity;
+        private final int tickCount;
+        private final double dx;
+        private final double dy;
+        private final double dz;
+        private final boolean living;
+
+        private Snapshot(Entity entity) {
+            this.x = entity.getX();
+            this.y = entity.getY();
+            this.z = entity.getZ();
+            this.yRot = entity.yRot;
+            this.xRot = entity.xRot;
+            this.yHeadRot = entity.getYHeadRot();
+            this.noGravity = entity.isNoGravity();
+            this.tickCount = entity.tickCount;
+            net.minecraft.world.phys.Vec3 movement = entity.getDeltaMovement();
+            this.dx = movement.x;
+            this.dy = movement.y;
+            this.dz = movement.z;
+            this.living = entity instanceof LivingEntity;
+            if (entity instanceof LivingEntity) {
+                LivingEntity l = (LivingEntity) entity;
+                this.yHeadRotO = l.yHeadRotO;
+                this.yBodyRot = l.yBodyRot;
+                this.yBodyRotO = l.yBodyRotO;
+            } else {
+                this.yHeadRotO = 0.0F;
+                this.yBodyRot = 0.0F;
+                this.yBodyRotO = 0.0F;
+            }
+        }
+
+        private static Snapshot of(Entity entity) {
+            return new Snapshot(entity);
+        }
+
+        private void restore(Entity entity) {
+            entity.setPos(x, y, z);
+            entity.yRot = yRot;
+            entity.xRot = xRot;
+            entity.setYHeadRot(yHeadRot);
+            entity.setDeltaMovement(dx, dy, dz);
+            entity.setNoGravity(noGravity);
+            entity.tickCount = tickCount;
+            if (living && entity instanceof LivingEntity) {
+                LivingEntity l = (LivingEntity) entity;
+                l.yHeadRotO = yHeadRotO;
+                l.yBodyRot = yBodyRot;
+                l.yBodyRotO = yBodyRotO;
+            }
         }
     }
 }

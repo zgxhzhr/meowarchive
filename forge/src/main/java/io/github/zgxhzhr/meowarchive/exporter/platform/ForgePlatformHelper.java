@@ -1,6 +1,9 @@
 package io.github.zgxhzhr.meowarchive.exporter.platform;
 
 import io.github.zgxhzhr.meowarchive.exporter.platform.services.IPlatformHelper;
+import net.minecraft.fluid.Fluid;
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.fluids.FluidAttributes;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.fml.loading.FMLPaths;
@@ -38,5 +41,54 @@ public class ForgePlatformHelper implements IPlatformHelper {
     @Override
     public boolean isDevelopmentEnvironment() {
         return !FMLLoader.isProduction();
+    }
+
+    /** 1.16.5 Forge 把流体信息挂在 FluidAttributes 上。 */
+    @Override
+    public String fluidTranslationKey(Fluid fluid) {
+        try {
+            FluidAttributes attributes = fluid.getAttributes();
+            return attributes == null ? "" : attributes.getTranslationKey();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    @Override
+    public ResourceLocation fluidStillTexture(Fluid fluid) {
+        try {
+            FluidAttributes attributes = fluid.getAttributes();
+            return attributes == null ? null : attributes.getStillTexture();
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    @Override
+    public ResourceLocation fluidFlowingTexture(Fluid fluid) {
+        try {
+            FluidAttributes attributes = fluid.getAttributes();
+            return attributes == null ? null : attributes.getFlowingTexture();
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    @Override
+    public int fluidTint(Fluid fluid) {
+        try {
+            FluidAttributes attributes = fluid.getAttributes();
+            if (attributes == null) {
+                return -1;
+            }
+            int color = attributes.getColor();
+            if (color < 0) {
+                return -1;
+            }
+            // 部分实现只返回 RGB，补齐不透明 alpha
+            return (color & 0xFF000000) == 0 ? color | 0xFF000000 : color;
+        } catch (Throwable e) {
+            return -1;
+        }
     }
 }

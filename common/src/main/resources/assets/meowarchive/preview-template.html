@@ -20,6 +20,8 @@ main{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:
   border:1px solid #3a2a1c;border-radius:8px}
 .noicon{width:96px;height:96px;display:flex;align-items:center;justify-content:center;
   color:var(--dim);border:1px dashed #3a2a1c;border-radius:8px;font-size:12px;flex:0 0 96px}
+.thumbs{display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+.top img.sm{width:40px;height:40px;border:1px solid #3a2a1c;border-radius:6px;background:#151210;image-rendering:pixelated}
 .name{font-size:17px;font-weight:600;color:#ffe082}
 .sub{color:var(--dim);font-size:12px;min-height:16px}
 .meta{color:#b9a78f;font-size:12px;margin-top:4px;word-break:break-all}
@@ -46,13 +48,14 @@ pre.raw{margin:6px 0 0;padding:10px;background:#151210;border:1px solid #3a2a1c;
 <button class="tab" data-k="item">物品 / 方块</button>
 <button class="tab" data-k="entity">实体</button>
 <button class="tab" data-k="effect">效果</button>
+<button class="tab" data-k="fluid">流体</button>
 <input type="search" id="q" placeholder="搜索名称 / 英文 / 注册名…">
 </div></header>
 <main id="grid">
 <article class="card intro"><div class="badge">导出概览</div>
 <h2>__NS__</h2>
 <dl class="kv">
-<dt>条目</dt><dd>__ITEMS__ 物品/方块（__BLOCKS__ 方块） + __ENTITIES__ 实体 + __EFFECTS__ 效果，共 __TOTAL__</dd>
+<dt>条目</dt><dd>__ITEMS__ 物品/方块（__BLOCKS__ 方块） + __ENTITIES__ 实体 + __EFFECTS__ 效果 + __FLUIDS__ 流体，共 __TOTAL__</dd>
 <dt>图标</dt><dd>__WITHICON__/__TOTAL__</dd>
 <dt>可疑</dt><dd>__SUSPECTS__</dd>
 <dt>无视觉</dt><dd>__NOVISUAL__</dd>
