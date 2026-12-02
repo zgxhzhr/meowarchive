@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.client;
 
+import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.gui.ExporterScreen;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
@@ -25,7 +26,7 @@ public final class CommandMeowArchive extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/meowarchive";
+        return "/meowarchive [entity]";
     }
 
     @Override
@@ -39,12 +40,22 @@ public final class CommandMeowArchive extends CommandBase {
             sender.addChatMessage(new ChatComponentText("请先进入一个世界"));
             return;
         }
+        if (args.length > 0 && "entity".equalsIgnoreCase(args[0])) {
+            if (!SingleEntityPicker.openForCrosshair()) {
+                sender.addChatMessage(new ChatComponentText("准星没有对准实体"));
+            }
+            return;
+        }
         Minecraft.getMinecraft().displayGuiScreen(new ExporterScreen());
     }
 
     @Override
     public List addTabCompletionOptions(ICommandSender sender, String[] args) {
-        return new ArrayList<String>();
+        List<String> out = new ArrayList<>();
+        if (args.length <= 1) {
+            out.add("entity");
+        }
+        return out;
     }
 
     @Override

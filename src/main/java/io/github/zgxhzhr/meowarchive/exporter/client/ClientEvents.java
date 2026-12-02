@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.client;
 
+import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import cpw.mods.fml.common.FMLCommonHandler;
@@ -27,7 +28,9 @@ public final class ClientEvents {
 
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
+        if (event.phase == TickEvent.Phase.START) {
+            // 必须在原版处理鼠标点击（含中键选取方块）之前执行
+            SingleEntityPicker.tick();
             return;
         }
         AutoExport.tick();
