@@ -3,11 +3,16 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 import com.mojang.blaze3d.platform.GlStateManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import org.lwjgl.opengl.GL11;
 
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /**
  * 实体图标：客户端离屏渲染。
@@ -40,34 +45,81 @@ public final class EntityIconRenderer {
         if (entity == null) {
             return null;
         }
+        return render(entity, size, new EntityRenderOptions());
+    }
+
+    /**
+     * 用指定参数渲染实体。传入世界实体时不会永久改变其可见状态（内部做快照还原）。
+     */
+    public static BufferedImage render(Entity entity, int size, EntityRenderOptions options) {
+        if (entity == null || options == null || size <= 0) {
+            return null;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return null;
+        }
+        Snapshot snapshot = Snapshot.of(entity);
         try {
-            // 放到高空：1.14.4 的实体渲染没有显式亮度参数，靠实体所在位置的天空光取光；
-            // y=0 处被方块包裹会渲染成全黑，高空处天空光满亮度，同时地面阴影也落到画布外。
-            entity.setPos(0.0, 250.0, 0.0);
-            applyYaw(entity, resolveYaw(mc, entity));
-            entity.setDeltaMovement(0.0, 0.0, 0.0);
-            entity.setNoGravity(true);
-            entity.tickCount = 20;
-            normalizeSpawnState(entity);
+            float yaw = options.yaw == null ? resolveYaw(mc, entity) : options.yaw;
+            float headYaw = options.headYaw == null ? yaw : options.headYaw;
+            prepare(entity, yaw, headYaw, options.tick);
 
             // 只做一次 GL 绘制，画在放大一倍的画布上（翅膀、披风、尾巴超出碰撞箱也裁不到），
-            // 再在纯 Java 侧裁出真实内容、缩放居中。多次重绘容易把上一轮内容带进下一张纹理。
+            // 再在纯 Java 侧裁出真实内容、缩放居中。
             int canvas = size * 2;
             float bbH = Math.max(entity.getBbHeight(), 0.2F);
             float bbW = Math.max(entity.getBbWidth(), 0.2F);
             float fit = canvas * 0.9F;
             float scale = Math.min(fit / (bbH * 1.25F), fit / (bbW * 2.6F));
+            float brightness = clamp(options.brightness, 0.1F, 2.0F);
+            float margin = clamp(options.margin, 0.4F, 1.0F);
 
-            // y 向上：把模型脚底放在画布底部附近，身体向上生长，保证整只实体都在画布内。
-            BufferedImage raw = drawFit(entity, canvas, canvas * 0.06F, scale);
+            BufferedImage raw = drawFit(entity, canvas, canvas * 0.06F, scale,
+                    options.pitch, brightness);
             if (raw == null) {
                 return null;
             }
-            dim(raw, LIGHTMAP_DIM);
-            return frame(raw, size);
+            if (appliesOwnYFlip(entity)) {
+                // GeckoLib 的渲染器有状态：再画一次会推进动画/姿态，几何与探针那次不一致，
+                // 表现为最终图里模型被压扁或只剩一条。因此只保留探针那次真实绘制的像素，
+                // 裁剪、等比缩放与居中都交给 Java2D 完成，不再做第二次 GL 绘制。
+                int[] box = contentBox(raw);
+                if (box == null) {
+                    return null;
+                }
+                return finish(zoom(composeShot(raw, box, size, margin), size, options), size, options);
+            }
+            return finish(zoom(frame(raw, size, margin), size, options), size, options);
         } catch (Throwable t) {
             return null;
+        } finally {
+            snapshot.restore(entity);
         }
+    }
+
+    /** 设置实体的位置、朝向与姿态帧，供预览与单实体导出共用。 */
+    private static void prepare(Entity entity, float yaw, float headYaw, int tick) {
+        // 放到高空：1.14.4 的实体渲染没有显式亮度参数，靠实体所在位置的天空光取光；
+        // y=0 处被方块包裹会渲染成全黑，高空处天空光满亮度，同时地面阴影也落到画布外。
+        entity.setPos(0.0, 250.0, 0.0);
+        entity.yRot = yaw;
+        entity.yRotO = yaw;
+        entity.xRot = 0.0F;
+        entity.xRotO = 0.0F;
+        if (entity instanceof net.minecraft.world.entity.LivingEntity) {
+            net.minecraft.world.entity.LivingEntity living =
+                    (net.minecraft.world.entity.LivingEntity) entity;
+            living.yBodyRot = yaw;
+            living.yBodyRotO = yaw;
+            living.yHeadRot = headYaw;
+            living.yHeadRotO = headYaw;
+        }
+        entity.setDeltaMovement(0.0, 0.0, 0.0);
+        entity.setNoGravity(true);
+        entity.tickCount = Math.max(0, tick);
+        normalizeSpawnState(entity);
+        normalizeGrowth(entity);
     }
 
     /**
@@ -78,6 +130,33 @@ public final class EntityIconRenderer {
     private static float resolveYaw(Minecraft mc, Entity entity) {
         return mc.getEntityRenderDispatcher().getRenderer(entity) instanceof LivingEntityRenderer
                 ? 30.0F : 15.0F;
+    }
+
+    /**
+     * 该实体的渲染器是否继承了 GeckoLib（3.x 或 4.x）的实体渲染器。
+     * GeckoLib 的 GeoEntityRenderer 继承 EntityRenderer、内部不做 -1 翻转，
+     * 因此外层不能再套与原生一致的 Y 变换，否则会上下颠倒；同时其渲染器有状态，
+     * 只做一次真实绘制、其余用 Java 合成。
+     * 用反射判断，避免对 GeckoLib 产生编译期硬依赖。
+     */
+    private static boolean appliesOwnYFlip(Entity entity) {
+        try {
+            Object renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(entity);
+            Class<?> type = renderer.getClass();
+            while (type != null) {
+                if (type.getName().startsWith("software.bernie.geckolib")) {
+                    return true;
+                }
+                for (Class<?> itf : type.getInterfaces()) {
+                    if (itf.getName().startsWith("software.bernie.geckolib")) {
+                        return true;
+                    }
+                }
+                type = type.getSuperclass();
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     /** 统一设置实体的朝向（身体、头、历史角度一起改，避免插值产生偏转）。 */
@@ -104,10 +183,15 @@ public final class EntityIconRenderer {
      * draw 返回空不代表没有模型，必须继续缩小再测，否则会被误判成无模型。
      */
     private static BufferedImage drawFit(Entity entity, int canvas, float anchorY, float scale) {
+        return drawFit(entity, canvas, anchorY, scale, 0.0F, 1.0F);
+    }
+
+    private static BufferedImage drawFit(Entity entity, int canvas, float anchorY, float scale,
+                                         float pitch, float brightness) {
         BufferedImage raw = null;
         boolean clipped = false;
         for (int attempt = 0; attempt < 18; attempt++) {
-            raw = draw(entity, canvas, canvas / 2.0F, anchorY, scale);
+            raw = draw(entity, canvas, canvas / 2.0F, anchorY, scale, pitch, brightness);
             int[] probe = raw == null ? null : contentBox(raw);
             if (probe == null) {
                 scale *= 0.5F;
@@ -135,7 +219,7 @@ public final class EntityIconRenderer {
                 break;
             }
             scale *= 0.7F;
-            BufferedImage retry = draw(entity, canvas, canvas / 2.0F, anchorY, scale);
+            BufferedImage retry = draw(entity, canvas, canvas / 2.0F, anchorY, scale, pitch, brightness);
             if (retry == null) {
                 break;
             }
@@ -145,6 +229,10 @@ public final class EntityIconRenderer {
     }
 
     private static BufferedImage frame(BufferedImage raw, int size) {
+        return frame(raw, size, 0.88F);
+    }
+
+    private static BufferedImage frame(BufferedImage raw, int size, float margin) {
         int[] box = contentBox(raw);
         if (box == null) {
             return null;
@@ -153,7 +241,8 @@ public final class EntityIconRenderer {
         int y0 = box[1];
         int w = box[2] - box[0] + 1;
         int h = box[3] - box[1] + 1;
-        float k = Math.min(size * 0.88F / w, size * 0.88F / h);
+        float m = clamp(margin, 0.1F, 1.0F);
+        float k = Math.min(size * m / w, size * m / h);
         float dw = w * k;
         float dh = h * k;
         float dx = (size - dw) / 2.0F;
@@ -167,6 +256,113 @@ public final class EntityIconRenderer {
                         : java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         g.drawImage(raw, Math.round(dx), Math.round(dy), Math.round(dx + dw), Math.round(dy + dh),
                 x0, y0, x0 + w, y0 + h, null);
+        g.dispose();
+        return out;
+    }
+
+    /** 用户缩放/偏移：绕画布中心缩放后整体平移。 */
+    private static BufferedImage zoom(BufferedImage image, int size, EntityRenderOptions options) {
+        if (image == null) {
+            return null;
+        }
+        if (options.zoom == 1.0F && options.offsetX == 0.0F && options.offsetY == 0.0F) {
+            return image;
+        }
+        int w = Math.max(1, Math.round(size * options.zoom));
+        int h = Math.max(1, Math.round(size * options.zoom));
+        int x = Math.round((size - w) / 2.0F + options.offsetX * size);
+        int y = Math.round((size - h) / 2.0F - options.offsetY * size);
+        BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = out.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
+                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(image, x, y, x + w, y + h, 0, 0, size, size, null);
+        g.dispose();
+        return out;
+    }
+
+    /** 背景与阴影在 Java2D 侧合成，避免在 3D 离屏里再搭一套 GUI 渲染。 */
+    private static BufferedImage finish(BufferedImage image, int size, EntityRenderOptions options) {
+        if (image == null) {
+            return null;
+        }
+        if (options.transparent && !options.shadow) {
+            return image;
+        }
+        BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = out.createGraphics();
+        try {
+            if (!options.transparent) {
+                g.setColor(new java.awt.Color(options.background, true));
+                g.fillRect(0, 0, size, size);
+            }
+            if (options.shadow) {
+                int[] box = bounds(image);
+                int contentW = box == null ? (int) (size * 0.4F) : box[2] - box[0] + 1;
+                int w = Math.max(6, (int) (contentW * 0.9F));
+                int h = Math.max(3, (int) (w * 0.22F));
+                int cx = box == null ? size / 2 : (box[0] + box[2]) / 2;
+                int cy = box == null ? (int) (size * 0.94F) : box[3];
+                g.setColor(new java.awt.Color(0, 0, 0, 72));
+                g.fillOval(cx - w / 2, cy - h / 2, w, h);
+            }
+            g.drawImage(image, 0, 0, null);
+        } finally {
+            g.dispose();
+        }
+        return out;
+    }
+
+    /** 简单内容边界 {x0, y0, x1, y1}，无内容返回 null（阴影定位用）。 */
+    private static int[] bounds(BufferedImage image) {
+        int x0 = Integer.MAX_VALUE;
+        int y0 = Integer.MAX_VALUE;
+        int x1 = -1;
+        int y1 = -1;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) >>> 24) > 8) {
+                    if (x < x0) {
+                        x0 = x;
+                    }
+                    if (x > x1) {
+                        x1 = x;
+                    }
+                    if (y < y0) {
+                        y0 = y;
+                    }
+                    if (y > y1) {
+                        y1 = y;
+                    }
+                }
+            }
+        }
+        return x1 < 0 ? null : new int[]{x0, y0, x1, y1};
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    /**
+     * 把探针那次真实绘制的整张图按内容边界裁剪后等比缩放合成到目标画布：
+     * 水平居中、底边对齐 0.94*size。用于 GeckoLib 等二次 GL 绘制会漂移的实体。
+     */
+    private static BufferedImage composeShot(BufferedImage shot, int[] box, int size, float margin) {
+        int contentW = box[2] - box[0] + 1;
+        int contentH = box[3] - box[1] + 1;
+        float area = size * margin;
+        float ratio = Math.min(area / contentW, area / contentH);
+        int drawW = Math.max(1, Math.round(contentW * ratio));
+        int drawH = Math.max(1, Math.round(contentH * ratio));
+        int drawX = Math.round((size - drawW) / 2.0F);
+        int drawY = Math.round(size * 0.94F - drawH);
+        BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        java.awt.Graphics2D g = out.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
+                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(shot, drawX, drawY, drawX + drawW, drawY + drawH,
+                box[0], box[1], box[0] + contentW, box[1] + contentH, null);
         g.dispose();
         return out;
     }
@@ -297,6 +493,41 @@ public final class EntityIconRenderer {
         }
     }
 
+    /**
+     * MCreator 的"成长型"实体把模型缩放存在同步数据 growTick 里：
+     * 未生成时默认是负值（本模组 -600 / -1100），渲染时缩放 = 基础值 + growTick * 0.02，
+     * 在默认值下恰好为 0，模型被整体缩成零，离屏截出来就是全透明。
+     * 这里把 growTick 置 0，让模型以基础体型出现；找不到该字段的实体直接跳过。
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void normalizeGrowth(Entity entity) {
+        try {
+            Field accessorField = null;
+            Class<?> type = entity.getClass();
+            while (type != null && accessorField == null) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers())
+                            && "DATA_growTick".equalsIgnoreCase(field.getName())
+                            && EntityDataAccessor.class.isAssignableFrom(field.getType())) {
+                        accessorField = field;
+                        break;
+                    }
+                }
+                type = type.getSuperclass();
+            }
+            if (accessorField == null) {
+                return;
+            }
+            EntityDataAccessor<?> accessor = (EntityDataAccessor<?>) accessorField.get(null);
+            if (accessor != null) {
+                SynchedEntityData data = entity.getEntityData();
+                data.set((EntityDataAccessor) accessor, Integer.valueOf(0));
+            }
+        } catch (Throwable ignored) {
+            // 非成长型实体或同步数据不可写时忽略
+        }
+    }
+
     /** 按比例压暗整张图（模拟 1.15+ 的白天光照贴图），保留 alpha 与相对明暗。 */
     private static void dim(BufferedImage image, float factor) {
         int width = image.getWidth();
@@ -316,9 +547,11 @@ public final class EntityIconRenderer {
         }
     }
 
-    private static BufferedImage draw(Entity entity, int size, float tx, float ty, float scale) {
+    private static BufferedImage draw(Entity entity, int size, float tx, float ty, float scale,
+                                      float pitch, float brightness) {
         Minecraft mc = Minecraft.getInstance();
         OffscreenTarget target = null;
+        boolean pushedModelView = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -332,24 +565,110 @@ public final class EntityIconRenderer {
             ItemIconRenderer.setProjection(size, false);
 
             // 1.14.4 的实体渲染没有 PoseStack / 顶点缓冲参数，直接用固定管线矩阵做变换。
+            // 部分自定义渲染器（如 GeckoLib）会改动全局 modelview 却不还原，
+            // 用固定管线的矩阵栈把本次绘制包起来，结束时恢复，避免污染后续绘制。
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW);
             GlStateManager.pushMatrix();
+            pushedModelView = true;
             GlStateManager.translatef(tx, ty, 0.0F);
-            // 投影已经是 y 向上，读取像素时又做了一次行翻转，这里不能再翻 y，否则图标上下颠倒。
-            GlStateManager.scalef(scale, scale, scale);
+            if (pitch != 0.0F) {
+                // 绕 X 轴俯仰，正值为从下往上看
+                GlStateManager.rotatef(pitch, 1.0F, 0.0F, 0.0F);
+            }
+            // 投影已经是 y 向上，读取像素时又做了一次行翻转；原版 LivingEntityRenderer
+            // 内部自带 scale(-1,-1,1)，与这里外层的 +scale 相抵后模型才正立；
+            // GeckoLib 的 GeoEntityRenderer 继承 EntityRenderer、不做内部翻转，
+            // 必须由外层翻一次 y，故改用 -scale，否则图标上下颠倒。
+            GlStateManager.scalef(scale, appliesOwnYFlip(entity) ? -scale : scale, scale);
             mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, entity.yRot, 0.0F, false);
             GlStateManager.popMatrix();
+            pushedModelView = false;
 
-            return target.read();
+            BufferedImage image = target.read();
+            if (image != null) {
+                dim(image, LIGHTMAP_DIM * Math.max(0.1F, brightness));
+            }
+            return image;
         } catch (Throwable t) {
             return null;
         } finally {
             if (target != null) {
                 target.close();
             }
+            GlStateManager.matrixMode(GL11.GL_MODELVIEW);
+            if (pushedModelView) {
+                GlStateManager.popMatrix();
+            }
             Minecraft main = Minecraft.getInstance();
             main.getMainRenderTarget().bindWrite(true);
             ItemIconRenderer.restoreProjection(main);
             GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    /** 渲染前的实体状态快照，渲染后还原，避免影响世界里正在展示的实体。 */
+    private static final class Snapshot {
+        private final double x;
+        private final double y;
+        private final double z;
+        private final float yRot;
+        private final float xRot;
+        private final float yRotO;
+        private final float xRotO;
+        private final float yHeadRot;
+        private final float yHeadRotO;
+        private final float yBodyRot;
+        private final float yBodyRotO;
+        private final boolean noGravity;
+        private final int tickCount;
+        private final boolean living;
+
+        private Snapshot(Entity entity) {
+            this.x = entity.x;
+            this.y = entity.y;
+            this.z = entity.z;
+            this.yRot = entity.yRot;
+            this.xRot = entity.xRot;
+            this.yRotO = entity.yRotO;
+            this.xRotO = entity.xRotO;
+            this.noGravity = entity.isNoGravity();
+            this.tickCount = entity.tickCount;
+            this.living = entity instanceof net.minecraft.world.entity.LivingEntity;
+            if (living) {
+                net.minecraft.world.entity.LivingEntity l =
+                        (net.minecraft.world.entity.LivingEntity) entity;
+                this.yHeadRot = l.yHeadRot;
+                this.yHeadRotO = l.yHeadRotO;
+                this.yBodyRot = l.yBodyRot;
+                this.yBodyRotO = l.yBodyRotO;
+            } else {
+                this.yHeadRot = 0.0F;
+                this.yHeadRotO = 0.0F;
+                this.yBodyRot = 0.0F;
+                this.yBodyRotO = 0.0F;
+            }
+        }
+
+        private static Snapshot of(Entity entity) {
+            return new Snapshot(entity);
+        }
+
+        private void restore(Entity entity) {
+            entity.setPos(x, y, z);
+            entity.yRot = yRot;
+            entity.xRot = xRot;
+            entity.yRotO = yRotO;
+            entity.xRotO = xRotO;
+            entity.setNoGravity(noGravity);
+            entity.tickCount = tickCount;
+            if (living && entity instanceof net.minecraft.world.entity.LivingEntity) {
+                net.minecraft.world.entity.LivingEntity l =
+                        (net.minecraft.world.entity.LivingEntity) entity;
+                l.yHeadRot = yHeadRot;
+                l.yHeadRotO = yHeadRotO;
+                l.yBodyRot = yBodyRot;
+                l.yBodyRotO = yBodyRotO;
+            }
         }
     }
 }

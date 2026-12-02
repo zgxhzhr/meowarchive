@@ -72,6 +72,7 @@ public final class PreviewWriter {
         int blocks = 0;
         int entities = 0;
         int effects = 0;
+        int fluids = 0;
         int withIcon = 0;
         int suspects = 0;
         List<String> noVisual = new ArrayList<>();
@@ -86,6 +87,12 @@ public final class PreviewWriter {
                     break;
                 case ENTITY:
                     entities++;
+                    if (t.noVisual) {
+                        noVisual.add(t.id.toString());
+                    }
+                    break;
+                case FLUID:
+                    fluids++;
                     if (t.noVisual) {
                         noVisual.add(t.id.toString());
                     }
@@ -109,6 +116,9 @@ public final class PreviewWriter {
                 + "noVisual、suspect、renderer、kind</td></tr>"
                 + "<tr><th>效果</th><td>name、Englishname、mod、registerName、category、effectCategory、color、"
                 + "instant、Icon、IconSmall、iconSource、iconMode、kind</td></tr>"
+                + "<tr><th>流体</th><td>name、Englishname、mod、registerName、color、bucket、stillTexture、"
+                + "flowingTexture、Icon、IconSmall、iconSource、iconMode、IconStill、IconStillSmall、"
+                + "stillIconSource、kind</td></tr>"
                 + "</tbody></table>";
         StringBuilder noVisualLine = new StringBuilder();
         if (noVisual.isEmpty()) {
@@ -129,6 +139,7 @@ public final class PreviewWriter {
                 .replace("__BLOCKS__", String.valueOf(blocks))
                 .replace("__ENTITIES__", String.valueOf(entities))
                 .replace("__EFFECTS__", String.valueOf(effects))
+                .replace("__FLUIDS__", String.valueOf(fluids))
                 .replace("__WITHICON__", String.valueOf(withIcon))
                 .replace("__SUSPECTS__", String.valueOf(suspects))
                 .replace("__NOVISUAL__", esc(noVisualLine.toString()))
@@ -146,9 +157,13 @@ public final class PreviewWriter {
         if (t.suspect) {
             badges.append("<span class=\"badge warn\">可疑</span>");
         }
-        String thumb = img == null
-                ? "<div class=\"noicon\">无图标</div>"
-                : "<img src=\"data:image/" + img.mime() + ";base64," + img.base64() + "\" alt=\"\">";
+        Icon small = smallIcon(t);
+        String thumb = "<div class=\"thumbs\">"
+                + (img == null
+                        ? "<div class=\"noicon\">无图标</div>"
+                        : "<img src=\"data:image/" + img.mime() + ";base64," + img.base64() + "\" alt=\"\">")
+                + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
+                + "</div>";
         String meta = meta(t);
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
         return "<article class=\"card\" data-k=\"" + kind + "\" data-s=\"" + esc(search) + "\">\n"
@@ -173,6 +188,11 @@ public final class PreviewWriter {
             case ENTITY:
                 return String.format("Entity · %s%s", t.id,
                         t.renderer.isEmpty() ? "" : " · 渲染器 " + t.renderer);
+            case FLUID:
+                return String.format("Fluid · %s · %s%s", t.id,
+                        t.fluidColor < 0 ? "颜色未知" : String.format("颜色 #%06X", t.fluidColor & 0xFFFFFF),
+                        t.bucket.isEmpty() ? "" : " · 容器 "
+                                + net.minecraft.core.Registry.ITEM.getKey(t.bucket.getItem()));
             default:
                 return String.format("MobEffect · %s · %s%s", t.id,
                         t.effectCategory, t.instant ? " · 瞬间" : "");
@@ -209,6 +229,20 @@ public final class PreviewWriter {
                 if (!t.renderer.isEmpty()) {
                     o.addProperty("renderer", t.renderer);
                 }
+                break;
+            case FLUID:
+                o.addProperty("color", t.fluidColor);
+                o.addProperty("bucket", t.bucket.isEmpty() ? ""
+                        : net.minecraft.core.Registry.ITEM.getKey(t.bucket.getItem()).toString());
+                o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
+                o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
+                o.addProperty("Icon", folded(t, 128));
+                o.addProperty("IconSmall", foldedStillIcon(t, 32));
+                o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
+                o.addProperty("iconMode", "nearest");
+                o.addProperty("IconStill", foldedStill(t, 128));
+                o.addProperty("IconStillSmall", foldedStillIcon(t, 32));
+                o.addProperty("stillIconSource", t.stillIcons.isEmpty() ? "" : t.fluidStillIconSource);
                 break;
             default:
                 String category;
@@ -250,6 +284,23 @@ public final class PreviewWriter {
         return folded(t, size);
     }
 
+    private static String foldedStill(Target t, int size) {
+        java.awt.image.BufferedImage image = t.stillIcons.get(size);
+        if (image == null) {
+            return "";
+        }
+        return "<base64 " + ImageUtil.base64(image).length() + " chars>";
+    }
+
+    /** 流体单面静止图标：有 GIF 时标注 gif 长度，否则沿用 PNG 折叠说明。 */
+    private static String foldedStillIcon(Target t, int size) {
+        byte[] gif = t.stillAnimatedGifs.get(size);
+        if (gif != null) {
+            return "<gif " + (4 * ((gif.length + 2) / 3)) + " chars>";
+        }
+        return foldedStill(t, size);
+    }
+
     private static String displayName(Target t) {
         if (!t.nameZh.isEmpty()) {
             return t.nameZh;
@@ -274,6 +325,25 @@ public final class PreviewWriter {
     }
 
     /** Java 8 没有 record，用普通静态类承载 mime 与 base64。 */
+    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 小立方体），其余用 32px 主图标。 */
+    private static Icon smallIcon(Target t) {
+        if (t.kind == Target.Kind.FLUID) {
+            byte[] gif = t.stillAnimatedGifs.get(32);
+            if (gif != null) {
+                return new Icon("gif", ImageUtil.base64Gif(gif));
+            }
+            java.awt.image.BufferedImage image = t.stillIcons.get(32);
+            if (image != null) {
+                return new Icon("png", ImageUtil.base64(image));
+            }
+        }
+        byte[] gif = t.animatedGifs.get(32);
+        if (gif != null) {
+            return new Icon("gif", ImageUtil.base64Gif(gif));
+        }
+        java.awt.image.BufferedImage image = t.icons.get(32);
+        return image == null ? null : new Icon("png", ImageUtil.base64(image));
+    }
     private static final class Icon {
         private final String mime;
         private final String base64;

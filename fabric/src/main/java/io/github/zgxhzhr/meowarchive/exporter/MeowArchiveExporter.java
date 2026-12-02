@@ -24,6 +24,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
                 .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
                 .appendItems(stacks -> stacks.add(new ItemStack(ModItems.MIAO_WU_JI)))
                 .build();
+        // 中键拾取要在原版处理“选取方块”之前跑，用 START 阶段
+        ClientTickEvents.START_CLIENT_TICK.register(client -> SingleEntityPicker.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             ExportService.get().tick();
             AutoExport.tick();
