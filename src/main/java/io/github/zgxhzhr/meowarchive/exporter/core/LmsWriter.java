@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.item.ItemBlock;
+import net.minecraft.item.ItemStack;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +36,7 @@ public final class LmsWriter {
         Map<String, List<Target>> items = new LinkedHashMap<>();
         Map<String, List<Target>> entities = new LinkedHashMap<>();
         Map<String, List<Target>> effects = new LinkedHashMap<>();
+        Map<String, List<Target>> fluids = new LinkedHashMap<>();
         for (Target target : targets) {
             if (target.kind == Target.Kind.ITEM) {
                 group(items, target.namespace()).add(target);
@@ -42,6 +44,8 @@ public final class LmsWriter {
                 group(entities, target.namespace()).add(target);
             } else if (target.kind == Target.Kind.EFFECT) {
                 group(effects, target.namespace()).add(target);
+            } else if (target.kind == Target.Kind.FLUID) {
+                group(fluids, target.namespace()).add(target);
             }
         }
         for (Map.Entry<String, List<Target>> entry : items.entrySet()) {
@@ -56,6 +60,10 @@ public final class LmsWriter {
 //             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"),
 //                     effectLines(entry.getValue(), includeIcons, neutralAs));
 //         }
+        for (Map.Entry<String, List<Target>> entry : fluids.entrySet()) {
+            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_fluids.json"),
+                    fluidLines(entry.getValue(), includeIcons));
+        }
         // 合并文件：物品 → 实体 → 效果依次排列，每条补 kind 字段
 //         // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
 //         if (!ExporterConfig.get().writeAllJson) {
@@ -107,6 +115,14 @@ public final class LmsWriter {
         return lines;
     }
 
+    private static List<JsonObject> fluidLines(List<Target> targets, boolean includeIcons) {
+        List<JsonObject> lines = new ArrayList<>();
+        for (Target t : sorted(targets)) {
+            lines.add(fluidJson(t, includeIcons));
+        }
+        return lines;
+    }
+
     private static List<Target> sorted(List<Target> targets) {
         List<Target> copy = new ArrayList<>(targets);
         copy.sort(Comparator.comparing((Target t) -> t.id.toString())
@@ -125,6 +141,8 @@ public final class LmsWriter {
                 o = itemJson(t, includeIcons);
             } else if (t.kind == Target.Kind.ENTITY) {
                 o = entityJson(t, includeIcons);
+            } else if (t.kind == Target.Kind.FLUID) {
+                o = fluidJson(t, includeIcons);
             } else {
                 o = effectJson(t, includeIcons, neutralAs);
             }
@@ -201,6 +219,37 @@ public final class LmsWriter {
         return o;
     }
 
+    /** 流体：名字、着色、桶与静止贴图，图标优先来自立体方块。 */
+    private static JsonObject fluidJson(Target t, boolean includeIcons) {
+        JsonObject o = new JsonObject();
+        o.addProperty("name", displayName(t));
+        o.addProperty("Englishname", t.nameEn);
+        o.addProperty("mod", t.namespace());
+        o.addProperty("registerName", t.id.toString());
+        o.addProperty("color", t.fluidColor);
+        o.addProperty("bucket", t.bucket.isEmpty() ? "" : itemName(t.bucket));
+        o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
+        o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
+        o.addProperty("Icon", cubeIcon(t, 128, includeIcons));
+        o.addProperty("IconSmall", stillSmallIcon(t, 32, includeIcons));
+        o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
+        o.addProperty("iconMode", "nearest");
+        // 平面图标（静止贴图/桶）也保留一份
+        o.addProperty("IconStill", stillBase64(t, 128, includeIcons));
+        o.addProperty("IconStillSmall", stillBase64(t, 32, includeIcons));
+        o.addProperty("stillIconSource", t.stillIcons.isEmpty() ? "" : t.fluidStillIconSource);
+        return o;
+    }
+
+    private static String itemName(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return "";
+        }
+        net.minecraft.util.ResourceLocation id = net.minecraftforge.fml.common.registry.ForgeRegistries.ITEMS
+                .getKey(stack.getItem());
+        return id == null ? "" : id.toString();
+    }
+
     /** 优先中文名，缺失时回退英文名，避免只有 en_us 的模组导出空 name。 */
     private static String displayName(Target t) {
         return t.nameZh.isEmpty() ? t.nameEn : t.nameZh;
@@ -225,6 +274,29 @@ public final class LmsWriter {
         }
         java.awt.image.BufferedImage image = t.icons.get(size);
         return image == null ? "" : ImageUtil.base64(image);
+    }
+
+    /** 流体主图标：动画流体的 GIF 优先，其余维持 PNG。 */
+    private static String cubeIcon(Target t, int size, boolean includeIcons) {
+        return itemIcon(t, size, includeIcons);
+    }
+
+    private static String stillBase64(Target t, int size, boolean includeIcons) {
+        if (!includeIcons) {
+            return "";
+        }
+        byte[] gif = t.stillAnimatedGifs.get(size);
+        if (gif != null) {
+            return ImageUtil.base64Gif(gif);
+        }
+        java.awt.image.BufferedImage image = t.stillIcons.get(size);
+        return image == null ? "" : ImageUtil.base64(image);
+    }
+
+    /** 流体小图标：动画静止贴图优先输出 GIF，其次平面 PNG，最后退回立体图。 */
+    private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
+        String still = stillBase64(t, size, includeIcons);
+        return still.isEmpty() ? cubeIcon(t, size, includeIcons) : still;
     }
 
     private static void writeJsonl(Path file, List<JsonObject> lines) throws IOException {

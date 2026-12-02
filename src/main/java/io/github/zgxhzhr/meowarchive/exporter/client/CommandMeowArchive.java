@@ -43,6 +43,10 @@ public final class CommandMeowArchive extends CommandBase {
                 sender.sendMessage(new TextComponentString("请先进入一个世界"));
                 return;
             }
+            if (args.length > 0 && "entity".equalsIgnoreCase(args[0])) {
+                io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker.openForCrosshair();
+                return;
+            }
             Minecraft.getMinecraft().displayGuiScreen(new ExporterScreen());
         });
     }
