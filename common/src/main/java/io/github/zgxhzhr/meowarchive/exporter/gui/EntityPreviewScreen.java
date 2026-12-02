@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.SingleEntityConfig;
@@ -318,7 +319,9 @@ public final class EntityPreviewScreen extends Screen {
         }
         if (preview.ready()) {
             int tex = preview.size();
-            GuiComponent.blit(pose, previewX, previewY, 0.0F, 0.0F, previewBox, previewBox, tex, tex);
+            RenderSystem.setShaderTexture(0, preview.id());
+            GuiComponent.blit(pose, previewX, previewY, previewBox, previewBox,
+                    0.0F, 0.0F, tex, tex, tex, tex);
         } else {
             MeowArchiveStyle.centered(pose, font, "渲染中…", previewX + previewBox / 2,
                     previewY + previewBox / 2 - 4, MeowArchiveStyle.SUBTEXT_COLOR);

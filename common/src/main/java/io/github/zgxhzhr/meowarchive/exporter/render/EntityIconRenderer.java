@@ -8,6 +8,8 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -17,7 +19,9 @@ import com.mojang.math.Matrix4f;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /**
  * 实体图标：客户端离屏渲染，默认 128×128。
@@ -177,6 +181,41 @@ public final class EntityIconRenderer {
     }
 
     /**
+     * MCreator 的"成长型"实体把模型缩放存在同步数据 growTick 里：
+     * 未生成时默认是负值（本模组 -600 / -1100），渲染时缩放 = 基础值 + growTick * 0.02，
+     * 在默认值下恰好为 0，模型被整体缩成零，离屏截出来就是全透明。
+     * 这里把 growTick 置 0，让模型以基础体型出现；找不到该字段的实体直接跳过。
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void normalizeGrowth(Entity entity) {
+        try {
+            Field accessorField = null;
+            Class<?> type = entity.getClass();
+            while (type != null && accessorField == null) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers())
+                            && "DATA_growTick".equalsIgnoreCase(field.getName())
+                            && EntityDataAccessor.class.isAssignableFrom(field.getType())) {
+                        accessorField = field;
+                        break;
+                    }
+                }
+                type = type.getSuperclass();
+            }
+            if (accessorField == null) {
+                return;
+            }
+            EntityDataAccessor<?> accessor = (EntityDataAccessor<?>) accessorField.get(null);
+            if (accessor != null) {
+                SynchedEntityData data = entity.getEntityData();
+                data.set((EntityDataAccessor) accessor, Integer.valueOf(0));
+            }
+        } catch (Throwable ignored) {
+            // 非成长型实体或同步数据不可写时忽略
+        }
+    }
+
+    /**
      * 模型朝向：原版（LivingEntityRenderer）模型按 +Z 建模，30° 得到三分之四正面；
      * GeckoLib 等自定义渲染器的模型按 -Z 建模，同一变换下 30° 正好转到正侧面，
      * 取 15° 才能让脸朝向镜头（此前对它们沿用调用方的 150°，导致整体背对镜头）。
@@ -209,6 +248,7 @@ public final class EntityIconRenderer {
         entity.setNoGravity(true);
         entity.tickCount = Math.max(0, options.tick);
         normalizeSpawnState(entity);
+        normalizeGrowth(entity);
     }
 
     private static BufferedImage draw(Entity entity, int size, float yaw, float pitch,
