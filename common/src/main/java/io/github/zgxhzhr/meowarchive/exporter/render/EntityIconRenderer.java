@@ -69,7 +69,7 @@ public final class EntityIconRenderer {
             if (raw == null) {
                 return null;
             }
-            if (appliesOwnYFlip(entity)) {
+            if (isGeckoLib(entity)) {
                 // GeckoLib 的渲染器有状态：再画一次会推进动画/姿态，几何与探针那次不一致，
                 // 表现为最终图里模型被压扁或只剩一条。因此只保留探针那次真实绘制的像素，
                 // 裁剪、等比缩放与居中都交给 Java2D 完成，不再做第二次 GL 绘制。
@@ -96,13 +96,12 @@ public final class EntityIconRenderer {
     }
 
     /**
-     * 该实体的渲染器是否继承了 GeckoLib（3.x 或 4.x）的实体渲染器。
-     * GeckoLib 的 GeoEntityRenderer 继承 EntityRenderer、内部不做 -1 翻转，
-     * 因此外层不能再套与原生一致的 Y 变换，否则会上下颠倒；同时其渲染器有状态，
-     * 只做一次真实绘制、其余用 Java 合成。
-     * 用反射判断，避免对 GeckoLib 产生编译期硬依赖。
+    /**
+     * 该实体的渲染器是否来自 GeckoLib（3.x/4.x）。
+     * 这类渲染器每绘制一次都会推进动画状态，探针与最终两次绘制的几何可能不一致，
+     * 因此只做一次真实绘制，其余交给 Java 合成。用反射判断，避免编译期硬依赖。
      */
-    private static boolean appliesOwnYFlip(Entity entity) {
+    private static boolean isGeckoLib(Entity entity) {
         try {
             Object renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(entity);
             Class<?> type = renderer.getClass();
@@ -783,7 +782,7 @@ public final class EntityIconRenderer {
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
-            pose.scale(scale, appliesOwnYFlip(entity) ? -scale : scale, scale);
+            pose.scale(scale, scale, scale);
             // 末影龙的渲染器完全无视传入的 yaw，而是按自身的飞行轨迹数组决定朝向，
             // 裸建实体没有轨迹数据，这里自己绕 Y 轴转。
             if (entity instanceof EnderDragon) {
@@ -855,7 +854,7 @@ public final class EntityIconRenderer {
             // 内部自带 scale(-1,-1,1)，与这里外层的 +scale 相抵后模型才正立；
             // GeckoLib 的 GeoEntityRenderer 继承 EntityRenderer、不做内部翻转，
             // 必须由外层翻一次 y，故改用 -scale，否则图标上下颠倒。
-            pose.scale(scale, appliesOwnYFlip(entity) ? -scale : scale, scale);
+            pose.scale(scale, scale, scale);
             mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, entity.yRot, 0.0F, pose,
                     buffers, 0xF000F0);
             buffers.endBatch();
