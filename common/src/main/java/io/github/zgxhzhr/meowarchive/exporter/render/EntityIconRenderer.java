@@ -35,6 +35,9 @@ public final class EntityIconRenderer {
     private EntityIconRenderer() {
     }
 
+    /** 绘制前捕获的全局 modelview：GeckoLib 会改动它且不完全还原，导致同一实体的两次绘制几何不一致。 */
+    private static Matrix4f baseModelView;
+
     public static BufferedImage render(EntityType<?> type, int size) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
@@ -60,6 +63,7 @@ public final class EntityIconRenderer {
             return null;
         }
         Snapshot snapshot = Snapshot.of(entity);
+        baseModelView = new Matrix4f(RenderSystem.getModelViewStack().last().pose());
         try {
             float yaw = options.yaw == null ? resolveYaw(entity) : options.yaw;
             prepare(entity, yaw, options);
@@ -83,12 +87,14 @@ public final class EntityIconRenderer {
                 float probeScale = probeSize * 0.7F / Math.max(Math.max(bbH, bbW), 0.2F);
                 int[] box = null;
                 boolean clipped = false;
+                BufferedImage lastProbe = null;
                 // 持续缩小 probe 比例，直到模型完整落进画布。
                 // 注意：probe 为空不等于“没有模型”——碰撞箱远小于实际模型的实体（泰坦类）在初始比例下
                 // 可能整块都在画布外，此时必须继续缩小再测，否则会被误判成 noVisual。
                 for (int attempt = 0; attempt < 18; attempt++) {
                     BufferedImage probe = draw(entity, probeSize, yaw, options.pitch,
                             probeSize / 2.0F, probeSize / 2.0F, probeScale, options.brightness);
+                    lastProbe = probe;
                     int[] candidate = probe == null ? null : robustBounds(probe);
                     if (candidate == null) {
                         probeScale *= 0.5F;
@@ -113,6 +119,14 @@ public final class EntityIconRenderer {
                 tx = size / 2.0F - ((box[0] + box[2]) / 2.0F - probeSize / 2.0F) * scaleRatio;
                 ty = size * 0.94F - (box[3] - probeSize / 2.0F) * scaleRatio;
                 image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                if (entity.getType().toString().contains("penguin")
+                        || entity.getType().toString().contains("mmonster")) {
+                    ExporterLog.LOG.warn("构图诊断 type={} size={} probe={} box={} probeScale={} scale={} tx={} ty={} clipped={}",
+                            entity.getType(), size, probeSize, java.util.Arrays.toString(box),
+                            probeScale, scale, tx, ty, clipped);
+                    dumpDebug("probe", lastProbe);
+                    dumpDebug("final", image);
+                }
                 // 若最终换算仍全部落在画布外（比例估偏），继续缩小再画。
                 for (int guard = 0; guard < 6 && image == null; guard++) {
                     scale *= 0.5F;
@@ -158,6 +172,13 @@ public final class EntityIconRenderer {
             return null;
         } finally {
             snapshot.restore(entity);
+            if (baseModelView != null) {
+                try {
+                    copyMatrix(RenderSystem.getModelViewStack().last().pose(), baseModelView);
+                    RenderSystem.applyModelViewMatrix();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
@@ -257,6 +278,7 @@ public final class EntityIconRenderer {
         OffscreenTarget target = null;
         MultiBufferSource.BufferSource buffers = null;
         Matrix4f previousProjection = null;
+        PoseStack modelView = null;
         try {
             // 上一轮可能还有未提交的批次，先冲到当前主目标，避免串进本次离屏纹理
             mc.renderBuffers().bufferSource().endBatch();
@@ -270,7 +292,16 @@ public final class EntityIconRenderer {
             float b = clamp(brightness, 0.1F, 2.0F);
             RenderSystem.setShaderColor(b, b, b, 1.0F);
             RenderSystem.setProjectionMatrix(
-                    Matrix4f.orthographic(0.0F, size, size, 0.0F, 1000.0F, 3000.0F));
+                    Matrix4f.orthographic(0.0F, size, 0.0F, size, 1000.0F, 3000.0F));
+            // 部分自定义渲染器（如 GeckoLib）会改动全局 modelview 且未完全还原，
+            // 导致同一目标的「探针」与「最终」两次绘制状态不一致。这里在每次绘制前
+            // 恢复 render() 开始时捕获的 modelview，保证两次渲染几何一致。
+            modelView = RenderSystem.getModelViewStack();
+            modelView.pushPose();
+            if (baseModelView != null) {
+                copyMatrix(modelView.last().pose(), baseModelView);
+            }
+            RenderSystem.applyModelViewMatrix();
 
             // 独立缓冲区：共享的 GUI 缓冲区里还有待提交的 HUD 顶点，
             // 一起冲进来会在图标边角留下碎片。
@@ -307,10 +338,32 @@ public final class EntityIconRenderer {
             }
             Minecraft main = Minecraft.getInstance();
             main.getMainRenderTarget().bindWrite(true);
+            if (modelView != null) {
+                modelView.popPose();
+                RenderSystem.applyModelViewMatrix();
+            }
             if (previousProjection != null) {
                 RenderSystem.setProjectionMatrix(previousProjection);
             }
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    private static void copyMatrix(Matrix4f dst, Matrix4f src) {
+        java.nio.FloatBuffer buffer = java.nio.FloatBuffer.allocate(16);
+        src.store(buffer);
+        buffer.rewind();
+        dst.load(buffer);
+    }
+
+    private static void dumpDebug(String tag, BufferedImage image) {
+        if (image == null) {
+            return;
+        }
+        try {
+            javax.imageio.ImageIO.write(image, "png",
+                    new java.io.File("E:/AAA/tmp/peng_" + tag + "_" + image.getWidth() + ".png"));
+        } catch (Throwable ignored) {
         }
     }
 
