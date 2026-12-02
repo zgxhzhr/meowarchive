@@ -5,6 +5,7 @@ import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.gui.ExporterScreen;
 import net.minecraft.client.Minecraft;
+import net.minecraftforge.client.event.ClientChatEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
@@ -19,6 +20,7 @@ public final class ForgeClientEvents {
         bus.addListener(ForgeClientEvents::clientSetup);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientTick);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::renderGui);
+        MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientChat);
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {
@@ -27,7 +29,8 @@ public final class ForgeClientEvents {
     }
 
     private static void clientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
+        if (event.phase == TickEvent.Phase.START) {
+            SingleEntityPicker.tick();
             return;
         }
         ExportService.get().tick();
@@ -40,5 +43,21 @@ public final class ForgeClientEvents {
             return;
         }
         ExportService.get().onHudRender();
+    }
+
+    /**
+     * 1.15.2 的 Forge 没有客户端命令注册事件，也没有客户端命令系统，
+     * 拦截客户端聊天在发送前截获 /meowarchive。
+     */
+    private static void clientChat(ClientChatEvent event) {
+        String text = event.getMessage().trim();
+        if ("/meowarchive".equals(text)) {
+            event.setCanceled(true);
+            Minecraft.getInstance().execute(
+                    () -> Minecraft.getInstance().setScreen(new ExporterScreen()));
+        } else if ("/meowarchive entity".equals(text)) {
+            event.setCanceled(true);
+            Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
+        }
     }
 }

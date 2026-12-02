@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
+import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.Registry;
@@ -20,6 +21,8 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.Fluids;
 
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
@@ -114,11 +117,142 @@ public final class RegistryScanner {
                 out.add(t);
             }
         }
+        if (request.kinds.contains(Target.Kind.FLUID)) {
+            for (Fluid fluid : Registry.FLUID) {
+                ResourceLocation id = Registry.FLUID.getKey(fluid);
+                if (fluid == Fluids.EMPTY || !request.namespaces.contains(id.getNamespace())) {
+                    continue;
+                }
+                // 流体注册表里 source 与 flowing 各一条，只导出 source
+                if (!fluid.isSource(fluid.defaultFluidState())) {
+                    continue;
+                }
+                Target t = Target.fluid(id, fluid);
+                Item bucket = fluid.getBucket();
+                if (bucket != Items.AIR) {
+                    t.bucket = new ItemStack(bucket);
+                }
+                if (!t.bucket.isEmpty()) {
+                    // 桶名已经带材质等参数（如格雷科技的 %s 桶），比原始键更可靠
+                    nameJobs.add(new NameJob(t, t.bucket.getDescriptionId(), t.bucket::getHoverName));
+                }
+                t.stillTexture = Services.PLATFORM.fluidStillTexture(fluid);
+                if (t.stillTexture == null) {
+                    t.stillTexture = guessStillTexture(fluid);
+                }
+                t.flowingTexture = Services.PLATFORM.fluidFlowingTexture(fluid);
+                t.fluidColor = Services.PLATFORM.fluidTint(fluid);
+                if (fluid == Fluids.WATER && (t.fluidColor < 0 || (t.fluidColor & 0xFFFFFF) == 0xFFFFFF)) {
+                    // 原版水靠群系着色，无状态接口常返回白色或未知，用默认水色
+                    t.fluidColor = 0xFF3F76E4;
+                }
+                out.add(t);
+            }
+        }
         fillNames(nameJobs, lang);
+        for (Target t : out) {
+            if (t.kind == Target.Kind.FLUID) {
+                finishFluidName(t, lang);
+            }
+        }
         // 技术性实体（中英文名都缺失）不参与导出，需等名字解析完再剔除
         out.removeIf(t -> t.kind == Target.Kind.ENTITY
                 && t.nameZh.trim().isEmpty() && t.nameEn.trim().isEmpty());
         return out;
+    }
+
+    /** 流体没有统一的 descriptionId：依次试 fluid / block / 桶物品，最后用注册名转写。 */
+    private static void finishFluidName(Target t, LanguagePair lang) {
+        String fromPlatform = Services.PLATFORM.fluidTranslationKey(t.fluid);
+        String[] candidates = {
+                fromPlatform,
+                "fluid." + t.id.getNamespace() + "." + t.id.getPath(),
+                "block." + t.id.getNamespace() + "." + t.id.getPath(),
+                "item." + t.id.getNamespace() + "." + t.id.getPath() + "_bucket",
+                "item." + t.id.getNamespace() + "." + t.id.getPath(),
+        };
+        for (String key : candidates) {
+            if (key == null || key.trim().isEmpty()) {
+                continue;
+            }
+            if (t.nameZh.trim().isEmpty()) {
+                t.nameZh = resolve(lang.zh, key);
+            }
+            if (t.nameEn.trim().isEmpty()) {
+                t.nameEn = resolve(lang.en, key);
+            }
+            if (!t.nameZh.trim().isEmpty() && !t.nameEn.trim().isEmpty()) {
+                break;
+            }
+        }
+        // 桶名（如“乙酸桶 / Acetic Acid Bucket”）属于容器，流体资料应显示为“乙酸流体 / Acetic Acid Fluid”
+        t.nameZh = toFluidName(t.nameZh, true);
+        t.nameEn = toFluidName(t.nameEn, false);
+        fillFallbackName(t);
+    }
+
+    /** 把沿用的桶名改写成流体名：去掉结尾的「桶 / Bucket」，换成「流体 / Fluid」。 */
+    private static String toFluidName(String name, boolean zh) {
+        if (name == null || name.trim().isEmpty()) {
+            return name;
+        }
+        String trimmed = name.trim();
+        if (zh) {
+            if (trimmed.endsWith("桶")) {
+                String base = trimmed.substring(0, trimmed.length() - 1).trim();
+                if (!base.isEmpty()) {
+                    return base + "流体";
+                }
+            }
+            return trimmed;
+        }
+        int suffix = "bucket".length();
+        if (trimmed.length() > suffix
+                && trimmed.regionMatches(true, trimmed.length() - suffix, "bucket", 0, suffix)) {
+            String base = trimmed.substring(0, trimmed.length() - suffix).trim();
+            if (!base.isEmpty()) {
+                return base + " Fluid";
+            }
+        }
+        return trimmed;
+    }
+
+    /** 模组漏写翻译时用注册名转写英文名，避免 JSON 里名称双空。 */
+    private static void fillFallbackName(Target t) {
+        if (!t.nameEn.trim().isEmpty()) {
+            return;
+        }
+        if (!t.nameZh.trim().isEmpty()) {
+            t.nameEn = t.nameZh;
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String part : t.id.getPath().split("_")) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+        }
+        t.nameEn = sb.toString();
+    }
+
+    /** 无平台接口时按原版命名习惯猜静止贴图。 */
+    private static ResourceLocation guessStillTexture(Fluid fluid) {
+        ResourceLocation id = Registry.FLUID.getKey(fluid);
+        for (String dir : new String[]{"block", "fluid"}) {
+            ResourceLocation candidate = new ResourceLocation(
+                    id.getNamespace(), "textures/" + dir + "/" + id.getPath() + "_still.png");
+            try {
+                if (Minecraft.getInstance().getResourceManager().getResource(candidate) != null) {
+                    return candidate;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
     /** 1.16.5 没有 ItemStack#getTags，从标签表反查该物品所属标签。 */

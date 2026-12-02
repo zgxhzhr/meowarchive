@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
+import io.github.zgxhzhr.meowarchive.exporter.command.ExportCommand;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
@@ -25,11 +26,13 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
                 .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
                 .appendItems(stacks -> stacks.add(new ItemStack(ModItems.MIAO_WU_JI)))
                 .build();
+        ClientTickEvents.START_CLIENT_TICK.register(client -> SingleEntityPicker.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             ExportService.get().tick();
             AutoExport.tick();
         });
         HudRenderCallback.EVENT.register(tickDelta -> ExportService.get().onHudRender());
+        ExportCommand.register();
         ExporterLog.LOG.info("Meow Archive Exporter ready");
     }
 }
