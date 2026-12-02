@@ -222,32 +222,6 @@ public final class EntityIconRenderer {
                 ? 30.0F : 15.0F;
     }
 
-    /**
-     * 该实体的渲染器是否继承了 GeckoLib（3.x 或 4.x）的实体渲染器。
-     * GeckoLib 的 GeoEntityRenderer 继承 EntityRenderer、内部不做 -1 翻转，
-     * 因此外层不能再套与原生一致的 Y 翻转，否则会上下颠倒。
-     * 用反射判断，避免对 GeckoLib 产生编译期硬依赖。
-     */
-    private static boolean appliesOwnYFlip(Entity entity) {
-        try {
-            Object renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(entity);
-            Class<?> type = renderer.getClass();
-            while (type != null) {
-                if (type.getName().startsWith("software.bernie.geckolib")) {
-                    return true;
-                }
-                for (Class<?> itf : type.getInterfaces()) {
-                    if (itf.getName().startsWith("software.bernie.geckolib")) {
-                        return true;
-                    }
-                }
-                type = type.getSuperclass();
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
-    }
-
     /** 统一设置实体的朝向（身体、头、历史角度一起改，避免插值产生偏转）。 */
     private static void applyYaw(Entity entity, float yaw) {
         // 1.16.5 没有旋转 setter，直接写公开字段；历史角度一起改，避免插值产生偏转。
@@ -533,7 +507,7 @@ public final class EntityIconRenderer {
             // 投影已经是 y 向上，读取像素时又做了一次行翻转，原版 LivingEntityRenderer
             // 内部的 scale(-1,-1,1) 已让模型正立，这里不能再翻 y，否则图标上下颠倒；
             // 但 GeckoLib 的 GeoEntityRenderer 不做内部翻转，需要额外翻一次 y 才正立。
-            pose.scale(scale, appliesOwnYFlip(entity) ? -scale : scale, scale);
+            pose.scale(scale, scale, scale);
             // 末影龙的渲染器完全无视传入的 yaw，而是按自身的飞行轨迹数组决定朝向；
             // 裸建实体没有轨迹数据，水平角度就永远不变，这里自己绕 Y 轴转。
             if (entity instanceof EnderDragon) {
