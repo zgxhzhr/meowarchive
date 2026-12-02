@@ -123,9 +123,13 @@ public final class PreviewWriter {
         if (t.suspect) {
             badges.append("<span class=\"badge warn\">可疑</span>");
         }
-        String thumb = img == null
-                ? "<div class=\"noicon\">无图标</div>"
-                : "<img src=\"data:image/" + img.mime() + ";base64," + img.base64() + "\" alt=\"\">";
+        Icon small = smallIcon(t);
+        String thumb = "<div class=\"thumbs\">"
+                + (img == null
+                        ? "<div class=\"noicon\">无图标</div>"
+                        : "<img src=\"data:image/" + img.mime() + ";base64," + img.base64() + "\" alt=\"\">")
+                + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
+                + "</div>";
         String meta = meta(t);
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
         return """
@@ -286,6 +290,25 @@ public final class PreviewWriter {
         return image == null ? null : new Icon("png", ImageUtil.base64(image));
     }
 
+    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 小立方体），其余用 32px 主图标。 */
+    private static Icon smallIcon(Target t) {
+        if (t.kind == Target.Kind.FLUID) {
+            byte[] gif = t.stillAnimatedGifs.get(32);
+            if (gif != null) {
+                return new Icon("gif", ImageUtil.base64Gif(gif));
+            }
+            var image = t.stillIcons.get(32);
+            if (image != null) {
+                return new Icon("png", ImageUtil.base64(image));
+            }
+        }
+        byte[] gif = t.animatedGifs.get(32);
+        if (gif != null) {
+            return new Icon("gif", ImageUtil.base64Gif(gif));
+        }
+        var image = t.icons.get(32);
+        return image == null ? null : new Icon("png", ImageUtil.base64(image));
+    }
     private record Icon(String mime, String base64) {
     }
 
@@ -316,6 +339,8 @@ public final class PreviewWriter {
               border:1px solid #3a2a1c;border-radius:8px}
             .noicon{width:96px;height:96px;display:flex;align-items:center;justify-content:center;
               color:var(--dim);border:1px dashed #3a2a1c;border-radius:8px;font-size:12px;flex:0 0 96px}
+            .thumbs{display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+            .top img.sm{width:40px;height:40px;border:1px solid #3a2a1c;border-radius:6px;background:#151210;image-rendering:pixelated}
             .name{font-size:17px;font-weight:600;color:#ffe082}
             .sub{color:var(--dim);font-size:12px;min-height:16px}
             .meta{color:#b9a78f;font-size:12px;margin-top:4px;word-break:break-all}

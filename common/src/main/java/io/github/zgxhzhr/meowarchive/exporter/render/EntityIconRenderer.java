@@ -6,6 +6,8 @@ import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.state.CameraRenderState;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -16,7 +18,9 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.function.Consumer;
 
 /**
@@ -87,6 +91,7 @@ public final class EntityIconRenderer {
             entity.setNoGravity(true);
             entity.tickCount = Math.max(0, options.tick);
             normalizeSpawnState(entity);
+            normalizeGrowth(entity);
 
             EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
             EntityRenderState state = dispatcher.extractEntity(entity, 0.0F);
@@ -245,6 +250,41 @@ public final class EntityIconRenderer {
             } catch (Throwable ignored) {
                 // 调用失败不影响正常渲染
             }
+        }
+    }
+
+    /**
+     * MCreator 的"成长型"实体把模型缩放存在同步数据 growTick 里：
+     * 未生成时默认是负值（本模组 -600 / -1100），渲染时缩放 = 基础值 + growTick * 0.02，
+     * 在默认值下恰好为 0，模型被整体缩成零，离屏截出来就是全透明。
+     * 这里把 growTick 置 0，让模型以基础体型出现；找不到该字段的实体直接跳过。
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void normalizeGrowth(Entity entity) {
+        try {
+            Field accessorField = null;
+            Class<?> type = entity.getClass();
+            while (type != null && accessorField == null) {
+                for (Field field : type.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers())
+                            && "DATA_growTick".equalsIgnoreCase(field.getName())
+                            && EntityDataAccessor.class.isAssignableFrom(field.getType())) {
+                        accessorField = field;
+                        break;
+                    }
+                }
+                type = type.getSuperclass();
+            }
+            if (accessorField == null) {
+                return;
+            }
+            EntityDataAccessor<?> accessor = (EntityDataAccessor<?>) accessorField.get(null);
+            if (accessor != null) {
+                SynchedEntityData data = entity.getEntityData();
+                data.set((EntityDataAccessor) accessor, Integer.valueOf(0));
+            }
+        } catch (Throwable ignored) {
+            // 非成长型实体或同步数据不可写时忽略
         }
     }
 
