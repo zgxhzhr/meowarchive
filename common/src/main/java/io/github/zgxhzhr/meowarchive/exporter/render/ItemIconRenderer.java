@@ -5,6 +5,7 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 
@@ -27,8 +28,11 @@ public final class ItemIconRenderer {
             return;
         }
         try {
+            // 带附魔光效的物品，光效偏移随游戏时间变化，静态图标里就是随机噪点；导出统一去掉光效
+            ItemStack iconStack = stack.copy();
+            iconStack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, false);
             ItemStackRenderState state = new ItemStackRenderState();
-            mc.getItemModelResolver().updateForTopItem(state, stack, ItemDisplayContext.GUI, mc.level, null, 0);
+            mc.getItemModelResolver().updateForTopItem(state, iconStack, ItemDisplayContext.GUI, mc.level, null, 0);
             if (state.isEmpty()) {
                 done.accept(null);
                 return;
