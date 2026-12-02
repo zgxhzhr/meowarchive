@@ -50,6 +50,7 @@ public final class PreviewWriter {
         int blocks = 0;
         int entities = 0;
         int effects = 0;
+        int fluids = 0;
         int withIcon = 0;
         int suspects = 0;
         List<String> noVisual = new ArrayList<>();
@@ -69,6 +70,12 @@ public final class PreviewWriter {
                     }
                 }
                 case EFFECT -> effects++;
+                case FLUID -> {
+                    fluids++;
+                    if (t.noVisual) {
+                        noVisual.add(t.id.toString());
+                    }
+                }
             }
             if (t.icons.containsKey(128) || t.icons.containsKey(32)) {
                 withIcon++;
@@ -83,6 +90,7 @@ public final class PreviewWriter {
                 <tr><th>物品/方块</th><td>name、englishName、registerName、type、maxStacksSize、maxDurability、CreativeTabName、OredictList、smallIcon、largeIcon、kind</td></tr>
                 <tr><th>实体</th><td>name、Englishname、mod、registerName、Icon、IconSmall、iconSource、noVisual、suspect、renderer、kind</td></tr>
                 <tr><th>效果</th><td>name、Englishname、mod、registerName、category、effectCategory、color、instant、Icon、IconSmall、iconSource、iconMode、kind</td></tr>
+                <tr><th>流体</th><td>name、Englishname、mod、registerName、color、bucket、stillTexture、Icon、IconSmall、iconSource、iconMode、kind</td></tr>
                 </tbody></table>""";
         StringBuilder noVisualLine = new StringBuilder();
         if (noVisual.isEmpty()) {
@@ -97,6 +105,7 @@ public final class PreviewWriter {
                 .replace("__BLOCKS__", String.valueOf(blocks))
                 .replace("__ENTITIES__", String.valueOf(entities))
                 .replace("__EFFECTS__", String.valueOf(effects))
+                .replace("__FLUIDS__", String.valueOf(fluids))
                 .replace("__WITHICON__", String.valueOf(withIcon))
                 .replace("__SUSPECTS__", String.valueOf(suspects))
                 .replace("__NOVISUAL__", esc(noVisualLine.toString()))
@@ -114,9 +123,13 @@ public final class PreviewWriter {
         if (t.suspect) {
             badges.append("<span class=\"badge warn\">可疑</span>");
         }
-        String thumb = img == null
-                ? "<div class=\"noicon\">无图标</div>"
-                : "<img src=\"data:image/" + img.mime() + ";base64," + img.base64() + "\" alt=\"\">";
+        Icon small = smallIcon(t);
+        String thumb = "<div class=\"thumbs\">"
+                + (img == null
+                        ? "<div class=\"noicon\">无图标</div>"
+                        : "<img src=\"data:image/" + img.mime() + ";base64," + img.base64() + "\" alt=\"\">")
+                + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
+                + "</div>";
         String meta = meta(t);
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
         return """
@@ -149,6 +162,10 @@ public final class PreviewWriter {
                     t.renderer.isEmpty() ? "" : " · 渲染器 " + t.renderer);
             case EFFECT -> String.format("Effect · %s · %s%s", t.id,
                     t.effectCategory, t.instant ? " · 瞬间" : "");
+            case FLUID -> String.format("Fluid · %s · %s%s", t.id,
+                    t.fluidColor < 0 ? "颜色未知" : String.format("颜色 #%06X", t.fluidColor & 0xFFFFFF),
+                    t.bucket.isEmpty() ? "" : " · 容器 "
+                            + net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(t.bucket.getItem()));
         };
     }
 
@@ -197,6 +214,20 @@ public final class PreviewWriter {
                 o.addProperty("iconSource", "sprite");
                 o.addProperty("iconMode", "nearest");
             }
+            case FLUID -> {
+                o.addProperty("color", t.fluidColor);
+                o.addProperty("bucket", t.bucket.isEmpty() ? ""
+                        : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(t.bucket.getItem()).toString());
+                o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
+                o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
+                o.addProperty("Icon", folded(t, 128));
+                o.addProperty("IconSmall", foldedStillIcon(t, 32));
+                o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
+                o.addProperty("iconMode", "nearest");
+                o.addProperty("IconStill", foldedStill(t, 128));
+                o.addProperty("IconStillSmall", foldedStillIcon(t, 32));
+                o.addProperty("stillIconSource", t.stillIcons.isEmpty() ? "" : t.fluidStillIconSource);
+            }
         }
         o.addProperty("kind", kind);
         return PRETTY.toJson(o);
@@ -217,6 +248,23 @@ public final class PreviewWriter {
             return "<gif " + (4 * ((gif.length + 2) / 3)) + " chars>";
         }
         return folded(t, size);
+    }
+
+    private static String foldedStill(Target t, int size) {
+        var image = t.stillIcons.get(size);
+        if (image == null) {
+            return "";
+        }
+        return "<base64 " + ImageUtil.base64(image).length() + " chars>";
+    }
+
+    /** 流体单面静止图标：有 GIF 时标注 gif 长度，否则沿用 PNG 折叠说明。 */
+    private static String foldedStillIcon(Target t, int size) {
+        byte[] gif = t.stillAnimatedGifs.get(size);
+        if (gif != null) {
+            return "<gif " + (4 * ((gif.length + 2) / 3)) + " chars>";
+        }
+        return foldedStill(t, size);
     }
 
     private static String displayName(Target t) {
@@ -242,6 +290,25 @@ public final class PreviewWriter {
         return image == null ? null : new Icon("png", ImageUtil.base64(image));
     }
 
+    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 小立方体），其余用 32px 主图标。 */
+    private static Icon smallIcon(Target t) {
+        if (t.kind == Target.Kind.FLUID) {
+            byte[] gif = t.stillAnimatedGifs.get(32);
+            if (gif != null) {
+                return new Icon("gif", ImageUtil.base64Gif(gif));
+            }
+            var image = t.stillIcons.get(32);
+            if (image != null) {
+                return new Icon("png", ImageUtil.base64(image));
+            }
+        }
+        byte[] gif = t.animatedGifs.get(32);
+        if (gif != null) {
+            return new Icon("gif", ImageUtil.base64Gif(gif));
+        }
+        var image = t.icons.get(32);
+        return image == null ? null : new Icon("png", ImageUtil.base64(image));
+    }
     private record Icon(String mime, String base64) {
     }
 
@@ -272,6 +339,8 @@ public final class PreviewWriter {
               border:1px solid #3a2a1c;border-radius:8px}
             .noicon{width:96px;height:96px;display:flex;align-items:center;justify-content:center;
               color:var(--dim);border:1px dashed #3a2a1c;border-radius:8px;font-size:12px;flex:0 0 96px}
+            .thumbs{display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+            .top img.sm{width:40px;height:40px;border:1px solid #3a2a1c;border-radius:6px;background:#151210;image-rendering:pixelated}
             .name{font-size:17px;font-weight:600;color:#ffe082}
             .sub{color:var(--dim);font-size:12px;min-height:16px}
             .meta{color:#b9a78f;font-size:12px;margin-top:4px;word-break:break-all}
@@ -298,13 +367,14 @@ public final class PreviewWriter {
             <button class="tab" data-k="item">物品 / 方块</button>
             <button class="tab" data-k="entity">实体</button>
             <button class="tab" data-k="effect">效果</button>
+            <button class="tab" data-k="fluid">流体</button>
             <input type="search" id="q" placeholder="搜索名称 / 英文 / 注册名…">
             </div></header>
             <main id="grid">
             <article class="card intro"><div class="badge">导出概览</div>
             <h2>__NS__</h2>
             <dl class="kv">
-            <dt>条目</dt><dd>__ITEMS__ 物品/方块（__BLOCKS__ 方块） + __ENTITIES__ 实体 + __EFFECTS__ 效果，共 __TOTAL__</dd>
+            <dt>条目</dt><dd>__ITEMS__ 物品/方块（__BLOCKS__ 方块） + __ENTITIES__ 实体 + __EFFECTS__ 效果 + __FLUIDS__ 流体，共 __TOTAL__</dd>
             <dt>图标</dt><dd>__WITHICON__/__TOTAL__</dd>
             <dt>可疑</dt><dd>__SUSPECTS__</dd>
             <dt>无视觉</dt><dd>__NOVISUAL__</dd>
