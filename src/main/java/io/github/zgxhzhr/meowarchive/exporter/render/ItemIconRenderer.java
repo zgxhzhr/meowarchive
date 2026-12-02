@@ -28,6 +28,12 @@ public final class ItemIconRenderer {
         if (stack == null || stack.isEmpty()) {
             return null;
         }
+        // 带附魔光效的物品，光效偏移随游戏时间变化，静态图标里就是随机噪点；导出统一去掉光效
+        stack = stack.copy();
+        if (stack.hasTag()) {
+            stack.getTag().removeTag("Enchantments");
+            stack.getTag().removeTag("StoredEnchantments");
+        }
         OffscreenTarget target = null;
         try {
             target = new OffscreenTarget(size);
