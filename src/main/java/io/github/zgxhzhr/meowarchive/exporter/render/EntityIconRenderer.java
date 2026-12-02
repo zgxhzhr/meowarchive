@@ -51,7 +51,7 @@ public final class EntityIconRenderer {
 
             float tx = size / 2.0F;
             float ty = size * 0.94F;
-            if (appliesOwnYFlip(entity)) {
+            if (isGeckoLib(entity)) {
                 // GeckoLib 渲染器有状态：每绘制一次都会推进动画/姿态，第二次绘制得到的几何
                 // 会与探针不一致（表现为最终图里模型被压扁或只剩一条）。因此只保留探针这一次
                 // 真实绘制，再用 Java2D 裁剪等比合成到目标画布，不再做第二次 GL 绘制。
@@ -189,13 +189,11 @@ public final class EntityIconRenderer {
     }
 
     /**
-     * 该实体的渲染器是否继承了 GeckoLib（3.x 或 4.x）的实体渲染器。
-     * GeckoLib 的 GeoEntityRenderer 继承原版渲染基类但不做内部 -1 翻转，
-     * 因此外层不能再套与原生一致的 -Y 翻转，否则会上下颠倒；同时其渲染器有状态，
-     * 只做一次真实绘制、其余用 Java 合成。
-     * 用反射判断，避免对 GeckoLib 产生编译期硬依赖（老版本没有 GeckoLib 也无害）。
+     * 该实体的渲染器是否来自 GeckoLib（3.x/4.x）。
+     * 这类渲染器每绘制一次都会推进动画状态，探针与最终两次绘制的几何可能不一致，
+     * 因此只做一次真实绘制，其余交给 Java 合成。用反射判断，避免编译期硬依赖。
      */
-    private static boolean appliesOwnYFlip(Entity entity) {
+    private static boolean isGeckoLib(Entity entity) {
         try {
             Object renderer = Minecraft.getMinecraft().getRenderManager().getEntityRenderObject(entity);
             if (renderer == null) {
@@ -252,7 +250,7 @@ public final class EntityIconRenderer {
             // 原版 RenderLivingBase 内部自带 scale(-1,-1,1)，与外层 -Y 翻转相抵后才是正立；
             // GeckoLib 的 GeoEntityRenderer 不做内部翻转，若仍套用外层 -Y 会整体上下颠倒，
             // 因此对这类渲染器改用正向 Y 缩放。
-            GlStateManager.scale(scale, appliesOwnYFlip(entity) ? scale : -scale, scale);
+            GlStateManager.scale(scale, -scale, scale);
             RenderHelper.enableStandardItemLighting();
             mc.getRenderManager().renderEntity(entity, 0.0D, 0.0D, 0.0D, yaw, 0.0F, false);
             RenderHelper.disableStandardItemLighting();
@@ -358,7 +356,7 @@ public final class EntityIconRenderer {
                 return null;
             }
             BufferedImage framed;
-            if (appliesOwnYFlip(entity)) {
+            if (isGeckoLib(entity)) {
                 // GeckoLib 的渲染器有状态：再画一次会推进动画/姿态，几何与探针那次不一致，
                 // 表现为最终图里模型被压扁或只剩一条。只保留探针那次的像素，交给 Java2D 合成。
                 int[] box = contentBox(raw);
@@ -692,7 +690,7 @@ public final class EntityIconRenderer {
             if (pitch != 0.0F) {
                 GlStateManager.rotate(pitch, 1.0F, 0.0F, 0.0F);
             }
-            GlStateManager.scale(scale, appliesOwnYFlip(entity) ? scale : -scale, scale);
+            GlStateManager.scale(scale, -scale, scale);
             RenderHelper.enableStandardItemLighting();
             mc.getRenderManager().renderEntity(entity, 0.0D, 0.0D, 0.0D, entity.rotationYaw, 0.0F, false);
             RenderHelper.disableStandardItemLighting();
