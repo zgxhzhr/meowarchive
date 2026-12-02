@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
@@ -51,8 +52,11 @@ public final class ItemIconRenderer {
             // 不走 GuiGraphics.renderItem：它按模型的 gui_light 决定打光，
             // 3D 方块在 GUI 里只有 0.4~0.5 的亮度，导出到透明背景上明显偏暗。
             // 统一改用平面打光（三面亮度接近），并给 3D 模型补一点亮度。
+            // 带附魔光效的物品，光效偏移随游戏时间变化，静态图标里就是随机噪点；导出统一去掉光效
+            ItemStack iconStack = stack.copy();
+            iconStack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, false);
             ItemStackRenderState state = new ItemStackRenderState();
-            mc.getItemModelResolver().updateForTopItem(state, stack, ItemDisplayContext.GUI,
+            mc.getItemModelResolver().updateForTopItem(state, iconStack, ItemDisplayContext.GUI,
                     false, mc.level, mc.player, 0);
             if (state.isEmpty()) {
                 return null;
