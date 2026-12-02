@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.client;
 
+import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
@@ -21,6 +22,11 @@ public final class ClientEvents {
 
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase == TickEvent.Phase.START) {
+            // 必须在原版处理按键前读取中键，才能拦住创造模式的选取方块
+            SingleEntityPicker.tick();
+            return;
+        }
         if (event.phase != TickEvent.Phase.END) {
             return;
         }

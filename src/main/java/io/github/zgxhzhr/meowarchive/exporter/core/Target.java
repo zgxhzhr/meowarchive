@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.core;
 
 import net.minecraft.entity.Entity;
+import net.minecraft.fluid.Fluid;
 import net.minecraft.item.ItemStack;
 import net.minecraft.potion.Potion;
 import net.minecraft.util.ResourceLocation;
@@ -11,7 +12,7 @@ import java.util.Map;
 
 public final class Target {
     public enum Kind {
-        ITEM("items"), ENTITY("entities"), EFFECT("effects");
+        ITEM("items"), ENTITY("entities"), EFFECT("effects"), FLUID("fluids");
 
         public final String key;
 
@@ -25,9 +26,12 @@ public final class Target {
     public final ItemStack stack;
     public final Class<? extends Entity> entityClass;
     public final Potion effect;
+    public final Fluid fluid;
     public final Map<Integer, BufferedImage> icons = new LinkedHashMap<>();
     /** 物品：平面动画模型导出的 GIF 字节，按图标尺寸存放。 */
     public final Map<Integer, byte[]> animatedGifs = new LinkedHashMap<>();
+    /** 流体：单面静止贴图的动画 GIF 字节（小图标用），按图标尺寸存放。 */
+    public final Map<Integer, byte[]> stillAnimatedGifs = new LinkedHashMap<>();
     public String nameZh = "";
     public String nameEn = "";
     public String creativeTab = "未知";
@@ -46,26 +50,45 @@ public final class Target {
     public boolean instant;
     public String effectCategory = "";
     public int expectedColorCount;
+    /** 流体：同流体的桶物品，取不到时为空栈。 */
+    public ItemStack bucket = ItemStack.EMPTY;
+    /** 流体：静止贴图，取不到时为 null。 */
+    public ResourceLocation stillTexture;
+    /** 流体：着色（ARGB），-1 表示未知。 */
+    public int fluidColor = -1;
+    /** 流体：实际使用的图标来源（cube / texture / bucket / 空）。 */
+    public String fluidIconSource = "";
+    /** 流体：流动贴图（立方体侧面），取不到时为 null。 */
+    public ResourceLocation flowingTexture;
+    /** 流体：旧的平面图标（静止贴图/桶），保留给调用方。 */
+    public final Map<Integer, BufferedImage> stillIcons = new LinkedHashMap<>();
+    /** 流体：平面图标的来源（texture / bucket / 空）。 */
+    public String fluidStillIconSource = "";
 
     private Target(Kind kind, ResourceLocation id, ItemStack stack,
-                   Class<? extends Entity> entityClass, Potion effect) {
+                   Class<? extends Entity> entityClass, Potion effect, Fluid fluid) {
         this.kind = kind;
         this.id = id;
         this.stack = stack;
         this.entityClass = entityClass;
         this.effect = effect;
+        this.fluid = fluid;
     }
 
     public static Target item(ResourceLocation id, ItemStack stack) {
-        return new Target(Kind.ITEM, id, stack, null, null);
+        return new Target(Kind.ITEM, id, stack, null, null, null);
     }
 
     public static Target entity(ResourceLocation id, Class<? extends Entity> entityClass) {
-        return new Target(Kind.ENTITY, id, null, entityClass, null);
+        return new Target(Kind.ENTITY, id, null, entityClass, null, null);
     }
 
     public static Target effect(ResourceLocation id, Potion effect) {
-        return new Target(Kind.EFFECT, id, null, null, effect);
+        return new Target(Kind.EFFECT, id, null, null, effect, null);
+    }
+
+    public static Target fluid(ResourceLocation id, Fluid fluid) {
+        return new Target(Kind.FLUID, id, null, null, null, fluid);
     }
 
     public String path() {

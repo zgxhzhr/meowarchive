@@ -6,12 +6,17 @@ import com.google.gson.JsonParser;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
+import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
+import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.passive.EntityTameable;
+import net.minecraft.fluid.EmptyFluid;
+import net.minecraft.fluid.Fluid;
+import net.minecraft.fluid.IFluidState;
 import net.minecraft.init.Items;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemBlock;
@@ -22,8 +27,10 @@ import net.minecraft.resources.IResource;
 import net.minecraft.resources.IResourceManager;
 import net.minecraft.util.NonNullList;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.registry.IRegistry;
 import net.minecraft.util.text.ITextComponent;
 import net.minecraft.util.text.TextComponentTranslation;
+import net.minecraftforge.fluids.IFluidBlock;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.io.BufferedReader;
@@ -34,8 +41,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 public final class RegistryScanner {
@@ -128,7 +137,252 @@ public final class RegistryScanner {
                 out.add(t);
             }
         }
+        if (request.kinds.contains(Target.Kind.FLUID)) {
+            scanFluids(request, lang, out);
+        }
         return out;
+    }
+
+    /**
+     * 1.13.2 没有 ForgeRegistries.FLUIDS，实际登记在 {@link IRegistry#field_212619_h}；
+     * 同时补扫实现了旧版 {@link IFluidBlock} 的方块，模组常在方块上声明贴图与颜色。
+     */
+    private static void scanFluids(ExportRequest request, LanguagePair lang, List<Target> out) {
+        Set<String> seen = new LinkedHashSet<>();
+        IRegistry<Fluid> registry = IRegistry.field_212619_h;
+        for (Object element : (Iterable<?>) registry) {
+            Fluid fluid = (Fluid) element;
+            ResourceLocation id = registry.getKey(fluid);
+            if (id == null || fluid instanceof EmptyFluid || !request.namespaces.contains(id.getNamespace())) {
+                continue;
+            }
+            // 流体注册表里 source 与 flowing 各一条，只导出 source
+            if (!fluid.isSource(fluid.getDefaultState())) {
+                continue;
+            }
+            addFluid(out, seen, id, fluid, null, lang);
+        }
+        for (Block block : ForgeRegistries.BLOCKS) {
+            if (!(block instanceof IFluidBlock)) {
+                continue;
+            }
+            ResourceLocation blockId = block.getRegistryName();
+            if (blockId == null || !request.namespaces.contains(blockId.getNamespace())) {
+                continue;
+            }
+            net.minecraftforge.fluids.Fluid legacy = ((IFluidBlock) block).getFluid();
+            if (legacy == null) {
+                continue;
+            }
+            ResourceLocation id = fluidId(blockId, legacy);
+            if (id == null || seen.contains(id.toString())) {
+                continue;
+            }
+            IFluidState state = block.getFluidState(block.getDefaultState());
+            Fluid fluid = state == null ? null : state.getFluid();
+            if (fluid == null) {
+                fluid = IRegistry.field_212619_h.get(new ResourceLocation("minecraft", "empty"));
+            }
+            if (fluid == null) {
+                continue;
+            }
+            addFluid(out, seen, id, fluid, legacy, lang);
+        }
+    }
+
+    private static void addFluid(List<Target> out, Set<String> seen, ResourceLocation id,
+                                 Fluid fluid, net.minecraftforge.fluids.Fluid legacy, LanguagePair lang) {
+        Target t = Target.fluid(id, fluid);
+        Item bucket = fluid.getFilledBucket();
+        if (bucket != null && bucket != Items.AIR) {
+            t.bucket = new ItemStack(bucket);
+        }
+        if (legacy != null) {
+            ResourceLocation still = legacy.getStill();
+            ResourceLocation flowing = legacy.getFlowing();
+            if (usable(still)) {
+                t.stillTexture = still;
+            }
+            if (usable(flowing)) {
+                t.flowingTexture = flowing;
+            }
+            t.fluidColor = legacy.getColor();
+        }
+        if (isVanilla(id, "water")) {
+            if (t.stillTexture == null) {
+                t.stillTexture = new ResourceLocation("minecraft", "block/water_still");
+            }
+            if (t.flowingTexture == null) {
+                t.flowingTexture = new ResourceLocation("minecraft", "block/water_flow");
+            }
+            if (t.fluidColor < 0 || (t.fluidColor & 0xFFFFFF) == 0xFFFFFF) {
+                // 原版水靠群系着色，无状态接口常返回白色或未知，用默认水色
+                t.fluidColor = 0xFF3F76E4;
+            }
+        } else if (isVanilla(id, "lava")) {
+            if (t.stillTexture == null) {
+                t.stillTexture = new ResourceLocation("minecraft", "block/lava_still");
+            }
+            if (t.flowingTexture == null) {
+                t.flowingTexture = new ResourceLocation("minecraft", "block/lava_flow");
+            }
+            if ((t.fluidColor & 0xFFFFFF) == 0xFFFFFF) {
+                // 岩浆贴图自带颜色，未知着色时不做乘法
+                t.fluidColor = -1;
+            }
+        }
+        if (t.stillTexture == null) {
+            t.stillTexture = guessStillTexture(id);
+        }
+        if (t.flowingTexture == null) {
+            t.flowingTexture = guessFlowingTexture(id, t.stillTexture);
+        }
+        fillFluidNames(t, lang, id, legacy);
+        seen.add(id.toString());
+        out.add(t);
+    }
+
+    private static boolean usable(ResourceLocation texture) {
+        return texture != null && texture.getPath() != null && !texture.getPath().isEmpty();
+    }
+
+    /** 旧版流体名可能自带命名空间；否则沿用流体方块的注册名。 */
+    private static ResourceLocation fluidId(ResourceLocation blockId,
+                                            net.minecraftforge.fluids.Fluid legacy) {
+        String name = legacy.getName();
+        if (name != null && name.indexOf(':') > 0) {
+            try {
+                return new ResourceLocation(name);
+            } catch (Throwable ignored) {
+                // 名字不合法时退回方块注册名
+            }
+        }
+        return blockId;
+    }
+
+    private static boolean isVanilla(ResourceLocation id, String path) {
+        return "minecraft".equals(id.getNamespace()) && path.equals(id.getPath());
+    }
+
+    /** 流体没有统一的 descriptionId：依次试 fluid / block / 桶物品，最后用注册名转写。 */
+    private static void fillFluidNames(Target t, LanguagePair lang, ResourceLocation id,
+                                       net.minecraftforge.fluids.Fluid legacy) {
+        if (t.bucket != null && !t.bucket.isEmpty()) {
+            // 桶名已经带材质等参数（如格雷科技的 %s 桶），比原始键更可靠
+            fillNames(t, lang, t.bucket.getTranslationKey(), t.bucket::getDisplayName);
+        }
+        String fromLegacy = legacy == null ? null : legacy.getUnlocalizedName();
+        String[] candidates = {
+                fromLegacy,
+                "fluid." + id.getNamespace() + "." + id.getPath(),
+                "block." + id.getNamespace() + "." + id.getPath(),
+                "item." + id.getNamespace() + "." + id.getPath() + "_bucket",
+                "item." + id.getNamespace() + "." + id.getPath(),
+        };
+        for (String key : candidates) {
+            if (key == null || key.isEmpty()) {
+                continue;
+            }
+            if (t.nameZh.isEmpty()) {
+                t.nameZh = resolve(lang.zh, key);
+            }
+            if (t.nameEn.isEmpty()) {
+                t.nameEn = resolve(lang.en, key);
+            }
+            if (!t.nameZh.isEmpty() && !t.nameEn.isEmpty()) {
+                break;
+            }
+        }
+        // 桶名（如“乙酸桶 / Acetic Acid Bucket”）属于容器，流体资料应显示为“乙酸流体 / Acetic Acid Fluid”
+        t.nameZh = toFluidName(t.nameZh, true);
+        t.nameEn = toFluidName(t.nameEn, false);
+        fillFallbackName(t);
+    }
+
+    /** 把沿用的桶名改写成流体名：去掉结尾的「桶 / Bucket」，换成「流体 / Fluid」。 */
+    private static String toFluidName(String name, boolean zh) {
+        if (name == null || name.isEmpty()) {
+            return name;
+        }
+        String trimmed = name.trim();
+        if (zh) {
+            if (trimmed.endsWith("桶")) {
+                String base = trimmed.substring(0, trimmed.length() - 1).trim();
+                if (!base.isEmpty()) {
+                    return base + "流体";
+                }
+            }
+            return trimmed;
+        }
+        int suffix = "bucket".length();
+        if (trimmed.length() > suffix
+                && trimmed.regionMatches(true, trimmed.length() - suffix, "bucket", 0, suffix)) {
+            String base = trimmed.substring(0, trimmed.length() - suffix).trim();
+            if (!base.isEmpty()) {
+                return base + " Fluid";
+            }
+        }
+        return trimmed;
+    }
+
+    /** 模组漏写翻译时用注册名转写英文名，避免 JSON 里名称双空。 */
+    private static void fillFallbackName(Target t) {
+        if (!t.nameEn.isEmpty()) {
+            return;
+        }
+        if (!t.nameZh.isEmpty()) {
+            t.nameEn = t.nameZh;
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String part : t.id.getPath().split("_")) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+        }
+        t.nameEn = sb.toString();
+    }
+
+    /** 无平台接口时按原版命名习惯猜静止贴图。 */
+    private static ResourceLocation guessStillTexture(ResourceLocation id) {
+        for (String dir : new String[]{"block", "fluid"}) {
+            ResourceLocation candidate = new ResourceLocation(
+                    id.getNamespace(), "textures/" + dir + "/" + id.getPath() + "_still.png");
+            if (exists(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /** 有静止贴图时按 _still → _flow 的命名习惯猜流动贴图。 */
+    private static ResourceLocation guessFlowingTexture(ResourceLocation id, ResourceLocation still) {
+        if (still != null) {
+            String path = still.getPath();
+            if (path.endsWith("_still.png")) {
+                ResourceLocation candidate = new ResourceLocation(
+                        still.getNamespace(), path.substring(0, path.length() - "_still.png".length()) + "_flow.png");
+                if (exists(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+        for (String dir : new String[]{"block", "fluid"}) {
+            ResourceLocation candidate = new ResourceLocation(
+                    id.getNamespace(), "textures/" + dir + "/" + id.getPath() + "_flow.png");
+            if (exists(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static boolean exists(ResourceLocation location) {
+        return FluidIconRenderer.resource(Minecraft.getInstance().getResourceManager(), location) != null;
     }
 
     private static void fillNames(Target t, LanguagePair lang, String key,

@@ -46,6 +46,7 @@ public final class TargetPickerScreen extends GuiScreen {
     private WoodButton itemsButton;
     private WoodButton entitiesButton;
     private WoodButton effectsButton;
+    private WoodButton fluidsButton;
     private String selectedNamespace = "";
     private boolean nsOpen;
     private int nsScroll;
@@ -121,7 +122,7 @@ public final class TargetPickerScreen extends GuiScreen {
         addButton(nsButton);
 
         int gap = 4;
-        int kindW = (contentW - gap * 2) / 3;
+        int kindW = (contentW - gap * 3) / 4;
         int kindY = panelY + 77;
         itemsButton = new WoodButton(2, contentLeft, kindY, kindW, 20, "物品",
                 () -> toggleKind(Target.Kind.ITEM)).withCheckBox(kinds.contains(Target.Kind.ITEM));
@@ -132,6 +133,9 @@ public final class TargetPickerScreen extends GuiScreen {
         effectsButton = new WoodButton(4, contentLeft + (kindW + gap) * 2, kindY, kindW, 20, "效果",
                 () -> toggleKind(Target.Kind.EFFECT)).withCheckBox(kinds.contains(Target.Kind.EFFECT));
         addButton(effectsButton);
+        fluidsButton = new WoodButton(6, contentLeft + (kindW + gap) * 3, kindY, kindW, 20, "流体",
+                () -> toggleKind(Target.Kind.FLUID)).withCheckBox(kinds.contains(Target.Kind.FLUID));
+        addButton(fluidsButton);
 
         actionY = panelY + panelH - PAD - 20;
         gridY = panelY + 102;
@@ -157,6 +161,9 @@ public final class TargetPickerScreen extends GuiScreen {
         itemsButton.setChecked(kinds.contains(Target.Kind.ITEM));
         entitiesButton.setChecked(kinds.contains(Target.Kind.ENTITY));
         effectsButton.setChecked(kinds.contains(Target.Kind.EFFECT));
+        if (fluidsButton != null) {
+            fluidsButton.setChecked(kinds.contains(Target.Kind.FLUID));
+        }
         nsOpen = false;
         rebuildNamespaces();
         scroll = 0;
@@ -349,6 +356,14 @@ public final class TargetPickerScreen extends GuiScreen {
             renderItemIcon(target.stack, x, y);
         } else if (target.kind == Target.Kind.EFFECT) {
             MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15, 0xFF000000 | (target.color & 0xFFFFFF));
+        } else if (target.kind == Target.Kind.FLUID) {
+            // 流体用对应桶物品做预览；没有桶时用品红色块
+            if (!target.bucket.isEmpty()) {
+                renderItemIcon(target.bucket, x, y);
+            } else {
+                int color = target.fluidColor < 0 ? 0x3F76E4 : target.fluidColor & 0xFFFFFF;
+                MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15, 0xFF000000 | color);
+            }
         } else {
             MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15, 0xFF1F4040);
             String letter = target.id.getPath().isEmpty() ? "?"
@@ -388,7 +403,15 @@ public final class TargetPickerScreen extends GuiScreen {
         Target target = filtered.get(idx);
         String name = !target.nameZh.isEmpty() ? target.nameZh
                 : (!target.nameEn.isEmpty() ? target.nameEn : target.id.getPath());
-        drawHoveringText(Arrays.asList(name, target.id.toString()), mouseX, mouseY);
+        List<String> lines = new ArrayList<>();
+        lines.add(name);
+        lines.add(target.id.toString());
+        if (target.kind == Target.Kind.FLUID) {
+            lines.add(target.stillTexture == null ? "静止贴图：未找到" : "静止贴图：" + target.stillTexture);
+            lines.add(target.bucket.isEmpty() ? "容器：无"
+                    : "容器：" + target.bucket.getDisplayName().getUnformattedComponentText());
+        }
+        drawHoveringText(lines, mouseX, mouseY);
     }
 
     @Override
