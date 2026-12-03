@@ -15,7 +15,6 @@ import net.minecraft.world.item.ItemStack;
 
 import javax.imageio.ImageIO;
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,8 +36,8 @@ import java.util.Set;
 public final class AnimatedIconRenderer {
     /** 全局周期上限（tick），超出时退回最大层周期。 */
     private static final int MAX_TICKS = 1200;
-    /** 物品模型空间固定为 16×16，最终再缩放到目标尺寸。 */
-    private static final int CANVAS = 16;
+    /** 烘焙面的模型坐标范围与输出图标的像素尺寸独立。 */
+    private static final float MODEL_SPACE = 16.0F;
     /** 未公开 ItemColors，按类型反射取一次并缓存。 */
     private static ItemColors itemColors;
     private static boolean itemColorsResolved;
@@ -282,58 +281,78 @@ public final class AnimatedIconRenderer {
 
         List<BufferedImage> frames = new ArrayList<>();
         List<Integer> delays = new ArrayList<>();
+        BufferedImage[] activeFrames = new BufferedImage[layers.size()];
+        int[] activeTints = new int[layers.size()];
+        ItemColors colors = itemColors(mc);
         BufferedImage previous = null;
         int run = 0;
-        int distinct = 0;
         for (int tick = 0; tick < total; tick++) {
-            BufferedImage canvas = composeTick(layers, tick, stack, mc);
+            if (!updateFrames(layers, tick, stack, colors, activeFrames, activeTints)) {
+                run++;
+                continue;
+            }
+            BufferedImage canvas = composeTick(layers, activeFrames, activeTints, size);
             if (previous != null && same(previous, canvas)) {
                 run++;
                 continue;
             }
             if (previous != null) {
-                frames.add(scale(previous, size));
+                frames.add(previous);
                 delays.add(run * 50);
-                distinct++;
             }
             previous = canvas;
             run = 1;
         }
         if (previous != null) {
-            frames.add(scale(previous, size));
+            frames.add(previous);
             delays.add(run * 50);
-            distinct++;
         }
-        if (distinct < 2) {
+        if (frames.size() < 2) {
             return null;
         }
         return new AnimatedIcon(frames, delays);
     }
 
-    /** 按每个面的映射逐像素采样叠加，遮罩裁出的面只覆盖对应区域。 */
-    private static BufferedImage composeTick(List<Layer> layers, int tick, ItemStack stack, Minecraft mc) {
-        int[] pixels = new int[CANVAS * CANVAS];
-        ItemColors colors = itemColors(mc);
-        for (Layer layer : layers) {
+    /** 每个 tick 仍查询着色；帧与着色均相同才复用上次合成结果。 */
+    private static boolean updateFrames(List<Layer> layers, int tick, ItemStack stack, ItemColors colors,
+                                        BufferedImage[] activeFrames, int[] activeTints) {
+        boolean changed = false;
+        for (int i = 0; i < layers.size(); i++) {
+            Layer layer = layers.get(i);
             BufferedImage frame = layer.frameAt(tick);
+            int tint = -1;
+            if (layer.tint >= 0 && colors != null) {
+                int color = colors.getColor(stack, layer.tint);
+                if ((color & 0xFFFFFF) != 0xFFFFFF) {
+                    tint = color;
+                }
+            }
+            changed |= frame != activeFrames[i] || tint != activeTints[i];
+            activeFrames[i] = frame;
+            activeTints[i] = tint;
+        }
+        return changed;
+    }
+
+    /** 按每个面的映射逐像素采样叠加，遮罩裁出的面只覆盖对应区域。 */
+    private static BufferedImage composeTick(List<Layer> layers, BufferedImage[] activeFrames, int[] activeTints,
+                                             int size) {
+        int[] pixels = new int[size * size];
+        float step = MODEL_SPACE / size;
+        for (int i = 0; i < layers.size(); i++) {
+            BufferedImage frame = activeFrames[i];
             int width = frame.getWidth();
             int height = frame.getHeight();
             int[] source = frame.getRGB(0, 0, width, height, null, 0, width);
-            int tintColor = -1;
-            if (layer.tint >= 0 && colors != null) {
-                int color = colors.getColor(stack, layer.tint);
-                if (color != -1 && (color & 0xFFFFFF) != 0xFFFFFF) {
-                    tintColor = color;
-                }
-            }
-            QuadMapping mapping = layer.mapping;
-            for (int py = 0; py < CANVAS; py++) {
-                float modelY = CANVAS - (py + 0.5F);
+            int tintColor = activeTints[i];
+            QuadMapping mapping = layers.get(i).mapping;
+            for (int py = 0; py < size; py++) {
+                float modelY = MODEL_SPACE - (py + 0.5F) * step;
                 if (modelY < mapping.minY || modelY > mapping.maxY) {
                     continue;
                 }
-                for (int px = 0; px < CANVAS; px++) {
-                    float modelX = px + 0.5F;
+                for (int px = 0; px < size; px++) {
+                    float modelX = (px + 0.5F) * step;
                     if (modelX < mapping.minX || modelX > mapping.maxX) {
                         continue;
                     }
@@ -348,13 +367,13 @@ public final class AnimatedIconRenderer {
                     if (tintColor != -1) {
                         color = tintPixel(color, tintColor);
                     }
-                    int index = py * CANVAS + px;
+                    int index = py * size + px;
                     pixels[index] = blend(pixels[index], color);
                 }
             }
         }
-        BufferedImage canvas = new BufferedImage(CANVAS, CANVAS, BufferedImage.TYPE_INT_ARGB);
-        canvas.setRGB(0, 0, CANVAS, CANVAS, pixels, 0, CANVAS);
+        BufferedImage canvas = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        canvas.setRGB(0, 0, size, size, pixels, 0, size);
         return canvas;
     }
 
@@ -457,19 +476,6 @@ public final class AnimatedIconRenderer {
         int g = (sg * sa + dg * da * (255 - sa) / 255) / outA;
         int b = (sb * sa + db * da * (255 - sa) / 255) / outA;
         return (outA << 24) | (r << 16) | (g << 8) | b;
-    }
-
-    private static BufferedImage scale(BufferedImage src, int size) {
-        if (src.getWidth() == size && src.getHeight() == size) {
-            return src;
-        }
-        BufferedImage out = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = out.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-        g.drawImage(src, 0, 0, size, size, null);
-        g.dispose();
-        return out;
     }
 
     private static boolean same(BufferedImage a, BufferedImage b) {
