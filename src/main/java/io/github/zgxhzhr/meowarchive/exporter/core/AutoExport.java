@@ -22,6 +22,7 @@ import java.nio.file.Path;
 public final class AutoExport {
     private static final Gson GSON = new Gson();
     private static boolean loaded;
+    private static boolean autoConfirm = true;
     private static String namespace = "";
     private static String world = "";
     private static boolean exitWhenDone;
@@ -42,6 +43,7 @@ public final class AutoExport {
         if (!loaded) {
             load();
         }
+        AutoConfirmScreens.onClientTick(Minecraft.getMinecraft());
         if (namespace.isEmpty()) {
             return;
         }
@@ -141,6 +143,7 @@ public final class AutoExport {
 
     private static void load() {
         loaded = true;
+        AutoConfirmScreens.reset();
         Path path = ClientPlatform.configDir().resolve("meowarchive-auto.json");
         if (Files.isRegularFile(path)) {
             try {
@@ -148,6 +151,7 @@ public final class AutoExport {
                 JsonObject json = GSON.fromJson(text, JsonObject.class);
                 if (json != null) {
                     namespace = json.has("namespace") ? json.get("namespace").getAsString() : "";
+                    autoConfirm = !json.has("autoConfirm") || json.get("autoConfirm").getAsBoolean();
                     world = json.has("world") ? json.get("world").getAsString() : "";
                     exitWhenDone = json.has("exitWhenDone") && json.get("exitWhenDone").getAsBoolean();
                     if (json.has("timeoutSeconds")) {
@@ -170,9 +174,26 @@ public final class AutoExport {
             } catch (NumberFormatException ignored) {
             }
         }
+        String propWorld = System.getProperty("meowarchive.autoWorld", "");
+        if (!propWorld.isEmpty()) {
+            world = propWorld;
+        }
+        String propConfirm = System.getProperty("meowarchive.autoConfirm", "");
+        if (!propConfirm.isEmpty()) {
+            autoConfirm = Boolean.parseBoolean(propConfirm);
+        }
         if (!namespace.isEmpty()) {
             ExporterLog.LOG.info("自动导出已配置：namespace={}, exit={}, timeout={}s",
                     namespace, exitWhenDone, timeoutSeconds);
         }
+    }
+
+    /** 无人值守判据：配置了 world 才代表可以自动点确认框。 */
+    static boolean isUnattended() {
+        return world != null && !world.isEmpty();
+    }
+
+    static boolean isAutoConfirmEnabled() {
+        return autoConfirm;
     }
 }
