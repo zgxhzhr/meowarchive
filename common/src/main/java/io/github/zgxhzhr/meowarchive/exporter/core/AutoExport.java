@@ -20,6 +20,7 @@ import java.nio.file.Path;
 public final class AutoExport {
     private static final Gson GSON = new Gson();
     private static boolean loaded;
+    private static boolean autoConfirm = true;
     private static String namespace = "";
     private static String world = "";
     private static boolean exitWhenDone;
@@ -41,6 +42,7 @@ public final class AutoExport {
         if (!loaded) {
             load();
         }
+        AutoConfirmScreens.onClientTick(Minecraft.getInstance());
         if (!tickLogged) {
             tickLogged = true;
             Minecraft first = Minecraft.getInstance();
@@ -139,6 +141,7 @@ public final class AutoExport {
 
     private static void load() {
         loaded = true;
+        AutoConfirmScreens.reset();
         Path path = Services.PLATFORM.gameDir().resolve("config").resolve("meowarchive-auto.json");
         ExporterLog.LOG.info("AutoExport 读取配置 {}（存在={}）", path, Files.isRegularFile(path));
         if (Files.isRegularFile(path)) {
@@ -146,6 +149,7 @@ public final class AutoExport {
                 JsonObject json = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), JsonObject.class);
                 if (json != null) {
                     namespace = json.has("namespace") ? json.get("namespace").getAsString() : "";
+                    autoConfirm = !json.has("autoConfirm") || json.get("autoConfirm").getAsBoolean();
                     world = json.has("world") ? json.get("world").getAsString() : "";
                     exitWhenDone = json.has("exitWhenDone") && json.get("exitWhenDone").getAsBoolean();
                 }
@@ -158,8 +162,25 @@ public final class AutoExport {
             namespace = prop;
             exitWhenDone = Boolean.getBoolean("meowarchive.autoExit");
         }
+        String propWorld = System.getProperty("meowarchive.autoWorld", "");
+        if (!propWorld.isEmpty()) {
+            world = propWorld;
+        }
+        String propConfirm = System.getProperty("meowarchive.autoConfirm", "");
+        if (!propConfirm.isEmpty()) {
+            autoConfirm = Boolean.parseBoolean(propConfirm);
+        }
         if (!namespace.isBlank()) {
             ExporterLog.LOG.info("自动导出已配置：namespace={}, exit={}", namespace, exitWhenDone);
         }
+    }
+
+    /** 无人值守判据：配置了 world 才代表可以自动点确认框。 */
+    static boolean isUnattended() {
+        return world != null && !world.isEmpty();
+    }
+
+    static boolean isAutoConfirmEnabled() {
+        return autoConfirm;
     }
 }
