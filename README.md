@@ -30,7 +30,7 @@ MIT License。
 | 模式 | 行为 |
 |---|---|
 | 完整导出（JSON + 图标） | 渲染图标、写 `<namespace>/icons` PNG，并写出 JSON |
-| 只导出 JSON | 不渲染，图标字段为空，只写 JSON |
+| 只导出 JSON | 不写 PNG/GIF 文件；图标仍会按 32/128 渲染，并以 base64 内嵌到 JSON 的图标字段，同时生成预览页 |
 | 只导出图标 | 只写 `<namespace>/icons` PNG，不写 JSON |
 | 导出单个图标 | 打开条目搜索列表，选一个物品/实体/效果，只导它的图 |
 
@@ -82,7 +82,7 @@ meowarchive-export/
 | `sizes` | 图标尺寸列表，缺省 `[32, 128]` |
 | `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
 | `effectNeutral` | 状态效果导出名，默认 `BUFF` |
-| `embedIcons` | 预览页是否内嵌图标，默认 `true` |
+| `embedIcons` | 是否把图标内嵌进 JSON 与预览页，默认 `true`（当前版本固定内嵌） |
 | `animatedIcons` | 是否额外导出动画 GIF，默认 `true` |
 | `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
 | `autoConfirm` | 自动确认启动提示，默认 `true` |
