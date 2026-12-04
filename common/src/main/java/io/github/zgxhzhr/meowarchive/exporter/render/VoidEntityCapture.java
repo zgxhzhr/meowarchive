@@ -52,8 +52,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     /** 实体站位（虚空维度内固定点）。 */
     private static final Vec3 SPAWN = new Vec3(0.5, 129.0, 0.5);
-    /** 相机朝向：面向 -Z（实体在正前方）。 */
+    /** 相机基准朝向：面向 -Z（实体在正前方）。 */
     private static final float CAM_YAW = 180.0F;
+    /** 水平偏角：绕实体转一点，避免完全正对，侧面细节更清楚。 */
+    private static final double CAM_YAW_OFFSET_DEG = 25.0;
+    /** 俯视角度：镜头抬高一点，能看到顶面细节。 */
+    private static final double CAM_ELEVATION_DEG = 15.0;
     /** 首次进入维度的等待 tick 数（等维度切换+区块）。 */
     private static final int WAIT_DIMENSION = 30;
     /** 后续实体的等待 tick 数（等实体同步）。 */
@@ -97,6 +101,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     /** 机位（脚底坐标）与俯仰，供重新传送时复用。 */
     private volatile Vec3 camPos;
     private volatile float camPitch;
+    private volatile float camYaw = CAM_YAW;
     /** 机位漂移后重新传送的次数上限。 */
     private int reteleports;
 
@@ -181,6 +186,23 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             fail(type, "void dimension missing");
             return;
         }
+        // 有些模组实体没有注册客户端渲染器。这类实体一旦被召唤进世界，
+        // 原版在实体渲染阶段取 renderer 会得到 null 并抛 NPE，直接崩掉整个客户端。
+        // 所以召唤前先检查，缺失就判定失败，交给离屏渲染兜底（其内部会吞掉异常返回 null）。
+        try {
+            Entity probe = type.create(mc.level);
+            if (probe == null) {
+                fail(type, "probe create returned null");
+                return;
+            }
+            if (mc.getEntityRenderDispatcher().getRenderer(probe) == null) {
+                fail(type, "no client renderer");
+                return;
+            }
+        } catch (Throwable t) {
+            fail(type, "probe failed: " + t);
+            return;
+        }
 
         current = type;
         hiRes = null;
@@ -244,10 +266,19 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 double wid = Math.max(0.6, e.getBbWidth());
                 double dist = Math.max(2.4, Math.max(h, wid) * 1.9 + 0.8);
                 double centerY = SPAWN.y + h * 0.5;
-                double eyeY = centerY + 0.3;
-                float pitch = (float) Math.toDegrees(Math.atan2(eyeY - centerY, dist));
-                camPos = new Vec3(SPAWN.x, eyeY, SPAWN.z + dist);
+                // 绕实体偏转一点 + 抬高俯视，比正对更能看清侧面与顶面细节
+                double yawRad = Math.toRadians(CAM_YAW_OFFSET_DEG);
+                double camX = SPAWN.x + dist * Math.sin(yawRad);
+                double camZ = SPAWN.z + dist * Math.cos(yawRad);
+                float yaw = (float) (CAM_YAW - CAM_YAW_OFFSET_DEG);
+                double eyeY = centerY + dist * Math.tan(Math.toRadians(CAM_ELEVATION_DEG));
+                float pitch = (float) CAM_ELEVATION_DEG;
+                // teleportTo 的 y 是脚底，摄像机会落在脚底上方一个眼高的位置。
+                // 必须先把眼高扣掉，否则镜头比计算位置高，大实体底部会被裁出画面。
+                double feetY = eyeY - sp.getEyeHeight();
+                camPos = new Vec3(camX, feetY, camZ);
                 camPitch = pitch;
+                camYaw = yaw;
                 sp.setNoGravity(true);
                 sp.setDeltaMovement(Vec3.ZERO);
                 sp.resetFallDistance();
@@ -255,10 +286,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 // 所以必须临时开启飞行能力，并同步给客户端。
                 sp.getAbilities().mayfly = true;
                 sp.getAbilities().flying = true;
-                sp.teleportTo(voidLevel, SPAWN.x, eyeY, SPAWN.z + dist,
-                        Collections.emptySet(), CAM_YAW, pitch);
+                sp.teleportTo(voidLevel, camX, feetY, camZ,
+                        Collections.emptySet(), yaw, pitch);
                 sp.onUpdateAbilities();
-                ExporterLog.LOG.info("[VoidCap] camera h={} dist={} pitch={}", h, dist, pitch);
+                ExporterLog.LOG.info("[VoidCap] camera h={} dist={} eyeY={} yaw={} pitch={}",
+                        h, dist, eyeY, yaw, pitch);
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("[VoidCap] spawn runnable failed: {}", t);
             }
@@ -319,6 +351,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         MinecraftServer server = mc.getSingleplayerServer();
         Vec3 pos = camPos;
         float pitch = camPitch;
+        float yaw = camYaw;
         if (server == null || mc.player == null || pos == null) {
             return;
         }
@@ -336,7 +369,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 sp.getAbilities().mayfly = true;
                 sp.getAbilities().flying = true;
                 sp.teleportTo(voidLevel, pos.x, pos.y, pos.z,
-                        Collections.emptySet(), CAM_YAW, pitch);
+                        Collections.emptySet(), yaw, pitch);
                 sp.onUpdateAbilities();
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("[VoidCap] re-teleport failed: {}", t.toString());
