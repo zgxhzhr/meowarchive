@@ -64,6 +64,7 @@ public final class EntityIconRenderer {
             return null;
         }
         Snapshot snapshot = Snapshot.of(entity);
+
         try {
             float yaw = options.yaw == null ? resolveYaw(entity) : options.yaw;
             prepare(entity, yaw, options);
