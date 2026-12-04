@@ -1,6 +1,6 @@
 # Meow Archive Exporter
 
-Minecraft **1.21.8 / Fabric、Forge 与 NeoForge** 客户端模组：在游戏内导出物品、方块、实体、BUFF/DEBUFF 的图标与数据，JSON 字段沿用 LetMeSeeSee（LMS）的 mcmod 导出格式。
+Minecraft **1.21.8 / Fabric、Forge 与 NeoForge** 模组：在游戏内导出物品、方块、实体、BUFF/DEBUFF 的图标与数据，JSON 字段沿用 LetMeSeeSee（LMS）的 mcmod 导出格式。导出功能只在客户端运行；因为模组注册了物品「喵呜机」，它不是纯客户端模组。
 
 MIT License。
 
@@ -52,6 +52,44 @@ meowarchive-export/
       icons/<path>_128.png
 ```
 
+### 自动导出
+
+不想每次手动点按钮时，可以把参数写进 `config/meowarchive-auto.json`。文件存在且 `namespace` 不为空时，客户端进入世界后会自动执行一次完整导出。
+
+```json
+{
+  "namespace": "minecraft",
+  "world": "meow-export",
+  "targets": ["items", "entities", "effects", "fluids"],
+  "sizes": [32, 128],
+  "outputDir": "meowarchive-export",
+  "effectNeutral": "BUFF",
+  "embedIcons": true,
+  "animatedIcons": true,
+  "iconBrightness": 1.0,
+  "autoConfirm": true,
+  "exitWhenDone": false
+}
+```
+
+`world` 可省略，省略时需要自己先进入世界。
+
+| 字段 | 说明 |
+|---|---|
+| `namespace` | 要导出的命名空间，必填；留空即关闭自动导出 |
+| `world` | 启动后自动进入该名字的存档，省掉手动点「单人游戏」 |
+| `targets` | 导出类型：`items`、`entities`、`effects`、`fluids`，缺省四类全导 |
+| `sizes` | 图标尺寸列表，缺省 `[32, 128]` |
+| `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
+| `effectNeutral` | 状态效果导出名，默认 `BUFF` |
+| `embedIcons` | 预览页是否内嵌图标，默认 `true` |
+| `animatedIcons` | 是否额外导出动画 GIF，默认 `true` |
+| `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
+| `autoConfirm` | 自动确认启动提示，默认 `true` |
+| `exitWhenDone` | 导出结束后关闭客户端，默认 `false` |
+
+自动配置只覆盖本次运行的内存值，不会写回 `config/meowarchive.json`。
+
 ## 构建
 
 需要 JDK 21。仓库采用 MultiLoader 结构，已实现 Fabric、Forge 与 NeoForge 客户端。
@@ -83,7 +121,7 @@ neoforge/     NeoForge 入口、命令、平台服务实现
 
 ## 已知限制
 
-- 支持 1.21.8 的 Fabric、Forge 与 NeoForge 客户端。
+- 支持 1.21.8 的 Fabric、Forge 与 NeoForge。导出在客户端执行；模组注册了物品「喵呜机」，不是纯客户端模组，客户端与服务端需保持一致。
 - 实体渲染器如果依赖乘客、坐骑、特殊 AI 状态，可能渲染不出来，会在数据里标记。
 - 物品图标取默认 ItemStack，不导出 NBT / 组件变体。
 - 配方、附魔暂不导出。
