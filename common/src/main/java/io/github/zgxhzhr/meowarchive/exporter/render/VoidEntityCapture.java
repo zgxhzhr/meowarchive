@@ -11,9 +11,13 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.client.particle.ParticleEngine;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.opengl.GL11;
@@ -22,9 +26,12 @@ import org.lwjgl.system.MemoryUtil;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -64,15 +71,25 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private static final int WAIT_ENTITY = 3;
     /** 捕获超时（tick），超时后放弃并回退离屏渲染。 */
     private static final int FAILSAFE = 60;
+    /** 目标实体出场即死时，最多重新召唤的次数。 */
+    private static final int MAX_RESPAWNS = 8;
 
     private enum Phase { IDLE, WAIT_SYNC, READY, DONE, FAILED }
 
-    private Phase phase = Phase.IDLE;
-    private EntityType<?> current;
+    private volatile Phase phase = Phase.IDLE;
+    private volatile EntityType<?> current;
     private EntityType<?> failedFor;
     private int ticksLeft;
     private int failsafe;
-    private UUID spawnedId;
+    private volatile UUID spawnedId;
+    /** 抓拍所用玩家：认主类实体需要它当主人，否则会自毁。 */
+    private volatile UUID camPlayerId;
+    /** 目标实体消失后的重新召唤次数。 */
+    private int respawns;
+    /** 场景清理节流计数（每 2 tick 清一次非目标实体）。 */
+    private int cleanCooldown;
+    /** 1.21.1 的 ParticleEngine.clearParticles 是私有方法，只能反射调用。 */
+    private static final Method CLEAR_PARTICLES = findClearParticles();
     private BufferedImage hiRes;
     /** 候选图：取“含半透明像素优先、面积次之”的最佳一张。 */
     private BufferedImage bestImg;
@@ -162,6 +179,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     @Override
     public synchronized void reset() {
         discardSpawned();
+        scheduleClearVoidScene();
         restorePlayer();
         restoreClouds();
         restoreGraphics();
@@ -212,12 +230,14 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         cache.clear();
         failsafe = 0;
         reteleports = 0;
+        respawns = 0;
         switchToFancy();
         suppressClouds();
         ticksLeft = sceneReady ? WAIT_ENTITY : WAIT_DIMENSION;
         phase = Phase.WAIT_SYNC;
 
         final UUID playerId = mc.player.getUUID();
+        camPlayerId = playerId;
         final boolean needTeleport = !sceneReady;
         server.execute(() -> {
             try {
@@ -230,22 +250,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     return;
                 }
                 // 1) 生成目标实体
-                Entity e = type.create(voidLevel);
+                Entity e = spawnTarget(voidLevel, sp);
                 if (e == null) {
-                    ExporterLog.LOG.warn("[VoidCap] create entity failed: {}", type);
                     return;
                 }
-                e.setPos(SPAWN);
-                e.setNoGravity(true);
-                e.setOldPosAndRot();
-                if (e instanceof Mob mob) {
-                    mob.setNoAi(true);
-                }
-                if (!voidLevel.addFreshEntity(e)) {
-                    ExporterLog.LOG.warn("[VoidCap] addFreshEntity refused: {}", type);
-                    return;
-                }
-                spawnedId = e.getUUID();
+                // 上一只实体或本次出场可能已经在场景里留下召唤物/区域效果云/闪电
+                clearStrayEntities(voidLevel);
 
                 // 2) 首次进入时保存玩家状态与能力
                 if (needTeleport && !playerSaved) {
@@ -298,7 +308,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         ExporterLog.LOG.info("[VoidCap] begin {} wait={}", type, ticksLeft);
     }
 
-    private void fail(EntityType<?> type, String reason) {
+    private synchronized void fail(EntityType<?> type, String reason) {
         ExporterLog.LOG.warn("[VoidCap] give up {}: {}", type, reason);
         phase = Phase.FAILED;
         failedFor = type;
@@ -310,6 +320,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     public void onClientTick() {
         if (phase != Phase.WAIT_SYNC) {
             return;
+        }
+        // 抓拍期间场景要干净：实体出场常会顺带召唤仆从、生成区域效果云/闪电，
+        // 还会冒粒子。这些内容留在画面里会污染当前这张、甚至下一张图标。
+        clearClientPollution();
+        if (++cleanCooldown % 2 == 0) {
+            scheduleCleanVoidEntities();
         }
         failsafe++;
         if (failsafe > FAILSAFE) {
@@ -501,7 +517,6 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 ExporterLog.LOG.info("[VoidCap] attempt[{}] semi={} px={} bbox={}x{}",
                         stageName, semiCount, nonZero,
                         Math.max(0, maxX - minX + 1), Math.max(0, maxY - minY + 1));
-                dumpDebugFrame(img, String.valueOf(current) + "_" + stageName);
                 if (maxX < minX || maxY < minY) {
                     return;
                 }
@@ -560,25 +575,6 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     }
 
 
-    /** 调试用：仅对缸中之脑落盘整帧原图，便于核对缺的是哪几层。 */
-    private static void dumpDebugFrame(BufferedImage img, String typeName) {
-        if (!typeName.contains("brain_vat")) {
-            return;
-        }
-        try {
-            java.io.File dir = new java.io.File("meowarchive-export/_debug");
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                return;
-            }
-            java.io.File out = new java.io.File(dir,
-                    typeName.replace(':', '_') + "_raw.png");
-            javax.imageio.ImageIO.write(img, "PNG", out);
-            ExporterLog.LOG.info("[VoidCap] debug frame → {}", out.getAbsolutePath());
-        } catch (Throwable t) {
-            ExporterLog.LOG.warn("[VoidCap] debug dump failed: {}", t.toString());
-        }
-    }
-
     /** 把裁剪后的高清图按等比缩放放进 size×size 透明画布（四周留 6% 边距）。 */
     private synchronized BufferedImage scaleTo(int size) {
         BufferedImage src = hiRes;
@@ -603,6 +599,190 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     }
 
     // ==================== 清理 ====================
+
+    // ==================== 场景清理 / 保活 ====================
+
+    /** 按原版召唤流程生成目标实体，并套上通用保活处理。 */
+    private Entity spawnTarget(ServerLevel level, ServerPlayer owner) {
+        EntityType<?> type = current;
+        if (type == null) {
+            return null;
+        }
+        Entity e;
+        try {
+            e = type.create(level);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] create entity failed: {} ({})", type, t.toString());
+            return null;
+        }
+        if (e == null) {
+            ExporterLog.LOG.warn("[VoidCap] create entity failed: {}", type);
+            return null;
+        }
+        e.setPos(SPAWN);
+        // 必须补上原版召唤流程里的 finalizeSpawn：很多模组实体在它里面初始化
+        // 生命数/变体等状态（守护者使魔就在这里随机 1~5 条命），
+        // 不调用的话实体带着默认 0 值出场，第一个 tick 就自杀。
+        if (e instanceof Mob mob) {
+            try {
+                mob.finalizeSpawn(level,
+                        level.getCurrentDifficultyAt(e.blockPosition()),
+                        MobSpawnType.COMMAND, null);
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] finalizeSpawn failed: {}", t.toString());
+            }
+        }
+        protectTarget(e, owner);
+        if (!level.addFreshEntity(e)) {
+            ExporterLog.LOG.warn("[VoidCap] addFreshEntity refused: {}", type);
+            return null;
+        }
+        spawnedId = e.getUUID();
+        return e;
+    }
+
+    /**
+     * 抓拍期间让目标实体活着、不动、不消失、不带伤害效果。
+     * 全部基于原版通用机制（Mob / LivingEntity / TamableAnimal），不针对任何模组。
+     */
+    private void protectTarget(Entity e, ServerPlayer owner) {
+        e.setNoGravity(true);
+        e.setOldPosAndRot();
+        e.setDeltaMovement(Vec3.ZERO);
+        e.setInvulnerable(true);
+        e.clearFire();
+        e.setRemainingFireTicks(0);
+        if (e instanceof Mob mob) {
+            mob.setNoAi(true);
+            mob.setPersistenceRequired();
+            mob.setTarget(null);
+        }
+        // 认主类实体（原版宠物、模组使魔）离了主人往往自毁，抓拍时临时认玩家为主
+        if (e instanceof TamableAnimal tame) {
+            tame.setTame(true, false);
+            if (owner != null) {
+                tame.setOwnerUUID(owner.getUUID());
+            }
+        }
+        if (e instanceof LivingEntity living) {
+            living.removeAllEffects();
+            living.setHealth(living.getMaxHealth());
+        }
+    }
+
+    /** 目标实体若在抓拍前就死了/消失了，立即补一只；超过上限则判定失败回退离屏。 */
+    private void ensureTargetAlive(ServerLevel level, ServerPlayer owner) {
+        UUID id = spawnedId;
+        Entity target = id == null ? null : level.getEntity(id);
+        if (target != null && !target.isRemoved() && target.isAlive()) {
+            protectTarget(target, owner);
+            return;
+        }
+        if (respawns >= MAX_RESPAWNS) {
+            fail(current, "target keeps dying");
+            return;
+        }
+        respawns++;
+        ExporterLog.LOG.warn("[VoidCap] target vanished, respawn #{} ({})", respawns, current);
+        spawnTarget(level, owner);
+    }
+
+    /**
+     * 清掉虚空维度里除目标实体（含其乘客）和玩家以外的所有实体。
+     * 实体出场时可能召唤仆从、生成区域效果云或闪电，这些都会进入画面污染图标。
+     */
+    private void clearStrayEntities(ServerLevel level) {
+        UUID targetId = spawnedId;
+        List<Entity> extras = new ArrayList<>();
+        for (Entity e : level.getAllEntities()) {
+            if (e instanceof ServerPlayer) {
+                continue;
+            }
+            // getRootVehicle 对普通实体返回自身，对乘客返回载具根；
+            // 这样目标实体自己的多部件/乘客不会被误删。
+            if (targetId != null && targetId.equals(e.getRootVehicle().getUUID())) {
+                continue;
+            }
+            extras.add(e);
+        }
+        for (Entity e : extras) {
+            e.discard();
+        }
+        if (!extras.isEmpty()) {
+            ExporterLog.LOG.info("[VoidCap] cleared {} stray entities", extras.size());
+        }
+    }
+
+    private void scheduleCleanVoidEntities() {
+        Minecraft mc = Minecraft.getInstance();
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        server.execute(() -> {
+            ServerLevel level = server.getLevel(VOID_KEY);
+            if (level == null) {
+                return;
+            }
+            clearStrayEntities(level);
+            // 初始召唤任务可能还没执行，此时不要抢着补一只，避免双生
+            if (spawnedId == null) {
+                return;
+            }
+            ServerPlayer sp = camPlayerId == null ? null
+                    : server.getPlayerList().getPlayer(camPlayerId);
+            ensureTargetAlive(level, sp);
+        });
+    }
+
+    /** 导出结束：把虚空维度里残留的临时实体全部清掉。 */
+    private void scheduleClearVoidScene() {
+        Minecraft mc = Minecraft.getInstance();
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        server.execute(() -> {
+            ServerLevel level = server.getLevel(VOID_KEY);
+            if (level == null) {
+                return;
+            }
+            List<Entity> extras = new ArrayList<>();
+            for (Entity e : level.getAllEntities()) {
+                if (!(e instanceof ServerPlayer)) {
+                    extras.add(e);
+                }
+            }
+            for (Entity e : extras) {
+                e.discard();
+            }
+        });
+    }
+
+    /** 清客户端粒子和闪电天光闪烁，避免污染抓拍画面。 */
+    private void clearClientPollution() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return;
+        }
+        try {
+            if (CLEAR_PARTICLES != null) {
+                CLEAR_PARTICLES.invoke(mc.particleEngine);
+            }
+            mc.level.setSkyFlashTime(0);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Method findClearParticles() {
+        try {
+            Method m = ParticleEngine.class.getDeclaredMethod("clearParticles");
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 
     private void discardSpawned() {
         UUID id = spawnedId;
