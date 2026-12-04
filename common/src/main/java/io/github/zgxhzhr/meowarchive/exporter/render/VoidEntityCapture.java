@@ -16,9 +16,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 
@@ -278,8 +275,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     // ==================== tick ====================
 
-    @SubscribeEvent
-    public void onClientTick(ClientTickEvent.Post event) {
+    public void onClientTick() {
         if (phase != Phase.WAIT_SYNC) {
             return;
         }
@@ -350,26 +346,27 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     // ==================== 渲染阶段 ====================
 
-    @SubscribeEvent
-    public void onRenderStage(RenderLevelStageEvent event) {
+    /** 渲染阶段，由各加载器的世界渲染事件转发过来。 */
+    public enum Stage { BEFORE_ENTITIES, AFTER_ENTITIES, AFTER_LEVEL }
+
+    public void onRenderStage(Stage stage) {
         if (phase != Phase.READY) {
             return;
         }
-        RenderLevelStageEvent.Stage stage = event.getStage();
-        if (stage == RenderLevelStageEvent.Stage.AFTER_SKY) {
-            // 抹掉天空，得到透明背景
+        if (stage == Stage.BEFORE_ENTITIES) {
+            // 抹掉天空得到透明背景；虚空维度没有方块，此刻清空不会误删实体内容
             RenderSystem.clearColor(0.0F, 0.0F, 0.0F, 0.0F);
             RenderSystem.clear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT,
                     Minecraft.ON_OSX);
             return;
         }
-        if (stage == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+        if (stage == Stage.AFTER_ENTITIES) {
             // Fancy 下实体自身的所有几何（含玻璃/水）在这里已全部提交，是干净的一帧
             mc().renderBuffers().bufferSource().endBatch();
             attempt("entities", 1);
             return;
         }
-        if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+        if (stage == Stage.AFTER_LEVEL) {
             // 兜底帧：还混有粒子/天气等世界内容，只在实体帧为空时采用
             mc().renderBuffers().bufferSource().endBatch();
             attempt("level", 0);
