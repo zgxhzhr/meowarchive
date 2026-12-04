@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
@@ -46,6 +47,7 @@ public final class ExporterScreen extends Screen {
     private boolean size32 = true;
     private boolean size128 = true;
     private boolean animated = true;
+    private EntityRenderMode entityRenderMode = EntityRenderMode.CAPTURE;
     private int scroll;
     private String message = "";
     private WoodButton modeButton;
@@ -56,8 +58,11 @@ public final class ExporterScreen extends Screen {
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton animatedButton;
+    private WoodButton captureButton;
+    private WoodButton offscreenButton;
     private WoodSlider brightnessSlider;
     private WoodButton startButton;
+    private int hintY;
 
     private int panelX;
     private int panelY;
@@ -205,16 +210,54 @@ public final class ExporterScreen extends Screen {
             ExporterConfig.save();
         }));
 
+        // 实体渲染方式：二选一（单选）
+        entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
+        int modeY = y + 150;
+        captureButton = addRenderableWidget(new WoodButton(rightX, modeY, half, 20,
+                Component.literal(EntityRenderMode.CAPTURE.label),
+                () -> setEntityRenderMode(EntityRenderMode.CAPTURE))
+                .withCheckBox(entityRenderMode == EntityRenderMode.CAPTURE));
+        offscreenButton = addRenderableWidget(new WoodButton(rightX + rightW - half, modeY, half, 20,
+                Component.literal(EntityRenderMode.OFFSCREEN.label),
+                () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
+                .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN));
+        hintY = modeY + 23;
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;
-        int startW = Math.max(90, contentRight - contentLeft - closeW - openW - gap * 2);
+        int cancelW = 80;
+        int startW = Math.max(90, contentRight - contentLeft - closeW - openW - cancelW - gap * 3);
         startButton = addRenderableWidget(new WoodButton(contentLeft, actionY, startW, 20,
                 Component.literal("开始导出"), this::start));
-        addRenderableWidget(new WoodButton(contentLeft + startW + gap, actionY, openW, 20,
+        addRenderableWidget(new WoodButton(contentLeft + startW + gap, actionY, cancelW, 20,
+                Component.literal("中断导出"), this::cancelExport));
+        addRenderableWidget(new WoodButton(contentLeft + startW + gap + cancelW + gap, actionY, openW, 20,
                 Component.literal("打开目录"), this::openOutput));
         addRenderableWidget(new WoodButton(contentRight - closeW, actionY, closeW, 20,
                 Component.literal("关闭"), this::onClose));
+    }
+
+    /** 切换实体渲染方式（互斥单选），并立刻写入配置。 */
+    private void setEntityRenderMode(EntityRenderMode mode) {
+        entityRenderMode = mode;
+        ExporterConfig.get().entityRenderMode = mode.id;
+        ExporterConfig.save();
+        if (captureButton != null) {
+            captureButton.setChecked(mode == EntityRenderMode.CAPTURE);
+        }
+        if (offscreenButton != null) {
+            offscreenButton.setChecked(mode == EntityRenderMode.OFFSCREEN);
+        }
+    }
+
+    private void cancelExport() {
+        if (!ExportService.get().isRunning()) {
+            message = "当前没有进行中的导出";
+            return;
+        }
+        ExportService.get().cancel();
+        message = "正在中断导出…";
     }
 
     private static boolean isHiddenNamespace(String id) {
@@ -245,6 +288,7 @@ public final class ExporterScreen extends Screen {
 
     private ExportRequest baseRequest(ExportMode exportMode) {
         ExportRequest request = new ExportRequest(exportMode);
+        request.entityRenderMode = entityRenderMode;
         request.namespaces.addAll(selected);
         if (items) {
             request.kinds.add(Target.Kind.ITEM);
@@ -273,6 +317,7 @@ public final class ExporterScreen extends Screen {
      */
     private ExportRequest pickerRequest() {
         ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
+        request.entityRenderMode = entityRenderMode;
         for (NsEntry entry : namespaces) {
             request.namespaces.add(entry.id);
         }
@@ -334,6 +379,10 @@ public final class ExporterScreen extends Screen {
 
         renderList(graphics, mouseX, mouseY);
         renderStatus(graphics);
+
+        // 渲染方式说明：告诉用户效果不理想时可以换一种
+        graphics.text(font, MeowArchiveStyle.clamp(font, "效果不理想时可切换渲染方式", rightW),
+                rightX, hintY, MeowArchiveStyle.SUBTEXT_COLOR, false);
 
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
     }
