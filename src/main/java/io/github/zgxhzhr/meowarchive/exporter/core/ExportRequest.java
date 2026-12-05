@@ -11,6 +11,8 @@ public final class ExportRequest {
     public Target singleTarget;
     /** 实体图标的渲染方式，默认虚空拍照。 */
     public EntityRenderMode entityRenderMode = EntityRenderMode.CAPTURE;
+    /** 物品图标的渲染方式，默认原版线路。 */
+    public ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
 
     public ExportRequest(ExportMode mode) {
         this.mode = mode;
