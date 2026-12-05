@@ -26,6 +26,8 @@ public final class ExporterConfig {
     public boolean animatedIcons = true;
     /** 物品 / 方块图标亮度倍数（读回后对 RGB 做乘法），默认 1.0 不改变。 */
     public float iconBrightness = 1.0F;
+    /** 实体图标渲染方式：capture=虚空拍照（默认），offscreen=离屏渲染。 */
+    public String entityRenderMode = "capture";
 
     public static ExporterConfig get() {
         if (instance == null) {
@@ -58,6 +60,8 @@ public final class ExporterConfig {
             cfg.iconBrightness = 1.0F;
         }
         cfg.iconBrightness = Math.max(0.5F, Math.min(3.0F, cfg.iconBrightness));
+        cfg.entityRenderMode = io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode
+                .byId(cfg.entityRenderMode).id;
         instance = cfg;
         save();
     }

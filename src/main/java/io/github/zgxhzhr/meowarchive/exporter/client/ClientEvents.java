@@ -5,9 +5,12 @@ import io.github.zgxhzhr.meowarchive.exporter.ModItems;
 import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
 import net.minecraft.client.renderer.block.model.ModelResourceLocation;
 import net.minecraftforge.client.event.ModelRegistryEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.client.model.ModelLoader;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -25,6 +28,7 @@ public final class ClientEvents {
     }
 
     public static void register() {
+        EntityCapture.install(VoidEntityCapture.INSTANCE);
         MinecraftForge.EVENT_BUS.register(new ClientEvents());
     }
 
@@ -42,6 +46,13 @@ public final class ClientEvents {
             return;
         }
         AutoExport.tick();
+        VoidEntityCapture.INSTANCE.onClientTick();
+    }
+
+    /** 世界渲染最后阶段：此时帧缓冲里已有天空/雾，需要清屏后重绘目标实体再读回。 */
+    @SubscribeEvent
+    public void onRenderWorldLast(RenderWorldLastEvent event) {
+        VoidEntityCapture.INSTANCE.onRenderWorldLast(event.getPartialTicks());
     }
 
     /**

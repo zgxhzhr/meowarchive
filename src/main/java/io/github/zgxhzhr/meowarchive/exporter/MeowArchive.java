@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter;
 
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientEvents;
 import io.github.zgxhzhr.meowarchive.exporter.client.CommandMeowArchive;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidDimension;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
@@ -21,6 +22,12 @@ public final class MeowArchive {
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
+        try {
+            VoidDimension.register();
+        } catch (Throwable t) {
+            io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG
+                    .error("注册虚空维度失败，实体图标将回退离屏渲染", t);
+        }
         ModItems.register();
         ClientEvents.register();
     }
