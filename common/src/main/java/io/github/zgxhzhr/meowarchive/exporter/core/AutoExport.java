@@ -59,6 +59,7 @@ public final class AutoExport {
             // 自动导出是无人值守流程，放开鼠标，避免把光标锁在游戏窗口里
             mc.mouseHandler.releaseMouse();
             ExportRequest request = new ExportRequest(ExportMode.FULL);
+            request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
             request.namespaces.add(namespace);
             for (String target : autoTargets) {
                 Target.Kind kind = kindOf(target);
@@ -190,6 +191,9 @@ public final class AutoExport {
         if (json.has("iconBrightness")) {
             double value = json.get("iconBrightness").getAsDouble();
             config.iconBrightness = (float) Math.max(0.5D, Math.min(3.0D, value));
+        }
+        if (json.has("entityRenderMode")) {
+            config.entityRenderMode = json.get("entityRenderMode").getAsString();
         }
     }
 

@@ -4,6 +4,8 @@ import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.gui.ExporterScreen;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.Registries;
@@ -15,6 +17,7 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.RegisterEvent;
@@ -29,6 +32,7 @@ public final class MeowArchiveExporterNeoForge {
         NeoForge.EVENT_BUS.addListener(this::clientTickPre);
         NeoForge.EVENT_BUS.addListener(this::clientTick);
         NeoForge.EVENT_BUS.addListener(this::renderGui);
+        NeoForge.EVENT_BUS.addListener(this::afterLevel);
         NeoForge.EVENT_BUS.addListener(this::registerClientCommands);
     }
 
@@ -47,6 +51,7 @@ public final class MeowArchiveExporterNeoForge {
 
     private void clientSetup(FMLClientSetupEvent event) {
         ExporterConfig.load();
+        EntityCapture.install(VoidEntityCapture.INSTANCE);
         ExporterLog.LOG.info("Meow Archive Exporter ready (NeoForge)");
     }
 
@@ -58,10 +63,16 @@ public final class MeowArchiveExporterNeoForge {
     private void clientTick(ClientTickEvent.Post event) {
         ExportService.get().tick();
         AutoExport.tick();
+        VoidEntityCapture.INSTANCE.onClientTick();
     }
 
     private void renderGui(RenderGuiEvent.Post event) {
         ExportService.get().onHudRender(event.getGuiGraphics());
+    }
+
+    /** 世界画面已完成、手和界面还没画：此时主帧缓冲里只有目标实体。 */
+    private void afterLevel(RenderLevelStageEvent.AfterLevel event) {
+        VoidEntityCapture.INSTANCE.onLevelRendered();
     }
 
     private void registerClientCommands(RegisterClientCommandsEvent event) {

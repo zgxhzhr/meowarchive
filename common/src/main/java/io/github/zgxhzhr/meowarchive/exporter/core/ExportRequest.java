@@ -8,6 +8,8 @@ public final class ExportRequest {
     public final Set<String> namespaces = new LinkedHashSet<>();
     public final Set<Target.Kind> kinds = new LinkedHashSet<>();
     public final Set<Integer> sizes = new LinkedHashSet<>();
+    /** 实体图标的渲染方式，启动导出时从配置/界面固化下来。 */
+    public EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
     public Target singleTarget;
 
     public ExportRequest(ExportMode mode) {
