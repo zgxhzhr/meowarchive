@@ -1,0 +1,984 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.11/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :buildSrc:extractPluginRequests UP-TO-DATE
+> Task :buildSrc:generatePluginAdapters UP-TO-DATE
+> Task :buildSrc:compileJava UP-TO-DATE
+> Task :buildSrc:compileGroovy NO-SOURCE
+> Task :buildSrc:compileGroovyPlugins UP-TO-DATE
+> Task :buildSrc:pluginDescriptors UP-TO-DATE
+> Task :buildSrc:processResources UP-TO-DATE
+> Task :buildSrc:classes UP-TO-DATE
+> Task :buildSrc:jar UP-TO-DATE
+
+> Configure project :fabric
+Fabric Loom: 1.9.2
+
+> Task :common:createMinecraftArtifacts UP-TO-DATE
+> Task :common:compileJava UP-TO-DATE
+> Task :common:processResources
+> Task :common:classes
+> Task :common:jarJar NO-SOURCE
+> Task :common:jar
+
+> Task :common:javadoc
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:56: ����: û��ע��
+    public static AnimatedIcon render(ItemStack stack, int size) {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:48: ����: û��ע��
+        public final List<Integer> delaysMillis;
+                                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:47: ����: û��ע��
+        public final List<BufferedImage> frames;
+                                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:50: ����: û��ע��
+        public AnimatedIcon(List<BufferedImage> frames, List<Integer> delaysMillis) {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\AutoExport.java:34: ����: û��ע��
+    public static void tick() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EffectIconRenderer.java:17: ����: û��ע��
+    public static BufferedImage render(ResourceLocation id, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EffectIconRenderer.java:38: ����: û��ע��
+    public static int sourceColorCount(ResourceLocation id) {
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EntityIconRenderer.java:26: ����: û��ע��
+    public static BufferedImage render(EntityType<?> type, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:15: ����: û��ע��
+public final class ExporterConfig {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:24: ����: û��ע��
+    public boolean animatedIcons = true;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:22: ����: û��ע��
+    public String effectNeutral = "BUFF";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:23: ����: û��ע��
+    public boolean embedIcons = true;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:19: ����: û��ע��
+    public String outputDir = "meowarchive-export";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:21: ����: û��ע��
+    public List<Integer> sizes = new ArrayList<>(List.of(32, 128));
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:20: ����: û��ע��
+    public List<String> targets = new ArrayList<>(List.of("items", "blocks", "entities", "effects"));
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:26: ����: û��ע��
+    public static ExporterConfig get() {
+                                 ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:33: ����: û��ע��
+    public static void load() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:67: ����: û��ע��
+    public Path outputPath() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:57: ����: û��ע��
+    public static void save() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterItem.java:17: ����: û��ע��
+    public ExporterItem(Properties properties) {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterLog.java:6: ����: û��ע��
+public final class ExporterLog {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterLog.java:7: ����: û��ע��
+    public static final Logger LOG = LoggerFactory.getLogger("meowarchive");
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\gui\ExporterScreen.java:73: ����: û��ע��
+    public ExporterScreen() {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:3: ����: û��ע��
+public enum ExportMode {
+       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:4: ����: û��ע��
+    FULL("����������JSON + ͼ�꣩"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:6: ����: û��ע��
+    ICONS_ONLY("ֻ����ͼ��"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:5: ����: û��ע��
+    JSON_ONLY("ֻ���� JSON"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:7: ����: û��ע��
+    SINGLE_ICON("��������ͼ��");
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:9: ����: û��ע��
+    public final String label;
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:6: ����: û��ע��
+public final class ExportRequest {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:9: ����: û��ע��
+    public final Set<Target.Kind> kinds = new LinkedHashSet<>();
+                                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:7: ����: û��ע��
+    public final ExportMode mode;
+                            ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:8: ����: û��ע��
+    public final Set<String> namespaces = new LinkedHashSet<>();
+                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:11: ����: û��ע��
+    public Target singleTarget;
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:10: ����: û��ע��
+    public final Set<Integer> sizes = new LinkedHashSet<>();
+                              ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:13: ����: û��ע��
+    public ExportRequest(ExportMode mode) {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:385: ����: û�� @return
+    public String lastResult() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:380: ����: û��ע��
+    public String currentLabel() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:389: ����: û��ע��
+    public int done() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:376: ����: û��ע��
+    public String error() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:397: ����: û��ע��
+    public int failed() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:56: ����: û��ע��
+    public static ExportService get() {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:372: ����: û��ע��
+    public boolean isRunning() {
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:401: ����: û��ע��
+    public int noVisual() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:117: ����: û��ע��
+    public void onHudRender(PoseStack pose) {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:409: ����: û��ע��
+    public Path output() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:413: ����: û��ע��
+    public List<String> recentLog() {
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:60: ����: û��ע��
+    public synchronized String start(ExportRequest req) {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:405: ����: û��ע��
+    public int suspect() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:114: ����: û��ע��
+    public void tick() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:393: ����: û��ע��
+    public int total() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: framesû�� @param
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: delaysMillisû�� @param
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: û�� @return
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:23: ����: û��ע��
+public final class ImageUtil {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:52: ����: û��ע��
+    public static String base64(BufferedImage image) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:56: ����: û��ע��
+    public static String base64Gif(byte[] gif) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:215: ����: û��ע��
+    public static boolean blank(BufferedImage image) {
+                          ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:202: ����: û��ע��
+    public static int colorCount(BufferedImage image) {
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:27: ����: û��ע��
+    public static BufferedImage fit(BufferedImage src, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:42: ����: û��ע��
+    public static byte[] png(BufferedImage image) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:12: ����: û�� @return
+    Path gameDir();
+         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:15: ����: û�� @return
+    Path configDir();
+         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:18: ����: û�� @return
+    List<String> loadedModIds();
+                 ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:21: ����: modIdû�� @param
+    String modName(String modId);
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:21: ����: û�� @return
+    String modName(String modId);
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:24: ����: û�� @return
+    default boolean isDevelopmentEnvironment() {
+                    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ItemIconRenderer.java:24: ����: û��ע��
+    public static BufferedImage render(ItemStack stack, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\LmsWriter.java:32: ����: û��ע��
+    public static void write(Path root, List<Target> targets, boolean includeIcons, String neutralAs) throws IOException {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:7: ����: û��ע��
+public final class ModItems {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:11: ����: û��ע��
+    public static final Item MIAO_WU_JI = new ExporterItem(new Item.Properties().stacksTo(1));
+                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:9: ����: û��ע��
+    public static final ResourceLocation MIAO_WU_JI_ID = new ResourceLocation(MOD_ID, "miao_wu_ji");
+                                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:8: ����: û��ע��
+    public static final String MOD_ID = "meowarchive";
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:16: ����: û��ע��
+    public static void register() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\PreviewWriter.java:31: ����: û��ע��
+    public static void write(Path root, List<Target> targets) throws IOException {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\scan\RegistryScanner.java:37: ����: û��ע��
+public final class RegistryScanner {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\scan\RegistryScanner.java:44: ����: û��ע��
+    public static List<Target> scan(ExportRequest request) throws Exception {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\Services.java:8: ����: û��ע��
+public final class Services {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\Services.java:9: ����: û��ע��
+    public static final IPlatformHelper PLATFORM = load(IPlatformHelper.class);
+                                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:12: ����: û��ע��
+public final class Target {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:13: ����: û��ע��
+    public enum Kind {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:45: ����: û��ע��
+    public int color;
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:33: ����: û��ע��
+    public String creativeTab = "δ֪";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:27: ����: û��ע��
+    public final MobEffect effect;
+                           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:47: ����: û��ע��
+    public String effectCategory = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:35: ����: û��ע��
+    public String entityCategory = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:26: ����: û��ע��
+    public final EntityType<?> entityType;
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:48: ����: û��ע��
+    public int expectedColorCount;
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:39: ����: û��ע��
+    public boolean fireImmune;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:37: ����: û��ע��
+    public double height;
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:28: ����: û��ע��
+    public final Map<Integer, BufferedImage> icons = new LinkedHashMap<>();
+                                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:24: ����: û��ע��
+    public final ResourceLocation id;
+                                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:46: ����: û��ע��
+    public boolean instant;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:23: ����: û��ע��
+    public final Kind kind;
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:38: ����: û��ע��
+    public double maxHealth;
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:32: ����: û��ע��
+    public String nameEn = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:31: ����: û��ע��
+    public String nameZh = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:42: ����: û��ע��
+    public boolean noVisual;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:41: ����: û��ע��
+    public String renderer = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:25: ����: û��ע��
+    public final ItemStack stack;
+                           ^
+100 ������
+
+> Task :common:javadocJar
+> Task :common:reobfJar
+> Task :common:sourcesJar
+> Task :common:assemble
+> Task :common:compileTestJava NO-SOURCE
+> Task :common:processTestResources NO-SOURCE
+> Task :common:testClasses UP-TO-DATE
+> Task :common:test NO-SOURCE
+> Task :common:check UP-TO-DATE
+> Task :common:build
+> Task :fabric:compileJava
+> Task :fabric:processResources
+> Task :fabric:classes
+> Task :fabric:jar
+
+> Task :fabric:javadoc
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:56: ����: û��ע��
+    public static AnimatedIcon render(ItemStack stack, int size) {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:48: ����: û��ע��
+        public final List<Integer> delaysMillis;
+                                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:47: ����: û��ע��
+        public final List<BufferedImage> frames;
+                                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:50: ����: û��ע��
+        public AnimatedIcon(List<BufferedImage> frames, List<Integer> delaysMillis) {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\AutoExport.java:34: ����: û��ע��
+    public static void tick() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EffectIconRenderer.java:17: ����: û��ע��
+    public static BufferedImage render(ResourceLocation id, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EffectIconRenderer.java:38: ����: û��ע��
+    public static int sourceColorCount(ResourceLocation id) {
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EntityIconRenderer.java:26: ����: û��ע��
+    public static BufferedImage render(EntityType<?> type, int size) {
+                                ^
+E:\AAA\mc\1.19.2\fabric\src\main\java\io\github\zgxhzhr\meowarchive\exporter\command\ExportCommand.java:8: ����: û��ע��
+public final class ExportCommand {
+             ^
+E:\AAA\mc\1.19.2\fabric\src\main\java\io\github\zgxhzhr\meowarchive\exporter\command\ExportCommand.java:12: ����: û��ע��
+    public static void register() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:15: ����: û��ע��
+public final class ExporterConfig {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:24: ����: û��ע��
+    public boolean animatedIcons = true;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:22: ����: û��ע��
+    public String effectNeutral = "BUFF";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:23: ����: û��ע��
+    public boolean embedIcons = true;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:19: ����: û��ע��
+    public String outputDir = "meowarchive-export";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:21: ����: û��ע��
+    public List<Integer> sizes = new ArrayList<>(List.of(32, 128));
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:20: ����: û��ע��
+    public List<String> targets = new ArrayList<>(List.of("items", "blocks", "entities", "effects"));
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:26: ����: û��ע��
+    public static ExporterConfig get() {
+                                 ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:33: ����: û��ע��
+    public static void load() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:67: ����: û��ע��
+    public Path outputPath() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:57: ����: û��ע��
+    public static void save() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterItem.java:17: ����: û��ע��
+    public ExporterItem(Properties properties) {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterLog.java:6: ����: û��ע��
+public final class ExporterLog {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterLog.java:7: ����: û��ע��
+    public static final Logger LOG = LoggerFactory.getLogger("meowarchive");
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\gui\ExporterScreen.java:73: ����: û��ע��
+    public ExporterScreen() {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:3: ����: û��ע��
+public enum ExportMode {
+       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:4: ����: û��ע��
+    FULL("����������JSON + ͼ�꣩"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:6: ����: û��ע��
+    ICONS_ONLY("ֻ����ͼ��"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:5: ����: û��ע��
+    JSON_ONLY("ֻ���� JSON"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:7: ����: û��ע��
+    SINGLE_ICON("��������ͼ��");
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:9: ����: û��ע��
+    public final String label;
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:6: ����: û��ע��
+public final class ExportRequest {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:9: ����: û��ע��
+    public final Set<Target.Kind> kinds = new LinkedHashSet<>();
+                                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:7: ����: û��ע��
+    public final ExportMode mode;
+                            ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:8: ����: û��ע��
+    public final Set<String> namespaces = new LinkedHashSet<>();
+                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:11: ����: û��ע��
+    public Target singleTarget;
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:10: ����: û��ע��
+    public final Set<Integer> sizes = new LinkedHashSet<>();
+                              ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:13: ����: û��ע��
+    public ExportRequest(ExportMode mode) {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:385: ����: û�� @return
+    public String lastResult() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:380: ����: û��ע��
+    public String currentLabel() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:389: ����: û��ע��
+    public int done() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:376: ����: û��ע��
+    public String error() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:397: ����: û��ע��
+    public int failed() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:56: ����: û��ע��
+    public static ExportService get() {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:372: ����: û��ע��
+    public boolean isRunning() {
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:401: ����: û��ע��
+    public int noVisual() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:117: ����: û��ע��
+    public void onHudRender(PoseStack pose) {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:409: ����: û��ע��
+    public Path output() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:413: ����: û��ע��
+    public List<String> recentLog() {
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:60: ����: û��ע��
+    public synchronized String start(ExportRequest req) {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:405: ����: û��ע��
+    public int suspect() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:114: ����: û��ע��
+    public void tick() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:393: ����: û��ע��
+    public int total() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:12: ����: û�� @return
+    Path gameDir();
+         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:15: ����: û�� @return
+    Path configDir();
+         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:18: ����: û�� @return
+    List<String> loadedModIds();
+                 ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:21: ����: modIdû�� @param
+    String modName(String modId);
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:21: ����: û�� @return
+    String modName(String modId);
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:24: ����: û�� @return
+    default boolean isDevelopmentEnvironment() {
+                    ^
+E:\AAA\mc\1.19.2\fabric\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\FabricPlatformHelper.java:10: ����: û��ע��
+public class FabricPlatformHelper implements IPlatformHelper {
+       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: framesû�� @param
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: delaysMillisû�� @param
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: û�� @return
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:23: ����: û��ע��
+public final class ImageUtil {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:52: ����: û��ע��
+    public static String base64(BufferedImage image) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:56: ����: û��ע��
+    public static String base64Gif(byte[] gif) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:215: ����: û��ע��
+    public static boolean blank(BufferedImage image) {
+                          ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:202: ����: û��ע��
+    public static int colorCount(BufferedImage image) {
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:27: ����: û��ע��
+    public static BufferedImage fit(BufferedImage src, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:42: ����: û��ע��
+    public static byte[] png(BufferedImage image) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ItemIconRenderer.java:24: ����: û��ע��
+    public static BufferedImage render(ItemStack stack, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\LmsWriter.java:32: ����: û��ע��
+    public static void write(Path root, List<Target> targets, boolean includeIcons, String neutralAs) throws IOException {
+                       ^
+E:\AAA\mc\1.19.2\fabric\src\main\java\io\github\zgxhzhr\meowarchive\exporter\MeowArchiveExporter.java:15: ����: û��ע��
+public final class MeowArchiveExporter implements ModInitializer, ClientModInitializer {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:7: ����: û��ע��
+public final class ModItems {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:11: ����: û��ע��
+    public static final Item MIAO_WU_JI = new ExporterItem(new Item.Properties().stacksTo(1));
+                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:9: ����: û��ע��
+    public static final ResourceLocation MIAO_WU_JI_ID = new ResourceLocation(MOD_ID, "miao_wu_ji");
+                                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:8: ����: û��ע��
+    public static final String MOD_ID = "meowarchive";
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:16: ����: û��ע��
+    public static void register() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\PreviewWriter.java:31: ����: û��ע��
+    public static void write(Path root, List<Target> targets) throws IOException {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\scan\RegistryScanner.java:37: ����: û��ע��
+public final class RegistryScanner {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\scan\RegistryScanner.java:44: ����: û��ע��
+    public static List<Target> scan(ExportRequest request) throws Exception {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\Services.java:8: ����: û��ע��
+public final class Services {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\Services.java:9: ����: û��ע��
+    public static final IPlatformHelper PLATFORM = load(IPlatformHelper.class);
+                                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:12: ����: û��ע��
+public final class Target {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:13: ����: û��ע��
+    public enum Kind {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:45: ����: û��ע��
+    public int color;
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:33: ����: û��ע��
+    public String creativeTab = "δ֪";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:27: ����: û��ע��
+    public final MobEffect effect;
+                           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:47: ����: û��ע��
+    public String effectCategory = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:35: ����: û��ע��
+    public String entityCategory = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:26: ����: û��ע��
+    public final EntityType<?> entityType;
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:48: ����: û��ע��
+    public int expectedColorCount;
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:39: ����: û��ע��
+    public boolean fireImmune;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:37: ����: û��ע��
+    public double height;
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:28: ����: û��ע��
+    public final Map<Integer, BufferedImage> icons = new LinkedHashMap<>();
+                                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:24: ����: û��ע��
+    public final ResourceLocation id;
+                                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:46: ����: û��ע��
+    public boolean instant;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:23: ����: û��ע��
+    public final Kind kind;
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:38: ����: û��ע��
+    public double maxHealth;
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:32: ����: û��ע��
+    public String nameEn = "";
+                  ^
+100 ������
+
+> Task :fabric:javadocJar
+> Task :fabric:compileTestJava NO-SOURCE
+> Task :fabric:processIncludeJars UP-TO-DATE
+> Task :fabric:sourcesJar
+> Task :fabric:processTestResources NO-SOURCE
+> Task :fabric:testClasses UP-TO-DATE
+> Task :fabric:test NO-SOURCE
+> Task :fabric:validateAccessWidener NO-SOURCE
+> Task :fabric:check UP-TO-DATE
+> Task :forge:createMinecraftArtifacts UP-TO-DATE
+> Task :fabric:remapJar
+
+ע: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+> Task :forge:compileJava
+ע: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+
+> Task :forge:processResources
+> Task :forge:classes
+> Task :forge:jarJar NO-SOURCE
+> Task :forge:jar
+> Task :fabric:remapSourcesJar
+
+> Task :forge:javadoc
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:56: ����: û��ע��
+    public static AnimatedIcon render(ItemStack stack, int size) {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:48: ����: û��ע��
+        public final List<Integer> delaysMillis;
+                                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:47: ����: û��ע��
+        public final List<BufferedImage> frames;
+                                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\AnimatedIconRenderer.java:50: ����: û��ע��
+        public AnimatedIcon(List<BufferedImage> frames, List<Integer> delaysMillis) {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\AutoExport.java:34: ����: û��ע��
+    public static void tick() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EffectIconRenderer.java:17: ����: û��ע��
+    public static BufferedImage render(ResourceLocation id, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EffectIconRenderer.java:38: ����: û��ע��
+    public static int sourceColorCount(ResourceLocation id) {
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\EntityIconRenderer.java:26: ����: û��ע��
+    public static BufferedImage render(EntityType<?> type, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:15: ����: û��ע��
+public final class ExporterConfig {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:24: ����: û��ע��
+    public boolean animatedIcons = true;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:22: ����: û��ע��
+    public String effectNeutral = "BUFF";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:23: ����: û��ע��
+    public boolean embedIcons = true;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:19: ����: û��ע��
+    public String outputDir = "meowarchive-export";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:21: ����: û��ע��
+    public List<Integer> sizes = new ArrayList<>(List.of(32, 128));
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:20: ����: û��ע��
+    public List<String> targets = new ArrayList<>(List.of("items", "blocks", "entities", "effects"));
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:26: ����: û��ע��
+    public static ExporterConfig get() {
+                                 ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:33: ����: û��ע��
+    public static void load() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:67: ����: û��ע��
+    public Path outputPath() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\config\ExporterConfig.java:57: ����: û��ע��
+    public static void save() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterItem.java:17: ����: û��ע��
+    public ExporterItem(Properties properties) {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterLog.java:6: ����: û��ע��
+public final class ExporterLog {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ExporterLog.java:7: ����: û��ע��
+    public static final Logger LOG = LoggerFactory.getLogger("meowarchive");
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\gui\ExporterScreen.java:73: ����: û��ע��
+    public ExporterScreen() {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:3: ����: û��ע��
+public enum ExportMode {
+       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:4: ����: û��ע��
+    FULL("����������JSON + ͼ�꣩"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:6: ����: û��ע��
+    ICONS_ONLY("ֻ����ͼ��"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:5: ����: û��ע��
+    JSON_ONLY("ֻ���� JSON"),
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:7: ����: û��ע��
+    SINGLE_ICON("��������ͼ��");
+    ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportMode.java:9: ����: û��ע��
+    public final String label;
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:6: ����: û��ע��
+public final class ExportRequest {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:9: ����: û��ע��
+    public final Set<Target.Kind> kinds = new LinkedHashSet<>();
+                                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:7: ����: û��ע��
+    public final ExportMode mode;
+                            ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:8: ����: û��ע��
+    public final Set<String> namespaces = new LinkedHashSet<>();
+                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:11: ����: û��ע��
+    public Target singleTarget;
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:10: ����: û��ע��
+    public final Set<Integer> sizes = new LinkedHashSet<>();
+                              ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportRequest.java:13: ����: û��ע��
+    public ExportRequest(ExportMode mode) {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:385: ����: û�� @return
+    public String lastResult() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:380: ����: û��ע��
+    public String currentLabel() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:389: ����: û��ע��
+    public int done() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:376: ����: û��ע��
+    public String error() {
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:397: ����: û��ע��
+    public int failed() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:56: ����: û��ע��
+    public static ExportService get() {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:372: ����: û��ע��
+    public boolean isRunning() {
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:401: ����: û��ע��
+    public int noVisual() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:117: ����: û��ע��
+    public void onHudRender(PoseStack pose) {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:409: ����: û��ע��
+    public Path output() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:413: ����: û��ע��
+    public List<String> recentLog() {
+                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:60: ����: û��ע��
+    public synchronized String start(ExportRequest req) {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:405: ����: û��ע��
+    public int suspect() {
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:114: ����: û��ע��
+    public void tick() {
+                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\ExportService.java:393: ����: û��ע��
+    public int total() {
+               ^
+E:\AAA\mc\1.19.2\forge\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ForgeClientEvents.java:16: ����: û��ע��
+public final class ForgeClientEvents {
+             ^
+E:\AAA\mc\1.19.2\forge\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ForgeClientEvents.java:20: ����: û��ע��
+    public static void register(IEventBus bus) {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:12: ����: û�� @return
+    Path gameDir();
+         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:15: ����: û�� @return
+    Path configDir();
+         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:18: ����: û�� @return
+    List<String> loadedModIds();
+                 ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:21: ����: modIdû�� @param
+    String modName(String modId);
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:21: ����: û�� @return
+    String modName(String modId);
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\services\IPlatformHelper.java:24: ����: û�� @return
+    default boolean isDevelopmentEnvironment() {
+                    ^
+E:\AAA\mc\1.19.2\forge\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\ForgePlatformHelper.java:12: ����: û��ע��
+public class ForgePlatformHelper implements IPlatformHelper {
+       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: framesû�� @param
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: delaysMillisû�� @param
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:64: ����: û�� @return
+    public static byte[] gif(List<BufferedImage> frames, List<Integer> delaysMillis) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:23: ����: û��ע��
+public final class ImageUtil {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:52: ����: û��ע��
+    public static String base64(BufferedImage image) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:56: ����: û��ע��
+    public static String base64Gif(byte[] gif) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:215: ����: û��ע��
+    public static boolean blank(BufferedImage image) {
+                          ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:202: ����: û��ע��
+    public static int colorCount(BufferedImage image) {
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:27: ����: û��ע��
+    public static BufferedImage fit(BufferedImage src, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ImageUtil.java:42: ����: û��ע��
+    public static byte[] png(BufferedImage image) {
+                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\render\ItemIconRenderer.java:24: ����: û��ע��
+    public static BufferedImage render(ItemStack stack, int size) {
+                                ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\LmsWriter.java:32: ����: û��ע��
+    public static void write(Path root, List<Target> targets, boolean includeIcons, String neutralAs) throws IOException {
+                       ^
+E:\AAA\mc\1.19.2\forge\src\main\java\io\github\zgxhzhr\meowarchive\exporter\MeowArchiveExporterForge.java:16: ����: û��ע��
+public final class MeowArchiveExporterForge {
+             ^
+E:\AAA\mc\1.19.2\forge\src\main\java\io\github\zgxhzhr\meowarchive\exporter\MeowArchiveExporterForge.java:36: ����: û��ע��
+    public MeowArchiveExporterForge() {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:7: ����: û��ע��
+public final class ModItems {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:11: ����: û��ע��
+    public static final Item MIAO_WU_JI = new ExporterItem(new Item.Properties().stacksTo(1));
+                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:9: ����: û��ע��
+    public static final ResourceLocation MIAO_WU_JI_ID = new ResourceLocation(MOD_ID, "miao_wu_ji");
+                                         ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:8: ����: û��ע��
+    public static final String MOD_ID = "meowarchive";
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\ModItems.java:16: ����: û��ע��
+    public static void register() {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\PreviewWriter.java:31: ����: û��ע��
+    public static void write(Path root, List<Target> targets) throws IOException {
+                       ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\scan\RegistryScanner.java:37: ����: û��ע��
+public final class RegistryScanner {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\scan\RegistryScanner.java:44: ����: û��ע��
+    public static List<Target> scan(ExportRequest request) throws Exception {
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\Services.java:8: ����: û��ע��
+public final class Services {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\platform\Services.java:9: ����: û��ע��
+    public static final IPlatformHelper PLATFORM = load(IPlatformHelper.class);
+                                        ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:12: ����: û��ע��
+public final class Target {
+             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:13: ����: û��ע��
+    public enum Kind {
+           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:45: ����: û��ע��
+    public int color;
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:33: ����: û��ע��
+    public String creativeTab = "δ֪";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:27: ����: û��ע��
+    public final MobEffect effect;
+                           ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:47: ����: û��ע��
+    public String effectCategory = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:35: ����: û��ע��
+    public String entityCategory = "";
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:26: ����: û��ע��
+    public final EntityType<?> entityType;
+                               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:48: ����: û��ע��
+    public int expectedColorCount;
+               ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:39: ����: û��ע��
+    public boolean fireImmune;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:37: ����: û��ע��
+    public double height;
+                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:28: ����: û��ע��
+    public final Map<Integer, BufferedImage> icons = new LinkedHashMap<>();
+                                             ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:24: ����: û��ע��
+    public final ResourceLocation id;
+                                  ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:46: ����: û��ע��
+    public boolean instant;
+                   ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:23: ����: û��ע��
+    public final Kind kind;
+                      ^
+E:\AAA\mc\1.19.2\common\src\main\java\io\github\zgxhzhr\meowarchive\exporter\core\Target.java:38: ����: û��ע��
+    public double maxHealth;
+                  ^
+100 ������
+
+> Task :fabric:assemble
+> Task :fabric:build
+> Task :forge:javadocJar
+> Task :forge:reobfJar
+> Task :forge:sourcesJar
+> Task :forge:assemble
+> Task :forge:compileTestJava NO-SOURCE
+> Task :forge:processTestResources NO-SOURCE
+> Task :forge:testClasses UP-TO-DATE
+> Task :forge:test NO-SOURCE
+> Task :forge:check UP-TO-DATE
+> Task :forge:build
+[Incubating] Problems report is available at: file:///E:/AAA/mc/1.19.2/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 38s
+32 actionable tasks: 21 executed, 11 up-to-date

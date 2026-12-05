@@ -71,6 +71,7 @@ public final class AutoExport {
             for (int size : autoSizes) {
                 request.sizes.add(size);
             }
+            request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
             String error = ExportService.get().start(request);
             if (error != null) {
                 ExporterLog.LOG.error("自动导出启动失败: {}", error);
@@ -225,6 +226,9 @@ public final class AutoExport {
         if (json.has("iconBrightness")) {
             double value = json.get("iconBrightness").getAsDouble();
             config.iconBrightness = (float) Math.max(0.5D, Math.min(3.0D, value));
+        }
+        if (json.has("entityRenderMode")) {
+            config.entityRenderMode = json.get("entityRenderMode").getAsString();
         }
     }
 

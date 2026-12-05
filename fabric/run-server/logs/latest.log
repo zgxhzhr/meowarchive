@@ -1,0 +1,225 @@
+[22:20:30] [main/INFO] (FabricLoader/GameProvider) Loading Minecraft 1.19.2 with Fabric Loader 0.16.9
+[22:20:30] [main/INFO] (FabricLoader) Loading 50 mods:
+	- architectury 6.6.92
+	- fabric-api 0.76.1+1.19.2
+	- fabric-api-base 0.4.15+8f4e8eb390
+	- fabric-api-lookup-api-v1 1.6.14+93d8cb8290
+	- fabric-biome-api-v1 9.1.1+16f1e31390
+	- fabric-block-api-v1 1.0.2+e415d50e90
+	- fabric-command-api-v2 2.2.1+413cbbc790
+	- fabric-content-registries-v0 3.5.2+7c6cd14d90
+	- fabric-convention-tags-v1 1.3.0+4bc6e26290
+	- fabric-crash-report-info-v1 0.2.8+aeb40ebe90
+	- fabric-data-generation-api-v1 5.3.9+413cbbc790
+	- fabric-dimensions-v1 2.1.35+0d0f210290
+	- fabric-entity-events-v1 1.5.4+9244241690
+	- fabric-events-interaction-v0 0.4.34+562bff6e90
+	- fabric-game-rule-api-v1 1.0.24+b6b6abb490
+	- fabric-gametest-api-v1 1.1.8+4d0d570390
+	- fabric-item-api-v1 1.6.6+b7d1888890
+	- fabric-item-groups-v0 0.3.39+9244241690
+	- fabric-lifecycle-events-v1 2.2.4+1b46dc7890
+	- fabric-loot-api-v2 1.1.13+83a8659290
+	- fabric-message-api-v1 5.0.7+93d8cb8290
+	- fabric-mining-level-api-v1 2.1.24+33fbc73890
+	- fabric-networking-api-v1 1.2.12+def3f86d90
+	- fabric-object-builder-api-v1 4.2.2+d8ef690890
+	- fabric-particles-v1 1.0.14+4d0d570390
+	- fabric-recipe-api-v1 1.0.2+413cbbc790
+	- fabric-registry-sync-v0 0.9.33+9244241690
+	- fabric-rendering-data-attachment-v1 0.3.19+6e0787e690
+	- fabric-rendering-fluids-v1 3.0.11+4d0d570390
+	- fabric-resource-conditions-api-v1 2.1.2+aae9039d90
+	- fabric-resource-loader-v0 0.8.4+edbdcddb90
+	- fabric-screen-handler-api-v1 1.3.8+1cc24b1b90
+	- fabric-transfer-api-v1 2.1.6+413cbbc790
+	- fabric-transitive-access-wideners-v1 1.3.3+08b73de490
+	- fabricloader 0.16.9
+	- fossil 9.3.4.0
+	   |-- cardinal-components-base 5.0.2
+	   |-- cardinal-components-entity 5.0.2
+	   |-- midnightlib 1.0.0
+	   |-- structurized-reborn 1.19-01
+	   \-- team_reborn_energy 2.3.0
+	- geckolib3 3.1.40
+	   \-- com_eliotlash_mclib_mclib 20
+	- java 17
+	- minecraft 1.19.2
+	- mixinextras 0.4.1
+	- morehitboxes 1.9.3
+	- terrablender 2.0.1.166
+	   |-- com_electronwill_night-config_core 3.6.4
+	   \-- com_electronwill_night-config_toml 3.6.4
+[22:20:37] [main/INFO] (FabricLoader/Mixin) SpongePowered MIXIN Subsystem Version=0.8.7 Source=file:/E:/gradle/caches/modules-2/files-2.1/net.fabricmc/sponge-mixin/0.15.4+mixin.0.8.7/6a12aacc794f1078458433116e9ed42c1cc98096/sponge-mixin-0.15.4+mixin.0.8.7.jar Service=Knot/Fabric Env=SERVER
+[22:20:37] [main/INFO] (FabricLoader/Mixin) Loaded Fabric development mappings for mixin remapper!
+[22:20:38] [main/INFO] (FabricLoader/Mixin) Compatibility level set to JAVA_16
+[22:20:38] [main/INFO] (FabricLoader/Mixin) Compatibility level set to JAVA_17
+[22:20:38] [main/WARN] (FabricLoader/Mixin) Error loading class: tschipp/carryon/common/carry/PickupHandler (java.lang.ClassNotFoundException: tschipp/carryon/common/carry/PickupHandler)
+[22:20:38] [main/WARN] (FabricLoader/Mixin) @Mixin target tschipp.carryon.common.carry.PickupHandler was not found fossil_fabric.mixins.json:PickupHandlerMixin from mod fossil
+[22:20:38] [main/INFO] (FabricLoader/MixinExtras|Service) Initializing MixinExtras via com.llamalad7.mixinextras.service.MixinExtrasServiceImpl(version=0.4.1).
+[22:20:44] [main/INFO] (Minecraft) Building unoptimized datafixer
+[22:20:46] [main/INFO] (Fossils Archeology) Config version is outdated: 0 -> 1
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for toy_ball
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for toy_tethered_log
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for toy_scratching_post
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for alligator_gar
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for allosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for ankylosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for aquilolamna
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for arthropleura
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for brachiosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for ceratosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for citipati
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for coelacanth
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for compsognathus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for confuciusornis
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for crassigyrinus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for deinonychus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for dilophosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for dimetrodon
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for dimorphodon
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for diplocaulus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for diplodocus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for dodo
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for dryosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for edaphosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for elasmotherium
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for gallimimus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for gastornis
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for henodus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for ichthyosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for kelenken
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for liopleurodon
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for mammoth
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for megalania
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for megaloceros
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for megalodon
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for megalograptus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for meganeura
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for mosasaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for nautilus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for ornitholestes
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for pachycephalosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for pachyrhinosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for parasaurolophus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for phorusrhacos
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for platybelodon
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for plesiosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for postosuchus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for protoceratops
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for psittacosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for pteranodon
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for quagga
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for quetzalcoatlus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for sarcosuchus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for smilodon
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for spinosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for stegosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for sturgeon
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for therizinosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for tiktaalik
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for titanis
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for triceratops
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for tyrannosaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for velociraptor
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for dicranurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for lonchodomas
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for scotoharpes
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for walliserops
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for dinosaur_egg
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for thrown_bird_egg
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for failuresaurus
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for tar_slime
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for anubite
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for anu_boss
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for anu_dead
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for anu_totem
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for sentry_piglin
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for stone_tablet
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for laser_point
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for javelin
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for ancient_lightning_bolt
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for friendly_piglin
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:cap_channel/537e4f78f24b30e4bee5892e8d9314fa
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/f7d73d83d6fa3fb99fb754f57f7238af
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/5ecf814711a7357f8ebd58d771f05139
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/2ae61e410df635b2b2c2d4eaa7b7afcb
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/600dc9ad56393757ae8315ba075af416
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/f58da9d045d839f69fc6dd355effa92e
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/ec18fa987d5331379c9156102188220c
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/b0228010ee3d3689beb49186e8009925
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/ed688e568fc63151a34c0f912fce9d27
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/8aaf614d5e2d39dd9e136e8c430145a9
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/08e9f40b177134efbc5eb99e2ad6bcb5
+[22:20:46] [main/INFO] (NetworkManagerImpl) Registering C2S receiver with id fossil:sync_channel/531d15ea7fd13018964a31b3ccac540a
+[22:20:46] [main/INFO] (terrablender) Registered region minecraft:overworld to index 0 for type OVERWORLD
+[22:20:46] [main/INFO] (terrablender) Registered region minecraft:nether to index 0 for type NETHER
+[22:20:46] [main/INFO] (terrablender) Registered region fossil:overworld to index 1 for type OVERWORLD
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for geoexampleentity
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for bikeentity
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for carentity
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for extendedrendererentity
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for textureperbonetestentity
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for leentity
+[22:20:46] [main/ERROR] (Minecraft) No data fixer registered for rocketprojectile
+[22:20:47] [main/INFO] (Minecraft) Environment: authHost='https://authserver.mojang.com', accountsHost='https://api.mojang.com', sessionHost='https://sessionserver.mojang.com', servicesHost='https://api.minecraftservices.com', name='PROD'
+[22:20:48] [main/ERROR] (Minecraft) No key layers in MapLike[{}]
+[22:20:48] [main/INFO] (FabricRegistrySync) [fabric-registry-sync] Loaded registry data [file 1/4]
+[22:20:49] [main/INFO] (Minecraft) Loaded 11 recipes
+[22:20:49] [main/INFO] (Minecraft) Loaded 1641 advancements
+[22:20:49] [main/INFO] (Fossils Archeology) Loaded 733 server animations for 66 entities
+[22:20:49] [main/INFO] (Fossils Archeology) Loaded 1056 animation category entries for 66 entities
+[22:20:49] [main/INFO] (Fossils Archeology) Loaded data for 59 entities
+[22:20:49] [main/INFO] (Fossils Archeology) Loaded food values: (blocks: 41) (items: 41) (entities: 34, 34) (Tags: 3, 8, 0)
+[22:20:49] [main/INFO] (Fossils Archeology) Loaded 13 variants
+[22:20:50] [main/INFO] (terrablender) Initialized TerraBlender biomes for level stem minecraft:the_nether
+[22:20:50] [main/INFO] (BiomeModificationImpl) Applied 290 biome modifications to 67 of 67 new biomes in 19.37 ms
+[22:20:50] [Server thread/INFO] (Minecraft) Starting minecraft server version 1.19.2
+[22:20:50] [Server thread/INFO] (Minecraft) Loading properties
+[22:20:50] [Server thread/INFO] (Minecraft) Default game type: SURVIVAL
+[22:20:50] [Server thread/INFO] (Minecraft) Generating keypair
+[22:20:50] [Server thread/INFO] (Minecraft) Starting Minecraft server on *:25565
+[22:20:50] [Server thread/INFO] (Minecraft) Using default channel type
+[22:20:51] [Server thread/WARN] (Minecraft) **** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!
+[22:20:51] [Server thread/WARN] (Minecraft) The server will make no attempt to authenticate usernames. Beware.
+[22:20:51] [Server thread/WARN] (Minecraft) While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
+[22:20:51] [Server thread/WARN] (Minecraft) To change this, set "online-mode" to "true" in the server.properties file.
+[22:20:51] [Server thread/INFO] (Minecraft) Preparing level "world"
+[22:20:52] [Server thread/INFO] (Minecraft) Preparing start region for dimension minecraft:overworld
+[22:20:53] [Worker-Main-16/INFO] (Minecraft) Preparing spawn area: 0%
+[22:20:53] [Worker-Main-16/INFO] (Minecraft) Preparing spawn area: 0%
+[22:20:53] [Worker-Main-16/INFO] (Minecraft) Preparing spawn area: 0%
+[22:20:54] [Worker-Main-27/INFO] (Minecraft) Preparing spawn area: 0%
+[22:20:54] [Worker-Main-4/INFO] (Minecraft) Preparing spawn area: 5%
+[22:20:55] [Worker-Main-18/INFO] (Minecraft) Preparing spawn area: 23%
+[22:20:55] [Worker-Main-3/INFO] (Minecraft) Preparing spawn area: 38%
+[22:20:56] [Worker-Main-16/INFO] (Minecraft) Preparing spawn area: 51%
+[22:20:56] [Worker-Main-9/INFO] (Minecraft) Preparing spawn area: 71%
+[22:20:57] [Worker-Main-10/INFO] (Minecraft) Preparing spawn area: 86%
+[22:20:57] [Server thread/INFO] (Minecraft) Time elapsed: 4876 ms
+[22:20:57] [Server thread/INFO] (Minecraft) Done (6.634s)! For help, type "help"
+[22:22:00] [Server thread/INFO] (Minecraft) Player859[/127.0.0.1:2582] logged in with entity id 49 at (-5.5, -60.0, 3.5)
+[22:22:00] [Server thread/INFO] (Minecraft) Player859 joined the game
+[22:22:31] [Server thread/INFO] (Minecraft) Player859 lost connection: Disconnected
+[22:22:31] [Server thread/INFO] (Minecraft) Player859 left the game
+[22:24:48] [Server thread/INFO] (Minecraft) Player40[/127.0.0.1:4703] logged in with entity id 62 at (5.5, -60.0, -0.5)
+[22:24:48] [Server thread/INFO] (Minecraft) Player40 joined the game
+[22:25:18] [Server thread/INFO] (Minecraft) Player40 lost connection: Disconnected
+[22:25:18] [Server thread/INFO] (Minecraft) Player40 left the game
+[22:27:23] [Server thread/INFO] (Minecraft) Player672[/127.0.0.1:3222] logged in with entity id 63 at (-9.5, -60.0, 7.5)
+[22:27:23] [Server thread/INFO] (Minecraft) Player672 joined the game
+[22:27:54] [Server thread/INFO] (Minecraft) Player672 lost connection: Disconnected
+[22:27:54] [Server thread/INFO] (Minecraft) Player672 left the game
+[22:30:10] [Server thread/INFO] (Minecraft) Player145[/127.0.0.1:8969] logged in with entity id 64 at (0.5, -60.0, -5.5)
+[22:30:10] [Server thread/INFO] (Minecraft) Player145 joined the game
+[22:30:40] [Server thread/INFO] (Minecraft) Player145 lost connection: Disconnected
+[22:30:40] [Server thread/INFO] (Minecraft) Player145 left the game
+[22:32:47] [Server thread/INFO] (Minecraft) Player232[/127.0.0.1:8370] logged in with entity id 65 at (-7.5, -60.0, 8.5)
+[22:32:47] [Server thread/INFO] (Minecraft) Player232 joined the game
+[22:33:17] [Server thread/INFO] (Minecraft) Player232 lost connection: Disconnected
+[22:33:17] [Server thread/INFO] (Minecraft) Player232 left the game
+[22:35:35] [Server thread/INFO] (Minecraft) com.mojang.authlib.GameProfile@2c427f34[id=<null>,name=Player229,properties={},legacy=false] (/127.0.0.1:6391) lost connection: Disconnected
+[22:38:43] [Server thread/INFO] (Minecraft) Player610[/127.0.0.1:6427] logged in with entity id 66 at (1.5, -60.0, -5.5)
+[22:38:43] [Server thread/INFO] (Minecraft) Player610 joined the game
+[22:39:14] [Server thread/INFO] (Minecraft) Player610 lost connection: Disconnected
+[22:39:14] [Server thread/INFO] (Minecraft) Player610 left the game

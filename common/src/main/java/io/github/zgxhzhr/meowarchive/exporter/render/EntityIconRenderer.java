@@ -37,6 +37,16 @@ public final class EntityIconRenderer {
 
     /** 绘制前捕获的全局 modelview：GeckoLib 会改动它且不完全还原，导致同一实体的两次绘制几何不一致。 */
     private static Matrix4f baseModelView;
+    /** 最近一次渲染吞掉的异常，供虚空拍照做「渲染器探针」。 */
+    private static volatile Throwable lastError;
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
+    }
 
     public static BufferedImage render(EntityType<?> type, int size) {
         Minecraft mc = Minecraft.getInstance();
@@ -47,6 +57,7 @@ public final class EntityIconRenderer {
         try {
             entity = type.create(mc.level);
         } catch (Throwable t) {
+            lastError = t;
             return null;
         }
         if (entity == null) {
@@ -169,6 +180,7 @@ public final class EntityIconRenderer {
 
             return finish(image, size, options, tx, ty);
         } catch (Throwable t) {
+            lastError = t;
             return null;
         } finally {
             snapshot.restore(entity);
@@ -325,6 +337,7 @@ public final class EntityIconRenderer {
 
             return target.read();
         } catch (Throwable t) {
+            lastError = t;
             return null;
         } finally {
             if (buffers != null) {

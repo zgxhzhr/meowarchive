@@ -4,11 +4,14 @@ import io.github.zgxhzhr.meowarchive.exporter.command.ExportCommand;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.itemgroup.FabricItemGroupBuilder;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
@@ -22,6 +25,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
     @Override
     public void onInitializeClient() {
         ExporterConfig.load();
+        // 虚空实体拍照后端：与 Forge 共用 common 实现，这里只转发 Fabric 的事件
+        EntityCapture.install(VoidEntityCapture.INSTANCE);
         FabricItemGroupBuilder.create(new ResourceLocation(ModItems.MOD_ID, "main"))
                 .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
                 .appendItems(stacks -> stacks.add(new ItemStack(ModItems.MIAO_WU_JI)))
@@ -30,7 +35,14 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             ExportService.get().tick();
             AutoExport.tick();
+            VoidEntityCapture.INSTANCE.onClientTick();
         });
+        WorldRenderEvents.BEFORE_ENTITIES.register(context ->
+                VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.BEFORE_ENTITIES));
+        WorldRenderEvents.AFTER_ENTITIES.register(context ->
+                VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_ENTITIES));
+        WorldRenderEvents.LAST.register(context ->
+                VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL));
         HudRenderCallback.EVENT.register((pose, tickDelta) -> ExportService.get().onHudRender(pose));
         ExportCommand.register();
         ExporterLog.LOG.info("Meow Archive Exporter ready");
