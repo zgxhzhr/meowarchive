@@ -272,7 +272,8 @@ public final class EntityIconRenderer {
         Minecraft mc = Minecraft.getInstance();
         TextureTarget target = null;
         ByteBuffer buffer = null;
-        MultiBufferSource.BufferSource buffers = null;
+        OrderedBufferSource buffers = null;
+        boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
         try {
             target = new TextureTarget(size, size, true, Minecraft.ON_OSX);
             target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
@@ -290,7 +291,12 @@ public final class EntityIconRenderer {
                     new Matrix4f().setOrtho(0.0F, size, size, 0.0F, 1000.0F, 21000.0F),
                     VertexSorting.ORTHOGRAPHIC_Z);
 
-            buffers = mc.renderBuffers().bufferSource();
+            // Fabulous 图形下 translucent 的 RenderType 会把输出切到主渲染目标，
+            // 之后的绘制就会跑到屏幕上；临时进入全景模式，让它留在离屏纹理里。
+            mc.gameRenderer.setPanoramicMode(true);
+            // 不碰 HUD 共享的 bufferSource：先画不透明层，再逆序画半透明层，
+            // 避免玻璃/半透明外壳因深度剔除内容物。
+            buffers = new OrderedBufferSource();
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
@@ -324,6 +330,13 @@ public final class EntityIconRenderer {
                     int g = row[x * 4 + 1] & 0xFF;
                     int bl = row[x * 4 + 2] & 0xFF;
                     int a = row[x * 4 + 3] & 0xFF;
+                    // 离屏纹理里存的是预乘 alpha 的颜色，还原成直通 alpha，
+                    // 否则半透明实体（幽灵、史莱姆等）整体偏暗。
+                    if (a > 0 && a < 255) {
+                        r = Math.min(255, (r * 255 + a / 2) / a);
+                        g = Math.min(255, (g * 255 + a / 2) / a);
+                        bl = Math.min(255, (bl * 255 + a / 2) / a);
+                    }
                     if (a > 8) {
                         any = true;
                     }
@@ -338,9 +351,11 @@ public final class EntityIconRenderer {
             if (buffers != null) {
                 try {
                     buffers.endBatch();
+                    buffers.close();
                 } catch (Throwable ignored) {
                 }
             }
+            Minecraft.getInstance().gameRenderer.setPanoramicMode(wasPanoramic);
             if (buffer != null) {
                 MemoryUtil.memFree(buffer);
             }
