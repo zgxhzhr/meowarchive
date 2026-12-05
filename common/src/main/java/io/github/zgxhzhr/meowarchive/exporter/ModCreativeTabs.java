@@ -7,7 +7,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.CreativeModeTab;
-import net.minecraft.world.item.ItemStack;
 
 /**
  * 本模组独立的创造模式物品栏。
@@ -24,8 +23,8 @@ public final class ModCreativeTabs {
     public static CreativeModeTab create() {
         return CreativeModeTab.builder(CreativeModeTab.Row.TOP, 0)
                 .title(Component.translatable("itemGroup.meowarchive.main"))
-                .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
-                .displayItems((parameters, output) -> output.accept(ModItems.MIAO_WU_JI))
+                .icon(ModItems::createStack)
+                .displayItems((parameters, output) -> output.accept(ModItems.createStack()))
                 .build();
     }
 
