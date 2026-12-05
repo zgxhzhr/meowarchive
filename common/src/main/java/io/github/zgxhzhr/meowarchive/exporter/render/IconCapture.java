@@ -14,8 +14,10 @@ import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
+import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import org.joml.Vector4f;
 
 import java.awt.image.BufferedImage;
@@ -43,7 +45,26 @@ public final class IconCapture {
     private static final int BUFFER_USAGE = 9;
     private static final Vector4f CLEAR = new Vector4f(0.0F, 0.0F, 0.0F, 0.0F);
 
+    /**
+     * 离屏渲染专用的 FeatureRenderDispatcher + RenderBuffers：使用独立的顶点缓冲，
+     * 不碰本帧世界/HUD 共用的共享缓冲，避免其它内容混进图标或被推迟到屏幕上。
+     * 26.2 已经移除 BufferSource，FeatureRenderDispatcher 自身按「先不透明、后半透明
+     * （远到近）」的渲染阶段执行，等价于 1.21.1 的 OrderedBufferSource。
+     */
+    private static RenderBuffers iconRenderBuffers;
+    private static FeatureRenderDispatcher iconDispatcher;
+
     private IconCapture() {
+    }
+
+    private static synchronized FeatureRenderDispatcher dispatcher() {
+        if (iconDispatcher == null) {
+            Minecraft mc = Minecraft.getInstance();
+            iconRenderBuffers = new RenderBuffers(0);
+            iconDispatcher = new FeatureRenderDispatcher(iconRenderBuffers, mc.getModelManager(),
+                    mc.getAtlasManager(), mc.font, mc.gameRenderer.gameRenderState());
+        }
+        return iconDispatcher;
     }
 
     /**
@@ -87,8 +108,15 @@ public final class IconCapture {
                 pose.scale(scale, flipY ? -scale : scale, flipZ ? -scale : scale);
                 SubmitNodeStorage nodes = new SubmitNodeStorage();
                 scene.submit(pose, nodes);
-                Minecraft.getInstance().gameRenderer.featureRenderDispatcher().renderAllFeatures(nodes);
+                FeatureRenderDispatcher dispatcher = dispatcher();
+                dispatcher.renderAllFeatures(nodes);
             } finally {
+                try {
+                    if (iconRenderBuffers != null) {
+                        iconRenderBuffers.endFrame();
+                    }
+                } catch (Throwable ignored) {
+                }
                 RenderSystem.outputColorTextureOverride = null;
                 RenderSystem.outputDepthTextureOverride = null;
             }
@@ -149,6 +177,13 @@ public final class IconCapture {
                     int b = (v >>> 16) & 0xFF;
                     int g = (v >>> 8) & 0xFF;
                     int r = v & 0xFF;
+                    // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色（颜色已被 alpha 压暗），
+                    // 直接写成 PNG 会发黑；这里还原成直通 alpha。
+                    if (a > 0 && a < 255) {
+                        r = Math.min(255, (r * 255 + a / 2) / a);
+                        g = Math.min(255, (g * 255 + a / 2) / a);
+                        b = Math.min(255, (b * 255 + a / 2) / a);
+                    }
                     if (brightness != 1.0F && a > 0) {
                         r = Math.min(255, Math.round(r * brightness));
                         g = Math.min(255, Math.round(g * brightness));
