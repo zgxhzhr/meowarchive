@@ -224,6 +224,7 @@ public final class TargetPickerScreen extends GuiScreen {
         request.namespaces.addAll(template.namespaces);
         request.kinds.addAll(template.kinds);
         request.sizes.addAll(template.sizes);
+        request.entityRenderMode = template.entityRenderMode;
         request.singleTarget = target;
         String error = ExportService.get().start(request);
         if (error != null) {

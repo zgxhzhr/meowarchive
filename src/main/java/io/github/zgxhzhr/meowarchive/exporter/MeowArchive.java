@@ -2,12 +2,15 @@ package io.github.zgxhzhr.meowarchive.exporter;
 
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientEvents;
 import io.github.zgxhzhr.meowarchive.exporter.client.CommandMeowArchive;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidDimension;
 import net.minecraft.item.Item;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.common.ModDimension;
 import net.minecraftforge.event.RegistryEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.event.server.FMLServerStartingEvent;
 
 /**
@@ -27,6 +30,28 @@ public final class MeowArchive {
         @SubscribeEvent
         public static void onRegisterItems(RegistryEvent.Register<Item> event) {
             ModItems.register(event.getRegistry());
+        }
+
+        @SubscribeEvent
+        public static void onRegisterDimensions(RegistryEvent.Register<ModDimension> event) {
+            event.getRegistry().register(VoidDimension.MOD_DIMENSION);
+        }
+    }
+
+    /** 虚空维度在公共初始化阶段登记到 DimensionManager（客户端与服务端共享）。 */
+    @Mod.EventBusSubscriber(modid = MOD_ID, bus = Mod.EventBusSubscriber.Bus.MOD)
+    public static final class CommonSetup {
+        private CommonSetup() {
+        }
+
+        @SubscribeEvent
+        public static void onCommonSetup(FMLCommonSetupEvent event) {
+            try {
+                VoidDimension.register();
+            } catch (Throwable t) {
+                io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG
+                        .error("注册虚空维度失败，实体图标将回退离屏渲染", t);
+            }
         }
     }
 

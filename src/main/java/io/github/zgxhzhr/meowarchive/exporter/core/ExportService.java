@@ -8,6 +8,7 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.AnimatedIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidCubeAnimator;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
@@ -55,6 +56,7 @@ public final class ExportService {
     private final Deque<String> log = new ArrayDeque<>();
     private Path output;
     private long startedAt;
+    private boolean cancelRequested;
 
     private ExportService() {
     }
@@ -90,6 +92,7 @@ public final class ExportService {
         request = req;
         running = true;
         index = 0;
+        cancelRequested = false;
         failures.clear();
         noVisualTargets.clear();
         suspectTargets.clear();
@@ -112,12 +115,25 @@ public final class ExportService {
         if (!running || request == null || targetDone()) {
             return;
         }
+        if (cancelRequested) {
+            cancelRequested = false;
+            finish("导出已中断");
+            return;
+        }
         Target target = targets.get(index);
         currentLabel = displayName(target);
         boolean any = false;
         int baseSize = 128;
         BufferedImage base = null;
-        if (target.kind != Target.Kind.EFFECT && target.kind != Target.Kind.FLUID) {
+        EntityCapture.Backend capture = EntityCapture.get();
+        boolean voidEntity = target.kind == Target.Kind.ENTITY
+                && request.entityRenderMode == EntityRenderMode.CAPTURE
+                && capture != null;
+        if (voidEntity && capture.isPending()) {
+            // 相机还在等实体同步/机位稳定：本帧不推进，下一帧继续轮询
+            return;
+        }
+        if (!voidEntity && target.kind != Target.Kind.EFFECT && target.kind != Target.Kind.FLUID) {
             // 只在最大尺寸上离屏渲染一次，其余尺寸由它缩放而来：同一目标在多个尺寸之间
             // 连续离屏渲染时，上一尺寸的几何体会串进下一张纹理（表现为图标角落的缩小副本）。
             base = target.icons.get(baseSize);
@@ -165,6 +181,25 @@ public final class ExportService {
                     // 小图标用的单面静止贴图也导出 GIF
                     exportFluidStillAnimated(target, size);
                 }
+            } else if (target.kind == Target.Kind.ENTITY) {
+                BufferedImage captured = null;
+                if (voidEntity) {
+                    captured = capture.poll(target, size);
+                    if (captured == null) {
+                        if (capture.isPending() || !capture.isFailed(target)) {
+                            // 仍在捕获：本帧不落盘也不推进
+                            return;
+                        }
+                        // 虚空拍照失败/空图：回退离屏渲染
+                        if (base == null) {
+                            base = EntityIconRenderer.render(target.entityClass, baseSize);
+                        }
+                    }
+                } else if (base == null) {
+                    base = EntityIconRenderer.render(target.entityClass, baseSize);
+                }
+                image = captured != null ? captured
+                        : (base == null ? null : ImageUtil.fit(base, size));
             } else if (base != null) {
                 image = ImageUtil.fit(base, size);
             } else if (target.kind == Target.Kind.EFFECT) {
@@ -361,6 +396,7 @@ public final class ExportService {
     }
 
     private void finish(String message) {
+        resetCaptureBackend();
         try {
             if (request.mode == ExportMode.FULL || request.mode == ExportMode.JSON_ONLY) {
                 LmsWriter.write(output, targets, true, ExporterConfig.get().effectNeutral);
@@ -386,6 +422,7 @@ public final class ExportService {
     }
 
     private void fail(String message) {
+        resetCaptureBackend();
         error = message;
         lastResult = "失败：" + message;
         try {
@@ -469,6 +506,25 @@ public final class ExportService {
 
     public boolean isRunning() {
         return running;
+    }
+
+    /** 请求中断当前导出：下一帧收尾并还原虚空拍照现场。 */
+    public void cancel() {
+        if (running) {
+            cancelRequested = true;
+        }
+    }
+
+    private void resetCaptureBackend() {
+        EntityCapture.Backend capture = EntityCapture.get();
+        if (capture == null) {
+            return;
+        }
+        try {
+            capture.reset();
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("重置实体捕获后端失败: {}", t.toString());
+        }
     }
 
     public String error() {

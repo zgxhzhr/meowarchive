@@ -9,6 +9,8 @@ public final class ExportRequest {
     public final Set<Target.Kind> kinds = new LinkedHashSet<>();
     public final Set<Integer> sizes = new LinkedHashSet<>();
     public Target singleTarget;
+    /** 实体图标的渲染方式，默认虚空拍照。 */
+    public EntityRenderMode entityRenderMode = EntityRenderMode.CAPTURE;
 
     public ExportRequest(ExportMode mode) {
         this.mode = mode;
