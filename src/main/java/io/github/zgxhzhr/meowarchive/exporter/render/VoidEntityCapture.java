@@ -16,6 +16,7 @@ import net.minecraft.init.Blocks;
 import net.minecraft.potion.PotionEffect;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
@@ -85,6 +86,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     private int prevClouds = -1;
 
+    /** 拍照期间需要临时关掉的 F3+B 碰撞箱开关，null 表示未改动。 */
+    private Boolean prevHitboxes;
+
     private volatile Vec3d camPos;
     private volatile float camPitch;
     private volatile float camYaw = CAM_YAW;
@@ -144,6 +148,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         scheduleClearVoidScene();
         restorePlayer();
         restoreClouds();
+        restoreHitboxes();
         sceneReady = false;
         clientTarget = null;
         phase = Phase.IDLE;
@@ -211,6 +216,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         respawns = 0;
         clientTarget = null;
         suppressClouds();
+        suppressHitboxes();
         ticksLeft = sceneReady ? WAIT_ENTITY : WAIT_DIMENSION;
         phase = Phase.WAIT_SYNC;
 
@@ -405,6 +411,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
+        RayTraceResult previousHit = mc.objectMouseOver;
         try {
             Entity target = clientTarget;
             if (target == null || !target.isAlive()) {
@@ -416,6 +423,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             GL11.glDepthMask(true);
             GlStateManager.clearColor(0.0F, 0.0F, 0.0F, 0.0F);
             GlStateManager.clear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            // 清掉准星拾取结果：选中框会在这一帧后续绘制，混进读回的像素里
+            mc.objectMouseOver = null;
             if (target != null && target.isAlive()) {
                 renderTarget(mc, target, partialTicks);
             } else {
@@ -426,6 +435,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] render capture failed: {}", t.toString());
             fail(current, "render failed: " + t);
+        } finally {
+            // 只在读像素这一帧屏蔽选取框，避免影响其它逻辑读取准星结果
+            mc.objectMouseOver = previousHit;
         }
     }
 
@@ -472,6 +484,31 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         prevClouds = -1;
         if (prev >= 0) {
             Minecraft.getInstance().gameSettings.clouds = prev;
+        }
+    }
+
+    /**
+     * 关掉 F3+B 的碰撞箱：1.13.2 的 RenderManager.renderEntity 会顺带画调试包围盒，
+     * 虚空拍照又是在清屏后手动重绘目标实体，线框会被当成实体像素导出，
+     * 空实体也会因此被判定为“有图标”。
+     */
+    private void suppressHitboxes() {
+        if (prevHitboxes != null) {
+            return;
+        }
+        RenderManager dispatcher = Minecraft.getInstance().getRenderManager();
+        prevHitboxes = dispatcher.isDebugBoundingBox();
+        if (prevHitboxes) {
+            dispatcher.setDebugBoundingBox(false);
+            ExporterLog.LOG.info("[VoidCap] hitboxes disabled during capture");
+        }
+    }
+
+    private void restoreHitboxes() {
+        Boolean prev = prevHitboxes;
+        prevHitboxes = null;
+        if (prev != null && prev) {
+            Minecraft.getInstance().getRenderManager().setDebugBoundingBox(true);
         }
     }
 
