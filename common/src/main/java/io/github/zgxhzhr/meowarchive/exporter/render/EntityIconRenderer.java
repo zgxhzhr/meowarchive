@@ -31,8 +31,18 @@ import java.util.function.Consumer;
  */
 public final class EntityIconRenderer {
     private static final int FULL_BRIGHT = 0xF000F0;
+    /** 最近一次渲染吞掉的异常，供虚空拍照做「渲染器探针」。 */
+    private static volatile Throwable lastError;
 
     private EntityIconRenderer() {
+    }
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
     }
 
     public static void renderAsync(EntityType<?> type, int size, Consumer<BufferedImage> done) {
@@ -45,6 +55,7 @@ public final class EntityIconRenderer {
         try {
             entity = type.create(mc.level, EntitySpawnReason.COMMAND);
         } catch (Throwable t) {
+            lastError = t;
             done.accept(null);
             return;
         }
@@ -97,6 +108,7 @@ public final class EntityIconRenderer {
 
             capture(entity, options, size, canvas, center, modelHeight, scale, 0, done);
         } catch (Throwable t) {
+            lastError = t;
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("实体渲染异常 " + source.getType(), t);
             done.accept(null);
         }
