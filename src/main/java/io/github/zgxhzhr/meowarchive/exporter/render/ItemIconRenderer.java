@@ -56,6 +56,8 @@ public final class ItemIconRenderer {
             // 静态图标只需要物品本体，跳过 glint 也更稳定。
             mc.getRenderItem().renderItemIntoGUI(stack, 0, 0);
             GL11.glPopMatrix();
+            // 部分 TESR 渲染器会把几何留在立即模式缓冲里，读像素前先提交到本离屏帧缓冲。
+            RenderUtil.flushTessellator();
 
             RenderHelper.disableStandardItemLighting();
             GL11.glDisable(GL12.GL_RESCALE_NORMAL);

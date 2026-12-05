@@ -40,8 +40,9 @@ public final class EntityIconRenderer {
         return lastError;
     }
 
-    /** 1.8.9 的 BufferBuilder 无法通过公开 API 复位，保留空实现；渲染器异常仍会被吞掉。 */
+    /** 提交渲染器可能留在立即模式缓冲里的几何，避免延迟绘制污染后续帧。 */
     public static void resetTessellator() {
+        RenderUtil.flushTessellator();
     }
 
     public static BufferedImage render(Class<? extends Entity> entityClass, int size) {
@@ -654,6 +655,9 @@ public final class EntityIconRenderer {
                 endFullBrightLighting(restoreFog);
             }
             GL11.glPopMatrix();
+            // 渲染器可能把几何留在立即模式缓冲里，读像素前先提交到本离屏帧缓冲，
+            // 否则会漏画模型的一部分，或在解绑后画到主界面上。
+            RenderUtil.flushTessellator();
 
             GL11.glDisable(GL12.GL_RESCALE_NORMAL);
             GL11.glDisable(GL11.GL_DEPTH_TEST);

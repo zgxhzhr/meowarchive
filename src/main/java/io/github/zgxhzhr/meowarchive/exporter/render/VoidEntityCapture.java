@@ -114,6 +114,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private boolean prevMayFly;
     private boolean prevFlying;
     private int prevThirdPersonView = -1;
+    /** 拍照期间临时关掉的 F3+B 碰撞箱开关，null 表示未改动。 */
+    private Boolean prevHitboxes;
 
     private VoidEntityCapture() {
     }
@@ -159,6 +161,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         discardSpawned();
         clearSceneNow();
         restorePlayer();
+        restoreHitboxes();
         sceneReady = false;
         phase = Phase.IDLE;
         current = null;
@@ -197,6 +200,10 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             fail(type, "renderer probe failed: " + probeError);
             return;
         }
+
+        // 碰撞箱线框会被读成实体像素，空实体也会被误判为有图标；拍照期间统一关掉。
+        suppressHitboxes();
+        clearSelection();
 
         current = type;
         hiRes = null;
@@ -416,6 +423,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         if (target == null) {
             return;
         }
+        // 清掉准星拾取结果，避免方块/实体选中框混进这一帧
+        clearSelection();
         BufferedImage shot = renderAndRead(mc, target, partialTicks);
         if (shot == null) {
             ExporterLog.LOG.warn("[VoidCap] empty/dirty frame for {}", current);
@@ -431,6 +440,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         double ez = target.lastTickPosZ + (target.posZ - target.lastTickPosZ) * partialTicks;
         float bodyYaw = target.prevRotationYaw + (target.rotationYaw - target.prevRotationYaw) * partialTicks;
 
+        // 先提交本帧尚未画完的立即模式几何，否则它们可能在清屏后、读像素前才落地，
+        // 混进抓拍画面里。
+        RenderUtil.flushTessellator();
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         try {
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -474,6 +486,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             ExporterLog.LOG.warn("[VoidCap] render failed: {}", t.toString());
             return null;
         } finally {
+            // 渲染器可能把几何留在立即模式缓冲里，读像素前先提交（此时仍处于抓拍用的 GL 状态）。
+            RenderUtil.flushTessellator();
             GL11.glPopAttrib();
         }
         return readFrame(mc);
@@ -506,9 +520,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     continue;
                 }
                 // 颜色已被 alpha 预乘，先反预乘再把低 alpha 提亮
-                int r2 = Math.min(255, r * 255 / a);
-                int g2 = Math.min(255, g * 255 / a);
-                int b2 = Math.min(255, b * 255 / a);
+                int r2 = Math.min(255, (r * 255 + a / 2) / a);
+                int g2 = Math.min(255, (g * 255 + a / 2) / a);
+                int b2 = Math.min(255, (b * 255 + a / 2) / a);
                 int a2 = a >= 244 ? 255 : Math.min(255, a * 3);
                 img.setRGB(x, y, (a2 << 24) | (r2 << 16) | (g2 << 8) | b2);
                 if (x < minX) minX = x;
@@ -845,6 +859,37 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             level.getWorldInfo().setRaining(false);
             level.getWorldInfo().setThundering(false);
         });
+    }
+
+    /**
+     * 关掉 F3+B 的碰撞箱：抓拍读的是主帧缓冲，碰撞箱线框会被当成实体像素导出，
+     * 空实体也会因此被判定为“有图标”。
+     */
+    private void suppressHitboxes() {
+        if (prevHitboxes != null) {
+            return;
+        }
+        RenderManager dispatcher = Minecraft.getMinecraft().getRenderManager();
+        prevHitboxes = dispatcher.isDebugBoundingBox();
+        if (prevHitboxes) {
+            dispatcher.setDebugBoundingBox(false);
+            ExporterLog.LOG.info("[VoidCap] hitboxes disabled during capture");
+        }
+    }
+
+    private void restoreHitboxes() {
+        Boolean prev = prevHitboxes;
+        prevHitboxes = null;
+        if (prev != null && prev) {
+            Minecraft.getMinecraft().getRenderManager().setDebugBoundingBox(true);
+        }
+    }
+
+    /** 清空准星拾取结果；选中框在实体之后绘制，会混进抓拍帧。 */
+    private static void clearSelection() {
+        Minecraft mc = Minecraft.getMinecraft();
+        mc.objectMouseOver = null;
+        mc.pointedEntity = null;
     }
 
     private void clearClientPollution(Minecraft mc) {

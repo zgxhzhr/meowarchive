@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScaledResolution;
+import net.minecraft.client.renderer.Tessellator;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -11,6 +12,18 @@ import org.lwjgl.opengl.GL11;
 final class RenderUtil {
 
     private RenderUtil() {
+    }
+
+    /**
+     * 提交立即模式里残留的几何。1.8.9 的 Tessellator 没有公开的“是否在绘制”接口，
+     * 未处于绘制状态时 draw() 会抛 "Not building!"，这是正常情况，忽略即可。
+     */
+    static void flushTessellator() {
+        try {
+            Tessellator.getInstance().draw();
+        } catch (IllegalStateException ignored) {
+            // 没有待提交的几何
+        }
     }
 
     static void restoreGuiState() {

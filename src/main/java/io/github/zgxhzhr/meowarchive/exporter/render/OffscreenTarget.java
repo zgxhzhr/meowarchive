@@ -58,6 +58,9 @@ final class OffscreenTarget {
 
     /** 绑定为绘制目标，并把视口、裁剪框、清屏状态、投影矩阵全部重置到本帧缓冲。 */
     void begin() {
+        // 先把主界面尚未提交的立即模式几何刷到主帧缓冲，否则它们会在绑定离屏缓冲后
+        // 才被 draw()，混进图标里（延迟绘制污染）。
+        RenderUtil.flushTessellator();
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, this.framebuffer);
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL11.glViewport(0, 0, this.size, this.size);
@@ -93,6 +96,13 @@ final class OffscreenTarget {
                 int g = buffer.get(i + 1) & 0xFF;
                 int b = buffer.get(i + 2) & 0xFF;
                 int a = buffer.get(i + 3) & 0xFF;
+                // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色（颜色已被 alpha 压暗），
+                // 直接写成 PNG 会发黑；这里还原成直通 alpha。
+                if (a > 0 && a < 255) {
+                    r = Math.min(255, (r * 255 + a / 2) / a);
+                    g = Math.min(255, (g * 255 + a / 2) / a);
+                    b = Math.min(255, (b * 255 + a / 2) / a);
+                }
                 if (a > 8) {
                     any = true;
                 }
