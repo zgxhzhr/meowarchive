@@ -18,6 +18,8 @@ public final class SingleEntityPicker {
     private static InputConstants.Key pickKeyBackup;
     private static java.lang.reflect.Field pickKeyField;
     private static boolean pickKeyUnavailable;
+    /** 上一次看到的客户端 level，用来识别维度切换。 */
+    private static Object lastLevel;
 
     private SingleEntityPicker() {
     }
@@ -28,6 +30,16 @@ public final class SingleEntityPicker {
      */
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
+        // 进入世界或切换维度时客户端 level 实例会变化：重新抽一个图标并同步到背包。
+        if (mc.player != null && mc.level != null) {
+            if (lastLevel != mc.level) {
+                ModItems.rerollIcon(mc.player);
+            }
+            lastLevel = mc.level;
+            ModItems.syncIcon(mc.player);
+        } else {
+            lastLevel = null;
+        }
         if (mc.getWindow() == null) {
             return;
         }
