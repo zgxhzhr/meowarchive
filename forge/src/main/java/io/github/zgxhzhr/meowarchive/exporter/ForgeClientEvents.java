@@ -13,6 +13,10 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidCaptureEvents;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
+
 public final class ForgeClientEvents {
     private ForgeClientEvents() {
     }
@@ -22,6 +26,9 @@ public final class ForgeClientEvents {
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientTick);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::renderGui);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::registerClientCommands);
+        // 虚空实体拍照后端：安装后实体图标导出走游戏内完整渲染
+        EntityCapture.install(VoidEntityCapture.INSTANCE);
+        MinecraftForge.EVENT_BUS.register(new VoidCaptureEvents());
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {
@@ -36,6 +43,7 @@ public final class ForgeClientEvents {
         }
         ExportService.get().tick();
         AutoExport.tick();
+        VoidEntityCapture.INSTANCE.onClientTick();
     }
 
     private static void renderGui(RenderGuiEvent.Post event) {
