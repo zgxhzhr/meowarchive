@@ -170,7 +170,7 @@ public final class ExportService {
                 }
             } else {
                 image = switch (target.kind) {
-                    case ITEM -> ItemIconRenderer.render(target.stack, size);
+                    case ITEM -> ItemIconRenderer.render(target.stack, size, request.itemRenderMode);
                     case EFFECT -> EffectIconRenderer.render(target.id, size);
                     default -> null;
                 };
