@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 
 import java.io.IOException;
@@ -29,6 +30,8 @@ public final class ExporterConfig {
     public float iconBrightness = 1.0F;
     /** 实体图标渲染方式："capture"（虚空拍照，默认）或 "offscreen"（离屏渲染）。 */
     public String entityRenderMode = "capture";
+    /** 物品图标渲染方式："vanilla"（原版渲染，默认）或 "offscreen"（离屏自绘）。 */
+    public String itemRenderMode = "vanilla";
 
     public static ExporterConfig get() {
         if (instance == null) {
@@ -62,6 +65,7 @@ public final class ExporterConfig {
         }
         cfg.iconBrightness = Math.max(0.5F, Math.min(3.0F, cfg.iconBrightness));
         cfg.entityRenderMode = EntityRenderMode.byId(cfg.entityRenderMode).id;
+        cfg.itemRenderMode = ItemRenderMode.byId(cfg.itemRenderMode).id;
         instance = cfg;
         save();
     }
