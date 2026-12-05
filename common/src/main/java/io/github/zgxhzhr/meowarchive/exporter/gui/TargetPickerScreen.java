@@ -226,6 +226,7 @@ public final class TargetPickerScreen extends Screen {
 
     private void pick(Target target) {
         ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
+        request.entityRenderMode = template.entityRenderMode;
         request.namespaces.addAll(template.namespaces);
         request.kinds.addAll(template.kinds);
         request.sizes.addAll(template.sizes);
