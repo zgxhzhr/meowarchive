@@ -35,7 +35,10 @@ public final class ItemIconRenderer {
             stack.getTagCompound().removeTag("StoredEnchantments");
         }
         OffscreenTarget target = null;
+        boolean depthWrites = false;
         try {
+            // 清掉上一次渲染可能留在共享 Tessellator 里的几何，避免串进本张图标
+            RenderUtil.resetTessellator();
             target = new OffscreenTarget(size);
             target.begin();
 
@@ -48,10 +51,17 @@ public final class ItemIconRenderer {
             // 平面打光（不带 GUI 旋转），对应其它版本的平面物品光照
             RenderHelper.enableStandardItemLighting();
 
+            // 1.12.2 没有 RenderType/分层缓冲，物品模型的所有 quad 在一次绘制里提交。
+            // 半透明外壳（玻璃罐等）若写深度，会把后画的内容物按深度剔除，表现为内容缺失、
+            // 盖子被压住；关掉深度写入后，外壳不再遮挡内容，内容/玻璃按模型烘焙顺序叠加。
+            GlStateManager.depthMask(false);
+            depthWrites = true;
             GlStateManager.pushMatrix();
             GlStateManager.scale(size / 16.0F, size / 16.0F, 1.0F);
             mc.getRenderItem().renderItemIntoGUI(stack, 0, 0);
             GlStateManager.popMatrix();
+            GlStateManager.depthMask(true);
+            depthWrites = false;
 
             RenderHelper.disableStandardItemLighting();
             GlStateManager.disableRescaleNormal();
@@ -74,9 +84,13 @@ public final class ItemIconRenderer {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
+            if (depthWrites) {
+                GlStateManager.depthMask(true);
+            }
             if (target != null) {
                 target.close();
             }
+            RenderUtil.resetTessellator();
             RenderUtil.restoreGuiState();
         }
     }

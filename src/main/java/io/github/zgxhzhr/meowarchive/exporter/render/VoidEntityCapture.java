@@ -97,6 +97,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     /** 拍照期间临时关闭的云设置，拍完还原。 */
     private int prevClouds = -1;
+    /** 拍照期间需要临时关掉的 F3+B 碰撞箱开关，null 表示未改动。 */
+    private Boolean prevHitboxes;
 
     /** 机位（脚底坐标）与俯仰，供重新传送时复用。 */
     private volatile Vec3d camPos;
@@ -161,6 +163,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         scheduleClearVoidScene();
         restorePlayer();
         restoreClouds();
+        restoreHitboxes();
         sceneReady = false;
         clientTarget = null;
         phase = Phase.IDLE;
@@ -223,6 +226,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         respawns = 0;
         clientTarget = null;
         suppressClouds();
+        suppressHitboxes();
         ticksLeft = sceneReady ? WAIT_ENTITY : WAIT_DIMENSION;
         phase = Phase.WAIT_SYNC;
 
@@ -430,6 +434,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         }
         Minecraft mc = Minecraft.getMinecraft();
         try {
+            // 1.12.2 只有 RenderWorldLast，没有 BEFORE_ENTITIES 阶段。这里先清掉准星拾取结果，
+            // 防止方块/实体选中框出现在后续帧；本帧已绘制的选中框会在下面的清屏里一并抹掉。
+            mc.objectMouseOver = null;
+            mc.pointedEntity = null;
+            // 清掉共享 Tessellator 里可能残留的几何，避免手动重绘时被一起提交进帧缓冲
+            EntityIconRenderer.resetTessellator();
             Entity target = clientTarget;
             if (target == null || target.isDead) {
                 refreshClientTarget();
@@ -447,8 +457,10 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 ExporterLog.LOG.warn("[VoidCap] manual re-render skipped (target={})", target);
             }
             attempt("level");
+            EntityIconRenderer.resetTessellator();
             commit();
         } catch (Throwable t) {
+            EntityIconRenderer.resetTessellator();
             ExporterLog.LOG.warn("[VoidCap] render capture failed: {}", t.toString());
             fail(current, "render failed: " + t);
         }
@@ -505,6 +517,30 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         }
     }
 
+    /**
+     * 关掉 F3+B 的碰撞箱：虚空拍照会手动重绘目标实体，RenderManager 在 debugBoundingBox
+     * 开启时会把包围盒线框一起画进帧缓冲，被当成实体像素导出。
+     */
+    private void suppressHitboxes() {
+        if (prevHitboxes != null) {
+            return;
+        }
+        RenderManager dispatcher = Minecraft.getMinecraft().getRenderManager();
+        prevHitboxes = dispatcher.isDebugBoundingBox();
+        if (prevHitboxes) {
+            dispatcher.setDebugBoundingBox(false);
+            ExporterLog.LOG.info("[VoidCap] hitboxes disabled during capture");
+        }
+    }
+
+    private void restoreHitboxes() {
+        Boolean prev = prevHitboxes;
+        prevHitboxes = null;
+        if (prev != null && prev) {
+            Minecraft.getMinecraft().getRenderManager().setDebugBoundingBox(true);
+        }
+    }
+
     /** 用当前帧缓冲尝试生成一张候选图，按半透明像素 + 像素数择优。 */
     private void attempt(String stageName) {
         Minecraft mc = Minecraft.getMinecraft();
@@ -540,9 +576,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                         img.setRGB(x, y, 0);
                         continue;
                     }
-                    int r2 = Math.min(255, r * 255 / a);
-                    int g2 = Math.min(255, g * 255 / a);
-                    int b2 = Math.min(255, b * 255 / a);
+                    int r2 = Math.min(255, (r * 255 + a / 2) / a);
+                    int g2 = Math.min(255, (g * 255 + a / 2) / a);
+                    int b2 = Math.min(255, (b * 255 + a / 2) / a);
                     int a2 = a >= 244 ? 255 : Math.min(255, a * 3);
                     if (a2 < 255) {
                         semiCount++;

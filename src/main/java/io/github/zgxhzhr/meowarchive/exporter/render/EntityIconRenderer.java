@@ -23,6 +23,11 @@ public final class EntityIconRenderer {
     private EntityIconRenderer() {
     }
 
+    /** 复位共享的 Tessellator/BufferBuilder，供离屏绘制与虚空拍照前后调用。 */
+    public static void resetTessellator() {
+        RenderUtil.resetTessellator();
+    }
+
     public static BufferedImage render(Class<? extends Entity> entityClass, int size) {
         Minecraft mc = Minecraft.getMinecraft();
         if (mc.world == null || entityClass == null) {
@@ -32,6 +37,8 @@ public final class EntityIconRenderer {
         if (entity == null) {
             return null;
         }
+        // 清掉上一次渲染可能留在共享 Tessellator 里的几何，避免串进本张图标
+        resetTessellator();
         try {
             entity.setPosition(0.0D, 0.0D, 0.0D);
             float yaw = resolveYaw(entity);
@@ -139,6 +146,7 @@ public final class EntityIconRenderer {
             }
             return image;
         } catch (Throwable t) {
+            resetTessellator();
             ExporterLog.LOG.debug("实体渲染异常 {}: {}", entityClass.getName(), t.toString());
             return null;
         }
@@ -266,6 +274,7 @@ public final class EntityIconRenderer {
             if (target != null) {
                 target.close();
             }
+            resetTessellator();
             RenderUtil.restoreGuiState();
         }
     }
@@ -372,6 +381,7 @@ public final class EntityIconRenderer {
             }
             return finish(zoom(framed, size, options), size, options);
         } catch (Throwable t) {
+            resetTessellator();
             ExporterLog.LOG.debug("单实体渲染异常 {}: {}", entity.getClass().getName(), t.toString());
             return null;
         } finally {
@@ -710,6 +720,7 @@ public final class EntityIconRenderer {
             if (target != null) {
                 target.close();
             }
+            resetTessellator();
             RenderUtil.restoreGuiState();
         }
     }

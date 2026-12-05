@@ -61,12 +61,14 @@ final class OffscreenTarget {
     void begin() {
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, this.framebuffer);
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
-        GL11.glViewport(0, 0, this.size, this.size);
-        GL11.glColorMask(true, true, true, true);
-        GL11.glDepthMask(true);
-        GL11.glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-        GL11.glClearDepth(1.0);
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+        // 清屏会被颜色掩码 / 深度掩码影响；同时走 GlStateManager，保证它缓存的
+        // GL 状态与真实状态一致，避免之后的 HUD 绘制被离屏阶段的掩码污染。
+        GlStateManager.viewport(0, 0, this.size, this.size);
+        GlStateManager.colorMask(true, true, true, true);
+        GlStateManager.depthMask(true);
+        GlStateManager.clearColor(0.0F, 0.0F, 0.0F, 0.0F);
+        GlStateManager.clearDepth(1.0);
+        GlStateManager.clear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
 
         GlStateManager.matrixMode(GL11.GL_PROJECTION);
         GlStateManager.loadIdentity();
@@ -91,6 +93,13 @@ final class OffscreenTarget {
                 int g = buffer.get(i + 1) & 0xFF;
                 int b = buffer.get(i + 2) & 0xFF;
                 int a = buffer.get(i + 3) & 0xFF;
+                // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色（颜色已被 alpha 压暗），
+                // 直接写成 PNG 会发黑；这里还原成直通 alpha。
+                if (a > 0 && a < 255) {
+                    r = Math.min(255, (r * 255 + a / 2) / a);
+                    g = Math.min(255, (g * 255 + a / 2) / a);
+                    b = Math.min(255, (b * 255 + a / 2) / a);
+                }
                 if (a > 8) {
                     any = true;
                 }
