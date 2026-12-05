@@ -7,7 +7,6 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.math.Vector3f;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -794,7 +793,8 @@ public final class EntityIconRenderer {
                                       float tx, float ty, float scale) {
         Minecraft mc = Minecraft.getInstance();
         OffscreenTarget target = null;
-        MultiBufferSource.BufferSource buffers = null;
+        OrderedBufferSource buffers = null;
+        Boolean wasPanoramic = null;
         boolean pushedModelView = false;
         try {
             target = new OffscreenTarget(size);
@@ -811,7 +811,10 @@ public final class EntityIconRenderer {
             RenderSystem.pushMatrix();
             pushedModelView = true;
 
-            buffers = MultiBufferSource.immediate(Tesselator.getInstance().getBuilder());
+            // 独立缓冲区，避免共享 HUD 缓冲里的待提交顶点混进图标；
+            // 先画不透明层、再逆序画半透明层，玻璃外壳才不会把内容物按深度剔除。
+            wasPanoramic = ItemIconRenderer.setPanoramic(true);
+            buffers = new OrderedBufferSource();
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
@@ -847,6 +850,9 @@ public final class EntityIconRenderer {
             if (target != null) {
                 target.close();
             }
+            if (wasPanoramic != null) {
+                ItemIconRenderer.setPanoramic(wasPanoramic);
+            }
             RenderSystem.matrixMode(GL11.GL_MODELVIEW);
             if (pushedModelView) {
                 RenderSystem.popMatrix();
@@ -861,7 +867,8 @@ public final class EntityIconRenderer {
     private static BufferedImage draw(Entity entity, int size, float tx, float ty, float scale) {
         Minecraft mc = Minecraft.getInstance();
         OffscreenTarget target = null;
-        MultiBufferSource.BufferSource buffers = null;
+        OrderedBufferSource buffers = null;
+        Boolean wasPanoramic = null;
         boolean pushedModelView = false;
         try {
             target = new OffscreenTarget(size);
@@ -880,8 +887,10 @@ public final class EntityIconRenderer {
             pushedModelView = true;
 
             // 独立缓冲区：共享的 GUI 缓冲区里还有待提交的 HUD 顶点，
-            // 一起冲进来会在图标边角留下碎片。
-            buffers = MultiBufferSource.immediate(Tesselator.getInstance().getBuilder());
+            // 一起冲进来会在图标边角留下碎片。同时先画不透明层、再逆序画半透明层，
+            // 玻璃外壳才不会把内容物按深度剔除。
+            wasPanoramic = ItemIconRenderer.setPanoramic(true);
+            buffers = new OrderedBufferSource();
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
@@ -912,6 +921,9 @@ public final class EntityIconRenderer {
             }
             if (target != null) {
                 target.close();
+            }
+            if (wasPanoramic != null) {
+                ItemIconRenderer.setPanoramic(wasPanoramic);
             }
             RenderSystem.matrixMode(GL11.GL_MODELVIEW);
             if (pushedModelView) {
