@@ -89,6 +89,7 @@ public final class AutoExport {
             started = true;
             ExportRequest request = new ExportRequest(ExportMode.FULL);
             request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
+            request.itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
             request.namespaces.add(namespace);
             for (String target : autoTargets) {
                 Target.Kind kind = kindOf(target);
@@ -300,6 +301,9 @@ public final class AutoExport {
         }
         if (json.has("entityRenderMode")) {
             config.entityRenderMode = EntityRenderMode.byId(json.get("entityRenderMode").getAsString()).id;
+        }
+        if (json.has("itemRenderMode")) {
+            config.itemRenderMode = ItemRenderMode.byId(json.get("itemRenderMode").getAsString()).id;
         }
     }
 

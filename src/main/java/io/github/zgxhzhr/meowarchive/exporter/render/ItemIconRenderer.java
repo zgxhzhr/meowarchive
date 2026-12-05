@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.RenderHelper;
@@ -19,11 +20,17 @@ public final class ItemIconRenderer {
      * 统一改用平面打光后，再按其它版本的观感给 3D 模型补 1.3 倍亮度，平面物品不受影响。
      */
     private static final float BLOCK_GAIN = 1.3F;
+    /** 线路一：原版 GUI 光照下立体方块偏暗，读回后按像素补 1.4 倍亮度，平面物品不受影响。 */
+    private static final float LINE_ONE_BLOCK_GAIN = 1.4F;
 
     private ItemIconRenderer() {
     }
 
     public static BufferedImage render(ItemStack stack, int size) {
+        return render(stack, size, ItemRenderMode.VANILLA);
+    }
+
+    public static BufferedImage render(ItemStack stack, int size, ItemRenderMode mode) {
         Minecraft mc = Minecraft.getMinecraft();
         if (stack == null || stack.isEmpty()) {
             return null;
@@ -36,6 +43,7 @@ public final class ItemIconRenderer {
         }
         OffscreenTarget target = null;
         boolean depthWrites = false;
+        boolean lighting = false;
         try {
             // 清掉上一次渲染可能留在共享 Tessellator 里的几何，避免串进本张图标
             RenderUtil.resetTessellator();
@@ -48,8 +56,14 @@ public final class ItemIconRenderer {
                     GL11.GL_ONE, GL11.GL_ZERO);
             GlStateManager.enableDepth();
             GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
-            // 平面打光（不带 GUI 旋转），对应其它版本的平面物品光照
-            RenderHelper.enableStandardItemLighting();
+            if (mode == ItemRenderMode.OFFSCREEN) {
+                // 线路二：平面打光（不带 GUI 旋转），对应其它版本的平面物品光照
+                RenderHelper.enableStandardItemLighting();
+            } else {
+                // 线路一（默认）：原版物品栏的 GUI 标准打光
+                RenderHelper.enableGUIStandardItemLighting();
+            }
+            lighting = true;
 
             // 1.12.2 没有 RenderType/分层缓冲，物品模型的所有 quad 在一次绘制里提交。
             // 半透明外壳（玻璃罐等）若写深度，会把后画的内容物按深度剔除，表现为内容缺失、
@@ -64,6 +78,7 @@ public final class ItemIconRenderer {
             depthWrites = false;
 
             RenderHelper.disableStandardItemLighting();
+            lighting = false;
             GlStateManager.disableRescaleNormal();
             GlStateManager.disableBlend();
             GlStateManager.disableDepth();
@@ -72,18 +87,26 @@ public final class ItemIconRenderer {
             if (image != null) {
                 // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
                 float gain = ExporterConfig.get().iconBrightness;
-                if (isGui3d(mc, stack)) {
+                // 只有线路二的 3D 方块补 1.3 倍亮度。
+                if (mode == ItemRenderMode.OFFSCREEN && isGui3d(mc, stack)) {
                     gain *= BLOCK_GAIN;
                 }
                 if (gain != 1.0F) {
                     brighten(image, gain);
                 }
             }
+            // 线路一（默认）：原版 3D 物品光照约 0.75 倍，立体方块偏暗，读回后补 1.4 倍亮度；平面物品不加。
+            if (image != null && mode != ItemRenderMode.OFFSCREEN && isGui3d(mc, stack)) {
+                brighten(image, LINE_ONE_BLOCK_GAIN);
+            }
             return image;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
+            if (lighting) {
+                RenderHelper.disableStandardItemLighting();
+            }
             if (depthWrites) {
                 GlStateManager.depthMask(true);
             }
