@@ -5,6 +5,7 @@ import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.Util;
@@ -47,6 +48,7 @@ public final class ExporterScreen extends Screen {
     private boolean size128 = true;
     private boolean animated = true;
     private EntityRenderMode entityRenderMode = EntityRenderMode.CAPTURE;
+    private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
     private int scroll;
     private String message = "";
     private WoodButton modeButton;
@@ -59,9 +61,13 @@ public final class ExporterScreen extends Screen {
     private WoodButton animatedButton;
     private WoodButton captureButton;
     private WoodButton offscreenButton;
+    private WoodButton vanillaItemButton;
+    private WoodButton offscreenItemButton;
     private WoodSlider brightnessSlider;
     private WoodButton startButton;
     private int hintY;
+    private int itemModeLabelY;
+    private int entityModeLabelY;
 
     private int panelX;
     private int panelY;
@@ -210,9 +216,23 @@ public final class ExporterScreen extends Screen {
             ExporterConfig.save();
         }));
 
-        // 实体渲染方式：二选一（单选）
+        // 物品渲染方式：二选一（单选），组标题画在按钮上方
+        itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
+        itemModeLabelY = y + 149;
+        int itemModeY = y + 159;
+        vanillaItemButton = addRenderableWidget(new WoodButton(rightX, itemModeY, half, 20,
+                Component.literal(ItemRenderMode.VANILLA.label),
+                () -> setItemRenderMode(ItemRenderMode.VANILLA))
+                .withCheckBox(itemRenderMode == ItemRenderMode.VANILLA));
+        offscreenItemButton = addRenderableWidget(new WoodButton(rightX + rightW - half, itemModeY, half, 20,
+                Component.literal(ItemRenderMode.OFFSCREEN.label),
+                () -> setItemRenderMode(ItemRenderMode.OFFSCREEN))
+                .withCheckBox(itemRenderMode == ItemRenderMode.OFFSCREEN));
+
+        // 实体渲染方式：二选一（单选），组标题画在按钮上方
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
-        int modeY = y + 150;
+        entityModeLabelY = y + 183;
+        int modeY = y + 193;
         captureButton = addRenderableWidget(new WoodButton(rightX, modeY, half, 20,
                 Component.literal(EntityRenderMode.CAPTURE.label),
                 () -> setEntityRenderMode(EntityRenderMode.CAPTURE))
@@ -236,6 +256,19 @@ public final class ExporterScreen extends Screen {
                 Component.literal("打开目录"), this::openOutput));
         addRenderableWidget(new WoodButton(contentRight - closeW, actionY, closeW, 20,
                 Component.literal("关闭"), this::onClose));
+    }
+
+    /** 切换物品渲染方式（互斥单选），并立刻写入配置。 */
+    private void setItemRenderMode(ItemRenderMode mode) {
+        itemRenderMode = mode;
+        ExporterConfig.get().itemRenderMode = mode.id;
+        ExporterConfig.save();
+        if (vanillaItemButton != null) {
+            vanillaItemButton.setChecked(mode == ItemRenderMode.VANILLA);
+        }
+        if (offscreenItemButton != null) {
+            offscreenItemButton.setChecked(mode == ItemRenderMode.OFFSCREEN);
+        }
     }
 
     /** 切换实体渲染方式（互斥单选），并立刻写入配置。 */
@@ -289,6 +322,7 @@ public final class ExporterScreen extends Screen {
     private ExportRequest baseRequest(ExportMode exportMode) {
         ExportRequest request = new ExportRequest(exportMode);
         request.entityRenderMode = entityRenderMode;
+        request.itemRenderMode = itemRenderMode;
         request.namespaces.addAll(selected);
         if (items) {
             request.kinds.add(Target.Kind.ITEM);
@@ -318,6 +352,7 @@ public final class ExporterScreen extends Screen {
     private ExportRequest pickerRequest() {
         ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
         request.entityRenderMode = entityRenderMode;
+        request.itemRenderMode = itemRenderMode;
         for (NsEntry entry : namespaces) {
             request.namespaces.add(entry.id);
         }
@@ -380,7 +415,11 @@ public final class ExporterScreen extends Screen {
         renderList(graphics, mouseX, mouseY);
         renderStatus(graphics);
 
-        // 渲染方式说明：告诉用户效果不理想时可以换一种
+        // 渲染方式的分组标题与提示：物品、实体各自一组，效果不理想时可以切换
+        graphics.drawString(font, MeowArchiveStyle.clamp(font, "物品", rightW),
+                rightX, itemModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        graphics.drawString(font, MeowArchiveStyle.clamp(font, "实体", rightW),
+                rightX, entityModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR, false);
         graphics.drawString(font, MeowArchiveStyle.clamp(font, "效果不理想时可切换渲染方式", rightW),
                 rightX, hintY, MeowArchiveStyle.SUBTEXT_COLOR, false);
 
