@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -23,10 +24,17 @@ import java.nio.ByteBuffer;
  * 物品 / 方块物品图标：GUI 阶段离屏渲染，走原版物品栏管线。
  */
 public final class ItemIconRenderer {
+    /** 线路一立体方块的小幅补偿：原版 3D 物品光照约 0.75 倍，归档期望略亮一点。 */
+    private static final float LINE_ONE_BLOCK_GAIN = 1.4F;
+
     private ItemIconRenderer() {
     }
 
     public static BufferedImage render(ItemStack stack, int size) {
+        return render(stack, size, ItemRenderMode.VANILLA);
+    }
+
+    public static BufferedImage render(ItemStack stack, int size, ItemRenderMode mode) {
         Minecraft mc = Minecraft.getInstance();
         if (stack.isEmpty()) {
             return null;
@@ -65,24 +73,41 @@ public final class ItemIconRenderer {
             GuiGraphics graphics = new GuiGraphics(mc, iconBuffers);
             PoseStack pose = graphics.pose();
             pose.pushPose();
-            // 1.21.1 的 GUI modelview 已由 GameRenderer 平移 -11000，这里不能再加
+            // GUI modelview 已由 GameRenderer 平移，这里只负责居中与缩放
             pose.translate(size / 2.0F, size / 2.0F, 0.0F);
             pose.scale(size / 16.0F, size / 16.0F, 1.0F);
-            // 不走 GuiGraphics.renderItem：它按模型的 gui_light 决定打光，
-            // 3D 方块在 GUI 里只有 0.4~0.5 的亮度，导出到透明背景上明显偏暗。
-            // 统一改用平面打光（三面亮度接近），并给 3D 模型补一点亮度。
-            Lighting.setupForFlatItems();
-            pose.translate(0.0F, 0.0F, 150.0F);
-            pose.scale(16.0F, -16.0F, 16.0F);
-            var model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
-            if (model.isGui3d()) {
-                RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
+            // 走原版 GuiGraphics.renderItem：光照、镜头变换、层叠都和物品栏完全一致，
+            // 自己摆 pose / 换打光会得到与游戏内不同（过曝或偏暗）的图标。
+            if (mode == ItemRenderMode.OFFSCREEN) {
+                // 线路二：旧的离屏自绘。平面打光 + 3D 方块补 1.3 倍亮度，
+                // 3D 方块（如炼药锅）会比原版亮，仅在需要旧效果时手动选择。
+                Lighting.setupForFlatItems();
+                pose.pushPose();
+                pose.translate(0.0F, 0.0F, 150.0F);
+                pose.scale(16.0F, -16.0F, 16.0F);
+                var model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
+                if (model.isGui3d()) {
+                    RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
+                }
+                mc.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose,
+                        iconBuffers, 15728880, OverlayTexture.NO_OVERLAY, model);
+                graphics.flush();
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                pose.popPose();
+            } else {
+                // 线路一（默认）：原版物品栏渲染路径；立体方块按 1.4 倍补亮度，其余仍用平面光照。
+                var model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
+                if (model.usesBlockLight()) {
+                    Lighting.setupFor3DItems();
+                    RenderSystem.setShaderColor(LINE_ONE_BLOCK_GAIN, LINE_ONE_BLOCK_GAIN,
+                            LINE_ONE_BLOCK_GAIN, 1.0F);
+                } else {
+                    Lighting.setupForFlatItems();
+                }
+                graphics.renderItem(stack, -8, -8);
+                graphics.flush();
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             }
-            mc.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose,
-                    iconBuffers, 15728880,
-                    OverlayTexture.NO_OVERLAY, model);
-            graphics.flush();
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             pose.popPose();
 
             buffer = MemoryUtil.memAlloc(size * size * 4);
