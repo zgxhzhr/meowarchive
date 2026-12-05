@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.Lighting;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.opengl.GL11;
@@ -20,6 +21,8 @@ public final class ItemIconRenderer {
      * 使方块图标与原版观感及其它版本归档一致；平面物品不受影响。
      */
     private static final float BLOCK_GAIN = 1.3F;
+    /** 线路一立体方块的小幅补偿：原版 3D 物品光照约 0.75 倍，归档期望略亮一点。 */
+    private static final float LINE_ONE_BLOCK_GAIN = 1.4F;
     /** 1.14–1.16 的 GameRenderer 只有私有 panoramicMode 字段，没有 setter，只能反射。 */
     private static final Field PANORAMIC_FIELD = findPanoramicField();
 
@@ -27,6 +30,10 @@ public final class ItemIconRenderer {
     }
 
     public static BufferedImage render(ItemStack stack, int size) {
+        return render(stack, size, ItemRenderMode.VANILLA);
+    }
+
+    public static BufferedImage render(ItemStack stack, int size, ItemRenderMode mode) {
         Minecraft mc = Minecraft.getInstance();
         if (stack.isEmpty()) {
             return null;
@@ -48,12 +55,16 @@ public final class ItemIconRenderer {
             // 1.14.4 还是固定管线：投影矩阵用 ortho 直接设置（左上原点，y 向下）。
             setProjection(size, true);
 
-            // HUD 阶段残留的是 GUI 标准打光（3D 方块在 GUI 里只有 0.4~0.5 的亮度）；
-            // 这里换成平面打光（标准物品光照，不带 GUI 旋转），
-            // 效果对应其它版本的 Lighting.setupForFlatItems()。
             GlStateManager.pushLightingAttributes();
             lightingPushed = true;
-            Lighting.turnOn();
+            if (mode == ItemRenderMode.OFFSCREEN) {
+                // 线路二：平面打光（标准物品光照，不带 GUI 旋转），
+                // 效果对应其它版本的 Lighting.setupForFlatItems()。
+                Lighting.turnOn();
+            } else {
+                // 线路一（默认）：原版 HUD 物品栏使用的 GUI 标准打光
+                Lighting.turnOnGui();
+            }
 
             // 16×16 的 GUI 物品放大到整张画布。物品栏管线的坐标原点是左上角，
             // 与这里的 y 向下投影一致；读取像素时再做一次上下翻转即可。
@@ -62,13 +73,20 @@ public final class ItemIconRenderer {
             GlStateManager.scalef(size / 16.0F, size / 16.0F, 1.0F);
             mc.getItemRenderer().renderGuiItem(stack, 0, 0);
             GlStateManager.popMatrix();
+            // 渲染完立即恢复白色，避免增益影响后续绘制。
+            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
 
             Lighting.turnOff();
             GlStateManager.popAttributes();
             lightingPushed = false;
 
             BufferedImage image = target.read();
-            if (image != null && isGui3d(mc, stack)) {
+            // 画面级增益只给线路二的 3D 方块补 1.3 倍；
+            // 线路一在读取后按模型补 1.4 倍（renderGuiItem 内部会把颜色重置成白色，不能靠 color4f）。
+            if (image != null && mode != ItemRenderMode.OFFSCREEN && isGui3d(mc, stack)) {
+                brighten(image, LINE_ONE_BLOCK_GAIN);
+            }
+            if (image != null && mode == ItemRenderMode.OFFSCREEN && isGui3d(mc, stack)) {
                 brighten(image, BLOCK_GAIN);
             }
             // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。

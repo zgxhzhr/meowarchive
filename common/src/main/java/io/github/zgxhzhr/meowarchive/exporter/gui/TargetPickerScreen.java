@@ -213,6 +213,7 @@ public final class TargetPickerScreen extends Screen {
         request.namespaces.addAll(template.namespaces);
         request.kinds.addAll(template.kinds);
         request.sizes.addAll(template.sizes);
+        request.itemRenderMode = template.itemRenderMode;
         request.singleTarget = target;
         String error = ExportService.get().start(request);
         if (error != null) {
