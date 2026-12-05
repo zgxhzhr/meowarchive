@@ -48,14 +48,25 @@ public final class RegistryScanner {
                     continue;
                 }
                 ItemStack stack = new ItemStack(item);
-                Target t = Target.item(id, stack);
-                fillNames(t, lang, item.getDescriptionId(), stack::getHoverName);
-                t.creativeTab = creativeTab(item, mc);
-                t.tags = stack.getTags()
-                        .map(TagKey::location)
-                        .map(ResourceLocation::toString)
-                        .collect(Collectors.joining(",", "[", "]"));
-                out.add(t);
+                List<ItemVariants.Variant> variants = ItemVariants.expand(stack,
+                        mc.level == null ? null : mc.level.registryAccess());
+                if (variants.size() > 1) {
+                    ExporterLog.LOG.info("组件变体 {}: {} 个", id, variants.size());
+                }
+                for (ItemVariants.Variant variant : variants) {
+                    ItemStack variantStack = variant.stack();
+                    ResourceLocation variantId = variant.label().isEmpty() ? id
+                            : ResourceLocation.fromNamespaceAndPath(id.getNamespace(),
+                                    id.getPath() + "_" + variant.label());
+                    Target t = Target.item(variantId, variantStack);
+                    fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
+                    t.creativeTab = creativeTab(item, mc);
+                    t.tags = variantStack.getTags()
+                            .map(TagKey::location)
+                            .map(ResourceLocation::toString)
+                            .collect(Collectors.joining(",", "[", "]"));
+                    out.add(t);
+                }
             }
         }
         if (request.kinds.contains(Target.Kind.EFFECT)) {
