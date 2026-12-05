@@ -9,6 +9,7 @@ import net.minecraft.world.item.ItemStack;
 import org.lwjgl.opengl.GL11;
 
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Field;
 
 /**
  * 物品 / 方块物品图标：GUI 阶段离屏渲染，走原版物品栏管线。
@@ -19,6 +20,8 @@ public final class ItemIconRenderer {
      * 使方块图标与原版观感及其它版本归档一致；平面物品不受影响。
      */
     private static final float BLOCK_GAIN = 1.3F;
+    /** 1.14–1.16 的 GameRenderer 只有私有 panoramicMode 字段，没有 setter，只能反射。 */
+    private static final Field PANORAMIC_FIELD = findPanoramicField();
 
     private ItemIconRenderer() {
     }
@@ -33,6 +36,7 @@ public final class ItemIconRenderer {
         stack.removeTagKey("Enchantments");
         stack.removeTagKey("StoredEnchantments");
         OffscreenTarget target = null;
+        Boolean wasPanoramic = null;
         boolean lightingPushed = false;
         try {
             target = new OffscreenTarget(size);
@@ -53,6 +57,7 @@ public final class ItemIconRenderer {
 
             // 16×16 的 GUI 物品放大到整张画布。物品栏管线的坐标原点是左上角，
             // 与这里的 y 向下投影一致；读取像素时再做一次上下翻转即可。
+            wasPanoramic = setPanoramic(true);
             GlStateManager.pushMatrix();
             GlStateManager.scalef(size / 16.0F, size / 16.0F, 1.0F);
             mc.getItemRenderer().renderGuiItem(stack, 0, 0);
@@ -83,10 +88,38 @@ public final class ItemIconRenderer {
             if (target != null) {
                 target.close();
             }
+            if (wasPanoramic != null) {
+                setPanoramic(wasPanoramic);
+            }
             Minecraft main = Minecraft.getInstance();
             main.getMainRenderTarget().bindWrite(true);
             restoreProjection(main);
             GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    private static Field findPanoramicField() {
+        try {
+            Field field = net.minecraft.client.renderer.GameRenderer.class.getDeclaredField("panoramicMode");
+            field.setAccessible(true);
+            return field;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 切换全景模式，返回切换前的值；字段不存在时返回 false。 */
+    static boolean setPanoramic(boolean value) {
+        if (PANORAMIC_FIELD == null) {
+            return false;
+        }
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            boolean previous = PANORAMIC_FIELD.getBoolean(mc.gameRenderer);
+            PANORAMIC_FIELD.setBoolean(mc.gameRenderer, value);
+            return previous;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

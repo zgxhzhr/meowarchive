@@ -564,6 +564,7 @@ public final class EntityIconRenderer {
                                       float pitch, float brightness) {
         Minecraft mc = Minecraft.getInstance();
         OffscreenTarget target = null;
+        Boolean wasPanoramic = null;
         boolean pushedModelView = false;
         try {
             target = new OffscreenTarget(size);
@@ -593,6 +594,7 @@ public final class EntityIconRenderer {
             // GeckoLib 的 GeoEntityRenderer 继承 EntityRenderer、不做内部翻转，
             // 必须由外层翻一次 y，故改用 -scale，否则图标上下颠倒。
             GlStateManager.scalef(scale, scale, scale);
+            wasPanoramic = ItemIconRenderer.setPanoramic(true);
             mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, entity.yRot, 0.0F, false);
             GlStateManager.popMatrix();
             pushedModelView = false;
@@ -609,6 +611,9 @@ public final class EntityIconRenderer {
         } finally {
             if (target != null) {
                 target.close();
+            }
+            if (wasPanoramic != null) {
+                ItemIconRenderer.setPanoramic(wasPanoramic);
             }
             GlStateManager.matrixMode(GL11.GL_MODELVIEW);
             if (pushedModelView) {
