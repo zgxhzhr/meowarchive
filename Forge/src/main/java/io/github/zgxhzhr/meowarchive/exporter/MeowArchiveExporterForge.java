@@ -38,12 +38,12 @@ public final class MeowArchiveExporterForge {
                 new ResourceLocation(ModItems.MOD_ID, "main"),
                 builder -> builder
                         .title(Component.translatable("itemGroup.meowarchive.main"))
-                        .icon(() -> new ItemStack(ModItems.MIAO_WU_JI)));
+                        .icon(() -> ModItems.createStack()));
     }
 
     private static void buildCreativeTab(CreativeModeTabEvent.BuildContents event) {
         if (event.getTab() == tab) {
-            event.accept(ModItems.MIAO_WU_JI);
+            event.accept(ModItems.createStack());
         }
     }
 }

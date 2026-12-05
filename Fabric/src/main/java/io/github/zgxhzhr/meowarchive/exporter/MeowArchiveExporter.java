@@ -30,8 +30,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
         EntityCapture.install(VoidEntityCapture.INSTANCE);
         FabricItemGroup.builder(new ResourceLocation(ModItems.MOD_ID, "main"))
                 .title(Component.translatable("itemGroup.meowarchive.main"))
-                .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
-                .displayItems((features, output, hasPermissions) -> output.accept(ModItems.MIAO_WU_JI))
+                .icon(() -> ModItems.createStack())
+                .displayItems((features, output, hasPermissions) -> output.accept(ModItems.createStack()))
                 .build();
         ClientTickEvents.START_CLIENT_TICK.register(client -> SingleEntityPicker.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
