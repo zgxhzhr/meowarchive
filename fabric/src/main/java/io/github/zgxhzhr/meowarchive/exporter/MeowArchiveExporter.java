@@ -30,8 +30,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
         // 虚空实体拍照后端：与 Forge 共用 common 实现，这里只转发 Fabric 的事件
         EntityCapture.install(VoidEntityCapture.INSTANCE);
         FabricItemGroupBuilder.create(new ResourceLocation(ModItems.MOD_ID, "main"))
-                .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
-                .appendItems(stacks -> stacks.add(new ItemStack(ModItems.MIAO_WU_JI)))
+                .icon(() -> ModItems.createStack())
+                .appendItems(stacks -> stacks.add(ModItems.createStack()))
                 .build();
         ClientTickEvents.START_CLIENT_TICK.register(client -> SingleEntityPicker.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
