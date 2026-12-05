@@ -10,6 +10,7 @@ import com.mojang.blaze3d.textures.TextureFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.CachedOrthoProjectionMatrixBuffer;
+import net.minecraft.client.renderer.OutlineBufferSource;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
@@ -38,7 +39,31 @@ public final class IconCapture {
             GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_RENDER_ATTACHMENT;
     private static final int BUFFER_USAGE = GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ;
 
+    /** 离屏专用的 FeatureRenderDispatcher：绑定独立 OrderedBufferSource，不碰 HUD 共享批次。 */
+    private static FeatureRenderDispatcher iconDispatcher;
+    private static OrderedBufferSource iconBuffers;
+    private static OrderedBufferSource iconCrumblingBuffers;
+    private static OutlineBufferSource iconOutlineBuffers;
+
     private IconCapture() {
+    }
+
+    private static synchronized FeatureRenderDispatcher dispatcher() {
+        if (iconDispatcher == null) {
+            Minecraft mc = Minecraft.getInstance();
+            iconBuffers = new OrderedBufferSource();
+            iconCrumblingBuffers = new OrderedBufferSource();
+            iconOutlineBuffers = new OutlineBufferSource();
+            iconDispatcher = new FeatureRenderDispatcher(new SubmitNodeStorage(), mc.getBlockRenderer(),
+                    iconBuffers, mc.getAtlasManager(), iconOutlineBuffers, iconCrumblingBuffers, mc.font);
+        }
+        return iconDispatcher;
+    }
+
+    private static void flushBuffers() {
+        iconBuffers.endBatch();
+        iconCrumblingBuffers.endBatch();
+        iconOutlineBuffers.endOutlineBatch();
     }
 
     /**
@@ -76,18 +101,26 @@ public final class IconCapture {
             RenderSystem.outputDepthTextureOverride = depthView;
             // 原版 GuiItemAtlas 在绘制前会显式重置裁剪框，否则会沿用上一处 GUI 的 scissor 把画面裁空
             RenderSystem.enableScissorForRenderTypeDraws(0, 0, size, size);
+            Minecraft mc = Minecraft.getInstance();
+            // Fabulous/改进透明度下，半透明 RenderType 可能切到主渲染目标；
+            // 临时进入全景模式，让输出保持在离屏纹理里。
+            boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
+            mc.gameRenderer.setPanoramicMode(true);
+            FeatureRenderDispatcher dispatcher = dispatcher();
             try {
                 PoseStack pose = new PoseStack();
                 pose.translate(centerX, centerY, 0.0F);
                 // 物品对齐 GuiItemAtlas（Y 负、Z 正）；实体对齐 PictureInPictureRenderer（Y 正、Z 负）
                 pose.scale(scale, flipY ? -scale : scale, flipZ ? -scale : scale);
-                FeatureRenderDispatcher dispatcher = Minecraft.getInstance().gameRenderer.getFeatureRenderDispatcher();
                 SubmitNodeStorage nodes = dispatcher.getSubmitNodeStorage();
                 scene.submit(pose, nodes);
                 dispatcher.renderAllFeatures();
-                // 26.1.2 的提交节点最终落在 RenderBuffers 的批次里，需要显式 endBatch 才会真正绘制
-                Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
+                flushBuffers();
             } finally {
+                // 异常退出时也只把残留几何冲进离屏纹理，避免漏到主屏幕
+                dispatcher.getSubmitNodeStorage().clear();
+                flushBuffers();
+                mc.gameRenderer.setPanoramicMode(wasPanoramic);
                 RenderSystem.disableScissorForRenderTypeDraws();
                 RenderSystem.outputColorTextureOverride = null;
                 RenderSystem.outputDepthTextureOverride = null;
@@ -149,6 +182,12 @@ public final class IconCapture {
                 int b = (v >>> 16) & 0xFF;
                 int g = (v >>> 8) & 0xFF;
                 int r = v & 0xFF;
+                // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色；还原成直通 alpha。
+                if (a > 0 && a < 255) {
+                    r = Math.min(255, (r * 255 + a / 2) / a);
+                    g = Math.min(255, (g * 255 + a / 2) / a);
+                    b = Math.min(255, (b * 255 + a / 2) / a);
+                }
                 image.setRGB(x, size - 1 - y, (a << 24) | (r << 16) | (g << 8) | b);
             }
         }
