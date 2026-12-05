@@ -8,24 +8,34 @@ import com.mojang.renderpearl.api.textures.GpuTexture;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.clock.ServerClockManager;
+import net.minecraft.world.clock.WorldClock;
+import net.minecraft.world.clock.WorldClocks;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
 
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -85,7 +95,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private Phase phase = Phase.IDLE;
     private volatile EntityType<?> current;
     private EntityType<?> failedFor;
-    /** 抓拍所用玩家：认主类实体需要它当主人，否则会自毁。 */
+    /** 抓拍所用玩家：用于定位服务端玩家并摆放机位。 */
     private volatile UUID camPlayerId;
     /** 目标实体消失后的重新召唤次数。 */
     private int respawns;
@@ -126,6 +136,10 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private float playerYaw;
     private float playerPitch;
     private ResourceKey<Level> playerDim;
+
+    /** 抓拍时固定白天的时钟原值，reset 时还原。 */
+    private boolean dayTimeSaved;
+    private long prevDayTime;
 
     /** 当前这次 GPU 回读的代号；reset 后旧回调直接丢弃。 */
     private long captureGen;
@@ -177,6 +191,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         captureGen++;
         discardSpawned();
         scheduleClearVoidScene();
+        restoreDayTime();
         restorePlayer();
         restoreClouds();
         restoreImprovedTransparency();
@@ -253,6 +268,16 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 if (sp == null) {
                     return;
                 }
+                // 固定白天：部分渲染器会按世界光照自己重设 lightmap，夜间会压黑实体
+                Holder<WorldClock> clock = voidLevel.registryAccess()
+                        .lookupOrThrow(Registries.WORLD_CLOCK)
+                        .getOrThrow(WorldClocks.OVERWORLD);
+                ServerClockManager clocks = voidLevel.clockManager();
+                if (!dayTimeSaved) {
+                    dayTimeSaved = true;
+                    prevDayTime = clocks.getInstance(clock).totalTicks();
+                }
+                clocks.setTotalTicks(clock, 6000L);
                 // 1) 生成目标实体
                 Entity e = spawnTarget(voidLevel, sp);
                 if (e == null) {
@@ -684,6 +709,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return null;
         }
         e.setPos(SPAWN);
+        // 无参构造出来的下落方块实体（含模组子类）可能没有方块状态，tick 时会直接 NPE。
+        e = fixFallingBlockState(level, e);
         // 必须补上原版召唤流程里的 finalizeSpawn：很多模组实体在它里面初始化
         // 生命数/变体等状态（守护者使魔就在这里随机 1~5 条命），
         // 不调用的话实体带着默认 0 值出场，第一个 tick 就自杀。
@@ -697,6 +724,30 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             }
         }
         protectTarget(e, owner);
+        // 有些模组实体的构造器会留下必填字段（如投掷物的物品栈）为空，一进世界 tick 就 NPE。
+        // 先 try/catch 预 tick 一次，抛异常就放弃虚空拍照，交给离屏渲染兜底。
+        try {
+            e.tick();
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] pre-tick failed: {} ({})", type, t.toString());
+            fail(current, "pre-tick failed: " + t);
+            return null;
+        }
+        // 跨端 spawn 消息由实体 NBT 生成；若实体 NBT 写入即抛异常，消息会被截断，
+        // 客户端解包崩溃断线。先写入内存 NBT 一次，失败就不进虚空世界。
+        try {
+            e.saveWithoutId(TagValueOutput.createWithoutContext(ProblemReporter.DISCARDING));
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] NBT probe failed: {} ({})", type, t.toString());
+            fail(current, "NBT probe failed: " + t);
+            return null;
+        }
+        // 预 tick / 序列化可能改动姿态，重新摆回机位
+        e.setPos(SPAWN);
+        e.setOldPosAndRot();
+        e.setYRot(0.0F);
+        e.setXRot(0.0F);
+        e.setDeltaMovement(Vec3.ZERO);
         if (!level.addFreshEntity(e)) {
             ExporterLog.LOG.warn("[VoidCap] addFreshEntity refused: {}", type);
             return null;
@@ -706,8 +757,48 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     }
 
     /**
+     * 下落方块实体的方块状态在无参构造/模组子类里可能为空，tick 会直接读父类字段而 NPE。
+     * 直接写父类字段保留子类类型；反射失败时仅对原版类用带方块状态的构造器重建兜底。
+     */
+    private static Entity fixFallingBlockState(ServerLevel level, Entity e) {
+        if (!(e instanceof FallingBlockEntity fb)) {
+            return e;
+        }
+        BlockState current;
+        try {
+            current = fb.getBlockState();
+        } catch (Throwable t) {
+            current = null;
+        }
+        if (current != null && !current.isAir()) {
+            return e;
+        }
+        for (String name : new String[]{"blockState", "field_175132_d"}) {
+            try {
+                Field f = FallingBlockEntity.class.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(fb, Blocks.SAND.defaultBlockState());
+                return e;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (e.getClass() == FallingBlockEntity.class) {
+            try {
+                Constructor<FallingBlockEntity> ctor = FallingBlockEntity.class.getDeclaredConstructor(
+                        Level.class, double.class, double.class, double.class, BlockState.class);
+                ctor.setAccessible(true);
+                return ctor.newInstance(level, SPAWN.x, SPAWN.y, SPAWN.z,
+                        Blocks.SAND.defaultBlockState());
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] rebuild falling block failed: {}", t.toString());
+            }
+        }
+        return e;
+    }
+
+    /**
      * 抓拍期间让目标实体活着、不动、不消失、不带伤害效果。
-     * 全部基于原版通用机制（Mob / LivingEntity / TamableAnimal），不针对任何模组。
+     * 全部基于原版通用机制（Mob / LivingEntity），不针对任何模组。
      */
     private void protectTarget(Entity e, ServerPlayer owner) {
         e.setNoGravity(true);
@@ -720,13 +811,6 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             mob.setNoAi(true);
             mob.setPersistenceRequired();
             mob.setTarget(null);
-        }
-        // 认主类实体（原版宠物、模组使魔）离了主人往往自毁，抓拍时临时认玩家为主
-        if (e instanceof TamableAnimal tame) {
-            tame.setTame(true, false);
-            if (owner != null) {
-                tame.setOwner(owner);
-            }
         }
         if (e instanceof LivingEntity living) {
             living.removeAllEffects();
@@ -857,6 +941,28 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 }
             } catch (Throwable ignored) {
             }
+        });
+    }
+
+    /** 导出结束：还原抓拍期间被固定成白天的世界时钟。 */
+    private void restoreDayTime() {
+        if (!dayTimeSaved) {
+            return;
+        }
+        dayTimeSaved = false;
+        final long time = prevDayTime;
+        MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        server.execute(() -> {
+            ServerLevel level = server.getLevel(VOID_KEY);
+            if (level == null) {
+                return;
+            }
+            level.clockManager().setTotalTicks(level.registryAccess()
+                    .lookupOrThrow(Registries.WORLD_CLOCK)
+                    .getOrThrow(WorldClocks.OVERWORLD), time);
         });
     }
 

@@ -33,7 +33,20 @@ import java.util.function.Consumer;
 public final class EntityIconRenderer {
     private static final int FULL_BRIGHT = 0xF000F0;
 
+    /** 最近一次同步渲染阶段的异常，供调用方探测实体是否可渲染。 */
+    private static volatile Throwable lastError;
+
     private EntityIconRenderer() {
+    }
+
+    /** 清空上次记录的同步渲染异常。 */
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    /** 上一次同步渲染阶段抛出的异常；没有则为 null。 */
+    public static Throwable getLastError() {
+        return lastError;
     }
 
     public static void renderAsync(EntityType<?> type, int size, float yaw, Consumer<BufferedImage> done) {
@@ -129,6 +142,7 @@ public final class EntityIconRenderer {
             mc.gameRenderer.lighting().setupFor(Lighting.Entry.ENTITY_IN_UI);
             capture(entity, dispatcher, state, yaw, options, size, canvas, center, modelHeight, scale, 0, done);
         } catch (Throwable t) {
+            lastError = t;
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("实体渲染异常 " + source.getType(), t);
             done.accept(null);
         }
