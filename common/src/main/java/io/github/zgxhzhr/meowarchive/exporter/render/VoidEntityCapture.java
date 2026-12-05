@@ -7,6 +7,7 @@ import net.minecraft.client.CloudStatus;
 import net.minecraft.client.GraphicsStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.ParticleEngine;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
@@ -109,6 +110,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     /** 拍照期间临时把画面模式降到 Fancy，拍完还原。 */
     private GraphicsStatus prevGraphics;
+    /** 拍照期间需要临时关掉的 F3+B 碰撞箱开关，null 表示未改动。 */
+    private Boolean prevHitboxes;
 
     /** 机位（脚底坐标）与俯仰，供重新传送时复用。 */
     private volatile Vec3 camPos;
@@ -179,6 +182,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         restorePlayer();
         restoreClouds();
         restoreGraphics();
+        restoreHitboxes();
         sceneReady = false;
         clientTarget = null;
         phase = Phase.IDLE;
@@ -241,6 +245,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         clientTarget = null;
         switchToFancy();
         suppressClouds();
+        suppressHitboxes();
         ticksLeft = sceneReady ? WAIT_ENTITY : WAIT_DIMENSION;
         phase = Phase.WAIT_SYNC;
 
@@ -450,6 +455,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             RenderSystem.clearColor(0.0F, 0.0F, 0.0F, 0.0F);
             RenderSystem.clear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT,
                     Minecraft.ON_OSX);
+            // 清掉准星拾取结果：方块/实体选中框会在实体之后绘制，混进 AFTER_LEVEL 的兜底帧
+            mc().hitResult = null;
             return;
         }
         if (stage == Stage.AFTER_ENTITIES) {
@@ -520,6 +527,30 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         prevClouds = null;
         if (prev != null) {
             Minecraft.getInstance().options.renderClouds = prev;
+        }
+    }
+
+    /**
+     * 关掉 F3+B 的碰撞箱：虚空拍照读的是主帧缓冲，碰撞箱线框会被当成实体像素导出，
+     * 空实体也会因此被判定为“有图标”。
+     */
+    private void suppressHitboxes() {
+        if (prevHitboxes != null) {
+            return;
+        }
+        EntityRenderDispatcher dispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
+        prevHitboxes = dispatcher.shouldRenderHitBoxes();
+        if (prevHitboxes) {
+            dispatcher.setRenderHitBoxes(false);
+            ExporterLog.LOG.info("[VoidCap] hitboxes disabled during capture");
+        }
+    }
+
+    private void restoreHitboxes() {
+        Boolean prev = prevHitboxes;
+        prevHitboxes = null;
+        if (prev != null && prev) {
+            Minecraft.getInstance().getEntityRenderDispatcher().setRenderHitBoxes(true);
         }
     }
 
