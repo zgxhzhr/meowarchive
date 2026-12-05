@@ -9,6 +9,8 @@ public final class ExportRequest {
     public final Set<Target.Kind> kinds = new LinkedHashSet<>();
     public final Set<Integer> sizes = new LinkedHashSet<>();
     public EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
+    /** 物品图标的渲染方式，启动导出时从配置/界面固化下来。 */
+    public ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
     public Target singleTarget;
 
     public ExportRequest(ExportMode mode) {
