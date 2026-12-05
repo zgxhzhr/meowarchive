@@ -20,6 +20,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -336,6 +337,14 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     // ==================== tick ====================
 
     public void onClientTick() {
+        // READY 阶段也要持续清理：拍照只取 READY 的第一帧，
+        // 若只在 WAIT_SYNC 清理，刚传送进来的跟随实体（宠物/女仆等）会被一起拍进去。
+        if (phase == Phase.READY) {
+            if (++cleanCooldown % 2 == 0) {
+                scheduleCleanVoidEntities();
+            }
+            return;
+        }
         if (phase != Phase.WAIT_SYNC) {
             return;
         }
@@ -417,6 +426,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return;
         }
         if (stage == Stage.BEFORE_ENTITIES) {
+            // 客户端先同步清一遍：服务端 discard 要等实体移除包到达客户端，
+            // READY 第一帧可能还留着上一 tick 传送进来的实体。
+            clearClientStrays();
             // 抹掉天空得到透明背景；虚空维度没有方块，此刻清空不会误删实体内容
             RenderSystem.clearColor(0.0F, 0.0F, 0.0F, 0.0F);
             RenderSystem.clear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT,
@@ -775,6 +787,28 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         respawns++;
         ExporterLog.LOG.warn("[VoidCap] target vanished, respawn #{} ({})", respawns, current);
         spawnTarget(level, owner);
+    }
+
+    /** 客户端立即清掉非目标实体：服务端 discard 的移除包可能晚一帧才到。 */
+    private void clearClientStrays() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return;
+        }
+        UUID targetId = spawnedId;
+        List<Entity> extras = new ArrayList<>();
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (e instanceof Player) {
+                continue;
+            }
+            if (targetId != null && targetId.equals(e.getRootVehicle().getUUID())) {
+                continue;
+            }
+            extras.add(e);
+        }
+        for (Entity e : extras) {
+            e.discard();
+        }
     }
 
     /**

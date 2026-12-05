@@ -143,7 +143,7 @@ public final class ExportService {
             base = target.icons.get(baseSize);
             if (base == null) {
                 if (target.kind == Target.Kind.ITEM) {
-                    base = ItemIconRenderer.render(target.stack, baseSize);
+                    base = ItemIconRenderer.render(target.stack, baseSize, request.itemRenderMode);
                 } else {
                     EntityCapture.Backend cap = EntityCapture.get();
                     if (request.entityRenderMode == EntityRenderMode.VOID && cap != null) {
