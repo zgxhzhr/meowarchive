@@ -4,7 +4,12 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -131,6 +136,8 @@ public final class PreviewWriter {
                 + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
                 + "</div>";
         String meta = meta(t);
+        String regName = t.kind == Target.Kind.ITEM ? giveName(t.stack) : t.id.toString();
+        String reg = "<div class=\"reg\">注册名：<code>" + esc(regName) + "</code></div>";
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
         return """
                 <article class="card" data-k="__KIND__" data-s="__SEARCH__">
@@ -139,6 +146,7 @@ public final class PreviewWriter {
                 <div class="sub">__EN__</div>
                 __BADGES__
                 <div class="meta">__META__</div>
+                __REG__
                 </div></div>
                 <details><summary>原始 JSON</summary><pre class="raw">__RAW__</pre></details>
                 </article>"""
@@ -149,6 +157,7 @@ public final class PreviewWriter {
                 .replace("__EN__", esc(t.nameEn))
                 .replace("__BADGES__", badges.toString())
                 .replace("__META__", esc(meta))
+                .replace("__REG__", reg)
                 .replace("__RAW__", esc(rawJson(t, kind)));
     }
 
@@ -169,6 +178,35 @@ public final class PreviewWriter {
         };
     }
 
+    /**
+     * 预览页的「注册名」需要能直接粘到 {@code /give @s } 后面。
+     * 变体的归档 ID（如 wand_iron_ice）不是真实注册名，这里还原成物品 ID + 组件参数，
+     * 例如 {@code thaumaturge:wand[thaumaturge:wand_parts={...}]}。
+     */
+    static String giveName(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return "";
+        }
+        var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        String id = key == null ? "" : key.toString();
+        Tag encoded = ItemStack.CODEC.encodeStart(NbtOps.INSTANCE, stack).result().orElse(null);
+        if (encoded instanceof CompoundTag tag) {
+            CompoundTag components = tag.getCompound("components");
+            if (!components.isEmpty()) {
+                // 物品参数的组件语法是 id[组件=值,组件=值]，不是 JSON 的 "组件":值。
+                StringBuilder sb = new StringBuilder();
+                for (String componentKey : components.getAllKeys()) {
+                    if (sb.length() > 0) {
+                        sb.append(',');
+                    }
+                    sb.append(componentKey).append('=').append(components.get(componentKey));
+                }
+                return id + "[" + sb + "]";
+            }
+        }
+        return id;
+    }
+
     /** 与 LMS 输出同构的原始 JSON，图标字段折叠为长度说明。 */
     private static String rawJson(Target t, String kind) {
         JsonObject o = new JsonObject();
@@ -179,7 +217,7 @@ public final class PreviewWriter {
             o.addProperty("Englishname", t.nameEn);
             o.addProperty("mod", t.namespace());
         }
-        o.addProperty("registerName", t.id.toString());
+        o.addProperty("registerName", t.kind == Target.Kind.ITEM ? giveName(t.stack) : t.id.toString());
         switch (t.kind) {
             case ITEM -> {
                 o.addProperty("type", t.stack.getItem() instanceof BlockItem ? "Block" : "Item");
@@ -357,6 +395,9 @@ public final class PreviewWriter {
               color:#c9bda8;font:11px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-all;
               max-height:340px;overflow:auto}
             .kv{display:grid;grid-template-columns:88px 1fr;gap:2px 8px;font-size:12px;margin-top:6px}
+            .reg{margin-top:6px;font-size:12px;color:#c9bfae}
+            .reg code{display:inline-block;background:#151210;border:1px solid #3a2a1c;border-radius:4px;
+              padding:2px 5px;font-family:Consolas,monospace;word-break:break-all;user-select:all}
             .kv dt{color:var(--dim)}.kv dd{margin:0;color:#d8cbb5;word-break:break-all}
             .empty{color:#7d6f60;font-style:italic;grid-column:1/-1;padding:40px;text-align:center}
             </style></head><body>
