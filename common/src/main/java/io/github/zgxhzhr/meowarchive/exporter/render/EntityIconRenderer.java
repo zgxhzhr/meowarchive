@@ -3,10 +3,8 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 import com.mojang.blaze3d.ProjectionType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -217,11 +215,9 @@ public final class EntityIconRenderer {
                                       float modelHeight, float pitch) {
         Minecraft mc = Minecraft.getInstance();
         OffscreenTarget target = null;
-        ByteBufferBuilder builder = null;
-        MultiBufferSource.BufferSource buffers = null;
+        OrderedBufferSource buffers = null;
+        boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
         try {
-            // 上一轮可能还有未提交的批次，先冲到当前主目标，避免串进本次离屏纹理
-            mc.renderBuffers().bufferSource().endBatch();
             target = new OffscreenTarget(size);
             target.begin();
 
@@ -233,10 +229,12 @@ public final class EntityIconRenderer {
                     new Matrix4f().setOrtho(0.0F, size, size, 0.0F, 1000.0F, 21000.0F),
                     ProjectionType.ORTHOGRAPHIC);
 
+            // Fabulous 图形下 translucent 的 RenderType 会把输出切到主渲染目标，
+            // 之后的绘制就会跑到屏幕上；临时进入全景模式，让它留在离屏纹理里。
+            mc.gameRenderer.setPanoramicMode(true);
             // 独立缓冲区：共享的 GUI 缓冲区里还有快捷栏等待提交的顶点，
             // 一起冲进来会在图标边角留下 HUD 碎片。
-            builder = new ByteBufferBuilder(1 << 18);
-            buffers = MultiBufferSource.immediate(builder);
+            buffers = new OrderedBufferSource();
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
@@ -259,16 +257,15 @@ public final class EntityIconRenderer {
             if (buffers != null) {
                 try {
                     buffers.endBatch();
+                    buffers.close();
                 } catch (Throwable ignored) {
                 }
-            }
-            if (builder != null) {
-                builder.close();
             }
             if (target != null) {
                 target.close();
             }
             Minecraft main = Minecraft.getInstance();
+            main.gameRenderer.setPanoramicMode(wasPanoramic);
             main.getMainRenderTarget().bindWrite(true);
             RenderSystem.setProjectionMatrix(
                     new Matrix4f().setOrtho(0.0F,
