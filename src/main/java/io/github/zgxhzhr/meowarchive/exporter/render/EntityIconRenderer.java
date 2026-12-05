@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
@@ -16,14 +17,31 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import net.minecraft.client.renderer.Tessellator;
 
 /**
  * 实体图标：客户端离屏渲染，默认 128×128。
  * 先按碰撞箱估一个比例渲染，再按实际像素范围重新缩放并居中，避免大体型实体被裁切。
  */
 public final class EntityIconRenderer {
+    /** 最近一次渲染吞掉的异常，供虚空拍照做「渲染器探针」。 */
+    private static volatile Throwable lastError;
+
     private EntityIconRenderer() {
+    }
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
+    }
+
+    /** 1.8.9 的 BufferBuilder 无法通过公开 API 复位，保留空实现；渲染器异常仍会被吞掉。 */
+    public static void resetTessellator() {
     }
 
     public static BufferedImage render(Class<? extends Entity> entityClass, int size) {
@@ -142,6 +160,8 @@ public final class EntityIconRenderer {
             }
             return image;
         } catch (Throwable t) {
+            lastError = t;
+            resetTessellator();
             ExporterLog.LOG.debug("实体渲染异常 {}: {}", entityClass.getName(), t.toString());
             return null;
         }
@@ -240,6 +260,8 @@ public final class EntityIconRenderer {
             }
             return finish(image, size, options);
         } catch (Throwable t) {
+            lastError = t;
+            resetTessellator();
             return null;
         } finally {
             snapshot.restore(entity);
@@ -397,6 +419,22 @@ public final class EntityIconRenderer {
 
     private static float clamp(float value, float min, float max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /** 离屏绘制前强制全亮：关雾 + 绑定 lightmap 并把坐标锁到 240,240；返回原雾状态。 */
+    private static boolean beginFullBrightLighting() {
+        boolean fog = GL11.glIsEnabled(GL11.GL_FOG);
+        GL11.glDisable(GL11.GL_FOG);
+        Minecraft.getMinecraft().entityRenderer.enableLightmap();
+        OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240.0F, 240.0F);
+        return fog;
+    }
+
+    private static void endFullBrightLighting(boolean restoreFog) {
+        Minecraft.getMinecraft().entityRenderer.disableLightmap();
+        if (restoreFog) {
+            GL11.glEnable(GL11.GL_FOG);
+        }
     }
 
     /** 渲染前的实体状态快照，渲染后还原，避免影响世界里正在展示的实体。 */
@@ -600,13 +638,21 @@ public final class EntityIconRenderer {
             if (pitch != 0.0F) {
                 GL11.glRotatef(pitch, 1.0F, 0.0F, 0.0F);
             }
-            RenderHelper.enableStandardItemLighting();
-            Render renderer = net.minecraft.client.Minecraft.getMinecraft()
-                    .getRenderManager().getEntityRenderObject(entity);
-            if (renderer != null) {
-                renderer.doRender(entity, 0.0D, 0.0D, 0.0D, yaw, 1.0F);
+            boolean restoreFog = beginFullBrightLighting();
+            try {
+                RenderHelper.enableStandardItemLighting();
+                try {
+                    Render renderer = Minecraft.getMinecraft()
+                            .getRenderManager().getEntityRenderObject(entity);
+                    if (renderer != null) {
+                        renderer.doRender(entity, 0.0D, 0.0D, 0.0D, yaw, 1.0F);
+                    }
+                } finally {
+                    RenderHelper.disableStandardItemLighting();
+                }
+            } finally {
+                endFullBrightLighting(restoreFog);
             }
-            RenderHelper.disableStandardItemLighting();
             GL11.glPopMatrix();
 
             GL11.glDisable(GL12.GL_RESCALE_NORMAL);

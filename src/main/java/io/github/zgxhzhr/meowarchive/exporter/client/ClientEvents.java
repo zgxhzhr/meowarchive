@@ -3,12 +3,14 @@ package io.github.zgxhzhr.meowarchive.exporter.client;
 import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
 import net.minecraftforge.fml.common.FMLCommonHandler;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
 /**
@@ -31,12 +33,27 @@ public final class ClientEvents {
         if (event.phase == TickEvent.Phase.START) {
             // 中键拾取要在原版处理“选取方块”之前执行，命中实体时先吞掉中键
             SingleEntityPicker.tick();
+            VoidEntityCapture.INSTANCE.onClientTick();
             return;
         }
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
         AutoExport.tick();
+    }
+
+    /** 虚空拍照需要服务端生成/清理实体，老版本没有统一调度 API，用 tick 队列执行。 */
+    @SubscribeEvent
+    public void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) {
+            VoidEntityCapture.drainServerTasks();
+        }
+    }
+
+    /** 世界渲染结束：读回主帧缓冲，完成一次虚空拍照。 */
+    @SubscribeEvent
+    public void onRenderWorldLast(RenderWorldLastEvent event) {
+        VoidEntityCapture.INSTANCE.onRenderWorldLast(event.partialTicks);
     }
 
     /**

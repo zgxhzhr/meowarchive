@@ -2,6 +2,9 @@ package io.github.zgxhzhr.meowarchive.exporter;
 
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientEvents;
 import io.github.zgxhzhr.meowarchive.exporter.client.CommandMeowArchive;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.world.VoidDimension;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
@@ -22,7 +25,10 @@ public final class MeowArchive {
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         ModItems.register();
+        // 客户端与服务端都要认识这个维度；拍摄后端只在客户端安装
+        VoidDimension.register();
         if (event.getSide().isClient()) {
+            EntityCapture.install(VoidEntityCapture.INSTANCE);
             // 1.8.9 的物品模型不会按注册名自动绑定，必须显式登记 inventory 模型位置，
             // 否则会渲染成黑紫的缺失模型方块。
             net.minecraftforge.client.model.ModelLoader.setCustomModelResourceLocation(

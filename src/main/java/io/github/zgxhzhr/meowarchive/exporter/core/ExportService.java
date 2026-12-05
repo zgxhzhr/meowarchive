@@ -8,6 +8,7 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.AnimatedIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidCubeAnimator;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
@@ -54,6 +55,7 @@ public final class ExportService {
     private final Deque<String> log = new ArrayDeque<>();
     private Path output;
     private long startedAt;
+    private volatile boolean cancelRequested;
 
     private ExportService() {
     }
@@ -88,6 +90,7 @@ public final class ExportService {
         }
         request = req;
         running = true;
+        cancelRequested = false;
         index = 0;
         failures.clear();
         noVisualTargets.clear();
@@ -108,11 +111,28 @@ public final class ExportService {
     }
 
     public void onHudRender() {
-        if (!running || request == null || targetDone()) {
+        if (!running || request == null) {
+            return;
+        }
+        // 取消优先于 targetDone / 虚空 pending：等待实体同步时也必须能中断
+        if (cancelRequested) {
+            cancelRequested = false;
+            finish("导出已中断（已完成 " + index + "/" + targets.size() + "）");
+            return;
+        }
+        if (targetDone()) {
             return;
         }
         Target target = targets.get(index);
         currentLabel = displayName(target);
+        // 虚空拍照是异步的：还没出结果就跳过本帧，不推进下一条
+        if (target.kind == Target.Kind.ENTITY
+                && request.entityRenderMode == EntityRenderMode.VOID) {
+            EntityCapture.Backend cap = EntityCapture.get();
+            if (cap != null && cap.isPending()) {
+                return;
+            }
+        }
         boolean any = false;
         int baseSize = 128;
         BufferedImage base = null;
@@ -121,9 +141,27 @@ public final class ExportService {
             // 连续离屏渲染时，上一尺寸的几何体会串进下一张纹理（表现为图标角落的缩小副本）。
             base = target.icons.get(baseSize);
             if (base == null) {
-                base = target.kind == Target.Kind.ITEM
-                        ? ItemIconRenderer.render(target.stack, baseSize)
-                        : EntityIconRenderer.render(target.entityClass, baseSize);
+                if (target.kind == Target.Kind.ENTITY
+                        && request.entityRenderMode == EntityRenderMode.VOID) {
+                    EntityCapture.Backend cap = EntityCapture.get();
+                    if (cap != null) {
+                        base = cap.poll(target.entityClass, baseSize);
+                        if (base == null) {
+                            if (!cap.isFailed(target.entityClass)) {
+                                // 虚空拍照还在进行：本帧什么都不写，下一帧再来
+                                return;
+                            }
+                            base = EntityIconRenderer.render(target.entityClass, baseSize);
+                        }
+                    } else {
+                        base = EntityIconRenderer.render(target.entityClass, baseSize);
+                    }
+                } else {
+                    // OFFSCREEN 分支绝不触碰虚空拍照后端，只走离屏渲染
+                    base = target.kind == Target.Kind.ITEM
+                            ? ItemIconRenderer.render(target.stack, baseSize)
+                            : EntityIconRenderer.render(target.entityClass, baseSize);
+                }
                 if (base != null && !ImageUtil.blank(base)) {
                     target.icons.put(baseSize, base);
                     writePng(target, baseSize, base);
@@ -355,6 +393,8 @@ public final class ExportService {
     }
 
     private void finish(String message) {
+        // 先还原现场（玩家/虚空场景）再写盘，取消时能立刻让玩家回到原世界
+        resetCaptureBackend();
         try {
             if (request.mode == ExportMode.FULL || request.mode == ExportMode.JSON_ONLY) {
                 LmsWriter.write(output, targets, true, ExporterConfig.get().effectNeutral);
@@ -379,6 +419,14 @@ public final class ExportService {
         request = null;
     }
 
+    /** 导出收尾：让捕获后端还原玩家、清掉临时实体。 */
+    private static void resetCaptureBackend() {
+        EntityCapture.Backend cap = EntityCapture.get();
+        if (cap != null) {
+            cap.reset();
+        }
+    }
+
     private void fail(String message) {
         error = message;
         lastResult = "失败：" + message;
@@ -387,8 +435,16 @@ public final class ExportService {
         } catch (IOException ignored) {
         }
         log.add("失败：" + message);
+        resetCaptureBackend();
         running = false;
         request = null;
+    }
+
+    /** 请求中断当前导出（下一次 HUD 阶段生效）。 */
+    public void requestCancel() {
+        cancelRequested = true;
+        // 有自动导出配置时，导出结束后它可能再次启动，这里一并停掉
+        AutoExport.cancel();
     }
 
     private void writeStatus(String state, String message) throws IOException {
