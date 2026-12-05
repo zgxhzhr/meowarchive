@@ -29,8 +29,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
         EntityCapture.install(VoidEntityCapture.INSTANCE);
         ExportCommand.register();
         FabricItemGroupBuilder.create(new ResourceLocation(ModItems.MOD_ID, "main"))
-                .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
-                .appendItems(stacks -> stacks.add(new ItemStack(ModItems.MIAO_WU_JI)))
+                .icon(() -> ModItems.createStack())
+                .appendItems(stacks -> stacks.add(ModItems.createStack()))
                 .build();
         // 中键拾取必须在原版处理按键之前判断，因此放在 START 阶段；
         // 导出服务与自动导出沿用原来的 END 阶段。

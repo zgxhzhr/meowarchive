@@ -21,12 +21,12 @@ public final class MeowArchiveExporterForge {
     public static final ItemGroup TAB = new ItemGroup(ModItems.MOD_ID + ".main") {
         @Override
         public ItemStack makeIcon() {
-            return new ItemStack(ModItems.MIAO_WU_JI);
+            return ModItems.createStack();
         }
 
         @Override
         public void fillItemList(NonNullList<ItemStack> items) {
-            items.add(new ItemStack(ModItems.MIAO_WU_JI));
+            items.add(ModItems.createStack());
         }
     };
 
