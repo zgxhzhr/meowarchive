@@ -3,11 +3,10 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import net.minecraft.client.GraphicsStatus;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.block.model.ItemTransforms;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
@@ -16,11 +15,15 @@ import net.minecraft.world.item.ItemStack;
 import org.lwjgl.opengl.GL11;
 
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Field;
 
 /**
  * 物品 / 方块物品图标：GUI 阶段离屏渲染，走原版物品栏管线。
  */
 public final class ItemIconRenderer {
+    /** 1.15/1.16 的 GameRenderer 只有私有 panoramicMode 字段，没有 setter，只能反射。 */
+    private static final Field PANORAMIC_FIELD = findPanoramicField();
+
     private ItemIconRenderer() {
     }
 
@@ -34,7 +37,9 @@ public final class ItemIconRenderer {
         stack.removeTagKey("Enchantments");
         stack.removeTagKey("StoredEnchantments");
         OffscreenTarget target = null;
-        MultiBufferSource.BufferSource buffers = null;
+        OrderedBufferSource buffers = null;
+        Boolean wasPanoramic = null;
+        GraphicsStatus wasGraphics = null;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -68,7 +73,11 @@ public final class ItemIconRenderer {
             if (model.isGui3d()) {
                 RenderSystem.color4f(1.3F, 1.3F, 1.3F, 1.0F);
             }
-            buffers = MultiBufferSource.immediate(Tesselator.getInstance().getBuilder());
+            // 独立缓冲：不碰 HUD 共享 bufferSource，避免其它模组未提交的界面混进图标；
+            // 先画不透明层，再逆序画半透明层，玻璃外壳才不会把内容物按深度剔除。
+            wasPanoramic = setPanoramic(true);
+            wasGraphics = lowerFabulous();
+            buffers = new OrderedBufferSource();
             mc.getItemRenderer().render(stack, ItemTransforms.TransformType.GUI, false, pose,
                     buffers, 15728880, OverlayTexture.NO_OVERLAY, model);
             buffers.endBatch();
@@ -97,12 +106,63 @@ public final class ItemIconRenderer {
             if (target != null) {
                 target.close();
             }
+            if (wasPanoramic != null) {
+                setPanoramic(wasPanoramic);
+            }
+            if (wasGraphics != null) {
+                restoreGraphics(wasGraphics);
+            }
             Minecraft main = Minecraft.getInstance();
             main.getMainRenderTarget().bindWrite(true);
             restoreProjection(main);
             // 还原 GUI 阶段的物品打光，避免影响后续 HUD / 界面绘制
             Lighting.setupFor3DItems();
             RenderSystem.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    private static Field findPanoramicField() {
+        try {
+            Field field = net.minecraft.client.renderer.GameRenderer.class.getDeclaredField("panoramicMode");
+            field.setAccessible(true);
+            return field;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 切换全景模式，返回切换前的值；字段不存在时返回 false。 */
+    static boolean setPanoramic(boolean value) {
+        if (PANORAMIC_FIELD == null) {
+            return false;
+        }
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            boolean previous = PANORAMIC_FIELD.getBoolean(mc.gameRenderer);
+            PANORAMIC_FIELD.setBoolean(mc.gameRenderer, value);
+            return previous;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Fabulous 图形下 translucent RenderType 会把输出切到 levelRenderer 的半透明目标，
+     * 之后的绘制和 glReadPixels 就落到主屏幕上了。1.16 的 useShaderTransparency()
+     * 只看 graphicsMode（panoramicMode 字段不参与判断），所以离屏期间临时降到 Fancy。
+     */
+    static GraphicsStatus lowerFabulous() {
+        Minecraft mc = Minecraft.getInstance();
+        GraphicsStatus previous = mc.options.graphicsMode;
+        if (previous == GraphicsStatus.FABULOUS) {
+            mc.options.graphicsMode = GraphicsStatus.FANCY;
+        }
+        return previous;
+    }
+
+    static void restoreGraphics(GraphicsStatus previous) {
+        if (previous != null) {
+            Minecraft.getInstance().options.graphicsMode = previous;
         }
     }
 
