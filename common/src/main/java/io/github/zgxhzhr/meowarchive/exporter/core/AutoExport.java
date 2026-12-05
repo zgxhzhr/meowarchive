@@ -95,6 +95,7 @@ public final class AutoExport {
             mc.mouseHandler.releaseMouse();
             ExporterLog.LOG.info("自动导出启动：namespace={}, targets={}", namespace, ExportService.get().total());
             ExportRequest request = new ExportRequest(ExportMode.FULL);
+            request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
             request.namespaces.add(namespace);
             for (String target : autoTargets) {
                 Target.Kind kind = kindOf(target);
@@ -253,6 +254,9 @@ public final class AutoExport {
         if (json.has("iconBrightness")) {
             double value = json.get("iconBrightness").getAsDouble();
             config.iconBrightness = (float) Math.max(0.5D, Math.min(3.0D, value));
+        }
+        if (json.has("entityRenderMode")) {
+            config.entityRenderMode = EntityRenderMode.byId(json.get("entityRenderMode").getAsString()).id;
         }
     }
 
