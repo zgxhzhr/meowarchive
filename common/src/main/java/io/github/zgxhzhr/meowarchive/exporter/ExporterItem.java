@@ -20,6 +20,11 @@ public class ExporterItem extends Item {
     }
 
     @Override
+    public ItemStack getDefaultInstance() {
+        return ModItems.createStack();
+    }
+
+    @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (level.isClientSide) {
