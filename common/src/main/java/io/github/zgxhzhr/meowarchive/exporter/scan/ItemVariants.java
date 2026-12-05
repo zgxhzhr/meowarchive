@@ -77,8 +77,8 @@ public final class ItemVariants {
         prototype = base.copy();
         List<Dimension> dimensions = new ArrayList<>();
         Set<DataComponentType<?>> seen = new HashSet<>();
-        boolean debug = BuiltInRegistries.ITEM.getKey(base.getItem()).getPath().contains("wand")
-                || BuiltInRegistries.ITEM.getKey(base.getItem()).getPath().contains("jar_node");
+        List<String> relevantTypes = new ArrayList<>();
+        List<String> failedTypes = new ArrayList<>();
         for (TypedDataComponent<?> entry : base.getComponents()) {
             Object value = entry.value();
             if (value != null && seen.add(entry.type())) {
@@ -88,26 +88,23 @@ public final class ItemVariants {
         Item item = base.getItem();
         List<Candidate> candidates = candidates(item);
         for (Candidate candidate : candidates) {
-            boolean relevant = referencesType(item.getClass(), candidate.valueClass);
-            if (debug) {
-                ExporterLog.LOG.info("[变体] {} 候选 {} 相关={}", BuiltInRegistries.ITEM.getKey(item),
-                        candidate.valueClass.getName(), relevant);
-            }
-            if (!seen.add(candidate.type) || !relevant) {
+            if (!referencesType(item.getClass(), candidate.valueClass) || !seen.add(candidate.type)) {
                 continue;
             }
+            relevantTypes.add(candidate.valueClass.getSimpleName());
             Object template = synthesize(candidate.valueClass, access, 0);
-            if (debug) {
-                ExporterLog.LOG.info("[变体] {} 合成模板 {}", BuiltInRegistries.ITEM.getKey(item), template);
+            if (template == null) {
+                failedTypes.add(candidate.valueClass.getSimpleName());
+                continue;
             }
-            if (template != null) {
-                // 物品默认栈可能没有这个组件（渲染器在缺省时自行回退或直接不画），补一份代表性取值。
-                setComponent(prototype, candidate.type, template);
-                collect(candidate.type, template, access, dimensions);
-            }
+            // 物品默认栈可能没有这个组件（渲染器在缺省时自行回退或直接不画），补一份代表性取值。
+            setComponent(prototype, candidate.type, template);
+            collect(candidate.type, template, access, dimensions);
         }
-        if (debug) {
-            ExporterLog.LOG.info("[变体] {} 维度={}", BuiltInRegistries.ITEM.getKey(item), dimensions.size());
+        if (!candidates.isEmpty()) {
+            ExporterLog.LOG.info("[组件] {}: 候选={} 相关={} 合成失败={} 维度={}",
+                    BuiltInRegistries.ITEM.getKey(item), candidates.size(), relevantTypes, failedTypes,
+                    dimensions.size());
         }
         if (dimensions.isEmpty()) {
             return List.of(new Variant(prototype, ""));
@@ -472,6 +469,7 @@ public final class ItemVariants {
 
     private static List<Candidate> scanJar(Class<?> modClass, File file) {
         List<Candidate> out = new ArrayList<>();
+        int skipped = 0;
         try (JarFile jar = new JarFile(file)) {
             ClassLoader loader = modClass.getClassLoader();
             for (JarEntry entry : java.util.Collections.list(jar.entries())) {
@@ -480,15 +478,11 @@ public final class ItemVariants {
                     continue;
                 }
                 String className = name.substring(0, name.length() - 6).replace('/', '.');
-                boolean verbose = file.getName().toLowerCase().contains("thaumaturge")
-                        && className.contains("DataComponent");
                 Class<?> clazz;
                 try {
                     clazz = Class.forName(className, false, loader);
                 } catch (Throwable t) {
-                    if (verbose) {
-                        ExporterLog.LOG.info("[变体] 类加载失败 {}: {}", className, t.toString());
-                    }
+                    skipped++;
                     continue;
                 }
                 Field[] fields;
@@ -496,9 +490,7 @@ public final class ItemVariants {
                     // 解析字段类型可能触发可选依赖（如 Iris）的类加载，失败时只跳过这个类。
                     fields = clazz.getDeclaredFields();
                 } catch (Throwable t) {
-                    if (verbose) {
-                        ExporterLog.LOG.info("[变体] 取字段失败 {}: {}", className, t.toString());
-                    }
+                    skipped++;
                     continue;
                 }
                 for (Field field : fields) {
@@ -507,11 +499,6 @@ public final class ItemVariants {
                             continue;
                         }
                         Class<?> valueClass = componentValueClass(field.getGenericType());
-                        if (verbose) {
-                            ExporterLog.LOG.info("[变体] 字段 {}.{}: type={} generic={} valueClass={}",
-                                    clazz.getSimpleName(), field.getName(), field.getType().getSimpleName(),
-                                    field.getGenericType(), valueClass);
-                        }
                         if (valueClass == null) {
                             continue;
                         }
@@ -523,18 +510,14 @@ public final class ItemVariants {
                         if (value instanceof DataComponentType<?> type) {
                             out.add(new Candidate(type, valueClass));
                         }
-                    } catch (Throwable t) {
-                        if (verbose) {
-                            ExporterLog.LOG.info("[变体] 字段 {}.{} 读取失败: {}", clazz.getSimpleName(),
-                                    field.getName(), t.toString());
-                        }
+                    } catch (Throwable ignored) {
                     }
                 }
             }
         } catch (Throwable t) {
             ExporterLog.LOG.info("[变体] 组件候选扫描失败 {}: {}", file, t.toString());
         }
-        ExporterLog.LOG.info("[变体] 扫描 {} 得到 {} 个组件候选", file, out.size());
+        ExporterLog.LOG.info("[变体] 扫描 {} 得到 {} 个组件候选（跳过 {} 个类）", file, out.size(), skipped);
         return out;
     }
 
