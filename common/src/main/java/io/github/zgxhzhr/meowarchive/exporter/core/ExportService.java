@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.AnimatedIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
@@ -45,6 +46,7 @@ public final class ExportService {
 
     private boolean running;
     private boolean capturing;
+    private volatile boolean cancelRequested;
     private long captureGen;
     private int captureFrames;
     private int captureSize;
@@ -99,6 +101,7 @@ public final class ExportService {
         }
         request = req;
         running = true;
+        cancelRequested = false;
         index = 0;
         failures.clear();
         retried.clear();
@@ -128,6 +131,12 @@ public final class ExportService {
         if (!running || request == null || targetDone()) {
             return;
         }
+        if (cancelRequested) {
+            cancelRequested = false;
+            capturing = false;
+            finish("导出已中断（已完成 " + index + "/" + targets.size() + "）");
+            return;
+        }
         if (capturing) {
             // 回读回调依赖后续帧提交命令；窗口最小化等情况下可能永远等不到，超时后放弃该尺寸
             if (++captureFrames > 600) {
@@ -152,6 +161,31 @@ public final class ExportService {
             return;
         }
         final int size = pendingSize;
+        // 实体图标走异步虚空拍照：还没出结果就跳过本帧，不推进下一条
+        if (target.kind == Target.Kind.ENTITY
+                && request.entityRenderMode == EntityRenderMode.CAPTURE) {
+            EntityCapture.Backend cap = EntityCapture.get();
+            if (cap != null) {
+                if (cap.isPending()) {
+                    return;
+                }
+                BufferedImage shot = cap.poll(target.entityType, size);
+                if (shot != null) {
+                    if (ImageUtil.blank(shot)) {
+                        skippedSizes.add(target.id + "#" + size);
+                    } else {
+                        target.icons.put(size, shot);
+                        writePng(target, size, shot);
+                    }
+                    return;
+                }
+                if (!cap.isFailed(target.entityType)) {
+                    // 刚启动拍照或正在回读：本帧什么都不写，下一帧再来
+                    return;
+                }
+                // 已判定失败：继续走下面的离屏渲染兜底
+            }
+        }
         final long gen = ++captureGen;
         captureSize = size;
         captureFrames = 0;
@@ -423,8 +457,17 @@ public final class ExportService {
             fail("写 JSON 失败：" + e.getMessage());
             return;
         }
+        resetCaptureBackend();
         running = false;
         request = null;
+    }
+
+    /** 导出收尾：让捕获后端还原玩家、清掉临时实体。 */
+    private static void resetCaptureBackend() {
+        EntityCapture.Backend cap = EntityCapture.get();
+        if (cap != null) {
+            cap.reset();
+        }
     }
 
     private void fail(String message) {
@@ -435,6 +478,7 @@ public final class ExportService {
         } catch (IOException ignored) {
         }
         log.add("失败：" + message);
+        resetCaptureBackend();
         running = false;
         request = null;
     }
@@ -512,6 +556,13 @@ public final class ExportService {
 
     public boolean isRunning() {
         return running;
+    }
+
+    /** 请求中断当前导出：下一帧收尾（写状态、还原玩家与环境）。 */
+    public void cancel() {
+        if (running) {
+            cancelRequested = true;
+        }
     }
 
     public String error() {
