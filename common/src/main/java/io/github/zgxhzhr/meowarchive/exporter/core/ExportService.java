@@ -8,6 +8,7 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.AnimatedIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidCubeAnimator;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
@@ -42,6 +43,7 @@ public final class ExportService {
     private static final int[] ALL_ICON_SIZES = {32, 128};
 
     private boolean running;
+    private volatile boolean cancelRequested;
     private ExportRequest request;
     private List<Target> targets = new ArrayList<>();
     private int index;
@@ -88,6 +90,7 @@ public final class ExportService {
         }
         request = req;
         running = true;
+        cancelRequested = false;
         index = 0;
         failures.clear();
         noVisualTargets.clear();
@@ -114,12 +117,24 @@ public final class ExportService {
         if (!running || request == null || targetDone()) {
             return;
         }
+        if (cancelRequested) {
+            cancelRequested = false;
+            finish("导出已中断（已完成 " + index + "/" + targets.size() + "）");
+            return;
+        }
         Target target = targets.get(index);
         currentLabel = displayName(target);
+        EntityCapture.Backend capture = target.kind == Target.Kind.ENTITY
+                && request.entityRenderMode == EntityRenderMode.VOID
+                ? EntityCapture.get() : null;
+        // 实体图标走异步虚空拍照：还没出结果就跳过本帧，不推进下一条
+        if (capture != null && capture.isPending()) {
+            return;
+        }
         boolean any = false;
         int baseSize = 128;
         BufferedImage base = null;
-        if (target.kind != Target.Kind.EFFECT && target.kind != Target.Kind.FLUID) {
+        if (target.kind != Target.Kind.EFFECT && target.kind != Target.Kind.FLUID && capture == null) {
             // 只在最大尺寸上离屏渲染一次，其余尺寸由它缩放而来：同一目标在多个尺寸之间
             // 连续离屏渲染时，上一尺寸的几何体会串进下一张纹理（表现为图标角落的缩小副本）。
             base = target.icons.get(baseSize);
@@ -166,6 +181,15 @@ public final class ExportService {
                 if (size == 32 && "texture".equals(target.fluidStillIconSource)) {
                     // 小图标用的单面静止贴图也导出 GIF
                     exportFluidStillAnimated(target, size);
+                }
+            } else if (capture != null) {
+                image = capture.poll(target.entityType, size);
+                if (image == null) {
+                    if (!capture.isFailed(target.entityType)) {
+                        // 虚空拍照还在进行：本帧什么都不写，下一帧再来
+                        return;
+                    }
+                    image = EntityIconRenderer.render(target.entityType, size);
                 }
             } else if (base != null) {
                 image = ImageUtil.fit(base, size);
@@ -379,8 +403,17 @@ public final class ExportService {
             fail("写 JSON 失败：" + e.getMessage());
             return;
         }
+        resetCaptureBackend();
         running = false;
         request = null;
+    }
+
+    /** 导出收尾：让捕获后端还原玩家、清掉临时实体。 */
+    private static void resetCaptureBackend() {
+        EntityCapture.Backend cap = EntityCapture.get();
+        if (cap != null) {
+            cap.reset();
+        }
     }
 
     private void fail(String message) {
@@ -391,6 +424,7 @@ public final class ExportService {
         } catch (IOException ignored) {
         }
         log.add("失败：" + message);
+        resetCaptureBackend();
         running = false;
         request = null;
     }
@@ -465,6 +499,13 @@ public final class ExportService {
 
     public boolean isRunning() {
         return running;
+    }
+
+    /** 请求中断当前导出：下一帧收尾（写状态、还原玩家与环境）。 */
+    public void cancel() {
+        if (running) {
+            cancelRequested = true;
+        }
     }
 
     public String error() {
