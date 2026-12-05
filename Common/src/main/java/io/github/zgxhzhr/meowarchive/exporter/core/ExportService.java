@@ -142,7 +142,7 @@ public final class ExportService {
             base = target.icons.get(baseSize);
             if (base == null) {
                 base = target.kind == Target.Kind.ITEM
-                        ? ItemIconRenderer.render(target.stack, baseSize)
+                        ? ItemIconRenderer.render(target.stack, baseSize, request.itemRenderMode)
                         : EntityIconRenderer.render(target.entityType, baseSize);
                 if (base != null && !ImageUtil.blank(base)) {
                     target.icons.put(baseSize, base);
