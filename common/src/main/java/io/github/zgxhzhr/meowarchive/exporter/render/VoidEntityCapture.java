@@ -7,6 +7,9 @@ import com.mojang.blaze3d.textures.GpuTexture;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.debug.DebugScreenEntries;
+import net.minecraft.client.gui.components.debug.DebugScreenEntryStatus;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
@@ -23,6 +26,8 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -116,6 +121,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     /** 拍照期间临时关闭的改进透明度（OIT），避免合成阶段污染 alpha。 */
     private Boolean prevImprovedTransparency;
 
+    /** 拍照期间需要临时关掉的 F3+B 碰撞箱状态，null 表示未改动。 */
+    private DebugScreenEntryStatus prevHitboxes;
+    /** 拍照期间临时清零的交互距离，避免准星选中框混进帧里。 */
+    private Double prevBlockReach;
+    private Double prevEntityReach;
+
     /** 机位（脚底坐标）与俯仰，供重新传送时复用。 */
     private volatile Vec3 camPos;
     private volatile float camPitch;
@@ -193,6 +204,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         restorePlayer();
         restoreClouds();
         restoreImprovedTransparency();
+        restoreHitboxes();
+        restoreReach();
         sceneReady = false;
         capturesStartedReset();
         phase = Phase.IDLE;
@@ -250,6 +263,10 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         respawns = 0;
         switchTransparencyOff();
         suppressClouds();
+        suppressHitboxes();
+        suppressReach();
+        // 清掉准星拾取结果：方块/实体选中框会在实体之后绘制，混进回读帧
+        mc.hitResult = null;
         ticksLeft = sceneReady ? WAIT_ENTITY : WAIT_DIMENSION;
         phase = Phase.WAIT_SYNC;
 
@@ -913,6 +930,78 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         if (prev != null) {
             Minecraft.getInstance().options.improvedTransparency().set(prev);
             ExporterLog.LOG.info("[VoidCap] improved transparency restored to {}", prev);
+        }
+    }
+
+    /**
+     * 关掉 F3+B 的碰撞箱：虚空拍照读的是主帧缓冲，碰撞箱线框会被当成实体像素导出，
+     * 空实体也会因此被判定为“有图标”。26.x 改为调试条目控制，按原状态还原。
+     */
+    private void suppressHitboxes() {
+        if (prevHitboxes != null) {
+            return;
+        }
+        var entries = Minecraft.getInstance().debugEntries;
+        if (entries.isCurrentlyEnabled(DebugScreenEntries.ENTITY_HITBOXES)) {
+            prevHitboxes = entries.getStatus(DebugScreenEntries.ENTITY_HITBOXES);
+            entries.setStatus(DebugScreenEntries.ENTITY_HITBOXES, DebugScreenEntryStatus.NEVER);
+            ExporterLog.LOG.info("[VoidCap] hitboxes disabled during capture");
+        }
+    }
+
+    private void restoreHitboxes() {
+        DebugScreenEntryStatus prev = prevHitboxes;
+        prevHitboxes = null;
+        if (prev != null) {
+            Minecraft.getInstance().debugEntries
+                    .setStatus(DebugScreenEntries.ENTITY_HITBOXES, prev);
+        }
+    }
+
+    /**
+     * 交互距离清零：拍照时玩家准星会选中方块/实体，选中框在实体之后绘制，会混进回读帧。
+     * 距离为 0 时拾取必然落空，也就不再产生选中框。
+     */
+    private void suppressReach() {
+        if (prevBlockReach != null || prevEntityReach != null) {
+            return;
+        }
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) {
+            return;
+        }
+        AttributeInstance block = player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE);
+        if (block != null) {
+            prevBlockReach = block.getBaseValue();
+            block.setBaseValue(0.0);
+        }
+        AttributeInstance entity = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
+        if (entity != null) {
+            prevEntityReach = entity.getBaseValue();
+            entity.setBaseValue(0.0);
+        }
+    }
+
+    private void restoreReach() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        Double block = prevBlockReach;
+        Double entity = prevEntityReach;
+        prevBlockReach = null;
+        prevEntityReach = null;
+        if (player == null) {
+            return;
+        }
+        if (block != null) {
+            AttributeInstance instance = player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE);
+            if (instance != null) {
+                instance.setBaseValue(block);
+            }
+        }
+        if (entity != null) {
+            AttributeInstance instance = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
+            if (instance != null) {
+                instance.setBaseValue(entity);
+            }
         }
     }
 

@@ -10,6 +10,7 @@ import com.mojang.blaze3d.textures.TextureFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.OutlineBufferSource;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -40,7 +41,40 @@ public final class IconCapture {
             GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_RENDER_ATTACHMENT;
     private static final int BUFFER_USAGE = 9;
 
+    /**
+     * 离屏渲染专用的 FeatureRenderDispatcher：绑定独立的 OrderedBufferSource，
+     * 不碰 HUD 共用的 renderBuffers().bufferSource()，避免别的模组未 flush 的界面
+     * 混进图标，也避免自己的几何被推迟到屏幕上。
+     */
+    private static FeatureRenderDispatcher iconDispatcher;
+    private static OrderedBufferSource iconBuffers;
+    private static OrderedBufferSource iconCrumblingBuffers;
+    private static OutlineBufferSource iconOutlineBuffers;
+
     private IconCapture() {
+    }
+
+    private static synchronized FeatureRenderDispatcher dispatcher() {
+        if (iconDispatcher == null) {
+            Minecraft mc = Minecraft.getInstance();
+            iconBuffers = new OrderedBufferSource();
+            iconCrumblingBuffers = new OrderedBufferSource();
+            iconOutlineBuffers = new OutlineBufferSource();
+            iconDispatcher = new FeatureRenderDispatcher(new SubmitNodeStorage(), mc.getModelManager(),
+                    iconBuffers, mc.getAtlasManager(), iconOutlineBuffers, iconCrumblingBuffers,
+                    mc.font, mc.gameRenderer.getGameRenderState());
+        }
+        return iconDispatcher;
+    }
+
+    private static void flushBuffers() {
+        if (iconDispatcher == null) {
+            return;
+        }
+        iconDispatcher.getSubmitNodeStorage().clear();
+        iconBuffers.endBatch();
+        iconCrumblingBuffers.endBatch();
+        iconOutlineBuffers.endOutlineBatch();
     }
 
     /**
@@ -85,13 +119,17 @@ public final class IconCapture {
                 pose.translate(centerX, centerY, 0.0F);
                 // 物品对齐 GuiItemAtlas（Y 负、Z 正）；实体对齐 PictureInPictureRenderer（Y 正、Z 负）
                 pose.scale(scale, flipY ? -scale : scale, flipZ ? -scale : scale);
-                FeatureRenderDispatcher dispatcher = Minecraft.getInstance().gameRenderer.getFeatureRenderDispatcher();
+                FeatureRenderDispatcher dispatcher = dispatcher();
                 SubmitNodeStorage nodes = dispatcher.getSubmitNodeStorage();
                 scene.submit(pose, nodes);
                 dispatcher.renderAllFeatures();
-                // 26.1.2 的提交节点最终落在 RenderBuffers 的批次里，需要显式 endBatch 才会真正绘制
-                Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
             } finally {
+                try {
+                    // 26.1.2 的提交节点最终落在缓冲源里，需要显式 endBatch 才会真正绘制；
+                    // 这里用的是本类私有的缓冲源，不会带上其它模组的半成品界面。
+                    flushBuffers();
+                } catch (Throwable ignored) {
+                }
                 RenderSystem.disableScissorForRenderTypeDraws();
                 RenderSystem.outputColorTextureOverride = null;
                 RenderSystem.outputDepthTextureOverride = null;
@@ -155,6 +193,13 @@ public final class IconCapture {
                 int b = (v >>> 16) & 0xFF;
                 int g = (v >>> 8) & 0xFF;
                 int r = v & 0xFF;
+                // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色（颜色已被 alpha 压暗），
+                // 直接写成 PNG 会发黑；这里还原成直通 alpha。
+                if (a > 0 && a < 255) {
+                    r = Math.min(255, (r * 255 + a / 2) / a);
+                    g = Math.min(255, (g * 255 + a / 2) / a);
+                    b = Math.min(255, (b * 255 + a / 2) / a);
+                }
                 if (brightness != 1.0F && a > 0) {
                     r = Math.min(255, Math.round(r * brightness));
                     g = Math.min(255, Math.round(g * brightness));
