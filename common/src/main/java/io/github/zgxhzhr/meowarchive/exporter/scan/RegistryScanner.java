@@ -43,20 +43,34 @@ public final class RegistryScanner {
         LanguagePair lang = loadLanguages();
         List<Target> out = new ArrayList<>();
         if (request.kinds.contains(Target.Kind.ITEM)) {
+            if (mc.level == null) {
+                ExporterLog.LOG.info("[变体] 当前没有世界，无法读取模组注册表，跳过组件变体");
+            }
             for (Item item : BuiltInRegistries.ITEM) {
                 Identifier id = BuiltInRegistries.ITEM.getKey(item);
                 if (item == Items.AIR || !request.namespaces.contains(id.getNamespace())) {
                     continue;
                 }
                 ItemStack stack = new ItemStack(item);
-                Target t = Target.item(id, stack);
-                fillNames(t, lang, item.getDescriptionId(), stack::getHoverName);
-                t.creativeTab = creativeTab(item, mc);
-                t.tags = stack.typeHolder().tags()
-                        .map(TagKey::location)
-                        .map(Identifier::toString)
-                        .collect(Collectors.joining(",", "[", "]"));
-                out.add(t);
+                List<ItemVariants.Variant> variants = ItemVariants.expand(stack,
+                        mc.level == null ? null : mc.level.registryAccess());
+                if (variants.size() > 1) {
+                    ExporterLog.LOG.info("组件变体 {}: {} 个", id, variants.size());
+                }
+                for (ItemVariants.Variant variant : variants) {
+                    ItemStack variantStack = variant.stack();
+                    Identifier variantId = variant.label().isEmpty() ? id
+                            : Identifier.fromNamespaceAndPath(id.getNamespace(),
+                                    id.getPath() + "_" + variant.label());
+                    Target t = Target.item(variantId, variantStack);
+                    fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
+                    t.creativeTab = creativeTab(item, mc);
+                    t.tags = variantStack.typeHolder().tags()
+                            .map(TagKey::location)
+                            .map(Identifier::toString)
+                            .collect(Collectors.joining(",", "[", "]"));
+                    out.add(t);
+                }
             }
         }
         if (request.kinds.contains(Target.Kind.EFFECT)) {
