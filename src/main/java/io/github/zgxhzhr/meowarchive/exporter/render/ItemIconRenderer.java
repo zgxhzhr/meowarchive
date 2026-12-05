@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderBlocks;
@@ -23,11 +24,17 @@ public final class ItemIconRenderer {
      * 使方块图标与原版观感及其它版本归档一致；平面物品不受影响。
      */
     private static final float BLOCK_GAIN = 1.3F;
+    /** 线路一：原版 GUI 光照下立体方块偏暗，读回后按像素补 1.4 倍亮度，平面物品不受影响。 */
+    private static final float LINE_ONE_BLOCK_GAIN = 1.4F;
 
     private ItemIconRenderer() {
     }
 
     public static BufferedImage render(ItemStack stack, int size) {
+        return render(stack, size, ItemRenderMode.VANILLA);
+    }
+
+    public static BufferedImage render(ItemStack stack, int size, ItemRenderMode mode) {
         Minecraft mc = Minecraft.getMinecraft();
         if (stack == null || stack.getItem() == null) {
             return null;
@@ -39,6 +46,7 @@ public final class ItemIconRenderer {
             stack.getTagCompound().removeTag("StoredEnchantments");
         }
         OffscreenTarget target = null;
+        boolean lighting = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -48,9 +56,15 @@ public final class ItemIconRenderer {
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-            // 不用 GUI 标准打光（带 -30/165 的旋转，3D 方块只有 0.4~0.5 的亮度），
-            // 换成不带旋转的标准物品打光；平面物品本来就不参与打光，亮度不受影响。
-            RenderHelper.enableStandardItemLighting();
+            if (mode == ItemRenderMode.OFFSCREEN) {
+                // 线路二：不用 GUI 标准打光（带 -30/165 的旋转，3D 方块只有 0.4~0.5 的亮度），
+                // 换成不带旋转的标准物品打光；平面物品本来就不参与打光，亮度不受影响。
+                RenderHelper.enableStandardItemLighting();
+            } else {
+                // 线路一（默认）：原版物品栏的 GUI 标准打光
+                RenderHelper.enableGUIStandardItemLighting();
+            }
+            lighting = true;
 
             GL11.glPushMatrix();
             GL11.glScalef(size / 16.0F, size / 16.0F, 1.0F);
@@ -62,6 +76,7 @@ public final class ItemIconRenderer {
             GL11.glPopMatrix();
 
             RenderHelper.disableStandardItemLighting();
+            lighting = false;
             GL11.glDisable(GL12.GL_RESCALE_NORMAL);
             GL11.glDisable(GL11.GL_BLEND);
             GL11.glDisable(GL11.GL_DEPTH_TEST);
@@ -72,14 +87,22 @@ public final class ItemIconRenderer {
             if (image != null && brightness != 1.0F) {
                 brighten(image, brightness);
             }
-            if (image != null && rendersIn3D(stack)) {
+            // 只有线路二的 3D 方块补 1.3 倍亮度。
+            if (image != null && mode == ItemRenderMode.OFFSCREEN && rendersIn3D(stack)) {
                 brighten(image, BLOCK_GAIN);
+            }
+            // 线路一（默认）：原版 3D 物品光照约 0.75 倍，立体方块偏暗，读回后补 1.4 倍亮度；平面物品不加。
+            if (image != null && mode != ItemRenderMode.OFFSCREEN && rendersIn3D(stack)) {
+                brighten(image, LINE_ONE_BLOCK_GAIN);
             }
             return image;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
+            if (lighting) {
+                RenderHelper.disableStandardItemLighting();
+            }
             if (target != null) {
                 target.close();
             }
