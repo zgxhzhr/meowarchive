@@ -207,7 +207,7 @@ public final class ExportService {
             }
         };
         switch (target.kind) {
-            case ITEM -> ItemIconRenderer.renderAsync(target.stack, size, done);
+            case ITEM -> ItemIconRenderer.renderAsync(target.stack, size, request.itemRenderMode, done);
             case ENTITY -> EntityIconRenderer.renderAsync(target.entityType, size, 30.0F, done);
             case EFFECT -> done.accept(EffectIconRenderer.render(target.id, size));
             case FLUID -> FluidIconRenderer.renderFlat(target, size, flat -> {
