@@ -38,6 +38,7 @@ public final class AutoExport {
     private static boolean exitWhenDone;
     private static boolean started;
     private static boolean finished;
+    private static boolean cancelled;
     private static boolean worldRequested;
     private static int menuTicks;
     private static long finishedAt;
@@ -52,6 +53,9 @@ public final class AutoExport {
     public static void tick() {
         if (!loaded) {
             load();
+        }
+        if (cancelled) {
+            return;
         }
         AutoConfirmScreens.onClientTick(Minecraft.getMinecraft());
         if (namespace.isEmpty()) {
@@ -88,6 +92,7 @@ public final class AutoExport {
             }
             started = true;
             ExportRequest request = new ExportRequest(ExportMode.FULL);
+            request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
             request.namespaces.add(namespace);
             for (String target : autoTargets) {
                 Target.Kind kind = kindOf(target);
@@ -117,6 +122,12 @@ public final class AutoExport {
     private static void finish() {
         finished = true;
         finishedAt = System.currentTimeMillis();
+    }
+
+    /** 用户中断导出：停止自动流程，避免导出结束后又被自动导出重新拉起。 */
+    public static void cancel() {
+        cancelled = true;
+        finished = true;
     }
 
     /** 超时时补一份 FAILED 状态，外部自动化流程读取 status.json 即可判定失败，而不是无期限等待。 */
@@ -266,6 +277,9 @@ public final class AutoExport {
         if (json.has("iconBrightness")) {
             double value = json.get("iconBrightness").getAsDouble();
             config.iconBrightness = (float) Math.max(0.5D, Math.min(3.0D, value));
+        }
+        if (json.has("entityRenderMode")) {
+            config.entityRenderMode = EntityRenderMode.byId(json.get("entityRenderMode").getAsString()).id;
         }
     }
 

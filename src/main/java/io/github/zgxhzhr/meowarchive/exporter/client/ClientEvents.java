@@ -3,12 +3,14 @@ package io.github.zgxhzhr.meowarchive.exporter.client;
 import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
+import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 
 /**
@@ -31,9 +33,24 @@ public final class ClientEvents {
         if (event.phase == TickEvent.Phase.START) {
             // 必须在原版处理鼠标点击（含中键选取方块）之前执行
             SingleEntityPicker.tick();
+            VoidEntityCapture.INSTANCE.onClientTick();
             return;
         }
         AutoExport.tick();
+    }
+
+    /** 虚空拍照需要服务端生成/清理实体，老版本没有统一调度 API，用 tick 队列执行。 */
+    @SubscribeEvent
+    public void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) {
+            VoidEntityCapture.drainServerTasks();
+        }
+    }
+
+    /** 世界渲染结束：读回主帧缓冲，完成一次虚空拍照。 */
+    @SubscribeEvent
+    public void onRenderWorldLast(RenderWorldLastEvent event) {
+        VoidEntityCapture.INSTANCE.onRenderWorldLast(event.partialTicks);
     }
 
     /**

@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.RenderHelper;
 import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
@@ -17,14 +18,68 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import net.minecraft.client.renderer.Tessellator;
 
 /**
  * 实体图标：客户端离屏渲染，默认 128×128。
  * 先按碰撞箱估一个比例渲染，再按实际像素范围重新缩放并居中，避免大体型实体被裁切。
  */
 public final class EntityIconRenderer {
+    /** 最近一次渲染吞掉的异常，供虚空拍照做「渲染器探针」。 */
+    private static volatile Throwable lastError;
+
     private EntityIconRenderer() {
+    }
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
+    }
+
+    /**
+     * 1.7.10 的渲染器常在 startDrawing 后抛异常，Tessellator 会停在“正在绘制”状态，
+     * 之后任何 Gui.fill/绘制都会抛 Already tesselating。渲染失败后必须复位。
+     */
+    public static void resetTessellator() {
+        Object t = Tessellator.instance;
+        if (t == null) {
+            return;
+        }
+        // reset() 是私有的，且生产环境字段名是 SRG，开发环境是 MCP，两个都试。
+        if (invokeQuietly(t, "reset", "func_78380_c")) {
+            return;
+        }
+        setBooleanQuietly(t, false, "isDrawing", "field_78415_z");
+    }
+
+    private static boolean invokeQuietly(Object target, String... names) {
+        for (String name : names) {
+            try {
+                Method m = target.getClass().getDeclaredMethod(name);
+                m.setAccessible(true);
+                m.invoke(target);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static void setBooleanQuietly(Object target, boolean value, String... names) {
+        for (String name : names) {
+            try {
+                Field f = target.getClass().getDeclaredField(name);
+                f.setAccessible(true);
+                f.setBoolean(target, value);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     public static BufferedImage render(Class<? extends Entity> entityClass, int size) {
@@ -143,6 +198,8 @@ public final class EntityIconRenderer {
             }
             return image;
         } catch (Throwable t) {
+            lastError = t;
+            resetTessellator();
             ExporterLog.LOG.debug("实体渲染异常 {}: {}", entityClass.getName(), t.toString());
             return null;
         }
@@ -254,6 +311,8 @@ public final class EntityIconRenderer {
 
             return finish(image, size, options, tx, ty);
         } catch (Throwable t) {
+            lastError = t;
+            resetTessellator();
             ExporterLog.LOG.debug("实体渲染异常 " + entity.getClass().getName() + ": " + t.toString());
             return null;
         } finally {
@@ -310,12 +369,20 @@ public final class EntityIconRenderer {
             if (pitch != 0.0F) {
                 GL11.glRotatef(pitch, 1.0F, 0.0F, 0.0F);
             }
-            RenderHelper.enableStandardItemLighting();
-            Render renderer = RenderManager.instance.getEntityRenderObject(entity);
-            if (renderer != null) {
-                renderer.doRender(entity, 0.0D, 0.0D, 0.0D, yaw, 1.0F);
+            boolean restoreFog = beginFullBrightLighting();
+            try {
+                RenderHelper.enableStandardItemLighting();
+                try {
+                    Render renderer = RenderManager.instance.getEntityRenderObject(entity);
+                    if (renderer != null) {
+                        renderer.doRender(entity, 0.0D, 0.0D, 0.0D, yaw, 1.0F);
+                    }
+                } finally {
+                    RenderHelper.disableStandardItemLighting();
+                }
+            } finally {
+                endFullBrightLighting(restoreFog);
             }
-            RenderHelper.disableStandardItemLighting();
             GL11.glPopMatrix();
 
             GL11.glDisable(GL12.GL_RESCALE_NORMAL);
@@ -326,6 +393,8 @@ public final class EntityIconRenderer {
             }
             return image;
         } catch (Throwable t) {
+            lastError = t;
+            resetTessellator();
             ExporterLog.LOG.debug("实体离屏绘制失败: " + t.toString());
             return null;
         } finally {
@@ -457,6 +526,22 @@ public final class EntityIconRenderer {
         return Math.max(min, Math.min(max, value));
     }
 
+    /** 离屏绘制前强制全亮：关雾 + 绑定 lightmap 并把坐标锁到 240,240；返回原雾状态。 */
+    private static boolean beginFullBrightLighting() {
+        boolean fog = GL11.glIsEnabled(GL11.GL_FOG);
+        GL11.glDisable(GL11.GL_FOG);
+        Minecraft.getMinecraft().entityRenderer.enableLightmap(1.0D);
+        OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, 240.0F, 240.0F);
+        return fog;
+    }
+
+    private static void endFullBrightLighting(boolean restoreFog) {
+        Minecraft.getMinecraft().entityRenderer.disableLightmap(1.0D);
+        if (restoreFog) {
+            GL11.glEnable(GL11.GL_FOG);
+        }
+    }
+
     /** 线性提亮，保留 alpha 与原图的明暗比例（1.7.10 的着色器颜色会被渲染器覆盖，改在图层面做）。 */
     private static void brighten(BufferedImage image, float gain) {
         for (int y = 0; y < image.getHeight(); y++) {
@@ -544,6 +629,7 @@ public final class EntityIconRenderer {
             Constructor<? extends Entity> ctor = entityClass.getConstructor(net.minecraft.world.World.class);
             return ctor.newInstance(mc.theWorld);
         } catch (Throwable t) {
+            lastError = t;
             ExporterLog.LOG.debug("实体创建失败 {}: {}", entityClass.getName(), t.toString());
             return null;
         }
@@ -647,18 +733,28 @@ public final class EntityIconRenderer {
             // GeckoLib 的 GeoEntityRenderer 不做内部翻转，若仍套用外层 -Y 会整体上下颠倒，
             // 因此对这类渲染器改用正向 Y 缩放。
             GL11.glScalef(scale, appliesOwnYFlip(entity) ? scale : -scale, scale);
-            RenderHelper.enableStandardItemLighting();
-            Render renderer = RenderManager.instance.getEntityRenderObject(entity);
-            if (renderer != null) {
-                renderer.doRender(entity, 0.0D, 0.0D, 0.0D, yaw, 1.0F);
+            boolean restoreFog = beginFullBrightLighting();
+            try {
+                RenderHelper.enableStandardItemLighting();
+                try {
+                    Render renderer = RenderManager.instance.getEntityRenderObject(entity);
+                    if (renderer != null) {
+                        renderer.doRender(entity, 0.0D, 0.0D, 0.0D, yaw, 1.0F);
+                    }
+                } finally {
+                    RenderHelper.disableStandardItemLighting();
+                }
+            } finally {
+                endFullBrightLighting(restoreFog);
             }
-            RenderHelper.disableStandardItemLighting();
             GL11.glPopMatrix();
 
             GL11.glDisable(GL12.GL_RESCALE_NORMAL);
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             return target.read();
         } catch (Throwable t) {
+            lastError = t;
+            resetTessellator();
             ExporterLog.LOG.debug("实体离屏绘制失败: {}", t.toString());
             return null;
         } finally {

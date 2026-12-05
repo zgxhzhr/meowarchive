@@ -8,6 +8,7 @@ public final class ExportRequest {
     public final Set<String> namespaces = new LinkedHashSet<>();
     public final Set<Target.Kind> kinds = new LinkedHashSet<>();
     public final Set<Integer> sizes = new LinkedHashSet<>();
+    public EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
     public Target singleTarget;
 
     public ExportRequest(ExportMode mode) {

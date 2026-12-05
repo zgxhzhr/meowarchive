@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.gui;
 
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientPlatform;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
@@ -54,7 +55,13 @@ public final class ExporterScreen extends GuiScreen {
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton animatedButton;
+    private WoodButton voidModeButton;
+    private WoodButton offscreenModeButton;
+    private WoodButton startButton;
+    private WoodButton cancelButton;
     private BrightnessSlider brightnessSlider;
+    private EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
+    private int entityModeY;
 
     private int panelX;
     private int panelY;
@@ -81,6 +88,7 @@ public final class ExporterScreen extends GuiScreen {
         this.buttonList.clear();
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
+        entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
         Set<String> contentNamespaces = RegistryScanner.contentNamespaces();
         Map<String, String> modIdByLower = new HashMap<>();
         for (String id : ClientPlatform.loadedModIds()) {
@@ -197,15 +205,46 @@ public final class ExporterScreen extends GuiScreen {
             ExporterConfig.save();
         }));
 
+        entityModeY = y + 150;
+        voidModeButton = new WoodButton(14, rightX, entityModeY, half, 20,
+                EntityRenderMode.VOID.label, () -> setEntityRenderMode(EntityRenderMode.VOID))
+                .withCheckBox(entityRenderMode == EntityRenderMode.VOID);
+        buttonList.add(voidModeButton);
+        offscreenModeButton = new WoodButton(15, rightX + rightW - half, entityModeY, half, 20,
+                EntityRenderMode.OFFSCREEN.label, () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
+                .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN);
+        buttonList.add(offscreenModeButton);
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;
         int startW = Math.max(90, contentRight - contentLeft - closeW - openW - gap * 2);
-        buttonList.add(new WoodButton(8, contentLeft, actionY, startW, 20, "开始导出", this::start));
+        // 同一个按钮按运行状态切换“开始导出/中断导出”，避免依赖 visible 切换
+        //（1.7.10 里切维度会换界面，回来时容易看不到隐藏按钮）。
+        startButton = new WoodButton(8, contentLeft, actionY, startW, 20, "开始导出", () -> {
+            if (ExportService.get().isRunning()) {
+                ExportService.get().requestCancel();
+            } else {
+                start();
+            }
+        });
+        buttonList.add(startButton);
         buttonList.add(new WoodButton(9, contentLeft + startW + gap, actionY, openW, 20, "打开目录",
                 this::openOutput));
         buttonList.add(new WoodButton(10, contentRight - closeW, actionY, closeW, 20, "关闭",
                 () -> mc.displayGuiScreen(null)));
+    }
+
+    private void setEntityRenderMode(EntityRenderMode mode) {
+        entityRenderMode = mode;
+        ExporterConfig.get().entityRenderMode = mode.id;
+        ExporterConfig.save();
+        if (voidModeButton != null) {
+            voidModeButton.setChecked(mode == EntityRenderMode.VOID);
+        }
+        if (offscreenModeButton != null) {
+            offscreenModeButton.setChecked(mode == EntityRenderMode.OFFSCREEN);
+        }
     }
 
     private static boolean isHiddenNamespace(String id) {
@@ -236,6 +275,7 @@ public final class ExporterScreen extends GuiScreen {
 
     private ExportRequest baseRequest(ExportMode exportMode) {
         ExportRequest request = new ExportRequest(exportMode);
+        request.entityRenderMode = entityRenderMode;
         request.namespaces.addAll(selected);
         if (items) {
             request.kinds.add(Target.Kind.ITEM);
@@ -264,6 +304,7 @@ public final class ExporterScreen extends GuiScreen {
      */
     private ExportRequest pickerRequest() {
         ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
+        request.entityRenderMode = entityRenderMode;
         for (NsEntry entry : namespaces) {
             request.namespaces.add(entry.id);
         }
@@ -318,7 +359,30 @@ public final class ExporterScreen extends GuiScreen {
         brightnessSlider.draw(mc, mouseX, mouseY);
         nsSearch.drawTextBox();
 
+        refreshActionButtons();
+        String hint = entityRenderMode == EntityRenderMode.VOID
+                ? "实体图标：虚空拍照（会短暂传送玩家）"
+                : "实体图标：离屏渲染（不传送玩家）";
+        fontRendererObj.drawString(
+                MeowArchiveStyle.clamp(fontRendererObj, hint, rightW),
+                rightX, entityModeY + 22, MeowArchiveStyle.SUBTEXT_COLOR, false);
+
         super.drawScreen(mouseX, mouseY, partialTicks);
+    }
+
+    @Override
+    public void updateScreen() {
+        super.updateScreen();
+        // 1.7.10 的按钮可见性要在每 tick/每帧刷新，导出可能在界面打开期间开始或结束
+        refreshActionButtons();
+    }
+
+    private void refreshActionButtons() {
+        boolean running = ExportService.get().isRunning();
+        if (startButton != null) {
+            startButton.visible = true;
+            startButton.setMessage(running ? "中断导出" : "开始导出");
+        }
     }
 
     private void renderList(int mouseX, int mouseY) {

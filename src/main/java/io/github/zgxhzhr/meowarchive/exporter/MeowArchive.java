@@ -2,6 +2,9 @@ package io.github.zgxhzhr.meowarchive.exporter;
 
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientEvents;
 import io.github.zgxhzhr.meowarchive.exporter.client.CommandMeowArchive;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.world.VoidDimension;
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
@@ -22,6 +25,11 @@ public final class MeowArchive {
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         ModItems.register();
+        // 客户端与服务端都要认识这个维度；拍摄后端只在客户端安装
+        VoidDimension.register();
+        if (event.getSide().isClient()) {
+            EntityCapture.install(VoidEntityCapture.INSTANCE);
+        }
         ClientEvents.register();
     }
 
