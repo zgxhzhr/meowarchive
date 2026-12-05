@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.math.Quaternion;
@@ -31,7 +32,32 @@ import java.lang.reflect.Modifier;
  * 再在纯 Java 侧裁出实际内容、缩放居中成目标尺寸。
  */
 public final class EntityIconRenderer {
+    /** 最近一次离屏渲染吞掉的异常，供虚空拍照做「渲染器探针」。 */
+    private static volatile Throwable lastError;
+
     private EntityIconRenderer() {
+    }
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
+    }
+
+    /**
+     * 渲染器中途抛异常时，共享的 Tesselator 可能停在「正在构建」状态，
+     * 之后任何绘制都会抛 Already building。探测/渲染失败后必须复位。
+     */
+    public static void resetTessellator() {
+        try {
+            BufferBuilder builder = Tesselator.getInstance().getBuilder();
+            if (builder != null && builder.building()) {
+                builder.discard();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public static BufferedImage render(EntityType<?> type, int size) {
@@ -43,6 +69,7 @@ public final class EntityIconRenderer {
         try {
             entity = type.create(mc.level);
         } catch (Throwable t) {
+            lastError = t;
             return null;
         }
         if (entity == null) {
@@ -72,6 +99,9 @@ public final class EntityIconRenderer {
             }
             return frame(raw, size);
         } catch (Throwable t) {
+            lastError = t;
+            resetTessellator();
+            ExporterLog.LOG.debug("实体渲染异常 {}: {}", type, t.toString());
             return null;
         }
     }
@@ -183,6 +213,9 @@ public final class EntityIconRenderer {
 
             return finish(image, size, options, tx, ty);
         } catch (Throwable t) {
+            lastError = t;
+            resetTessellator();
+            ExporterLog.LOG.debug("实体渲染异常 {}: {}", entity.getType(), t.toString());
             return null;
         } finally {
             snapshot.restore(entity);
@@ -523,6 +556,8 @@ public final class EntityIconRenderer {
 
             return target.read();
         } catch (Throwable t) {
+            lastError = t;
+            ExporterLog.LOG.debug("实体离屏绘制失败: {}", t.toString());
             return null;
         } finally {
             if (buffers != null) {
