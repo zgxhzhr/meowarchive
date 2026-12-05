@@ -1,6 +1,138 @@
 {
   "model": {
-    "type": "minecraft:model",
-    "model": "meowarchive:item/miao_wu_ji"
+    "type": "minecraft:range_dispatch",
+    "property": "minecraft:custom_model_data",
+    "entries": [
+      {
+        "threshold": 1.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_01"
+        }
+      },
+      {
+        "threshold": 2.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_02"
+        }
+      },
+      {
+        "threshold": 3.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_03"
+        }
+      },
+      {
+        "threshold": 4.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_04"
+        }
+      },
+      {
+        "threshold": 5.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_05"
+        }
+      },
+      {
+        "threshold": 6.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_06"
+        }
+      },
+      {
+        "threshold": 7.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_07"
+        }
+      },
+      {
+        "threshold": 8.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_08"
+        }
+      },
+      {
+        "threshold": 9.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_09"
+        }
+      },
+      {
+        "threshold": 10.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_10"
+        }
+      },
+      {
+        "threshold": 11.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_11"
+        }
+      },
+      {
+        "threshold": 12.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_12"
+        }
+      },
+      {
+        "threshold": 13.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_13"
+        }
+      },
+      {
+        "threshold": 14.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_14"
+        }
+      },
+      {
+        "threshold": 15.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_15"
+        }
+      },
+      {
+        "threshold": 16.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_16"
+        }
+      },
+      {
+        "threshold": 17.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_17"
+        }
+      },
+      {
+        "threshold": 18.0,
+        "model": {
+          "type": "minecraft:model",
+          "model": "meowarchive:item/miao_wu_ji_18"
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "meowarchive:item/miao_wu_ji"
+    }
   }
 }
