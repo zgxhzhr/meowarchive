@@ -177,7 +177,7 @@ public final class ExportService {
             }
         };
         switch (target.kind) {
-            case ITEM -> ItemIconRenderer.renderAsync(target.stack, size, done);
+            case ITEM -> ItemIconRenderer.renderAsync(target.stack, size, request.itemRenderMode, done);
             case ENTITY -> {
                 EntityCapture.Backend cap = EntityCapture.get();
                 if (request.entityRenderMode == EntityRenderMode.OFFSCREEN || cap == null) {

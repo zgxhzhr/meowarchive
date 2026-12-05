@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 import com.mojang.blaze3d.platform.Lighting;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -27,10 +28,17 @@ public final class ItemIconRenderer {
      */
     private static final float BLOCK_GAIN = 1.3F;
 
+    /** 线路一立体方块的小幅补偿：原版 3D 物品光照约 0.75 倍，归档期望略亮一点。 */
+    private static final float LINE_ONE_BLOCK_GAIN = 1.15F;
+
     private ItemIconRenderer() {
     }
 
     public static void renderAsync(ItemStack stack, int size, Consumer<BufferedImage> done) {
+        renderAsync(stack, size, ItemRenderMode.VANILLA, done);
+    }
+
+    public static void renderAsync(ItemStack stack, int size, ItemRenderMode mode, Consumer<BufferedImage> done) {
         Minecraft mc = Minecraft.getInstance();
         if (stack == null || stack.isEmpty() || mc.level == null) {
             done.accept(null);
@@ -47,8 +55,15 @@ public final class ItemIconRenderer {
                 return;
             }
             boolean gui3d = state.usesBlockLight();
-            // 3D 方块的 ITEMS_3D 打光只有 0.4~0.5 亮度，导出到透明背景上明显偏暗；统一用平面打光
-            mc.gameRenderer.getLighting().setupFor(Lighting.Entry.ITEMS_FLAT);
+            if (mode == ItemRenderMode.OFFSCREEN) {
+                // 线路二：旧的离屏自绘。统一平面打光 + 3D 方块补 1.3 倍亮度。
+                // 3D 方块的 ITEMS_3D 打光只有 0.4~0.5 亮度，导出到透明背景上明显偏暗。
+                mc.gameRenderer.getLighting().setupFor(Lighting.Entry.ITEMS_FLAT);
+            } else {
+                // 线路一（默认）：与原版 GUI 物品图集一致，按模型是否使用方块光照选打光。
+                mc.gameRenderer.getLighting().setupFor(
+                        gui3d ? Lighting.Entry.ITEMS_3D : Lighting.Entry.ITEMS_FLAT);
+            }
             float center = size / 2.0F;
             IconCapture.renderAsync(size, size, 1.0F, true, false, center, center,
                     (pose, buffers) -> state.render(pose, buffers, FULL_BRIGHT, OverlayTexture.NO_OVERLAY),
@@ -56,8 +71,12 @@ public final class ItemIconRenderer {
                         if (image == null || ImageUtil.blank(image)) {
                             done.accept(null);
                         } else {
-                            if (gui3d) {
+                            if (gui3d && mode == ItemRenderMode.OFFSCREEN) {
                                 brighten(image, BLOCK_GAIN);
+                            }
+                            // 原版 3D 物品光照约 0.75 倍，立体方块略暗；只给线路一补 1.15 倍。
+                            if (gui3d && mode != ItemRenderMode.OFFSCREEN) {
+                                brighten(image, LINE_ONE_BLOCK_GAIN);
                             }
                             applyBrightness(image);
                             done.accept(image);
