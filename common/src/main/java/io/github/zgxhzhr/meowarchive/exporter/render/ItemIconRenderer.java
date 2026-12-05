@@ -32,7 +32,9 @@ public final class ItemIconRenderer {
         stack.removeTagKey("Enchantments");
         stack.removeTagKey("StoredEnchantments");
         OffscreenTarget target = null;
+        OrderedBufferSource iconBuffers = null;
         Matrix4f previousProjection = null;
+        boolean wasPanoramic = false;
         try {
             // 上一轮可能还有未提交的批次，先冲到当前主目标，避免串进本次离屏纹理
             mc.renderBuffers().bufferSource().endBatch();
@@ -45,6 +47,14 @@ public final class ItemIconRenderer {
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             RenderSystem.setProjectionMatrix(
                     Matrix4f.orthographic(0.0F, size, 0.0F, size, 1000.0F, 3000.0F));
+
+            // 独立缓冲：共享的 GUI 缓冲里还有待提交的 HUD 顶点，一起刷进来会混进图标；
+            // 同时先画不透明层、再逆序画半透明层，避免玻璃/液体把内容物按深度剔除。
+            iconBuffers = new OrderedBufferSource();
+            // Fabulous 下半透明 RenderType 会切到主渲染目标；全景模式下
+            // Minecraft.useShaderTransparency() 恒为 false，输出会留在离屏纹理里。
+            wasPanoramic = mc.gameRenderer.isPanoramicMode();
+            mc.gameRenderer.setPanoramicMode(true);
 
             // 1.19.2 的 renderGuiItem 会按模型的 gui_light 决定打光，
             // 3D 方块在 GUI 里只有 0.4~0.5 的亮度，导出到透明背景上明显偏暗。
@@ -65,8 +75,8 @@ public final class ItemIconRenderer {
                 RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
             }
             mc.getItemRenderer().render(stack, ItemTransforms.TransformType.GUI, false, new PoseStack(),
-                    mc.renderBuffers().bufferSource(), 15728880, OverlayTexture.NO_OVERLAY, model);
-            mc.renderBuffers().bufferSource().endBatch();
+                    iconBuffers, 15728880, OverlayTexture.NO_OVERLAY, model);
+            iconBuffers.endBatch();
             RenderSystem.enableDepthTest();
             // 恢复原版 GUI 的三维打光，避免影响同帧后续渲染
             Lighting.setupFor3DItems();
@@ -80,10 +90,15 @@ public final class ItemIconRenderer {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
+            // 必须在离屏帧缓冲仍然绑定时刷完，否则剩余几何会落到主画面或默认帧缓冲。
+            if (iconBuffers != null) {
+                iconBuffers.endBatch();
+            }
+            Minecraft main = Minecraft.getInstance();
+            main.gameRenderer.setPanoramicMode(wasPanoramic);
             if (target != null) {
                 target.close();
             }
-            Minecraft main = Minecraft.getInstance();
             main.getMainRenderTarget().bindWrite(true);
             if (previousProjection != null) {
                 RenderSystem.setProjectionMatrix(previousProjection);
