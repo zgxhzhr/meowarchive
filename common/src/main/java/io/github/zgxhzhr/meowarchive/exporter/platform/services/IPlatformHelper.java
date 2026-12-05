@@ -1,6 +1,9 @@
 package io.github.zgxhzhr.meowarchive.exporter.platform.services;
 
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluid;
 
 import java.nio.file.Path;
@@ -46,5 +49,15 @@ public interface IPlatformHelper {
     /** 流体着色（ARGB）；未知返回 -1。 */
     default int fluidTint(Fluid fluid) {
         return -1;
+    }
+
+    /** 虚空拍照维度；平台没有自建维度能力时返回 null（捕获会失败并回退离屏）。 */
+    default ServerLevel voidLevel(MinecraftServer server) {
+        return null;
+    }
+
+    /** 给定世界是否虚空拍照维度。 */
+    default boolean isVoidLevel(Level level) {
+        return false;
     }
 }

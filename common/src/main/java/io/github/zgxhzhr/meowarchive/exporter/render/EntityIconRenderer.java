@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import com.mojang.blaze3d.platform.GlStateManager;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -28,7 +29,18 @@ public final class EntityIconRenderer {
      */
     private static final float LIGHTMAP_DIM = 0.55F;
 
+    /** 最近一次离屏渲染吞掉的异常，供虚空拍照做「渲染器探针」。 */
+    private static volatile Throwable lastError;
+
     private EntityIconRenderer() {
+    }
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
     }
 
     public static BufferedImage render(EntityType<?> type, int size) {
@@ -40,6 +52,7 @@ public final class EntityIconRenderer {
         try {
             entity = type.create(mc.level);
         } catch (Throwable t) {
+            lastError = t;
             return null;
         }
         if (entity == null) {
@@ -92,6 +105,8 @@ public final class EntityIconRenderer {
             }
             return finish(zoom(frame(raw, size, margin), size, options), size, options);
         } catch (Throwable t) {
+            lastError = t;
+            ExporterLog.LOG.debug("实体渲染异常 {}: {}", entity.getType(), t.toString());
             return null;
         } finally {
             snapshot.restore(entity);
@@ -588,6 +603,8 @@ public final class EntityIconRenderer {
             }
             return image;
         } catch (Throwable t) {
+            lastError = t;
+            ExporterLog.LOG.debug("实体离屏绘制失败: {}", t.toString());
             return null;
         } finally {
             if (target != null) {

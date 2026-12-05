@@ -1,8 +1,12 @@
 package io.github.zgxhzhr.meowarchive.exporter.platform;
 
 import io.github.zgxhzhr.meowarchive.exporter.platform.services.IPlatformHelper;
+import io.github.zgxhzhr.meowarchive.exporter.world.VoidDimension;
 import net.minecraft.fluid.Fluid;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.world.World;
+import net.minecraft.world.server.ServerWorld;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.minecraftforge.forgespi.language.IModInfo;
@@ -71,5 +75,17 @@ public class ForgePlatformHelper implements IPlatformHelper {
         } catch (Throwable e) {
             return -1;
         }
+    }
+
+    /** Forge 侧用 ModDimension 自建虚空拍照维度。 */
+    @Override
+    public ServerWorld voidLevel(MinecraftServer server) {
+        World world = VoidDimension.level(server);
+        return world instanceof ServerWorld ? (ServerWorld) world : null;
+    }
+
+    @Override
+    public boolean isVoidLevel(World level) {
+        return VoidDimension.isVoidLevel(level);
     }
 }
