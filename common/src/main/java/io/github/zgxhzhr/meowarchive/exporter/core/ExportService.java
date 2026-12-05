@@ -157,7 +157,7 @@ public final class ExportService {
                         target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
                     }
                 } else if (target.kind == Target.Kind.ITEM) {
-                    base = ItemIconRenderer.render(target.stack, baseSize);
+                    base = ItemIconRenderer.render(target.stack, baseSize, request.itemRenderMode);
                 } else if (target.kind == Target.Kind.ENTITY) {
                     EntityCapture.Backend cap = EntityCapture.get();
                     if (request.entityRenderMode == EntityRenderMode.OFFSCREEN || cap == null) {

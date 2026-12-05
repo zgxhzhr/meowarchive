@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -20,14 +21,24 @@ import java.awt.image.BufferedImage;
  * 物品 / 方块物品图标：GUI 阶段离屏渲染，走原版物品栏管线。
  */
 public final class ItemIconRenderer {
+    /** 线路一立体方块的小幅补偿：原版 3D 物品光照约 0.75 倍，归档期望略亮一点。 */
+    private static final float LINE_ONE_BLOCK_GAIN = 1.65F;
+
     private ItemIconRenderer() {
     }
 
     public static BufferedImage render(ItemStack stack, int size) {
+        return render(stack, size, ItemRenderMode.VANILLA);
+    }
+
+    public static BufferedImage render(ItemStack stack, int size, ItemRenderMode mode) {
         Minecraft mc = Minecraft.getInstance();
         if (stack.isEmpty()) {
             return null;
         }
+        // 带附魔光效的物品，光效偏移随游戏时间变化，静态图标里就是随机噪点；导出统一去掉光效
+        ItemStack iconStack = stack.copy();
+        iconStack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, false);
         OffscreenTarget target = null;
         OrderedBufferSource iconBuffers = null;
         boolean wasPanoramic = false;
@@ -57,24 +68,38 @@ public final class ItemIconRenderer {
             // 1.21.2 的 GUI modelview 已由 GameRenderer 平移 -11000，这里不能再加
             pose.translate(size / 2.0F, size / 2.0F, 0.0F);
             pose.scale(size / 16.0F, size / 16.0F, 1.0F);
-            // 不走 GuiGraphics.renderItem：它按模型的 gui_light 决定打光，
-            // 3D 方块在 GUI 里只有 0.4~0.5 的亮度，导出到透明背景上明显偏暗。
-            // 统一改用平面打光（三面亮度接近），并给 3D 模型补一点亮度。
-            Lighting.setupForFlatItems();
-            pose.translate(0.0F, 0.0F, 150.0F);
-            pose.scale(16.0F, -16.0F, 16.0F);
-            // 带附魔光效的物品，光效偏移随游戏时间变化，静态图标里就是随机噪点；导出统一去掉光效
-            ItemStack iconStack = stack.copy();
-            iconStack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, false);
-            var model = mc.getItemRenderer().getModel(iconStack, mc.level, mc.player, 0);
-            if (model.isGui3d()) {
-                RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
+            if (mode == ItemRenderMode.OFFSCREEN) {
+                // 线路二：旧的离屏自绘。不走 GuiGraphics.renderItem：它按模型的 gui_light 决定打光，
+                // 3D 方块在 GUI 里只有 0.4~0.5 的亮度，导出到透明背景上明显偏暗。
+                // 统一改用平面打光（三面亮度接近），并给 3D 模型补一点亮度。
+                Lighting.setupForFlatItems();
+                pose.pushPose();
+                pose.translate(0.0F, 0.0F, 150.0F);
+                pose.scale(16.0F, -16.0F, 16.0F);
+                var model = mc.getItemRenderer().getModel(iconStack, mc.level, mc.player, 0);
+                if (model.isGui3d()) {
+                    RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
+                }
+                mc.getItemRenderer().render(iconStack, ItemDisplayContext.GUI, false, pose,
+                        iconBuffers, 15728880,
+                        OverlayTexture.NO_OVERLAY, model);
+                graphics.flush();
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                pose.popPose();
+            } else {
+                // 线路一（默认）：原版物品栏渲染路径；立体方块按 1.65 倍补亮度，其余仍用平面光照。
+                var model = mc.getItemRenderer().getModel(iconStack, mc.level, mc.player, 0);
+                if (model.usesBlockLight()) {
+                    Lighting.setupFor3DItems();
+                    RenderSystem.setShaderColor(LINE_ONE_BLOCK_GAIN, LINE_ONE_BLOCK_GAIN,
+                            LINE_ONE_BLOCK_GAIN, 1.0F);
+                } else {
+                    Lighting.setupForFlatItems();
+                }
+                graphics.renderItem(iconStack, -8, -8);
+                graphics.flush();
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             }
-            mc.getItemRenderer().render(iconStack, ItemDisplayContext.GUI, false, pose,
-                    iconBuffers, 15728880,
-                    OverlayTexture.NO_OVERLAY, model);
-            graphics.flush();
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             pose.popPose();
 
             BufferedImage image = target.read();
