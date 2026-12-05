@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.core.component.DataComponents;
@@ -25,26 +26,37 @@ public final class ItemIconRenderer {
      * 平面物品（diamond/apple 等）已经是 1.0 倍，不受影响。
      */
     private static final float BLOCK_GAIN = 1.3F;
+    /** 线路一立体方块的小幅补偿：原版 3D 物品光照约 0.75 倍，归档期望略亮一点。 */
+    private static final float LINE_ONE_BLOCK_GAIN = 1.15F;
 
     private ItemIconRenderer() {
     }
 
     public static void renderAsync(ItemStack stack, int size, Consumer<BufferedImage> done) {
+        renderAsync(stack, size, ItemRenderMode.VANILLA, done);
+    }
+
+    public static void renderAsync(ItemStack stack, int size, ItemRenderMode mode, Consumer<BufferedImage> done) {
         Minecraft mc = Minecraft.getInstance();
         if (stack == null || stack.isEmpty() || mc.level == null) {
             done.accept(null);
             return;
         }
-        boolean gui3d = isGui3d(mc, stack);
+        boolean gui3d = mode == ItemRenderMode.OFFSCREEN && isGui3d(mc, stack);
+        boolean blockLight = mode != ItemRenderMode.OFFSCREEN && isGui3d(mc, stack);
         try {
             IconCapture.renderAsync(size, (graphics, buffers) -> {
                 PoseStack pose = graphics.pose();
                 pose.pushPose();
                 // 原版按 16×16 槽位绘制，外面整体放大到目标尺寸
                 pose.scale(size / 16.0F, size / 16.0F, 1.0F);
-                // GuiGraphics.renderItem 只在平面物品时切光照，3D 方块会沿用当前状态：
-                // 先切平面打光，避免 3D 模型用 ITEMS_3D 的 0.4 环境光而整体偏暗。
-                Lighting.setupForFlatItems();
+                if (mode == ItemRenderMode.OFFSCREEN) {
+                    // 线路二：旧的离屏自绘。平面打光 + 3D 方块补 1.3 倍亮度。
+                    // GuiGraphics.renderItem 只在平面物品时切光照，3D 方块会沿用当前状态：
+                    // 先切平面打光，避免 3D 模型用 ITEMS_3D 的 0.4 环境光而整体偏暗。
+                    Lighting.setupForFlatItems();
+                }
+                // 线路一（默认）：不切平面打光，让原版 GUI 的 3D 物品光照生效。
                 graphics.renderItem(stack, 0, 0);
                 pose.popPose();
             }, image -> {
@@ -53,6 +65,10 @@ public final class ItemIconRenderer {
                 } else {
                     if (gui3d) {
                         brighten(image, BLOCK_GAIN);
+                    }
+                    if (blockLight) {
+                        // 原版 3D 物品光照约 0.75 倍，立体方块略暗；只给线路一补 1.15 倍。
+                        brighten(image, LINE_ONE_BLOCK_GAIN);
                     }
                     applyBrightness(image);
                     done.accept(image);
