@@ -27,8 +27,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
         // 虚空实体拍照后端（Fabric 侧没有维度 API，捕获会失败并回退离屏）
         EntityCapture.install(VoidEntityCapture.INSTANCE);
         FabricItemGroupBuilder.create(new ResourceLocation(ModItems.MOD_ID, "main"))
-                .icon(() -> new ItemStack(ModItems.MIAO_WU_JI))
-                .appendItems(stacks -> stacks.add(new ItemStack(ModItems.MIAO_WU_JI)))
+                .icon(() -> ModItems.createStack())
+                .appendItems(stacks -> stacks.add(ModItems.createStack()))
                 .build();
         ClientTickEvents.START_CLIENT_TICK.register(client -> SingleEntityPicker.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
