@@ -8,6 +8,7 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.AnimatedIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidCubeAnimator;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
@@ -44,6 +45,7 @@ public final class ExportService {
     private static final int[] ALL_ICON_SIZES = {32, 128};
 
     private boolean running;
+    private volatile boolean cancelRequested;
     private boolean capturing;
     private long captureGen;
     private int captureFrames;
@@ -99,6 +101,7 @@ public final class ExportService {
         }
         request = req;
         running = true;
+        cancelRequested = false;
         index = 0;
         failures.clear();
         retried.clear();
@@ -126,6 +129,11 @@ public final class ExportService {
 
     public void onHudRender(GuiGraphics graphics) {
         if (!running || request == null || targetDone()) {
+            return;
+        }
+        if (cancelRequested) {
+            cancelRequested = false;
+            finish("导出已中断（已完成 " + index + "/" + targets.size() + "）");
             return;
         }
         if (capturing) {
@@ -198,7 +206,23 @@ public final class ExportService {
         };
         switch (target.kind) {
             case ITEM -> done.accept(ItemIconRenderer.render(target.stack, size));
-            case ENTITY -> done.accept(EntityIconRenderer.render(target.entityType, size));
+            case ENTITY -> {
+                EntityCapture.Backend cap = EntityCapture.get();
+                if (request.entityRenderMode == EntityRenderMode.OFFSCREEN || cap == null) {
+                    done.accept(EntityIconRenderer.render(target.entityType, size));
+                } else {
+                    BufferedImage image = cap.poll(target.entityType, size);
+                    if (image != null) {
+                        done.accept(image);
+                    } else if (cap.isFailed(target.entityType)) {
+                        // 虚空拍照判定失败：回退离屏渲染
+                        done.accept(EntityIconRenderer.render(target.entityType, size));
+                    } else {
+                        // 还在拍照：本帧跳过，下一帧继续轮询；不推进捕获帧计数
+                        capturing = false;
+                    }
+                }
+            }
             case EFFECT -> done.accept(EffectIconRenderer.render(target.id, size));
             case FLUID -> done.accept(FluidIconRenderer.renderCube(target, size));
         }
@@ -409,8 +433,17 @@ public final class ExportService {
             fail("写 JSON 失败：" + e.getMessage());
             return;
         }
+        resetCaptureBackend();
         running = false;
         request = null;
+    }
+
+    /** 导出收尾：让捕获后端还原玩家、清掉临时实体。 */
+    private static void resetCaptureBackend() {
+        EntityCapture.Backend cap = EntityCapture.get();
+        if (cap != null) {
+            cap.reset();
+        }
     }
 
     private void fail(String message) {
@@ -421,6 +454,7 @@ public final class ExportService {
         } catch (IOException ignored) {
         }
         log.add("失败：" + message);
+        resetCaptureBackend();
         running = false;
         request = null;
     }
@@ -498,6 +532,13 @@ public final class ExportService {
 
     public boolean isRunning() {
         return running;
+    }
+
+    /** 请求中断当前导出：下一帧收尾（写状态、还原玩家与环境）。 */
+    public void cancel() {
+        if (running) {
+            cancelRequested = true;
+        }
     }
 
     public String error() {

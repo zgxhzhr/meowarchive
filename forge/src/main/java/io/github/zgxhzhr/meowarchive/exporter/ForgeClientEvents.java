@@ -1,11 +1,16 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
+import com.mojang.blaze3d.framegraph.FramePass;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.gui.ExporterScreen;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.client.event.AddFramePassEvent;
 import net.minecraftforge.client.event.AddGuiOverlayLayersEvent;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.common.MinecraftForge;
@@ -18,11 +23,25 @@ public final class ForgeClientEvents {
     }
 
     public static void register(IEventBus bus) {
+        // 虚空实体拍照后端：安装后实体图标导出走游戏内完整渲染
+        EntityCapture.install(VoidEntityCapture.INSTANCE);
         bus.addListener(ForgeClientEvents::clientSetup);
         bus.addListener(ForgeClientEvents::addOverlayLayers);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientTickPre);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientTick);
+        MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::addFramePass);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::registerClientCommands);
+    }
+
+    /**
+     * Forge 1.21.4 移除了 RenderLevelStageEvent，世界渲染改由帧图（FrameGraph）编排。
+     * 这里在全部原版 pass 之后追加一个只做读回的 pass，把“世界画面已完成”转发给拍照实现。
+     * 注意：该时机拿不到天空绘制前的清屏点，若读到不透明背景，拍照会判定失败并回退离屏渲染。
+     */
+    private static void addFramePass(AddFramePassEvent event) {
+        FramePass pass = event.createPass(
+                ResourceLocation.fromNamespaceAndPath("meowarchive", "void_capture"));
+        pass.executes(() -> VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL));
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {
@@ -49,6 +68,7 @@ public final class ForgeClientEvents {
         }
         ExportService.get().tick();
         AutoExport.tick();
+        VoidEntityCapture.INSTANCE.onClientTick();
     }
 
     private static void registerClientCommands(RegisterClientCommandsEvent event) {
