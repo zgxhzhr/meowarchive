@@ -2,7 +2,6 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.math.Axis;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
@@ -268,8 +267,9 @@ public final class EntityIconRenderer {
                                       float tx, float ty, float scale, float brightness) {
         Minecraft mc = Minecraft.getInstance();
         OffscreenTarget target = null;
-        MultiBufferSource.BufferSource buffers = null;
+        OrderedBufferSource buffers = null;
         Matrix4f previousProjection = null;
+        boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
         try {
             // 上一轮可能还有未提交的批次，先冲到当前主目标，避免串进本次离屏纹理
             mc.renderBuffers().bufferSource().endBatch();
@@ -285,9 +285,12 @@ public final class EntityIconRenderer {
             RenderSystem.setProjectionMatrix(
                     new Matrix4f().setOrtho(0.0F, size, size, 0.0F, 1000.0F, 3000.0F));
 
-            // 独立缓冲区：共享的 GUI 缓冲区里还有待提交的 HUD 顶点，
-            // 一起冲进来会在图标边角留下碎片。
-            buffers = MultiBufferSource.immediate(Tesselator.getInstance().getBuilder());
+            // Fabulous 下半透明 RenderType 会切到主渲染目标；全景模式下
+            // Minecraft.useShaderTransparency() 恒为 false，输出会留在离屏纹理里。
+            mc.gameRenderer.setPanoramicMode(true);
+            // 独立缓冲区：不碰 HUD 共享缓冲，且先画不透明层、再逆序画半透明层，
+            // 避免外壳/玻璃把内部内容物按深度剔除。
+            buffers = new OrderedBufferSource();
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
@@ -320,6 +323,7 @@ public final class EntityIconRenderer {
                 target.close();
             }
             Minecraft main = Minecraft.getInstance();
+            main.gameRenderer.setPanoramicMode(wasPanoramic);
             main.getMainRenderTarget().bindWrite(true);
             if (previousProjection != null) {
                 RenderSystem.setProjectionMatrix(previousProjection);
