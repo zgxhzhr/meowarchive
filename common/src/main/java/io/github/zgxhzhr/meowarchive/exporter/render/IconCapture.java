@@ -12,6 +12,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.systems.ScissorState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.MultiBufferSource;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 
@@ -33,7 +34,7 @@ public final class IconCapture {
 
     @FunctionalInterface
     public interface Scene {
-        void draw(GuiGraphics graphics);
+        void draw(GuiGraphics graphics, MultiBufferSource.BufferSource buffers);
     }
 
     /** 捕获期间被 Mixin 读取；非捕获期间为 null。 */
@@ -78,17 +79,25 @@ public final class IconCapture {
             RenderSystem.disableScissor();
 
             override = target;
+            // 独立缓冲：先画不透明层，再逆序画半透明层，且不碰 HUD 共享批次。
+            OrderedBufferSource buffers = new OrderedBufferSource();
+            // Fabulous 图形下半透明 RenderType 会切到主渲染目标的半透明缓冲；
+            // 临时进入全景模式让它留在离屏纹理里。
+            boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
+            mc.gameRenderer.setPanoramicMode(true);
             try {
-                // 上一轮可能还有未提交的批次，先冲到当前主目标，避免串进本次离屏纹理
-                mc.renderBuffers().bufferSource().endBatch();
                 // HUD 阶段的光照可能被其它 HUD 元素留在「平面物品」模式：
                 // 此时 3D 方块物品只剩 0.4 的环境光，整体亮度只有应有的一半。
                 // 显式恢复 GUI 的 3D 物品光照，平面物品仍由 GuiGraphics 自己切到 ITEMS_FLAT。
                 com.mojang.blaze3d.platform.Lighting.setupFor3DItems();
-                GuiGraphics graphics = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
-                scene.draw(graphics);
+                GuiGraphics graphics = new GuiGraphics(mc, buffers);
+                scene.draw(graphics, buffers);
                 graphics.flush();
             } finally {
+                // 异常退出时也只把残留几何冲进离屏纹理，避免漏到主屏幕
+                buffers.endBatch();
+                buffers.close();
+                mc.gameRenderer.setPanoramicMode(wasPanoramic);
                 override = null;
                 if (scissorEnabled) {
                     RenderSystem.enableScissor(scissorX, scissorY, scissorWidth, scissorHeight);
@@ -136,6 +145,12 @@ public final class IconCapture {
                     int g = (v >>> 8) & 0xFF;
                     int b = (v >>> 16) & 0xFF;
                     int a = (v >>> 24) & 0xFF;
+                    // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色；还原成直通 alpha。
+                    if (a > 0 && a < 255) {
+                        r = Math.min(255, (r * 255 + a / 2) / a);
+                        g = Math.min(255, (g * 255 + a / 2) / a);
+                        b = Math.min(255, (b * 255 + a / 2) / a);
+                    }
                     image.setRGB(x, size - 1 - y, (a << 24) | (r << 16) | (g << 8) | b);
                 }
             }

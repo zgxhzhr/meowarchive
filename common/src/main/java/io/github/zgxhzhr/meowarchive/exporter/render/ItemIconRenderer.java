@@ -37,7 +37,7 @@ public final class ItemIconRenderer {
         }
         boolean gui3d = isGui3d(mc, stack);
         try {
-            IconCapture.renderAsync(size, graphics -> {
+            IconCapture.renderAsync(size, (graphics, buffers) -> {
                 PoseStack pose = graphics.pose();
                 pose.pushPose();
                 // 原版按 16×16 槽位绘制，外面整体放大到目标尺寸

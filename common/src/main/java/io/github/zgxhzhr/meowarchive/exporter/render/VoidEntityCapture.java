@@ -13,6 +13,8 @@ import net.minecraft.client.CloudStatus;
 import net.minecraft.client.GraphicsStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.ParticleEngine;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
@@ -25,6 +27,8 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -124,6 +128,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     /** 拍照期间临时把画面模式降到 Fancy，让半透明层直接进入主帧缓冲。 */
     private GraphicsStatus prevGraphics;
 
+    /** 拍照期间需要临时关掉的 F3+B 碰撞箱开关，null 表示未改动。 */
+    private Boolean prevHitboxes;
+    /** 拍照期间临时清零的交互距离，避免准星选中框混进帧里。 */
+    private Double prevBlockReach;
+    private Double prevEntityReach;
+
     /** 机位（脚底坐标）与俯仰，供重新传送时复用。 */
     private volatile Vec3 camPos;
     private volatile float camPitch;
@@ -201,6 +211,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         restorePlayer();
         restoreClouds();
         restoreGraphics();
+        restoreHitboxes();
+        restoreReach();
         sceneReady = false;
         phase = Phase.IDLE;
         current = null;
@@ -249,6 +261,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         respawns = 0;
         switchToFancy();
         suppressClouds();
+        suppressHitboxes();
+        suppressReach();
         ticksLeft = sceneReady ? WAIT_ENTITY : WAIT_DIMENSION;
         phase = Phase.WAIT_SYNC;
 
@@ -428,6 +442,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         if (stage == Stage.BEFORE_ENTITIES) {
             // 天空已画完：抹成透明，让实体落在 alpha=0 的背景上
             clearMainTarget();
+            // 清掉准星拾取结果：方块/实体选中框会在实体之后绘制，混进回读帧
+            Minecraft.getInstance().hitResult = null;
             return;
         }
         if (stage == Stage.AFTER_ENTITIES) {
@@ -542,9 +558,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     if (a == 0) {
                         continue;
                     }
-                    int r2 = Math.min(255, r * 255 / a);
-                    int g2 = Math.min(255, g * 255 / a);
-                    int b2 = Math.min(255, b * 255 / a);
+                    int r2 = Math.min(255, (r * 255 + a / 2) / a);
+                    int g2 = Math.min(255, (g * 255 + a / 2) / a);
+                    int b2 = Math.min(255, (b * 255 + a / 2) / a);
                     int a2 = a >= 244 ? 255 : Math.min(255, a * 3);
                     img.setRGB(x, y, (a2 << 24) | (r2 << 16) | (g2 << 8) | b2);
                 }
@@ -991,6 +1007,77 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         prevClouds = null;
         if (prev != null) {
             Minecraft.getInstance().options.cloudStatus().set(prev);
+        }
+    }
+
+    /**
+     * 关掉 F3+B 的碰撞箱：虚空拍照读的是主帧缓冲，碰撞箱线框会被当成实体像素导出，
+     * 空实体也会因此被判定为“有图标”。
+     */
+    private void suppressHitboxes() {
+        if (prevHitboxes != null) {
+            return;
+        }
+        EntityRenderDispatcher dispatcher = Minecraft.getInstance().getEntityRenderDispatcher();
+        prevHitboxes = dispatcher.shouldRenderHitBoxes();
+        if (prevHitboxes) {
+            dispatcher.setRenderHitBoxes(false);
+            ExporterLog.LOG.info("[VoidCap] hitboxes disabled during capture");
+        }
+    }
+
+    private void restoreHitboxes() {
+        Boolean prev = prevHitboxes;
+        prevHitboxes = null;
+        if (prev != null && prev) {
+            Minecraft.getInstance().getEntityRenderDispatcher().setRenderHitBoxes(true);
+        }
+    }
+
+    /**
+     * 交互距离清零：拍照时玩家准星会选中方块/实体，选中框在实体之后绘制，会混进兜底帧。
+     * 距离为 0 时拾取必然落空，也就不再产生选中框。
+     */
+    private void suppressReach() {
+        if (prevBlockReach != null || prevEntityReach != null) {
+            return;
+        }
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) {
+            return;
+        }
+        AttributeInstance block = player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE);
+        if (block != null) {
+            prevBlockReach = block.getBaseValue();
+            block.setBaseValue(0.0);
+        }
+        AttributeInstance entity = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
+        if (entity != null) {
+            prevEntityReach = entity.getBaseValue();
+            entity.setBaseValue(0.0);
+        }
+    }
+
+    private void restoreReach() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        Double block = prevBlockReach;
+        Double entity = prevEntityReach;
+        prevBlockReach = null;
+        prevEntityReach = null;
+        if (player == null) {
+            return;
+        }
+        if (block != null) {
+            AttributeInstance instance = player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE);
+            if (instance != null) {
+                instance.setBaseValue(block);
+            }
+        }
+        if (entity != null) {
+            AttributeInstance instance = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
+            if (instance != null) {
+                instance.setBaseValue(entity);
+            }
         }
     }
 

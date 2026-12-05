@@ -122,7 +122,7 @@ public final class EntityIconRenderer {
                                 int canvas, float center, float modelHeight,
                                 float scale, int attempt, Consumer<BufferedImage> done) {
         Minecraft mc = Minecraft.getInstance();
-        IconCapture.renderAsync(canvas, graphics -> {
+        IconCapture.renderAsync(canvas, (graphics, buffers) -> {
             PoseStack pose = graphics.pose();
             pose.pushPose();
             pose.translate(center, center, 0.0F);
@@ -134,7 +134,7 @@ public final class EntityIconRenderer {
             }
             Lighting.setupForEntityInInventory();
             mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, 0.0F, pose,
-                    mc.renderBuffers().bufferSource(), FULL_BRIGHT);
+                    buffers, FULL_BRIGHT);
             graphics.flush();
             Lighting.setupFor3DItems();
             pose.popPose();
