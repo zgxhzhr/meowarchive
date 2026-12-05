@@ -92,16 +92,23 @@ public final class IconCapture {
             Matrix4fStack modelView = RenderSystem.getModelViewStack();
             modelView.pushMatrix();
             modelView.identity();
+            // 独立缓冲：先画不透明层，再逆序画半透明层，且不碰 HUD 共享批次。
+            OrderedBufferSource buffers = new OrderedBufferSource();
+            // Fabulous 图形下半透明 RenderType 会切到主渲染目标的半透明缓冲；
+            // 临时进入全景模式让它留在离屏纹理里。
+            boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
+            mc.gameRenderer.setPanoramicMode(true);
             try {
                 PoseStack pose = new PoseStack();
                 pose.translate(centerX, centerY, 0.0F);
                 pose.scale(scale, flipY ? -scale : scale, flipZ ? -zScale : zScale);
-                MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-                // 上一轮可能还有未提交的批次，先冲到当前目标，避免串进本次离屏纹理
-                buffers.endBatch();
                 scene.draw(pose, buffers);
                 buffers.endBatch();
             } finally {
+                // 异常退出时也只把残留几何冲进离屏纹理，避免漏到主屏幕
+                buffers.endBatch();
+                buffers.close();
+                mc.gameRenderer.setPanoramicMode(wasPanoramic);
                 modelView.popMatrix();
                 if (scissorEnabled) {
                     RenderSystem.enableScissorForRenderTypeDraws(scissorX, scissorY, scissorWidth, scissorHeight);
@@ -172,6 +179,12 @@ public final class IconCapture {
                 int b = (v >>> 16) & 0xFF;
                 int g = (v >>> 8) & 0xFF;
                 int r = v & 0xFF;
+                // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色；还原成直通 alpha。
+                if (a > 0 && a < 255) {
+                    r = Math.min(255, (r * 255 + a / 2) / a);
+                    g = Math.min(255, (g * 255 + a / 2) / a);
+                    b = Math.min(255, (b * 255 + a / 2) / a);
+                }
                 image.setRGB(x, size - 1 - y, (a << 24) | (r << 16) | (g << 8) | b);
             }
         }
