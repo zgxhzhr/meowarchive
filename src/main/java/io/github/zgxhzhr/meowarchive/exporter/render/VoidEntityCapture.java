@@ -114,6 +114,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private boolean prevMayFly;
     private boolean prevFlying;
     private int prevThirdPersonView = -1;
+    /** 拍照期间临时关掉的 F3+B 碰撞箱开关，null 表示未改动。 */
+    private Boolean prevHitboxes;
 
     private VoidEntityCapture() {
     }
@@ -159,6 +161,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         discardSpawned();
         clearSceneNow();
         restorePlayer();
+        restoreHitboxes();
         sceneReady = false;
         phase = Phase.IDLE;
         current = null;
@@ -202,6 +205,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         current = type;
         hiRes = null;
         cache.clear();
+        suppressHitboxes();
         failsafe = 0;
         reteleports = 0;
         respawns = 0;
@@ -294,6 +298,29 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             }
         });
         ExporterLog.LOG.info("[VoidCap] begin {} wait={}", type, ticksLeft);
+    }
+
+    /**
+     * 关掉 F3+B 的碰撞箱：虚空拍照读的是主帧缓冲，碰撞箱线框会被当成实体像素导出，
+     * 空实体也会因此被判定为“有图标”。
+     */
+    private void suppressHitboxes() {
+        if (prevHitboxes != null) {
+            return;
+        }
+        prevHitboxes = RenderManager.debugBoundingBox;
+        if (prevHitboxes) {
+            RenderManager.debugBoundingBox = false;
+            ExporterLog.LOG.info("[VoidCap] hitboxes disabled during capture");
+        }
+    }
+
+    private void restoreHitboxes() {
+        Boolean prev = prevHitboxes;
+        prevHitboxes = null;
+        if (prev != null && prev) {
+            RenderManager.debugBoundingBox = true;
+        }
     }
 
     private synchronized void fail(Class<? extends Entity> type, String reason) {
@@ -431,6 +458,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         double ez = target.lastTickPosZ + (target.posZ - target.lastTickPosZ) * partialTicks;
         float bodyYaw = target.prevRotationYaw + (target.rotationYaw - target.prevRotationYaw) * partialTicks;
 
+        // 世界渲染阶段可能残留未提交的 Tessellator 批次：丢弃，避免它们在本帧缓冲里回放。
+        EntityIconRenderer.resetTessellator();
+        // 清掉准星拾取结果：方块/实体选中框会在实体之后绘制，混进帧里。
+        mc.objectMouseOver = null;
+
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         try {
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -475,6 +507,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             ExporterLog.LOG.warn("[VoidCap] render failed: {}", t.toString());
             return null;
         } finally {
+            // 渲染器异常时会停在绘制状态，必须复位，否则后续渲染抛 Already tesselating。
+            EntityIconRenderer.resetTessellator();
             GL11.glPopAttrib();
         }
         return readFrame(mc);
@@ -507,9 +541,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     continue;
                 }
                 // 颜色已被 alpha 预乘，先反预乘再把低 alpha 提亮
-                int r2 = Math.min(255, r * 255 / a);
-                int g2 = Math.min(255, g * 255 / a);
-                int b2 = Math.min(255, b * 255 / a);
+                int r2 = Math.min(255, (r * 255 + a / 2) / a);
+                int g2 = Math.min(255, (g * 255 + a / 2) / a);
+                int b2 = Math.min(255, (b * 255 + a / 2) / a);
                 int a2 = a >= 244 ? 255 : Math.min(255, a * 3);
                 img.setRGB(x, y, (a2 << 24) | (r2 << 16) | (g2 << 8) | b2);
                 if (x < minX) minX = x;

@@ -57,6 +57,35 @@ public final class EntityIconRenderer {
         setBooleanQuietly(t, false, "isDrawing", "field_78415_z");
     }
 
+    /**
+     * 若 Tessellator 还停在一个未提交的批次上，先把它画到当前绑定的目标。
+     * 离屏渲染前调用可避免上层 HUD/世界残留的几何在离屏期间被 flush 进来；
+     * 离屏渲染后调用可保证渲染器写入的最后一批几何也进入本帧缓冲。
+     */
+    public static void flushTessellator() {
+        Object t = Tessellator.instance;
+        if (t == null) {
+            return;
+        }
+        if (!Boolean.TRUE.equals(isDrawingQuietly(t))) {
+            return;
+        }
+        invokeQuietly(t, "draw", "func_78381_a");
+        resetTessellator();
+    }
+
+    private static Boolean isDrawingQuietly(Object target) {
+        for (String name : new String[]{"isDrawing", "field_78415_z"}) {
+            try {
+                Field f = target.getClass().getDeclaredField(name);
+                f.setAccessible(true);
+                return f.getBoolean(target);
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
     private static boolean invokeQuietly(Object target, String... names) {
         for (String name : names) {
             try {

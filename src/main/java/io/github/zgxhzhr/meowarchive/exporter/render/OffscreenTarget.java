@@ -58,6 +58,9 @@ final class OffscreenTarget {
 
     /** 绑定为绘制目标，并把视口、裁剪框、清屏状态、投影矩阵全部重置到本帧缓冲。 */
     void begin() {
+        // 上层（HUD/世界）可能还留着未提交的 Tessellator 批次：先画到它原本的目标，
+        // 否则这批几何会在离屏绘制期间被 flush，混进本帧缓冲。
+        EntityIconRenderer.flushTessellator();
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, this.framebuffer);
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL11.glViewport(0, 0, this.size, this.size);
@@ -68,6 +71,7 @@ final class OffscreenTarget {
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
         GL11.glClearDepth(1.0);
+        GL11.glDisable(GL11.GL_FOG);
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
 
         GL11.glMatrixMode(GL11.GL_PROJECTION);
@@ -82,8 +86,11 @@ final class OffscreenTarget {
 
     BufferedImage read() {
         ByteBuffer buffer = BufferUtils.createByteBuffer(this.size * this.size * 4);
+        // 渲染器若在最后留下未提交的批次，先落到本帧缓冲再读，读完整批后再复位 Tessellator。
+        EntityIconRenderer.flushTessellator();
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
         GL11.glReadPixels(0, 0, this.size, this.size, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buffer);
+        EntityIconRenderer.resetTessellator();
         BufferedImage image = new BufferedImage(this.size, this.size, BufferedImage.TYPE_INT_ARGB);
         boolean any = false;
         for (int y = 0; y < this.size; y++) {
@@ -93,6 +100,13 @@ final class OffscreenTarget {
                 int g = buffer.get(i + 1) & 0xFF;
                 int b = buffer.get(i + 2) & 0xFF;
                 int a = buffer.get(i + 3) & 0xFF;
+                // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色，直接写 PNG 会发黑；
+                // 这里还原成直通 alpha。
+                if (a > 0 && a < 255) {
+                    r = Math.min(255, (r * 255 + a / 2) / a);
+                    g = Math.min(255, (g * 255 + a / 2) / a);
+                    b = Math.min(255, (b * 255 + a / 2) / a);
+                }
                 if (a > 8) {
                     any = true;
                 }

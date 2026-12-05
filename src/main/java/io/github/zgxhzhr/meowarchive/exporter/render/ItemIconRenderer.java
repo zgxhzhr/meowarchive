@@ -83,6 +83,8 @@ public final class ItemIconRenderer {
             if (target != null) {
                 target.close();
             }
+            // 渲染器异常时可能让 Tessellator 停在绘制状态，之后的 HUD 绘制会抛 Already tesselating。
+            EntityIconRenderer.resetTessellator();
             RenderUtil.restoreGuiState();
         }
     }
