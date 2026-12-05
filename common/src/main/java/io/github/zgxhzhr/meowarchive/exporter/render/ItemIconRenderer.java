@@ -29,9 +29,9 @@ public final class ItemIconRenderer {
             return null;
         }
         OffscreenTarget target = null;
+        OrderedBufferSource iconBuffers = null;
+        boolean wasPanoramic = false;
         try {
-            // 上一轮可能还有未提交的批次，先冲到当前主目标，避免串进本次离屏纹理
-            mc.renderBuffers().bufferSource().endBatch();
             target = new OffscreenTarget(size);
             target.begin();
 
@@ -42,7 +42,16 @@ public final class ItemIconRenderer {
                     new Matrix4f().setOrtho(0.0F, size, size, 0.0F, 1000.0F, 21000.0F),
                     ProjectionType.ORTHOGRAPHIC);
 
-            GuiGraphics graphics = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
+            // 自定义缓冲源：先画不透明层，再按相反顺序画半透明层（盐水、玻璃），
+            // 保证玻璃最后盖在内容物上。原版 BufferSource 是“切换类型就立刻 flush”，
+            // 玻璃总是第一个画，会把内容物按深度剔除。
+            iconBuffers = new OrderedBufferSource();
+            // 半透明模型的 RenderType 带 TRANSLUCENT_TARGET：Fabulous 图形下
+            // 它会把输出切到 levelRenderer 的半透明缓冲，之后的绘制和 glReadPixels 就落到主屏幕上了。
+            // 全景模式会让 useShaderTransparency() 恒为 false，从而让这些输出状态不切缓冲。
+            wasPanoramic = mc.gameRenderer.isPanoramicMode();
+            mc.gameRenderer.setPanoramicMode(true);
+            GuiGraphics graphics = new GuiGraphics(mc, iconBuffers);
             PoseStack pose = graphics.pose();
             pose.pushPose();
             // 1.21.2 的 GUI modelview 已由 GameRenderer 平移 -11000，这里不能再加
@@ -62,7 +71,7 @@ public final class ItemIconRenderer {
                 RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
             }
             mc.getItemRenderer().render(iconStack, ItemDisplayContext.GUI, false, pose,
-                    mc.renderBuffers().bufferSource(), 15728880,
+                    iconBuffers, 15728880,
                     OverlayTexture.NO_OVERLAY, model);
             graphics.flush();
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
@@ -91,6 +100,11 @@ public final class ItemIconRenderer {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
+            Minecraft.getInstance().gameRenderer.setPanoramicMode(wasPanoramic);
+            if (iconBuffers != null) {
+                iconBuffers.endBatch();
+                iconBuffers.close();
+            }
             if (target != null) {
                 target.close();
             }

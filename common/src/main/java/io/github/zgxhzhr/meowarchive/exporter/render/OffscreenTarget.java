@@ -98,6 +98,13 @@ final class OffscreenTarget {
                     int g = row[x * 4 + 1] & 0xFF;
                     int b = row[x * 4 + 2] & 0xFF;
                     int a = row[x * 4 + 3] & 0xFF;
+                    // 透明背景上按 SRC_ALPHA 混合得到的是预乘颜色（颜色已被 alpha 压暗），
+                    // 直接写成 PNG 会发黑；这里还原成直通 alpha。
+                    if (a > 0 && a < 255) {
+                        r = Math.min(255, (r * 255 + a / 2) / a);
+                        g = Math.min(255, (g * 255 + a / 2) / a);
+                        b = Math.min(255, (b * 255 + a / 2) / a);
+                    }
                     if (a > 8) {
                         any = true;
                     }
