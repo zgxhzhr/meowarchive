@@ -34,7 +34,18 @@ import java.lang.reflect.Modifier;
  * 偏移、亮度、阴影与背景。
  */
 public final class EntityIconRenderer {
+    /** 最近一次渲染吞掉的异常，供虚空拍照做渲染器探针。 */
+    private static volatile Throwable lastError;
+
     private EntityIconRenderer() {
+    }
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
     }
 
     public static BufferedImage render(EntityType<?> type, int size) {
@@ -46,6 +57,7 @@ public final class EntityIconRenderer {
         try {
             entity = type.create(mc.level, EntitySpawnReason.COMMAND);
         } catch (Throwable t) {
+            lastError = t;
             return null;
         }
         if (entity == null) {
@@ -129,6 +141,7 @@ public final class EntityIconRenderer {
             }
             return finish(raw, size, options);
         } catch (Throwable t) {
+            lastError = t;
             return null;
         }
     }
@@ -240,6 +253,7 @@ public final class EntityIconRenderer {
 
             return target.read();
         } catch (Throwable t) {
+            lastError = t;
             return null;
         } finally {
             if (buffers != null) {
