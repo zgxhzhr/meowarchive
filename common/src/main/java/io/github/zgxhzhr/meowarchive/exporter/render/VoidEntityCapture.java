@@ -5,7 +5,9 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.GraphicsStatus;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -17,8 +19,9 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
-import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
@@ -26,6 +29,7 @@ import org.lwjgl.system.MemoryUtil;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -121,6 +125,10 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private volatile float camYaw = CAM_YAW;
     /** 机位漂移后重新传送的次数上限。 */
     private int reteleports;
+
+    /** 抓拍前保存的虚空维度时间，reset 时还原。 */
+    private boolean dayTimeSaved;
+    private long prevDayTime;
 
     /** 临时开启飞行前保存的玩家能力，用于还原。 */
     private boolean abilitiesSaved;
@@ -221,6 +229,16 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             fail(type, "probe failed: " + t);
             return;
         }
+        // 渲染器探针：离屏渲染会吞掉渲染器内部异常，借它先试渲染一次。
+        // 有状态问题（缺资源、空字段）的渲染器一旦进入虚空世界会在实体渲染阶段崩溃，
+        // 探针捕获到异常就放弃虚空拍照，回退到离屏路径。
+        EntityIconRenderer.clearLastError();
+        EntityIconRenderer.render(type, 32);
+        Throwable probeError = EntityIconRenderer.getLastError();
+        if (probeError != null) {
+            fail(type, "renderer probe failed: " + probeError);
+            return;
+        }
 
         current = type;
         hiRes = null;
@@ -249,6 +267,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 if (sp == null) {
                     return;
                 }
+                // 固定白天：部分渲染器会按世界光照自行重设 lightmap，夜间会把实体压黑
+                if (!dayTimeSaved) {
+                    dayTimeSaved = true;
+                    prevDayTime = voidLevel.getDayTime();
+                }
+                voidLevel.setDayTime(6000L);
                 // 1) 生成目标实体
                 Entity e = spawnTarget(voidLevel, sp);
                 if (e == null) {
@@ -619,6 +643,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             ExporterLog.LOG.warn("[VoidCap] create entity failed: {}", type);
             return null;
         }
+        // 下落方块的无参构造器不初始化方块状态，加入世界后同步 spawn 数据直接 NPE；
+        // 模组子类同样受影响且 tick 会读父类字段，所以不能只判断精确类。
+        e = fixFallingBlockState(level, e);
         e.setPos(SPAWN);
         // 必须补上原版召唤流程里的 finalizeSpawn：很多模组实体在它里面初始化
         // 生命数/变体等状态（守护者使魔就在这里随机 1~5 条命），
@@ -633,6 +660,26 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             }
         }
         protectTarget(e, owner);
+        // 无参构造器可能留下必填字段为空，一进世界 tick 就 NPE。
+        // 先 try/catch 预 tick 一次，异常则放弃虚空拍照，交给离屏渲染兜底。
+        try {
+            e.tick();
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] pre-tick failed: {} ({})", type, t.toString());
+            return null;
+        }
+        // 预 tick 可能移动实体或改变朝向，入世界前复位
+        e.setPos(SPAWN);
+        e.setYRot(0.0F);
+        e.setXRot(0.0F);
+        e.setOldPosAndRot();
+        // 跨端 spawn 消息由实体 NBT 生成，写入即抛异常会导致消息截断、客户端解包崩溃。
+        try {
+            e.saveWithoutId(new CompoundTag());
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] NBT probe failed: {} ({})", type, t.toString());
+            return null;
+        }
         if (!level.addFreshEntity(e)) {
             ExporterLog.LOG.warn("[VoidCap] addFreshEntity refused: {}", type);
             return null;
@@ -642,8 +689,42 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     }
 
     /**
+     * 下落方块的方块状态在无参构造器里是空的，模组子类也一样。
+     * 直接写父类字段，保留子类类型；反射失败时对原版类用带状态的构造器重建兜底。
+     */
+    private static Entity fixFallingBlockState(ServerLevel level, Entity e) {
+        if (!(e instanceof FallingBlockEntity fb)) {
+            return e;
+        }
+        if (fb.getBlockState() != null) {
+            return e;
+        }
+        for (String name : new String[]{"blockState", "field_175132_d"}) {
+            try {
+                java.lang.reflect.Field f = FallingBlockEntity.class.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(fb, Blocks.SAND.defaultBlockState());
+                return e;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (e.getClass() == FallingBlockEntity.class) {
+            try {
+                Constructor<FallingBlockEntity> ctor = FallingBlockEntity.class.getDeclaredConstructor(
+                        Level.class, double.class, double.class, double.class,
+                        net.minecraft.world.level.block.state.BlockState.class);
+                ctor.setAccessible(true);
+                return ctor.newInstance(level, SPAWN.x, SPAWN.y, SPAWN.z,
+                        Blocks.SAND.defaultBlockState());
+            } catch (Throwable ignored) {
+            }
+        }
+        return e;
+    }
+
+    /**
      * 抓拍期间让目标实体活着、不动、不消失、不带伤害效果。
-     * 全部基于原版通用机制（Mob / LivingEntity / TamableAnimal），不针对任何模组。
+     * 全部基于原版通用机制（Mob / LivingEntity），不针对任何模组。
      */
     private void protectTarget(Entity e, ServerPlayer owner) {
         e.setNoGravity(true);
@@ -656,13 +737,6 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             mob.setNoAi(true);
             mob.setPersistenceRequired();
             mob.setTarget(null);
-        }
-        // 认主类实体（原版宠物、模组使魔）离了主人往往自毁，抓拍时临时认玩家为主
-        if (e instanceof TamableAnimal tame) {
-            tame.setTame(true, false);
-            if (owner != null) {
-                tame.setOwnerUUID(owner.getUUID());
-            }
         }
         if (e instanceof LivingEntity living) {
             living.removeAllEffects();
@@ -742,10 +816,16 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         if (server == null) {
             return;
         }
+        final boolean restoreTime = dayTimeSaved;
+        final long time = prevDayTime;
+        dayTimeSaved = false;
         server.execute(() -> {
             ServerLevel level = server.getLevel(VOID_KEY);
             if (level == null) {
                 return;
+            }
+            if (restoreTime) {
+                level.setDayTime(time);
             }
             List<Entity> extras = new ArrayList<>();
             for (Entity e : level.getAllEntities()) {
