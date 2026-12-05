@@ -60,7 +60,7 @@ public final class ItemVariants {
     }
 
     private record Dimension(DataComponentType<?> type, List<Object> values, List<String> labels,
-                             Function<Object, Object> rebuild) {
+                             java.util.function.BiFunction<Object, Object, Object> rebuild) {
     }
 
     private ItemVariants() {
@@ -97,9 +97,13 @@ public final class ItemVariants {
                 failedTypes.add(candidate.valueClass.getSimpleName());
                 continue;
             }
-            // 物品默认栈可能没有这个组件（渲染器在缺省时自行回退或直接不画），补一份代表性取值。
-            setComponent(prototype, candidate.type, template);
+            // 只有真正能展开出维度的组件才补到原型上。物品类有时会顺带引用大量无关组件
+            // （各种 Integer、BlockState 等），把它们塞进原型会让每个变体都带一堆垃圾组件。
+            int before = dimensions.size();
             collect(candidate.type, template, access, dimensions);
+            if (dimensions.size() > before) {
+                setComponent(prototype, candidate.type, template);
+            }
         }
         if (!candidates.isEmpty()) {
             ExporterLog.LOG.info("[组件] {}: 候选={} 相关={} 合成失败={} 维度={}",
@@ -127,7 +131,10 @@ public final class ItemVariants {
             ItemStack stack = base.copy();
             for (int i = 0; i < dimensions.size(); i++) {
                 Dimension dimension = dimensions.get(i);
-                setComponent(stack, dimension.type, dimension.rebuild.apply(chosen.get(i)));
+                // 同一组件的多个记录字段会各自形成一个维度；必须基于「上一个维度写好的值」
+                // 继续改字段，否则后面的维度会用模板覆盖前面的选择（法杖会全变成同一个杖端）。
+                Object current = getComponent(stack, dimension.type);
+                setComponent(stack, dimension.type, dimension.rebuild.apply(current, chosen.get(i)));
             }
             out.add(new Variant(stack, String.join("_", labels)));
             return;
@@ -146,7 +153,7 @@ public final class ItemVariants {
                                 List<Dimension> dimensions) {
         Registry<?> direct = registryOf(value.getClass(), access);
         if (direct != null) {
-            Dimension dimension = dimension(type, direct, alt -> alt);
+            Dimension dimension = dimension(type, direct, (current, alt) -> alt);
             if (dimension != null) {
                 dimensions.add(dimension);
             }
@@ -179,8 +186,19 @@ public final class ItemVariants {
             }
             int slot = i;
             Object[] template = args.clone();
-            Dimension dimension = dimension(type, registry, alt -> {
+            Dimension dimension = dimension(type, registry, (current, alt) -> {
                 Object[] copy = template.clone();
+                if (current != null && current.getClass() == value.getClass()) {
+                    // 从当前值读出其它字段，避免覆盖同组件其它维度已经选好的值。
+                    try {
+                        for (int j = 0; j < components.length; j++) {
+                            Method accessor = components[j].getAccessor();
+                            accessor.trySetAccessible();
+                            copy[j] = accessor.invoke(current);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
                 copy[slot] = alt;
                 try {
                     Constructor<?> constructor = value.getClass().getDeclaredConstructor(types);
@@ -198,7 +216,7 @@ public final class ItemVariants {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Dimension dimension(DataComponentType<?> type, Registry<?> registry,
-                                       Function<Object, Object> rebuild) {
+                                       java.util.function.BiFunction<Object, Object, Object> rebuild) {
         Registry raw = registry;
         List<Object> values = new ArrayList<>();
         List<String> labels = new ArrayList<>();
@@ -549,7 +567,12 @@ public final class ItemVariants {
             Object key = field.get(null);
             if (key instanceof ResourceKey<?> resourceKey) {
                 Optional<? extends Registry<?>> registry = access.lookup((ResourceKey) resourceKey);
-                return registry.orElse(null);
+                if (registry.isPresent()) {
+                    return registry.get();
+                }
+                // 模组自定义的静态注册表（法杖杖端/杖芯、法术等）不在 RegistryAccess 里，
+                // 只查根注册表兜底，否则这类记录型组件无法展开成变体。
+                return BuiltInRegistries.REGISTRY.getValue(resourceKey.identifier());
             }
         } catch (Throwable ignored) {
         }
@@ -559,5 +582,10 @@ public final class ItemVariants {
     @SuppressWarnings("unchecked")
     private static void setComponent(ItemStack stack, DataComponentType<?> type, Object value) {
         stack.set((DataComponentType<Object>) type, value);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object getComponent(ItemStack stack, DataComponentType<?> type) {
+        return stack.get((DataComponentType<Object>) type);
     }
 }
