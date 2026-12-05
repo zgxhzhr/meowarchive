@@ -94,6 +94,7 @@ public final class AutoExport {
                 request.sizes.add(size);
             }
             request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
+            request.itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
             String error = ExportService.get().start(request);
             if (error != null) {
                 ExporterLog.LOG.error("自动导出启动失败: {}", error);
@@ -288,6 +289,9 @@ public final class AutoExport {
         }
         if (json.has("entityRenderMode")) {
             config.entityRenderMode = json.get("entityRenderMode").getAsString();
+        }
+        if (json.has("itemRenderMode")) {
+            config.itemRenderMode = json.get("itemRenderMode").getAsString();
         }
     }
 
