@@ -1,10 +1,7 @@
-# LMS-compatible JSON
+# 导出 JSON
 
-All files are JSON Lines: one object per line, UTF-8, no wrapping array.
+物品、实体、流体文件为 JSON Lines（每行一个对象，UTF-8）；效果文件是一个缩进良好的 JSON 数组。
 
-## Merged — `<namespace>/<namespace>_all.json`
-
-Every exported entry of the namespace in a single file: items first, then entities, then effects. Each line keeps the fields of its own file above and adds `kind` = `item` / `entity` / `effect`. The split files stay unchanged.
 
 ## Items — `<namespace>/<namespace>_items.json`
 
@@ -17,7 +14,7 @@ Every exported entry of the namespace in a single file: items first, then entiti
 | `maxStacksSize` | int | default stack size |
 | `maxDurability` | int | 0 if not damageable |
 | `CreativeTabName` | string | display name, `未知` if unknown |
-| `OredictList` | string | `[tag1,tag2]` string form, same as LMS |
+| `OredictList` | string | `[tag1,tag2]` string form |
 | `smallIcon` | string | base64 PNG 32×32; empty in JSON-only mode |
 | `largeIcon` | string | base64 PNG 128×128; empty in JSON-only mode |
 
@@ -26,7 +23,7 @@ Every exported entry of the namespace in a single file: items first, then entiti
 | Field | Type | Notes |
 |---|---|---|
 | `name` | string | `zh_cn`，缺失时回退 `en_us` |
-| `Englishname` | string | capital `E`, same as LMS |
+| `Englishname` | string | capital `E` |
 | `mod` | string | namespace |
 | `registerName` | string | `namespace:path` |
 | `Icon` | string | base64 PNG 128×128 |
@@ -37,7 +34,9 @@ Every exported entry of the namespace in a single file: items first, then entiti
 | `suspectReason` | string | only when `suspect` |
 | `renderer` | string | renderer class, when known |
 
-## Effects — `<namespace>/<namespace>_effects.json` (this project's extension)
+## Effects — `<namespace>/<namespace>_effects.json` (JSON array)
+
+该文件是一个完整的 JSON 数组，而不是每行一条。
 
 | Field | Type | Notes |
 |---|---|---|
