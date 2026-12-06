@@ -333,6 +333,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     // ==================== 客户端 tick ====================
 
     public synchronized void onClientTick() {
+        Minecraft mc = Minecraft.getMinecraft();
+        pinClientTarget(mc);
         if (phase == Phase.READY) {
             if (++failsafe > FAILSAFE) {
                 fail(current, "render timeout");
@@ -342,7 +344,6 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         if (phase != Phase.WAIT_SYNC) {
             return;
         }
-        Minecraft mc = Minecraft.getMinecraft();
         if (mc.theWorld == null || mc.thePlayer == null) {
             fail(current, "client world/player missing");
             return;
@@ -440,6 +441,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         }
         // 保证客户端世界光照也按白天计算，避免渲染器自行取样时把实体压黑
         mc.theWorld.setWorldTime(6000L);
+        // 渲染前再拉回一次：客户端实体每 tick 都会自行下落，不拉会拍在偏低的位置
+        pinClientTarget(mc);
         Entity target = findClientEntity(mc.theWorld, spawnedEntityId);
         if (target == null) {
             return;
@@ -450,6 +453,35 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return;
         }
         commit(shot);
+    }
+
+    /**
+     * 1.7.10 没有 NoGravity 标记：客户端实体同样每 tick 受重力影响，
+     * 会从固定机位往下掉，渲染插值出来的位置也跟着下沉。
+     * 这里在客户端把目标坐标/插值坐标/速度一起拉回站位，保证拍到的位置固定。
+     */
+    private void pinClientTarget(Minecraft mc) {
+        if (spawnedEntityId < 0 || mc == null || mc.theWorld == null) {
+            return;
+        }
+        if (mc.theWorld.provider.dimensionId != VoidDimension.id()) {
+            return;
+        }
+        Entity target = findClientEntity(mc.theWorld, spawnedEntityId);
+        if (target == null) {
+            return;
+        }
+        target.setPosition(SPAWN_X, SPAWN_Y, SPAWN_Z);
+        target.prevPosX = SPAWN_X;
+        target.prevPosY = SPAWN_Y;
+        target.prevPosZ = SPAWN_Z;
+        target.lastTickPosX = SPAWN_X;
+        target.lastTickPosY = SPAWN_Y;
+        target.lastTickPosZ = SPAWN_Z;
+        target.motionX = 0.0D;
+        target.motionY = 0.0D;
+        target.motionZ = 0.0D;
+        target.fallDistance = 0.0F;
     }
 
     private BufferedImage renderAndRead(Minecraft mc, Entity target, float partialTicks) {

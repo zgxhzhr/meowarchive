@@ -73,6 +73,19 @@ public final class VoidWorldProvider extends WorldProvider {
         // 虚空维度不允许自然刷怪
     }
 
+    /**
+     * 拍照用虚空维度：所有光照等级都按最亮处理。
+     * 1.7.10 实体渲染是按世界的光照亮度表给模型调色的（getBrightness），
+     * 不是按天空光；hasNoSky 的默认表在光照 0 时几乎全黑，
+     * 所以这里直接把整张表覆写成全亮，等价于后期版本的天空光 15。
+     */
+    @Override
+    protected void generateLightBrightnessTable() {
+        for (int i = 0; i <= 15; i++) {
+            lightBrightnessTable[i] = 1.0F;
+        }
+    }
+
     @Override
     public Vec3 getFogColor(float celestialAngle, float partialTicks) {
         return Vec3.createVectorHelper(0.0D, 0.0D, 0.0D);

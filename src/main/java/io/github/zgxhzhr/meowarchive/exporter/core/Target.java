@@ -102,7 +102,7 @@ public final class Target {
     }
 
     /** 原始注册名（保留大小写）；idKey 缺失时回退 id.toString()。
-     *  LmsWriter 与 PreviewWriter 统一走这里，避免一处改了另一处漏改。 */
+     *  ArchiveWriter 与 PreviewWriter 统一走这里，避免一处改了另一处漏改。 */
     public String registerName() {
         if (idKey != null && !idKey.isEmpty()) {
             return idKey;
