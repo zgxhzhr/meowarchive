@@ -74,7 +74,7 @@ public final class RegistryScanner {
                 if (item == Items.AIR || id == null || !request.namespaces.contains(id.getResourceDomain())) {
                     continue;
                 }
-                // 1.12 的元数据子类型（羊毛颜色等）按创造栏逐条展开，与 IRR 的粒度一致
+                // 1.12 的元数据子类型（羊毛颜色等）按创造栏逐条展开
                 for (ItemStack stack : variants(item)) {
                     Target t = Target.item(id, stack);
                     fillNames(t, lang, item.getUnlocalizedName(), stack::getDisplayName);
