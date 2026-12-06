@@ -18,15 +18,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 按命名空间分目录输出 LMS 兼容 JSONL：&lt;ns&gt;/&lt;ns&gt;_items.json、&lt;ns&gt;/&lt;ns&gt;_entities.json。
- * 效果与流体为本仓库扩展，写入 &lt;ns&gt;/&lt;ns&gt;_effects.json、&lt;ns&gt;/&lt;ns&gt;_fluids.json；
- * 另输出合并文件 &lt;ns&gt;/&lt;ns&gt;_all.json，包含该命名空间下全部条目，每条附加 kind 字段
- * （item / entity / effect / fluid）。
+ * 按命名空间分目录输出导出 JSON：&lt;ns&gt;/&lt;ns&gt;_items.json、&lt;ns&gt;/&lt;ns&gt;_entities.json、
+ * &lt;ns&gt;/&lt;ns&gt;_fluids.json 为每行一条；效果列表 &lt;ns&gt;/&lt;ns&gt;_effects.json 为一个 JSON 数组。
  */
-public final class LmsWriter {
+public final class ArchiveWriter {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
-    private LmsWriter() {
+    private ArchiveWriter() {
     }
 
     public static void write(Path root, List<Target> targets, boolean includeIcons, String neutralAs) throws IOException {
@@ -56,13 +54,13 @@ public final class LmsWriter {
                     .forEach(t -> lines.add(entityJson(t, includeIcons)));
             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_entities.json"), lines);
         }
-//         for (var entry : effects.entrySet()) {
-//             List<JsonObject> lines = new ArrayList<>();
-//             entry.getValue().stream()
-//                     .sorted(Comparator.comparing(t -> t.id.toString()))
-//                     .forEach(t -> lines.add(effectJson(t, includeIcons, neutralAs)));
-//             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"), lines);
-//         }
+        for (var entry : effects.entrySet()) {
+            List<JsonObject> entries = new ArrayList<>();
+            entry.getValue().stream()
+                    .sorted(Comparator.comparing(t -> t.id.toString()))
+                    .forEach(t -> entries.add(effectJson(t, includeIcons, neutralAs)));
+            writeJsonArray(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"), entries);
+        }
         for (var entry : fluids.entrySet()) {
             List<JsonObject> lines = new ArrayList<>();
             entry.getValue().stream()
@@ -236,6 +234,18 @@ public final class LmsWriter {
             sb.append(GSON.toJson(line)).append('\n');
         }
         Files.writeString(file, sb.toString(), StandardCharsets.UTF_8);
+    }
+
+    /** 写成缩进良好的 JSON 数组，效果列表整份读取更方便。 */
+    private static void writeJsonArray(Path file, List<JsonObject> entries) throws IOException {
+        Files.createDirectories(file.getParent());
+        JsonArray array = new JsonArray();
+        for (JsonObject entry : entries) {
+            array.add(entry);
+        }
+        Files.writeString(file,
+                new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(array),
+                StandardCharsets.UTF_8);
     }
 
     /** 流体小图标：动画静止贴图优先输出 GIF，其次平面 PNG，最后退回立体图。 */
