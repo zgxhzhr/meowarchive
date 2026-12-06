@@ -12,7 +12,7 @@ Working interfaces:
 - Client command: `/meowarchive` opens the exporter screen.
 - Output: `config/meowarchive.json` → `outputDir`.
 - Machine-readable status: `<output>/status.json`.
-- Data: `<namespace>/<namespace>_items.json`, `<namespace>/<namespace>_entities.json`, `<namespace>/<namespace>_effects.json`, `<namespace>/<namespace>_fluids.json`, `<namespace>/<namespace>_all.json` (all entries, each with `kind`).
+- Data: `<namespace>/<namespace>_items.json`, `<namespace>/<namespace>_entities.json`, `<namespace>/<namespace>_fluids.json` (one JSON object per line); `<namespace>/<namespace>_effects.json` (a JSON array).
 - Human preview: `<output>/<namespace>/preview.html` (self-contained, icons inlined).
 - Icons: `<output>/<namespace>/icons/<path>_<size>.png`.
 

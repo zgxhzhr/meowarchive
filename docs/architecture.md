@@ -13,8 +13,7 @@
 
 | 工具 | 版本 / 加载器 | 能做什么 | 问题 |
 |---|---|---|---|
-| LetMeSeeSee（LMS） | 1.21.1 NeoForge | 物品 + 实体，站方格式 | 只覆盖 NeoForge，LGPLv3 |
-| IconRenderer（IRR） | 1.20.1 Fabric 等 | 物品 + 实体，自触发 | GPL-3.0，1.21.1 Fabric 没有可用构建 |
+
 | ZHR_SuperDBG 图标导出 | 1.20.1 Forge | 物品 32/128，一帧一个 | 只有 1.20.1 Forge，输出是通用 icons.json，不是站方格式 |
 | mcauto 流水线 | 外部 Python + Java agent | 启动、进世界、收产物 | Fabric 运行时是 intermediary，agent 反射全部失效；只能靠模组自己触发 |
 
@@ -25,8 +24,8 @@ Meow Archive Exporter 的定位：
 1. **一个客户端模组**，不依赖外部 Java agent、不反射游戏类；
 2. **人类能用**：游戏内命令 + 简单界面，选命名空间、勾类型、看进度；
 3. **agent 能用**：一个 job 文件进，一个 status/events/manifest 出，哨兵文件与退出码稳定；
-4. **MIT**：核心与渲染原创；ZHR_SuperDBG 的图标导出逻辑为自有代码，确认可按 MIT 重新授权；LMS / IRR 只做行为与 API 参考，不复制代码；
-5. **JSON 直接沿用 LMS**：物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 的字段与 JSONL 形状不改，现有下游脚本只需换目录；
+4. **MIT**：核心与渲染原创；ZHR_SuperDBG 的图标导出逻辑为自有代码，确认可按 MIT 重新授权；导出格式为本仓库自有实现；
+5. **JSON 字段保持稳定**：物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 的字段与 JSONL 形状不改，现有下游脚本只需换目录；
 6. **图标以游戏内结果为准**：物品/方块/实体走真实渲染，BUFF/DEBUFF 走原始贴图逐像素导出，避免「放大模糊」。
 
 非目标：不做服务端导出、不做自动上传百科、不做页面正文生成、不做通用调试器。
@@ -50,7 +49,7 @@ Meow Archive Exporter 的定位：
 │             ▼                                │                                 │            │
 │  scan/                               writer/                                    ▼            │
 │  ┌──────────────────────┐         ┌──────────────────────────┐       ┌───────────────────┐  │
-│  │ ItemScanner          │         │ LmsJsonWriter            │       │ OffscreenFbo      │  │
+│  │ ItemScanner          │         │ JsonWriter            │       │ OffscreenFbo      │  │
 │  │ BlockItemScanner     │────────▶│  <ns>/<ns>_items.json    │       │ 32 / 128 PNG      │  │
 │  │ EntityScanner        │         │  <ns>/<ns>_entities.json │       │ 原子落盘           │  │
 │  │ EffectScanner        │         │  <ns>/<ns>_effects.json  │       │ overrides         │  │
@@ -60,12 +59,12 @@ Meow Archive Exporter 的定位：
 └─────────────────────────────────────────────────────────────────────────────────────────────┘
                     ▲ job.json / JVM args                         │ status.json / events.jsonl
                     │                                              ▼
-              external agent（启动器 / 编排脚本）              产物目录（LMS 字段 JSONL + PNG）
+              external agent（启动器 / 编排脚本）              产物目录（JSON + PNG）
 ```
 
 分层原则：
 
-- **core 不依赖 Minecraft**：job、状态机、事件、质量指标、原子写、LMS JSON 序列化都可以纯 JVM 单测；
+- **core 不依赖 Minecraft**：job、状态机、事件、质量指标、原子写、JSON 序列化都可以纯 JVM 单测；
 - **render 与 scan 只依赖 Minecraft 客户端 API**，不依赖具体加载器；
 - **platform/fabric-1.21.1 只做接线**：ClientModInitializer、事件注册、命令、界面；
 - 以后加 1.20.1 Fabric 或 1.21.1 NeoForge，只新增 platform 子模块，core 与 writer 不动。
@@ -81,8 +80,8 @@ meowarchive/
 ├─ docs/
 │  ├─ architecture.md
 │  ├─ job-schema.md
-│  └─ lms-json.md              物品 / 实体 / 效果的字段说明
-├─ core/                       纯 Java：job、plan、state、event、quality、io、LMS JSON writer
+│  └─ export-json.md              物品 / 实体 / 效果的字段说明
+├─ core/                       纯 Java：job、plan、state、event、quality、io、JSON writer
 ├─ platform-fabric-1.21.1/     Fabric 入口、事件、命令、GUI
 └─ fixtures/                   回归用的小样例与 golden 数据
 ```
@@ -100,7 +99,7 @@ INIT
   → WARMING           等 N tick，丢弃第一帧渲染
   → SCANNING          枚举注册表、解析语言、生成计划
   → RENDERING         渲染线程逐帧消费
-  → FLUSHING          写 LMS JSON / manifest / status
+  → FLUSHING          写 JSON / manifest / status
   → DONE
        ↘ FAILED / CANCELLED / TIMEOUT
 ```
@@ -181,47 +180,47 @@ INIT
 
 ## 5. 数据模型
 
-### 5.1 物品与实体沿用 LMS，效果自定义扩展
+### 5.1 物品与实体字段稳定，效果自定义扩展
 
-`format: "lms"` 的含义：物品、实体与 LMS 的「按 mcmod 格式导出」逐字段一致；LMS 没有效果导出，效果文件是本仓库自己补的扩展，但字段命名尽量与实体文件同构，下游不用为它单独写一套解析。
+`format: "export"` 的含义：物品、实体按稳定字段导出；效果文件是本仓库的扩展，但字段命名尽量与实体文件同构，下游不用为它单独写一套解析。
 
 - 物品：`<namespace>/<namespace>_items.json`，JSONL，每条一个物品对象，按 `registerName` 排序；
-- 实体：`<namespace>/<namespace>_entities.json`，JSONL，字段与 LMS 的 `McAutoBridge` 完全一致；中英文名都为空的技​​术性实体（内部辅助实体等）不导出；
+- 实体：`<namespace>/<namespace>_entities.json`，JSONL，字段保持稳定；中英文名都为空的技​​术性实体（内部辅助实体等）不导出；
 - 效果：`<namespace>/<namespace>_effects.json`，JSONL，自定义字段，见下方；
-- 合并：`<namespace>/<namespace>_all.json`，JSONL，物品 → 实体 → 效果全部条目，每条附加 `kind`；
+
 - 图标：base64 内嵌在条目里，同时落一份 PNG 到 `<namespace>/icons/`，方便人看和补图。
 
-内部可以有 Java 记录类（`ItemRecord`、`EntityRecord`、`EffectRecord`）方便单测，但它不是对外契约；写盘时直接序列化成 LMS 字段或效果扩展字段。
+内部可以有 Java 记录类（`ItemRecord`、`EntityRecord`、`EffectRecord`）方便单测，但它不是对外契约；写盘时直接序列化成 导出字段或效果扩展字段。
 
 #### 物品 `<namespace>/<namespace>_items.json`
 
-字段与 LMS `itemDataMcMod` 一致：
+字段说明：：
 
 ```json
 {"name":"红宝石","englishName":"Ruby","registerName":"example:ruby","type":"Item","maxStacksSize":64,"maxDurability":0,"CreativeTabName":"Example","OredictList":"[c:gems]","smallIcon":"<base64 32×32>","largeIcon":"<base64 128×128>"}
 ```
 
 - `type` 取 `Block` / `Item`，BlockItem 为 `Block`；
-- `OredictList` 保持 LMS 的字符串形式，不是数组；
+- `OredictList` 使用字符串形式，不是数组；
 - `CreativeTabName` 取物品所在创造标签页的显示名，找不到写 `未知`；
 - `smallIcon` / `largeIcon` 分别来自 32 / 128 渲染结果，不从 32 放大到 128。
 
 #### 实体 `<namespace>/<namespace>_entities.json`
 
-字段与 LMS 的 `McAutoBridge` 一致：
+字段说明：：
 
 ```json
 {"name":"绵羊骑士","Englishname":"Sheep Knight","mod":"example","registerName":"example:sheep_knight","Icon":"<base64 128×128>","IconSmall":"<base64 32×32>","iconSource":"render","noVisual":false,"suspect":false,"iconCoverage":0.33,"iconColorStd":42.1,"iconAspect":1.0,"iconFill":0.63,"iconSizeRatio":0.71,"renderer":"SheepKnightRenderer"}
 ```
 
-- `Englishname` 的 `E` 大写，按 LMS 原样保留；
+- `Englishname` 的 `E` 大写，保持大写；
 - 无可见模型时 `Icon` / `IconSmall` 为空串、`noVisual: true`；
 - 可疑时带 `suspect: true`、`suspectReason`；
 - `iconSource` 取 `render` / `override` / `cache`。
 
 #### 效果 `<namespace>/<namespace>_effects.json`（本仓库扩展）
 
-LMS 没有效果导出。这里不发明一套完全独立的格式，而是借实体文件的形状：`Icon` / `IconSmall` / `Englishname` 三个命名保持一致，新增效果专属字段。设计目标是「站点导入时只做改名，不做语义判断」。
+效果文件沿用实体文件的字段形状：`Icon` / `IconSmall` / `Englishname` 三个命名保持一致，新增效果专属字段。设计目标是「站点导入时只做改名，不做语义判断」。
 
 ```json
 {
@@ -289,9 +288,9 @@ Icon        → icon128
 <output>/
 ├─ status.json                   最后一次状态（人看也行，agent 必读）
 └─ <namespace>/
-   ├─ <namespace>_items.json     物品，JSONL，LMS 字段
-   ├─ <namespace>_entities.json  实体，JSONL，LMS 字段
-   ├─ <namespace>_effects.json   效果，JSONL，本仓库扩展
+   ├─ <namespace>_items.json     物品，每行一条 JSON
+   ├─ <namespace>_entities.json  实体，每行一条 JSON
+   ├─ <namespace>_effects.json   效果，JSON 数组
    ├─ <namespace>_all.json       合并全部条目，JSONL，含 kind
    └─ icons/<path>_<size>.png    与 base64 对应的 PNG，方便目视
 ```
@@ -339,7 +338,7 @@ v0.1 已实现一个足够详细的单页界面，不做多层菜单：
 
 一个按钮循环切换三种整批模式：
 
-1. 完整导出（JSON + 图标）：渲染并写 `<namespace>/icons` PNG，最后写 LMS JSON；
+1. 完整导出（JSON + 图标）：渲染并写 `<namespace>/icons` PNG，最后写 JSON；
 2. 只导出 JSON：不渲染，`smallIcon` / `largeIcon` 等字段为空；
 3. 只导出图标：只写 `<namespace>/icons` PNG，不写 JSON。
 
@@ -391,7 +390,7 @@ v0.1 已实现一个足够详细的单页界面，不做多层菜单：
   "warmupTicks": 40,
   "worldTimeoutSeconds": 120,
   "exitAfterExport": false,
-  "format": "lms",
+  "format": "export",
   "effectNeutral": "BUFF"
 }
 ```
@@ -418,7 +417,7 @@ v0.1 已实现一个足够详细的单页界面，不做多层菜单：
   "targets": ["effects"],
   "sizes": [32, 128],
   "output": "D:/export/19281",
-  "format": "lms",
+  "format": "export",
   "embedIcons": false,
   "overrides": "D:/export/overrides",
   "cache": true,
@@ -513,7 +512,7 @@ v0.1 已实现一个足够详细的单页界面，不做多层菜单：
 - **缓存键**：`sha256(模组 jar) + 导出器版本 + target id + kind + size + iconMode`；
 - 命中缓存直接复制 PNG 与质量记录，不重新渲染；
 - 缓存目录 `<output>/.cache/`，可 `--no-cache`；
-- **overrides** 优先级最高，沿用 LMS 的 `_icons` 约定：`_icons/<namespace>/<path>.png`（128）、`<path>_32.png`（可选）；效果的 kind 目录同理；
+- **overrides** 优先级最高，使用 `_icons` 约定：`_icons/<namespace>/<path>.png`（128）、`<path>_32.png`（可选）；效果的 kind 目录同理；
 - manifest 记录 `iconSource: render | sprite | override | cache`，人工补图后可追溯。
 
 ---
@@ -526,7 +525,7 @@ v0.1 已实现一个足够详细的单页界面，不做多层菜单：
 - 状态机迁移与事件序列；
 - 原子写与中断恢复；
 - 质量指标（空白、颜色数、锐度）；
-- LMS JSON 字段名与顺序，逐字对比 LMS 样例；缺名回退。
+- JSON 字段名与顺序保持稳定；缺名回退。
 
 ### 11.2 集成测试（本机 GPU）
 
@@ -549,7 +548,7 @@ v0.1 已实现一个足够详细的单页界面，不做多层菜单：
 
 - 本仓库原创代码 MIT；
 - **ZHR_SuperDBG 为作者自有项目，相关图标导出代码按 MIT 重新授权**；1.21.1 Fabric 版本按新 API 重写，NOTICE 里注明来源与授权；
-- 不复制 LMS（LGPLv3）、IRR（GPL-3.0）的任何代码；只参考公开行为、输出格式与 API；
+- 
 - Fabric API 作为依赖，不打包；
 - 不附带原版材质、模组 jar、导出产物；
 - README 写清「上游参考」与「未复用代码」，避免许可争议。
@@ -563,8 +562,8 @@ v0.1 已实现一个足够详细的单页界面，不做多层菜单：
 | M0 | 仓库骨架、MIT、CI 编译、job/status schema | 空 job 能跑通状态机 |
 | M1 | 物品与方块图标（32/128）、语言、manifest | 一个模组物品全量出图 |
 | M2 | 效果图标原图 NEAREST + 颜色数校验 | 19281 的 12 张效果图回归通过 |
-| M3 | 实体渲染、warmup、suspect 指标、overrides | 实体图与 LMS 结果目视一致 |
-| M4 | LMS JSON writer、原子写、缓存 | 产物可直接给现有批量脚本 |
+| M3 | 实体渲染、warmup、suspect 指标、overrides | 实体图与预期一致 |
+| M4 | JSON writer、原子写、缓存 | 产物可直接给现有批量脚本 |
 | M5 | agent 契约、哨兵、退出码、可重入 | 外部编排一次跑通 |
 | M6 | 游戏内命令与 GUI、配置 | 人类不看文档可用 |
 | M7 | 发布 1.0.0、README/AGENTS、Release jar | 第三方可复现构建 |
@@ -578,7 +577,7 @@ v2 再考虑：1.20.1 Fabric、1.21.1 NeoForge 的 platform 子模块。
 
 已确认：
 
-- 物品、实体沿用 LMS，逐字段一致；效果用本仓库自定义的 `<ns>/<ns>_effects.json`，字段见 §5.1。
+- 物品、实体字段保持稳定；效果用本仓库自定义的 `<ns>/<ns>_effects.json`，字段见 §5.1。
 - SuperDBG 的图标导出逻辑为自有代码，按 MIT 重新授权；1.21.1 需要按 Fabric API 重写，但不再有许可障碍。
 
 剩余待定：
