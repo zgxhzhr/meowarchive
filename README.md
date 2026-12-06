@@ -1,6 +1,6 @@
 # Meow Archive Exporter
 
-Minecraft **1.21.8 / Fabric、Forge 与 NeoForge** 模组：在游戏内导出物品、方块、实体、BUFF/DEBUFF 的图标与数据，JSON 字段沿用 LetMeSeeSee（LMS）的 mcmod 导出格式。导出功能只在客户端运行；因为模组注册了物品「喵呜机」，它不是纯客户端模组。
+Minecraft **1.21.8 / Fabric、Forge 与 NeoForge** 模组：在游戏内导出物品、方块、实体、BUFF/DEBUFF 的图标与数据，JSON 字段按模组资料页展示需要导出。导出功能只在客户端运行；因为模组注册了物品「喵呜机」，它不是纯客户端模组。
 
 MIT License。
 
@@ -10,9 +10,8 @@ MIT License。
 - 实体图标：128×128 离屏渲染，失败/空白会标记
 - 技术性实体（中英文名都缺失，如内部辅助实体）直接跳过，不写入 JSON
 - BUFF / DEBUFF 图标：直接读取 `textures/mob_effect/<id>.png` 原图，NEAREST 放大，并校验颜色数
-- 物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 与 LMS 字段一致
-- 效果 `<ns>/<ns>_effects.json` 为本仓库扩展，字段见源码注释
-- 合并文件 `<ns>/<ns>_all.json` 包含该命名空间全部条目，每条附加 `kind`
+- 物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 为每行一条的 JSON
+- 效果 `<ns>/<ns>_effects.json` 为缩进的 JSON 数组，字段见源码注释
 - 预览页 `<ns>/preview.html`：单文件、图标内嵌，可筛选/搜索，点卡片复制注册名
 - 失败、无可见模型与可疑条目写入 `failures.txt`，`status.json` 同步列出注册名与原因
 - 进度、日志、错误都在界面内显示
@@ -43,10 +42,10 @@ meowarchive-export/
 ├─ status.json
 ├─ failures.txt                  失败/无可见模型/可疑明细，无异常时不生成
 └─ <namespace>/
-   ├─ <namespace>_items.json     物品，JSONL，LMS 字段
-   ├─ <namespace>_entities.json  实体，JSONL，LMS 字段
-   ├─ <namespace>_effects.json   效果，JSONL，扩展字段
-   ├─ <namespace>_all.json       合并全部条目，JSONL，含 kind 字段
+   ├─ <namespace>_items.json     物品，每行一条 JSON
+   ├─ <namespace>_entities.json  实体，每行一条 JSON
+   ├─ <namespace>_effects.json   效果，JSON 数组
+   ├─ <namespace>_fluids.json    流体，每行一条 JSON
    ├─ preview.html               单文件预览页，图标内嵌
    └─ icons/<path>_32.png
       icons/<path>_128.png
@@ -113,7 +112,7 @@ meowarchive-export/
 ## 项目结构
 
 ```text
-common/       与加载器无关的导出逻辑（扫描、渲染、LMS 写出、界面）
+common/       与加载器无关的导出逻辑（扫描、渲染、JSON 写出、界面）
 fabric/       Fabric 入口、命令、平台服务实现
 forge/        Forge 入口、命令、平台服务实现
 neoforge/     NeoForge 入口、命令、平台服务实现
@@ -131,5 +130,4 @@ neoforge/     NeoForge 入口、命令、平台服务实现
 - 本仓库代码：MIT。
 - 物品贴图 `assets/meowarchive/textures/item/miao_wu_ji.png` 为项目作者自制素材，随本仓库以 MIT 授权。
 - 图标导出的「一帧一个 + GUI 阶段离屏 FBO + 像素读回」做法来自作者自己的 ZHR_SuperDBG，按 MIT 重新授权。
-- LMS（LGPL-3.0）、IRR（GPL-3.0）仅参考公开输出格式与行为，未复制代码。
 - Fabric API 为运行时依赖，不打包。
