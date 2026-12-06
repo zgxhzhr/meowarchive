@@ -32,7 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 导出编排：扫描 → 每帧渲染一个目标 → 落 PNG → 写 LMS JSON。
+ * 导出编排：扫描 → 每帧渲染一个目标 → 落 PNG → 写导出 JSON。
  * 所有方法都在客户端主线程调用；渲染只在 HUD 阶段执行。
  */
 public final class ExportService {
@@ -386,7 +386,7 @@ public final class ExportService {
     private void finish(String message) {
         try {
             if (request.mode == ExportMode.FULL || request.mode == ExportMode.JSON_ONLY) {
-                LmsWriter.write(output, targets, true, ExporterConfig.get().effectNeutral);
+                ArchiveWriter.write(output, targets, true, ExporterConfig.get().effectNeutral);
                 PreviewWriter.write(output, targets);
             }
             writeFailureReport();
