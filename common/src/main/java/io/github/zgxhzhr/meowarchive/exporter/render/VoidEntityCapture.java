@@ -207,7 +207,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return;
         }
         if (server.getLevel(VOID_KEY) == null) {
-            fail(type, "void dimension missing");
+            // 新建世界首次加载时，datapack 注册表在数据包启用前就已构建并冻结，
+            // 该维度要到下一次加载世界才存在，因此这里提示用户退出重进而不是当作配置错误。
+            fail(type, "void dimension missing (quit to title and re-enter this world, then retry)");
             return;
         }
         // 有些模组实体没有注册客户端渲染器。这类实体一旦被召唤进世界，
