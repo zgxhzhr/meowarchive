@@ -199,7 +199,7 @@ public final class PreviewWriter {
         }
     }
 
-    /** 与 LMS 输出同构的原始 JSON，图标字段折叠为长度说明。 */
+    /** 与导出文件同构的原始 JSON，图标字段折叠为长度说明。 */
     private static String rawJson(Target t, String kind) {
         JsonObject o = new JsonObject();
         o.addProperty("name", displayName(t));
