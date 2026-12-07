@@ -76,7 +76,7 @@ meowarchive-export/
 | 字段 | 说明 |
 |---|---|
 | `namespace` | 要导出的命名空间，必填；留空即关闭自动导出 |
-| `world` | 启动后自动进入该名字的存档，省掉手动点「单人游戏」 |
+| `world` | 启动后自动进入该名字的存档；存档不存在时自动新建超平坦创造世界 |
 | `targets` | 导出类型：`items`、`entities`、`effects`、`fluids`，缺省四类全导 |
 | `sizes` | 图标尺寸列表，缺省 `[32, 128]` |
 | `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
