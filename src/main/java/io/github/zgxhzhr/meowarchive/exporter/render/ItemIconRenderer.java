@@ -1,0 +1,133 @@
+package io.github.zgxhzhr.meowarchive.exporter.render;
+
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.item.ItemStack;
+import org.lwjgl.opengl.GL11;
+
+import java.awt.image.BufferedImage;
+
+/**
+ * 物品 / 方块物品图标：GUI 阶段离屏渲染，走原版物品栏管线。
+ */
+public final class ItemIconRenderer {
+    /**
+     * GUI 标准打光带旋转，3D 方块模型在离屏渲染里会偏暗；
+     * 统一改用平面打光后，再按其它版本的观感给 3D 模型补 1.3 倍亮度，平面物品不受影响。
+     */
+    private static final float BLOCK_GAIN = 1.3F;
+    /** 线路一：原版 GUI 光照下立体方块偏暗，读回后按像素补 1.4 倍亮度，平面物品不受影响。 */
+    private static final float LINE_ONE_BLOCK_GAIN = 1.4F;
+
+    private ItemIconRenderer() {
+    }
+
+    public static BufferedImage render(ItemStack stack, int size) {
+        return render(stack, size, ItemRenderMode.VANILLA);
+    }
+
+    public static BufferedImage render(ItemStack stack, int size, ItemRenderMode mode) {
+        Minecraft mc = Minecraft.getInstance();
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        // 带附魔光效的物品，光效偏移随游戏时间变化，静态图标里就是随机噪点；导出统一去掉光效
+        stack = stack.copy();
+        if (stack.hasTag()) {
+            stack.getTag().removeTag("Enchantments");
+            stack.getTag().removeTag("StoredEnchantments");
+        }
+        OffscreenTarget target = null;
+        boolean lighting = false;
+        try {
+            target = new OffscreenTarget(size);
+            target.begin();
+
+            GlStateManager.enableRescaleNormal();
+            GlStateManager.enableBlend();
+            GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
+                    GL11.GL_ONE, GL11.GL_ZERO);
+            GlStateManager.enableDepthTest();
+            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+            if (mode == ItemRenderMode.OFFSCREEN) {
+                // 线路二：平面打光（不带 GUI 旋转），对应其它版本的平面物品光照
+                RenderHelper.enableStandardItemLighting();
+            } else {
+                // 线路一（默认）：原版物品栏的 GUI 标准打光
+                RenderHelper.enableGUIStandardItemLighting();
+            }
+            lighting = true;
+
+            GlStateManager.pushMatrix();
+            GlStateManager.scalef(size / 16.0F, size / 16.0F, 1.0F);
+            mc.getItemRenderer().renderItemIntoGUI(stack, 0, 0);
+            GlStateManager.popMatrix();
+
+            RenderHelper.disableStandardItemLighting();
+            lighting = false;
+            GlStateManager.disableRescaleNormal();
+            GlStateManager.disableBlend();
+            GlStateManager.disableDepthTest();
+
+            BufferedImage image = target.read();
+            if (image != null) {
+                // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
+                float gain = ExporterConfig.get().iconBrightness;
+                // 只有线路二的 3D 方块补 1.3 倍亮度。
+                if (mode == ItemRenderMode.OFFSCREEN && isGui3d(mc, stack)) {
+                    gain *= BLOCK_GAIN;
+                }
+                if (gain != 1.0F) {
+                    brighten(image, gain);
+                }
+            }
+            // 线路一（默认）：原版 3D 物品光照约 0.75 倍，立体方块偏暗，读回后补 1.4 倍亮度；平面物品不加。
+            if (image != null && mode != ItemRenderMode.OFFSCREEN && isGui3d(mc, stack)) {
+                brighten(image, LINE_ONE_BLOCK_GAIN);
+            }
+            return image;
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
+            return null;
+        } finally {
+            if (lighting) {
+                RenderHelper.disableStandardItemLighting();
+            }
+            if (target != null) {
+                target.close();
+            }
+            RenderUtil.restoreGuiState();
+        }
+    }
+
+    private static boolean isGui3d(Minecraft mc, ItemStack stack) {
+        try {
+            return mc.getItemRenderer().shouldRenderItemIn3D(stack);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** 线性提亮，保留 alpha 与原图的明暗比例。 */
+    private static void brighten(BufferedImage image, float gain) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int argb = image.getRGB(x, y);
+                int a = argb >>> 24;
+                if (a == 0) {
+                    continue;
+                }
+                int r = Math.min(255, Math.round(((argb >> 16) & 0xFF) * gain));
+                int g = Math.min(255, Math.round(((argb >> 8) & 0xFF) * gain));
+                int b = Math.min(255, Math.round((argb & 0xFF) * gain));
+                image.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
+            }
+        }
+    }
+}

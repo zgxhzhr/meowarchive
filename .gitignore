@@ -1,0 +1,29 @@
+# Gradle
+.gradle/
+build/
+out/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+bin/
+
+# ForgeGradle
+run/
+run-server/
+runs/
+logs/
+
+# 导出产物与本地测试资源
+meowarchive-export/
+*.log
+
+# 系统
+.DS_Store
+Thumbs.db
