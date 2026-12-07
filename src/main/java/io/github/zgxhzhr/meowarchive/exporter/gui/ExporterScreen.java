@@ -60,11 +60,15 @@ public final class ExporterScreen extends GuiScreen {
     private WoodButton offscreenItemButton;
     private WoodButton voidModeButton;
     private WoodButton offscreenModeButton;
+    private WoodButton speedButton;
+    private WoodButton qualityButton;
     private WoodButton startButton;
     private WoodButton cancelButton;
     private BrightnessSlider brightnessSlider;
     private EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
     private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
+    /** false = 速度优先（固定位置），true = 质量优先（每次换槽位）。 */
+    private boolean voidQuality;
     private int itemModeLabelY;
     private int entityModeLabelY;
     private int entityModeY;
@@ -95,6 +99,7 @@ public final class ExporterScreen extends GuiScreen {
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
+        voidQuality = ExporterConfig.get().voidCaptureQuality;
         Set<String> contentNamespaces = RegistryScanner.contentNamespaces();
         Map<String, String> modIdByLower = new HashMap<>();
         for (String id : ClientPlatform.loadedModIds()) {
@@ -236,6 +241,17 @@ public final class ExporterScreen extends GuiScreen {
                 .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN);
         buttonList.add(offscreenModeButton);
 
+        // 虚空拍照位置：速度优先=固定位置（原行为），质量优先=每次换槽位
+        int voidModeY = entityModeY + 33;
+        speedButton = new WoodButton(19, rightX, voidModeY, half, 20, "速度优先", () -> {
+            setVoidQuality(false);
+        }).withCheckBox(!voidQuality);
+        buttonList.add(speedButton);
+        qualityButton = new WoodButton(20, rightX + rightW - half, voidModeY, half, 20, "质量优先", () -> {
+            setVoidQuality(true);
+        }).withCheckBox(voidQuality);
+        buttonList.add(qualityButton);
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;
@@ -278,6 +294,19 @@ public final class ExporterScreen extends GuiScreen {
         }
         if (offscreenModeButton != null) {
             offscreenModeButton.setChecked(mode == EntityRenderMode.OFFSCREEN);
+        }
+    }
+
+    /** 切换虚空拍照位置策略（互斥单选），并立刻写入配置。 */
+    private void setVoidQuality(boolean quality) {
+        voidQuality = quality;
+        ExporterConfig.get().voidCaptureQuality = quality;
+        ExporterConfig.save();
+        if (speedButton != null) {
+            speedButton.setChecked(!quality);
+        }
+        if (qualityButton != null) {
+            qualityButton.setChecked(quality);
         }
     }
 
@@ -404,7 +433,7 @@ public final class ExporterScreen extends GuiScreen {
                 MeowArchiveStyle.clamp(fontRendererObj, "实体", rightW),
                 rightX, entityModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR, false);
         fontRendererObj.drawString(
-                MeowArchiveStyle.clamp(fontRendererObj, "效果不理想时可切换渲染方式", rightW),
+                MeowArchiveStyle.clamp(fontRendererObj, "虚空拍照（仅实体）", rightW),
                 rightX, entityModeY + 23, MeowArchiveStyle.SUBTEXT_COLOR, false);
 
         super.drawScreen(mouseX, mouseY, partialTicks);
