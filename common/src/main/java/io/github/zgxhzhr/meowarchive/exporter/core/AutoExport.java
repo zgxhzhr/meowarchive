@@ -1,0 +1,405 @@
+package io.github.zgxhzhr.meowarchive.exporter.core;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+import net.minecraft.client.gui.screens.worldselection.WorldCreationContext;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.DataPackConfig;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
+import net.minecraft.world.level.levelgen.presets.WorldPreset;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.List;
+import java.util.ArrayList;
+
+/**
+ * 开发/回归用自动导出。存在 config/meowarchive-auto.json 时，进入世界后自动跑一次。
+ * 这不是 agent 协议，只是用来在没有输入设备的情况下验证导出链路。
+ */
+public final class AutoExport {
+    /** 自动流程退出码：0 成功，1 导出失败，2 进世界失败，3 超时。 */
+    private static final int EXIT_OK = 0;
+    private static final int EXIT_EXPORT_FAILED = 1;
+    private static final int EXIT_ENTRY_FAILED = 2;
+    private static final int EXIT_TIMEOUT = 3;
+    private static final String EVENTS_FILE = "events.jsonl";
+
+    private static final Gson GSON = new Gson();
+    private static final long RUN_ID = System.currentTimeMillis();
+    private static String world = "";
+    private static boolean worldRequested;
+    private static int menuTicks;
+    private static boolean loaded;
+    private static String namespace = "";
+    private static boolean autoConfirm = true;
+    /** 自动导出可覆盖的手动选项：类型与尺寸。 */
+    private static String[] autoTargets = {"items", "entities", "effects", "fluids"};
+    private static int[] autoSizes = {32, 128};
+
+    private static boolean exitWhenDone;
+    private static boolean started;
+    private static boolean finished;
+    private static boolean exitEmitted;
+    private static int exitCode = EXIT_OK;
+    private static long finishedAt;
+    private static int waitTicks;
+
+    private AutoExport() {
+    }
+
+    public static void tick() {
+        if (!loaded) {
+            load();
+        }
+        AutoConfirmScreens.onClientTick(Minecraft.getInstance());
+        Minecraft mc = Minecraft.getInstance();
+        launchWorldIfConfigured(mc);
+        if (namespace.isBlank()) {
+            maybeExit(mc);
+            return;
+        }
+        if (!started) {
+            if (mc.level == null || mc.player == null || mc.screen != null) {
+                return;
+            }
+            if (++waitTicks < 40) {
+                return;
+            }
+            started = true;
+            ExportRequest request = new ExportRequest(ExportMode.FULL);
+            request.namespaces.add(namespace);
+            for (String target : autoTargets) {
+                Target.Kind kind = kindOf(target);
+                if (kind != null) {
+                    request.kinds.add(kind);
+                }
+            }
+            for (int size : autoSizes) {
+                request.sizes.add(size);
+            }
+            request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
+            request.itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
+            String error = ExportService.get().start(request);
+            if (error != null) {
+                ExporterLog.LOG.error("自动导出启动失败: {}", error);
+                JsonObject detail = new JsonObject();
+                detail.addProperty("error", error);
+                event("export_failed", detail);
+                markFinished(EXIT_EXPORT_FAILED);
+            } else {
+                JsonObject detail = new JsonObject();
+                detail.addProperty("namespace", namespace);
+                JsonArray kinds = new JsonArray();
+                for (Target.Kind kind : request.kinds) {
+                    kinds.add(kind.name().toLowerCase(Locale.ROOT));
+                }
+                detail.add("targets", kinds);
+                JsonArray sizes = new JsonArray();
+                for (int size : request.sizes) {
+                    sizes.add(size);
+                }
+                detail.add("sizes", sizes);
+                event("export_start", detail);
+            }
+            return;
+        }
+        if (!finished && !ExportService.get().isRunning()) {
+            finish(ExportService.get().error().isEmpty() ? EXIT_OK : EXIT_EXPORT_FAILED);
+        }
+        maybeExit(mc);
+    }
+
+    /** 追加一行 events.jsonl。写失败只记日志，绝不影响导出。 */
+    private static void event(String name, JsonObject detail) {
+        JsonObject line = new JsonObject();
+        line.addProperty("ts", Instant.now().toString());
+        line.addProperty("run", RUN_ID);
+        line.addProperty("event", name);
+        if (detail != null) {
+            for (java.util.Map.Entry<String, JsonElement> entry : detail.entrySet()) {
+                line.add(entry.getKey(), entry.getValue());
+            }
+        }
+        try {
+            Path dir = ExporterConfig.get().outputPath();
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve(EVENTS_FILE), GSON.toJson(line) + System.lineSeparator(),
+                    StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Exception e) {
+            ExporterLog.LOG.warn("写入 events.jsonl 失败: {}", e.toString());
+        }
+    }
+
+    /** 收尾后统一决定退出码；只有 exitWhenDone 为真才真正关闭客户端。 */
+    private static void maybeExit(Minecraft mc) {
+        if (!finished || !exitWhenDone || exitEmitted) {
+            return;
+        }
+        if (System.currentTimeMillis() - finishedAt <= 3000L) {
+            return;
+        }
+        exitEmitted = true;
+        JsonObject detail = new JsonObject();
+        detail.addProperty("code", exitCode);
+        event("exit", detail);
+        ExporterLog.LOG.info("自动导出结束，关闭客户端（exit={}）", exitCode);
+        try {
+            mc.stop();
+        } finally {
+            System.exit(exitCode);
+        }
+    }
+
+    private static void finish(int code) {
+        if (finished) {
+            return;
+        }
+        markFinished(code);
+        JsonObject detail = new JsonObject();
+        detail.addProperty("state", code == EXIT_OK ? "DONE" : "FAILED");
+        detail.addProperty("failed", ExportService.get().failed());
+        detail.addProperty("noVisual", ExportService.get().noVisual());
+        detail.addProperty("suspect", ExportService.get().suspect());
+        detail.addProperty("message", ExportService.get().lastResult());
+        event("export_done", detail);
+    }
+
+    private static void markFinished(int code) {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        exitCode = code;
+        finishedAt = System.currentTimeMillis();
+    }
+
+    /**
+     * 配置了 world 且停在主菜单时自动进入：存档存在就直接载入，不存在就新建超平坦创造世界。
+     * 等 40 个菜单 tick 再动手，只在 TitleScreen 上触发，失败只记错误不抛。
+     */
+    private static void launchWorldIfConfigured(Minecraft mc) {
+        if (world.isBlank() || worldRequested || mc.level != null) {
+            return;
+        }
+        if (!(mc.screen instanceof TitleScreen) || mc.getOverlay() != null) {
+            return;
+        }
+        if (++menuTicks < 40) {
+            return;
+        }
+        worldRequested = true;
+        try {
+            if (mc.getLevelSource().levelExists(world)) {
+                ExporterLog.LOG.info("自动载入世界：{}", world);
+                JsonObject detail = new JsonObject();
+                detail.addProperty("action", "load");
+                detail.addProperty("world", world);
+                event("world", detail);
+                mc.createWorldOpenFlows().loadLevel(mc.screen, world);
+                return;
+            }
+            // 先借原版「创建新世界」界面的加载流程拿到包含数据包内容的注册表，
+            // 再用超平坦预设直接创建并进入世界，不需要人工点击。
+            CreateWorldScreen.openFresh(mc, new TitleScreen());
+            if (!(mc.screen instanceof CreateWorldScreen)) {
+                ExporterLog.LOG.error("自动创建世界失败：创建界面未打开");
+                return;
+            }
+            WorldCreationContext context = ((CreateWorldScreen) mc.screen).worldGenSettingsComponent.settings();
+            RegistryAccess registryAccess = context.registryAccess();
+            WorldPreset flat = registryAccess.registryOrThrow(Registry.WORLD_PRESET_REGISTRY)
+                    .getHolderOrThrow(WorldPresets.FLAT).value();
+            WorldGenSettings worldGenSettings = flat.createWorldGenSettings(
+                    RandomSource.create().nextLong(), true, false);
+            LevelSettings settings = new LevelSettings(
+                    world,
+                    GameType.CREATIVE,
+                    false,
+                    Difficulty.NORMAL,
+                    true,
+                    new GameRules(),
+                    DataPackConfig.DEFAULT);
+            ExporterLog.LOG.info("自动新建超平坦创造世界：{}", world);
+            JsonObject detail = new JsonObject();
+            detail.addProperty("action", "create");
+            detail.addProperty("world", world);
+            event("world", detail);
+            mc.createWorldOpenFlows().createFreshLevel(world, settings, registryAccess, worldGenSettings);
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("自动进入世界失败: {}", t.toString());
+            JsonObject detail = new JsonObject();
+            detail.addProperty("world", world);
+            detail.addProperty("error", t.toString());
+            event("world_failed", detail);
+            markFinished(EXIT_ENTRY_FAILED);
+        }
+    }
+
+    private static void load() {
+        loaded = true;
+        Path path = Services.PLATFORM.gameDir().resolve("config").resolve("meowarchive-auto.json");
+        if (Files.isRegularFile(path)) {
+            try {
+                JsonObject json = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), JsonObject.class);
+                if (json != null) {
+                    namespace = json.has("namespace") ? json.get("namespace").getAsString() : "";
+                    autoConfirm = !json.has("autoConfirm") || json.get("autoConfirm").getAsBoolean();
+                    exitWhenDone = json.has("exitWhenDone") && json.get("exitWhenDone").getAsBoolean();
+                    world = json.has("world") ? json.get("world").getAsString() : "";
+                    autoTargets = targetsFrom(json);
+                    autoSizes = sizesFrom(json);
+                    applyExportOverrides(json);
+
+                }
+            } catch (Exception e) {
+                ExporterLog.LOG.warn("读取 meowarchive-auto.json 失败: {}", e.toString());
+            }
+        }
+        String propWorld = System.getProperty("meowarchive.autoWorld", "");
+        if (!propWorld.isBlank()) {
+            world = propWorld;
+        }
+        String prop = System.getProperty("meowarchive.autoNamespace", "");
+        if (!prop.isBlank()) {
+            namespace = prop;
+            exitWhenDone = Boolean.getBoolean("meowarchive.autoExit");
+        }
+        String propConfirm = System.getProperty("meowarchive.autoConfirm", "");
+        if (!propConfirm.isBlank()) {
+            autoConfirm = Boolean.parseBoolean(propConfirm);
+        }
+        AutoConfirmScreens.reset();
+        if (!namespace.isBlank() || !world.isBlank()) {
+            ExporterLog.LOG.info("自动导出已配置：namespace={}, world={}, exit={}", namespace, world, exitWhenDone);
+            JsonObject detail = new JsonObject();
+            detail.addProperty("namespace", namespace);
+            detail.addProperty("world", world);
+            detail.addProperty("exitWhenDone", exitWhenDone);
+            JsonArray targets = new JsonArray();
+            for (String target : autoTargets) {
+                targets.add(target);
+            }
+            detail.add("targets", targets);
+            JsonArray sizes = new JsonArray();
+            for (int size : autoSizes) {
+                sizes.add(size);
+            }
+            detail.add("sizes", sizes);
+            event("config", detail);
+        }
+    }
+
+    /** 读取 auto 配置里的 targets；缺省时保持原来的四类。 */
+    private static String[] targetsFrom(JsonObject json) {
+        if (!json.has("targets") || !json.get("targets").isJsonArray()) {
+            return new String[]{"items", "entities", "effects", "fluids"};
+        }
+        JsonArray array = json.getAsJsonArray("targets");
+        List<String> values = new ArrayList<>();
+        for (JsonElement element : array) {
+            if (element != null && !element.isJsonNull()) {
+                String value = element.getAsString().trim().toLowerCase(Locale.ROOT);
+                if (!value.isEmpty()) {
+                    values.add(value);
+                }
+            }
+        }
+        return values.isEmpty() ? new String[]{"items", "entities", "effects", "fluids"} : values.toArray(new String[0]);
+    }
+
+    /** 读取 auto 配置里的 sizes；缺省时保持 32 / 128。 */
+    private static int[] sizesFrom(JsonObject json) {
+        if (!json.has("sizes") || !json.get("sizes").isJsonArray()) {
+            return new int[]{32, 128};
+        }
+        JsonArray array = json.getAsJsonArray("sizes");
+        List<Integer> values = new ArrayList<>();
+        for (JsonElement element : array) {
+            if (element != null && !element.isJsonNull()) {
+                int size = element.getAsInt();
+                if (size > 0) {
+                    values.add(size);
+                }
+            }
+        }
+        if (values.isEmpty()) {
+            return new int[]{32, 128};
+        }
+        int[] result = new int[values.size()];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = values.get(i);
+        }
+        return result;
+    }
+
+    /** 把 auto 配置里的导出选项覆盖到本次运行的 ExporterConfig（不写回磁盘）。 */
+    private static void applyExportOverrides(JsonObject json) {
+        ExporterConfig config = ExporterConfig.get();
+        if (json.has("outputDir")) {
+            config.outputDir = json.get("outputDir").getAsString();
+        }
+        if (json.has("effectNeutral")) {
+            config.effectNeutral = json.get("effectNeutral").getAsString();
+        }
+        if (json.has("embedIcons")) {
+            config.embedIcons = json.get("embedIcons").getAsBoolean();
+        }
+        if (json.has("animatedIcons")) {
+            config.animatedIcons = json.get("animatedIcons").getAsBoolean();
+        }
+        if (json.has("iconBrightness")) {
+            double value = json.get("iconBrightness").getAsDouble();
+            config.iconBrightness = (float) Math.max(0.5D, Math.min(3.0D, value));
+        }
+        if (json.has("entityRenderMode")) {
+            config.entityRenderMode = json.get("entityRenderMode").getAsString();
+        }
+        if (json.has("itemRenderMode")) {
+            config.itemRenderMode = json.get("itemRenderMode").getAsString();
+        }
+    }
+
+    private static Target.Kind kindOf(String name) {
+        if ("items".equals(name)) {
+            return Target.Kind.ITEM;
+        }
+        if ("entities".equals(name)) {
+            return Target.Kind.ENTITY;
+        }
+        if ("effects".equals(name)) {
+            return Target.Kind.EFFECT;
+        }
+        if ("fluids".equals(name)) {
+            return Target.Kind.FLUID;
+        }
+        return null;
+    }
+    /** 无人值守判据：配置了 world 才代表可以自动点确认框。 */
+    static boolean isUnattended() {
+        return world != null && !world.isEmpty();
+    }
+
+    static boolean isAutoConfirmEnabled() {
+        return autoConfirm;
+    }
+}
