@@ -45,6 +45,11 @@ public class FabricPlatformHelper implements IPlatformHelper {
     }
 
     @Override
+    public String loaderName() {
+        return "fabric";
+    }
+
+    @Override
     public String fluidTranslationKey(Fluid fluid) {
         try {
             // 1.17.1 的 Fabric 流体渲染接口不暴露翻译键，交给公共扫描逻辑去猜
