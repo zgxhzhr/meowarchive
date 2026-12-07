@@ -28,6 +28,11 @@ public interface IPlatformHelper {
         return false;
     }
 
+    /** 当前加载器名称：fabric / forge / neoforge；未知返回 unknown。 */
+    default String loaderName() {
+        return "unknown";
+    }
+
     /** 流体的本地化键；取不到返回空串。 */
     default String fluidTranslationKey(Fluid fluid) {
         return "";

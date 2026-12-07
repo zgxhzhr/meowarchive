@@ -86,10 +86,44 @@ meowarchive-export/
 | `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
 | `autoConfirm` | 自动确认启动提示，默认 `true` |
 | `exitWhenDone` | 导出结束后关闭客户端，默认 `false` |
+| `requiredMods` | 必需前置模组 id 数组；缺失时预检失败 |
+| `loader` | 期望加载器，本版本固定为 `forge`；留空不检查 |
+| `minMemoryMb` | 最低最大堆内存（MB），默认 `1024`；`0` 表示不检查 |
 
 自动配置只覆盖本次运行的内存值，不会写回 `config/meowarchive.json`。
 
 `timeoutSeconds`：无人值守超时秒数，默认 600，超时后强制收尾。
+
+### 无人值守与退出码
+
+`exitWhenDone` 为 `true` 时，流程结束后按退出码关闭客户端：
+
+| code | 含义 |
+|---|---|
+| 0 | 导出完成（允许个别条目失败） |
+| 1 | 导出启动失败或致命导出失败 |
+| 2 | 进入 / 创建世界失败 |
+| 3 | 超时（`timeoutSeconds`） |
+| 4 | 预检失败（Java / loader / 前置模组 / 内存 / 输出目录） |
+
+自动配置存在时，首次 tick 会先执行预检：Java 主版本、`loader`、`requiredMods`、
+最大堆 `minMemoryMb`（`0` 表示不检查）与输出目录可写。失败写 `preflight_failed` 事件；
+`exitWhenDone: true` 时 3 秒后以退出码 4 退出，否则只停用自动流程、保留客户端。
+
+过程事件追加写入 `<output>/events.jsonl`（每行一个 JSON，含 `ts`、`run`、`event`）。
+关键事件：`config`、`preflight`、`preflight_failed`、`world`、`world_failed`、
+`export_start`、`export_done`、`export_failed`、`timeout`、`exit`。
+
+### 虚空拍照与视角锁定
+
+实体图标默认在独立维度真实召唤实体后拍照。拍照期间会临时锁定第一人称、FOV=70、
+视角摇晃并释放鼠标，导出结束/取消/失败时恢复；鼠标和第三人称设置不会改变构图。
+`config/meowarchive.json` 中：
+
+| 字段 | 说明 |
+|---|---|
+| `voidCapture` | 是否启用虚空拍照，默认 `true`；`false` 时实体图标全部走离屏渲染 |
+| `voidCaptureQuality` | `false`（默认）速度优先=固定位置；`true` 质量优先=每次换槽位，槽位号持久化在 `config/meowarchive-void-position.json` |
 
 ## 构建
 

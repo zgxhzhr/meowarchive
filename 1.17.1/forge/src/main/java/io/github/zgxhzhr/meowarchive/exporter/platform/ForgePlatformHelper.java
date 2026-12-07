@@ -44,6 +44,11 @@ public class ForgePlatformHelper implements IPlatformHelper {
     }
 
     @Override
+    public String loaderName() {
+        return "forge";
+    }
+
+    @Override
     public String fluidTranslationKey(Fluid fluid) {
         try {
             FluidAttributes attributes = fluid.getAttributes();

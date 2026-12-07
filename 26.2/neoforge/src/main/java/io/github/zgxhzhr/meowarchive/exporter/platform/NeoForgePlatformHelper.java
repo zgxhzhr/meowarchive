@@ -48,6 +48,11 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
         return !FMLEnvironment.isProduction();
     }
 
+    @Override
+    public String loaderName() {
+        return "neoforge";
+    }
+
     /**
      * 26.2 起流体的静止/流动贴图与着色从 IClientFluidTypeExtensions 移到了客户端的
      * FluidStateModelSet（原版与 NeoForge 的 RegisterFluidModelsEvent 都往这里注册）。

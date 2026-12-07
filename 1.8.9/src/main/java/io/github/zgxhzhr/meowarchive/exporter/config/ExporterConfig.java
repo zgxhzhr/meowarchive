@@ -32,6 +32,10 @@ public final class ExporterConfig {
     public String entityRenderMode = "void";
     /** 物品图标渲染方式：vanilla（原版渲染，默认）或 offscreen（离屏自绘）。 */
     public String itemRenderMode = "vanilla";
+    /** 是否启用虚空实体拍照（真实召唤实体）；关闭后实体图标全部走离屏渲染。 */
+    public boolean voidCapture = true;
+    /** 虚空拍照位置策略：false = 速度优先（固定位置），true = 质量优先（每次换槽位）。 */
+    public boolean voidCaptureQuality = false;
 
     public static ExporterConfig get() {
         if (instance == null) {
