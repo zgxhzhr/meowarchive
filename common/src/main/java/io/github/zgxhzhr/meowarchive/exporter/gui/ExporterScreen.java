@@ -65,6 +65,9 @@ public final class ExporterScreen extends Screen {
     private WoodButton offscreenItemButton;
     private WoodButton captureButton;
     private WoodButton offscreenButton;
+    private WoodButton speedButton;
+    private WoodButton qualityButton;
+    private boolean voidQuality;
     private WoodButton startButton;
     private int hintY;
     private int itemModeLabelY;
@@ -236,6 +239,13 @@ public final class ExporterScreen extends Screen {
                 () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
                 .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN));
         hintY = modeY + 23;
+        voidQuality = ExporterConfig.get().voidCaptureQuality;
+        speedButton = addButton(new WoodButton(rightX, hintY, half, 20, "速度优先",
+                () -> setVoidQuality(false))
+                .withCheckBox(!voidQuality));
+        qualityButton = addButton(new WoodButton(rightX + rightW - half, hintY, half, 20, "质量优先",
+                () -> setVoidQuality(true))
+                .withCheckBox(voidQuality));
 
         int gap = 8;
         int closeW = 72;
@@ -271,6 +281,19 @@ public final class ExporterScreen extends Screen {
         }
         if (offscreenButton != null) {
             offscreenButton.setChecked(mode == EntityRenderMode.OFFSCREEN);
+        }
+    }
+
+    /** 切换虚空拍照位置策略（速度优先/质量优先），并立刻写入配置。 */
+    private void setVoidQuality(boolean quality) {
+        voidQuality = quality;
+        ExporterConfig.get().voidCaptureQuality = quality;
+        ExporterConfig.save();
+        if (speedButton != null) {
+            speedButton.setChecked(!quality);
+        }
+        if (qualityButton != null) {
+            qualityButton.setChecked(quality);
         }
     }
 
@@ -410,10 +433,9 @@ public final class ExporterScreen extends Screen {
         renderList(mouseX, mouseY);
         renderStatus();
         renderBrightnessSlider(mouseX, mouseY);
-        // 渲染方式的分组标题与提示：物品、实体各自一组，效果不理想时可以切换
+        // 渲染方式的分组标题：物品、实体各自一组，效果不理想时可以切换
         font.draw("物品", rightX, itemModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR);
         font.draw("实体", rightX, entityModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR);
-        font.draw("效果不理想时可切换渲染方式", rightX, hintY, MeowArchiveStyle.SUBTEXT_COLOR);
 
         super.render(mouseX, mouseY, partialTick);
     }

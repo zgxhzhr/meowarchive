@@ -40,6 +40,11 @@ public class ForgePlatformHelper implements IPlatformHelper {
                 .orElse(modId);
     }
 
+    @Override
+    public String loaderName() {
+        return "forge";
+    }
+
     /** 1.14.4 的流体信息挂在 FluidAttributes 上。 */
     @Override
     public String fluidTranslationKey(Fluid fluid) {
