@@ -13,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -66,9 +67,12 @@ public final class ExporterScreen extends Screen {
     private WoodButton offscreenItemButton;
     private WoodSlider brightnessSlider;
     private WoodButton startButton;
-    private int hintY;
-    private int itemModeLabelY;
-    private int entityModeLabelY;
+    /** false = 速度优先（固定位置），true = 质量优先（每次换槽位）。 */
+    private boolean voidQuality;
+    private WoodButton speedButton;
+    private WoodButton qualityButton;
+    private int voidLabelY;
+    private boolean tooSmall;
 
     private int panelX;
     private int panelY;
@@ -149,98 +153,129 @@ public final class ExporterScreen extends Screen {
         });
         refreshNamespaces();
 
-        int y = contentTop + 13;
-        modeButton = addRenderableWidget(new WoodButton(rightX, y, rightW, 20, modeLabel(), () -> {
-            mode = switch (mode) {
-                case FULL -> ExportMode.JSON_ONLY;
-                case JSON_ONLY -> ExportMode.ICONS_ONLY;
-                default -> ExportMode.FULL;
-            };
-            modeButton.setMessage(modeLabel());
-        }));
-
-        int half = (rightW - 8) / 2;
-        itemsButton = addRenderableWidget(new WoodButton(rightX, y + 25, half, 20,
-                Component.literal("物品 / 方块"), () -> {
-            items = !items;
-            itemsButton.setChecked(items);
-        }).withCheckBox(items));
-        entitiesButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y + 25, half, 20,
-                Component.literal("实体"), () -> {
-            entities = !entities;
-            entitiesButton.setChecked(entities);
-        }).withCheckBox(entities));
-        effectsButton = addRenderableWidget(new WoodButton(rightX, y + 50, half, 20,
-                Component.literal("效果"), () -> {
-            effects = !effects;
-            effectsButton.setChecked(effects);
-        }).withCheckBox(effects));
-        fluidsButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y + 50, half, 20,
-                Component.literal("流体"), () -> {
-            fluids = !fluids;
-            fluidsButton.setChecked(fluids);
-        }).withCheckBox(fluids));
-
-        size32Button = addRenderableWidget(new WoodButton(rightX, y + 75, half, 20,
-                Component.literal("32×32"), () -> {
-            size32 = !size32;
-            size32Button.setChecked(size32);
-        }).withCheckBox(size32));
-        size128Button = addRenderableWidget(new WoodButton(rightX + rightW - half, y + 75, half, 20,
-                Component.literal("128×128"), () -> {
-            size128 = !size128;
-            size128Button.setChecked(size128);
-        }).withCheckBox(size128));
-
-        addRenderableWidget(new WoodButton(rightX, y + 100, half, 20,
-                Component.literal("单个图标…"), () ->
-                Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
-        animatedButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y + 100, half, 20,
-                Component.literal("动图导出"), () -> {
-            animated = !animated;
-            ExporterConfig.get().animatedIcons = animated;
-            ExporterConfig.save();
-            animatedButton.setChecked(animated);
-        }).withCheckBox(animated));
-
-        int resetW = 40;
-        brightnessSlider = addRenderableWidget(new WoodSlider(rightX, y + 125, rightW - resetW - 4,
-                Component.literal("图标亮度"), 0.5F, 3.0F, ExporterConfig.get().iconBrightness,
-                v -> String.format(Locale.ROOT, "%.2f×", v),
-                v -> ExporterConfig.get().iconBrightness = v));
-        addRenderableWidget(new WoodButton(rightX + rightW - resetW, y + 125, resetW, 20,
-                Component.literal("默认"), () -> {
-            ExporterConfig.get().iconBrightness = 1.0F;
-            brightnessSlider.setValueSilently(1.0F);
-            ExporterConfig.save();
-        }));
-
-        // 物品渲染方式：二选一（单选），组标题画在按钮上方
         itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
-        itemModeLabelY = y + 149;
-        int itemModeY = y + 159;
-        vanillaItemButton = addRenderableWidget(new WoodButton(rightX, itemModeY, half, 20,
-                Component.literal(ItemRenderMode.VANILLA.label),
-                () -> setItemRenderMode(ItemRenderMode.VANILLA))
-                .withCheckBox(itemRenderMode == ItemRenderMode.VANILLA));
-        offscreenItemButton = addRenderableWidget(new WoodButton(rightX + rightW - half, itemModeY, half, 20,
-                Component.literal(ItemRenderMode.OFFSCREEN.label),
-                () -> setItemRenderMode(ItemRenderMode.OFFSCREEN))
-                .withCheckBox(itemRenderMode == ItemRenderMode.OFFSCREEN));
-
-        // 实体渲染方式：二选一（单选），组标题画在按钮上方
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
-        entityModeLabelY = y + 183;
-        int modeY = y + 193;
-        captureButton = addRenderableWidget(new WoodButton(rightX, modeY, half, 20,
-                Component.literal(EntityRenderMode.CAPTURE.label),
-                () -> setEntityRenderMode(EntityRenderMode.CAPTURE))
-                .withCheckBox(entityRenderMode == EntityRenderMode.CAPTURE));
-        offscreenButton = addRenderableWidget(new WoodButton(rightX + rightW - half, modeY, half, 20,
-                Component.literal(EntityRenderMode.OFFSCREEN.label),
-                () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
-                .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN));
-        hintY = modeY + 23;
+        voidQuality = ExporterConfig.get().voidCaptureQuality;
+
+        // 右侧选项按可用高度压缩：大 GUI 缩放下固定 20px 行高会和底部状态/操作区重叠。
+        // 亮度滑条固定 22px，其余 8 行按剩余空间取 13~20px。
+        int rowGap = height >= 340 ? 5 : 2;
+        int sliderH = 22;
+        int labelH = 10;
+        int rowTop = contentTop + 13;
+        int rowAvail = statusY - 6 - rowTop;
+        int rowH = Math.max(12, Math.min(20,
+                (rowAvail - sliderH - labelH - 8 * rowGap) / 8));
+        tooSmall = rowAvail < 8 * 12 + 8 * 2 + sliderH + labelH;
+        if (!tooSmall) {
+            int y = rowTop;
+            modeButton = addRenderableWidget(new WoodButton(rightX, y, rightW, rowH, modeLabel(), () -> {
+                mode = switch (mode) {
+                    case FULL -> ExportMode.JSON_ONLY;
+                    case JSON_ONLY -> ExportMode.ICONS_ONLY;
+                    default -> ExportMode.FULL;
+                };
+                modeButton.setMessage(modeLabel());
+            }));
+            y += rowH + rowGap;
+
+            int half = (rightW - 8) / 2;
+            itemsButton = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
+                    Component.literal("物品 / 方块"), () -> {
+                items = !items;
+                itemsButton.setChecked(items);
+            }).withCheckBox(items));
+            entitiesButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    Component.literal("实体"), () -> {
+                entities = !entities;
+                entitiesButton.setChecked(entities);
+            }).withCheckBox(entities));
+            y += rowH + rowGap;
+
+            effectsButton = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
+                    Component.literal("效果"), () -> {
+                effects = !effects;
+                effectsButton.setChecked(effects);
+            }).withCheckBox(effects));
+            fluidsButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    Component.literal("流体"), () -> {
+                fluids = !fluids;
+                fluidsButton.setChecked(fluids);
+            }).withCheckBox(fluids));
+            y += rowH + rowGap;
+
+            size32Button = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
+                    Component.literal("32×32"), () -> {
+                size32 = !size32;
+                size32Button.setChecked(size32);
+            }).withCheckBox(size32));
+            size128Button = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    Component.literal("128×128"), () -> {
+                size128 = !size128;
+                size128Button.setChecked(size128);
+            }).withCheckBox(size128));
+            y += rowH + rowGap;
+
+            addRenderableWidget(new WoodButton(rightX, y, half, rowH,
+                    Component.literal("单个图标…"), () ->
+                    Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
+            animatedButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    Component.literal("动图导出"), () -> {
+                animated = !animated;
+                ExporterConfig.get().animatedIcons = animated;
+                ExporterConfig.save();
+                animatedButton.setChecked(animated);
+            }).withCheckBox(animated));
+            y += rowH + rowGap;
+
+            int resetW = 40;
+            brightnessSlider = addRenderableWidget(new WoodSlider(rightX, y, rightW - resetW - 4,
+                    Component.literal("图标亮度"), 0.5F, 3.0F, ExporterConfig.get().iconBrightness,
+                    v -> String.format(Locale.ROOT, "%.2f×", v),
+                    v -> ExporterConfig.get().iconBrightness = v));
+            addRenderableWidget(new WoodButton(rightX + rightW - resetW, y + (sliderH - rowH) / 2,
+                    resetW, rowH, Component.literal("默认"), () -> {
+                ExporterConfig.get().iconBrightness = 1.0F;
+                brightnessSlider.setValueSilently(1.0F);
+                ExporterConfig.save();
+            }));
+            y += sliderH + rowGap;
+
+            // 物品渲染方式：二选一（单选），组名写进按钮，省掉单独的分组标题行
+            vanillaItemButton = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
+                    Component.literal("物品：" + ItemRenderMode.VANILLA.label),
+                    () -> setItemRenderMode(ItemRenderMode.VANILLA))
+                    .withCheckBox(itemRenderMode == ItemRenderMode.VANILLA));
+            offscreenItemButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    Component.literal("物品：" + ItemRenderMode.OFFSCREEN.label),
+                    () -> setItemRenderMode(ItemRenderMode.OFFSCREEN))
+                    .withCheckBox(itemRenderMode == ItemRenderMode.OFFSCREEN));
+            y += rowH + rowGap;
+
+            // 实体渲染方式：二选一（单选）
+            captureButton = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
+                    Component.literal("实体：" + EntityRenderMode.CAPTURE.label),
+                    () -> setEntityRenderMode(EntityRenderMode.CAPTURE))
+                    .withCheckBox(entityRenderMode == EntityRenderMode.CAPTURE));
+            offscreenButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    Component.literal("实体：" + EntityRenderMode.OFFSCREEN.label),
+                    () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
+                    .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN));
+            y += rowH + rowGap;
+
+            // 虚空拍照位置：速度优先=固定位置（原行为），质量优先=每次换槽位
+            // 单独标题说明这两个选项只影响实体的虚空拍照
+            voidLabelY = y;
+            y += labelH;
+            speedButton = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
+                    Component.literal("速度优先"), () -> setVoidQuality(false))
+                    .withCheckBox(!voidQuality));
+            qualityButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    Component.literal("质量优先"), () -> setVoidQuality(true))
+                    .withCheckBox(voidQuality));
+            speedButton.setTooltip(Tooltip.create(Component.literal("仅影响实体虚空拍照：固定位置，速度更快")));
+            qualityButton.setTooltip(Tooltip.create(Component.literal("仅影响实体虚空拍照：每次换位置，减少残留影响")));
+        }
 
         int gap = 8;
         int closeW = 72;
@@ -280,6 +315,19 @@ public final class ExporterScreen extends Screen {
         }
         if (offscreenButton != null) {
             offscreenButton.setChecked(mode == EntityRenderMode.OFFSCREEN);
+        }
+    }
+
+    /** 切换虚空拍照位置策略（互斥单选），并立刻写入配置。 */
+    private void setVoidQuality(boolean quality) {
+        voidQuality = quality;
+        ExporterConfig.get().voidCaptureQuality = quality;
+        ExporterConfig.save();
+        if (speedButton != null) {
+            speedButton.setChecked(!quality);
+        }
+        if (qualityButton != null) {
+            qualityButton.setChecked(quality);
         }
     }
 
@@ -414,13 +462,15 @@ public final class ExporterScreen extends Screen {
         renderList(graphics, mouseX, mouseY);
         renderStatus(graphics);
 
-        // 渲染方式的分组标题与提示：物品、实体各自一组，效果不理想时可以切换
-        graphics.drawString(font, MeowArchiveStyle.clamp(font, "物品", rightW),
-                rightX, itemModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR, false);
-        graphics.drawString(font, MeowArchiveStyle.clamp(font, "实体", rightW),
-                rightX, entityModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR, false);
-        graphics.drawString(font, MeowArchiveStyle.clamp(font, "效果不理想时可切换渲染方式", rightW),
-                rightX, hintY, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        if (tooSmall) {
+            String tip = "界面高度不足，请降低 GUI 缩放";
+            graphics.drawString(font, MeowArchiveStyle.clamp(font, tip, rightW),
+                    rightX, contentTop + 13, MeowArchiveStyle.DANGER, false);
+        } else {
+            graphics.drawString(font,
+                    MeowArchiveStyle.clamp(font, "虚空拍照（仅实体）", rightW),
+                    rightX, voidLabelY, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        }
 
         super.render(graphics, mouseX, mouseY, partialTick);
     }
