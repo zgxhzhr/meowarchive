@@ -1,0 +1,134 @@
+# Meow Archive Exporter
+
+Minecraft **26.2 / Fabric 与 NeoForge** 模组：在游戏内导出物品、方块、实体、BUFF/DEBUFF 的图标与数据，JSON 字段按模组资料页展示需要导出。导出功能只在客户端运行；因为模组注册了物品「喵呜机」，它不是纯客户端模组。
+
+MIT License。
+
+## 功能
+
+- 物品 / 方块（BlockItem）图标：32×32、128×128，GUI 内真实渲染
+- 实体图标：128×128 离屏渲染，按模型实际像素外廓裁剪并居中，失败/空白会标记
+- 技术性实体（中英文名都缺失，如内部辅助实体）直接跳过，不写入 JSON
+- BUFF / DEBUFF 图标：直接读取 `textures/mob_effect/<id>.png` 原图，NEAREST 放大，并校验颜色数
+- 物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 为每行一条的 JSON
+- 效果 `<ns>/<ns>_effects.json` 为缩进的 JSON 数组，字段见源码注释
+- 预览页 `<ns>/preview.html`：单文件、图标内嵌，可筛选/搜索，点卡片复制注册名
+- 失败、无可见模型与可疑条目写入 `failures.txt`，`status.json` 同步列出注册名与原因
+- 进度、日志、错误都在界面内显示
+
+## 使用
+
+1. 把 jar 放进 `mods/`。Fabric 端需要 Fabric API，NeoForge 端无需额外前置。
+2. 进入一个世界。
+3. 输入 `/meowarchive` 或手持喵呜机右键打开导出器。
+4. 左侧点选命名空间；右侧选择模式、类型、尺寸。
+5. 点「开始导出」。导出期间会自动放开鼠标，不会把光标锁在窗口里。
+
+### 四种模式
+
+| 模式 | 行为 |
+|---|---|
+| 完整导出（JSON + 图标） | 渲染图标、写 `<namespace>/icons` PNG，并写出 JSON |
+| 只导出 JSON | 不写 PNG/GIF 文件；图标仍会按 32/128 渲染，并以 base64 内嵌到 JSON 的图标字段，同时生成预览页 |
+| 只导出图标 | 只写 `<namespace>/icons` PNG，不写 JSON |
+| 导出单个图标 | 打开条目搜索列表，选一个物品/实体/效果，只导它的图 |
+
+### 输出
+
+默认在 `.minecraft/meowarchive-export/`，可在 `config/meowarchive.json` 改 `outputDir`。
+
+```text
+meowarchive-export/
+├─ status.json
+├─ failures.txt                  失败/无可见模型/可疑明细，无异常时不生成
+└─ <namespace>/
+   ├─ <namespace>_items.json     物品，每行一条 JSON
+   ├─ <namespace>_entities.json  实体，每行一条 JSON
+   ├─ <namespace>_effects.json   效果，JSON 数组
+   ├─ <namespace>_fluids.json    流体，每行一条 JSON
+   ├─ preview.html               单文件预览页，图标内嵌
+   └─ icons/<path>_32.png
+      icons/<path>_128.png
+```
+
+### 自动导出
+
+不想每次手动点按钮时，可以把参数写进 `config/meowarchive-auto.json`。文件存在且 `namespace` 不为空时，客户端进入世界后会自动执行一次完整导出。
+
+```json
+{
+  "namespace": "minecraft",
+  "world": "meow-export",
+  "targets": ["items", "entities", "effects", "fluids"],
+  "sizes": [32, 128],
+  "outputDir": "meowarchive-export",
+  "effectNeutral": "BUFF",
+  "embedIcons": true,
+  "animatedIcons": true,
+  "iconBrightness": 1.0,
+  "autoConfirm": true,
+  "exitWhenDone": false
+}
+```
+
+`world` 可省略，省略时需要自己先进入世界。
+
+| 字段 | 说明 |
+|---|---|
+| `namespace` | 要导出的命名空间，必填；留空即关闭自动导出 |
+| `world` | 启动后自动进入该名字的存档；存档不存在时自动新建超平坦创造世界 |
+| `targets` | 导出类型：`items`、`entities`、`effects`、`fluids`，缺省四类全导 |
+| `sizes` | 图标尺寸列表，缺省 `[32, 128]` |
+| `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
+| `effectNeutral` | 状态效果导出名，默认 `BUFF` |
+| `embedIcons` | 是否把图标内嵌进 JSON 与预览页，默认 `true`（当前版本固定内嵌） |
+| `animatedIcons` | 是否额外导出动画 GIF，默认 `true` |
+| `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
+| `autoConfirm` | 自动确认启动提示，默认 `true` |
+| `exitWhenDone` | 导出结束后关闭客户端，默认 `false` |
+
+自动配置只覆盖本次运行的内存值，不会写回 `config/meowarchive.json`。
+
+## 构建
+
+需要 JDK 25。仓库采用 MultiLoader 结构，已实现 Fabric 与 NeoForge 客户端。
+
+```bash
+./gradlew :fabric:build
+./gradlew :neoforge:build
+```
+
+产物分别在 `fabric/build/libs/` 与 `neoforge/build/libs/`。
+
+开发客户端：
+
+```bash
+./gradlew :fabric:runClient
+./gradlew :neoforge:runClient
+```
+
+## 项目结构
+
+```text
+build-logic/  构建约定插件
+common/       与加载器无关的导出逻辑（扫描、离屏渲染、JSON 写出、界面）
+fabric/       Fabric 入口、命令、平台服务实现
+neoforge/     NeoForge 入口、命令、平台服务实现
+```
+
+图标渲染基于当前版本的提交节点管线：新建 RGBA 纹理、以正交投影提交物品/实体模型、GPU 异步回读后转 PNG；
+物品使用与物品图集一致的姿态，实体使用与实体预览（PIP）一致的姿态。
+
+## 已知限制
+
+- 支持 26.2 的 Fabric 与 NeoForge。导出在客户端执行；模组注册了物品「喵呜机」，不是纯客户端模组，客户端与服务端需保持一致。
+- 实体渲染器如果依赖乘客、坐骑、特殊 AI 状态，可能渲染不出来，会在数据里标记。
+- 末影龙这类翼展远大于身高的实体按最长边适配，图中会偏扁。
+- 物品图标取默认 ItemStack，不导出 NBT / 组件变体。
+- 配方、附魔暂不导出。
+
+## 许可
+
+- 本仓库代码：MIT，见 [LICENSE](LICENSE)。
+- 物品贴图 `assets/meowarchive/textures/item/miao_wu_ji.png` 为项目作者自制素材，随本仓库以 MIT 授权。
+- Fabric API 为运行时依赖，不打包。
