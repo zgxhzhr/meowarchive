@@ -44,6 +44,11 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
         return !FMLEnvironment.production;
     }
 
+    @Override
+    public String loaderName() {
+        return "neoforge";
+    }
+
     /** NeoForge 把流体信息挂在 FluidType 上，比原版多一层。 */
     @Override
     public String fluidTranslationKey(Fluid fluid) {
