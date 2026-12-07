@@ -47,6 +47,11 @@ public class ForgePlatformHelper implements IPlatformHelper {
         return !FMLLoader.isProduction();
     }
 
+    @Override
+    public String loaderName() {
+        return "forge";
+    }
+
     /** Forge 1.15.2 把流体信息挂在 FluidAttributes 上。 */
     @Override
     public String fluidTranslationKey(Fluid fluid) {
