@@ -12,15 +12,15 @@
       "projectName": "neoforge",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@E:\\AAA\\mc\\1.20.4\\neoforge\\build\\moddev\\clientRunProgramArgs.txt"
+        "@E:\\Mod\\MeowArchive\\1.20.4\\neoforge\\build\\moddev\\clientRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@E:\\AAA\\mc\\1.20.4\\neoforge\\build\\moddev\\clientRunVmArgs.txt",
-        "-Dfml.modFolders\u003dmeowarchive%%E:\\AAA\\mc\\1.20.4\\neoforge\\bin\\main"
+        "@E:\\Mod\\MeowArchive\\1.20.4\\neoforge\\build\\moddev\\clientRunVmArgs.txt",
+        "-Dfml.modFolders\u003dmeowarchive%%E:\\Mod\\MeowArchive\\1.20.4\\neoforge\\bin\\main"
       ],
       "cwd": "${workspaceFolder}\\neoforge\\run",
       "env": {
-        "MOD_CLASSES": "meowarchive%%E:\\AAA\\mc\\1.20.4\\neoforge\\bin\\main"
+        "MOD_CLASSES": "meowarchive%%E:\\Mod\\MeowArchive\\1.20.4\\neoforge\\bin\\main"
       },
       "console": "internalConsole",
       "shortenCommandLine": "none"
@@ -36,15 +36,15 @@
       "projectName": "neoforge",
       "mainClass": "net.neoforged.devlaunch.Main",
       "args": [
-        "@E:\\AAA\\mc\\1.20.4\\neoforge\\build\\moddev\\serverRunProgramArgs.txt"
+        "@E:\\Mod\\MeowArchive\\1.20.4\\neoforge\\build\\moddev\\serverRunProgramArgs.txt"
       ],
       "vmArgs": [
-        "@E:\\AAA\\mc\\1.20.4\\neoforge\\build\\moddev\\serverRunVmArgs.txt",
-        "-Dfml.modFolders\u003dmeowarchive%%E:\\AAA\\mc\\1.20.4\\neoforge\\bin\\main"
+        "@E:\\Mod\\MeowArchive\\1.20.4\\neoforge\\build\\moddev\\serverRunVmArgs.txt",
+        "-Dfml.modFolders\u003dmeowarchive%%E:\\Mod\\MeowArchive\\1.20.4\\neoforge\\bin\\main"
       ],
       "cwd": "${workspaceFolder}\\neoforge\\run",
       "env": {
-        "MOD_CLASSES": "meowarchive%%E:\\AAA\\mc\\1.20.4\\neoforge\\bin\\main"
+        "MOD_CLASSES": "meowarchive%%E:\\Mod\\MeowArchive\\1.20.4\\neoforge\\bin\\main"
       },
       "console": "internalConsole",
       "shortenCommandLine": "none"
