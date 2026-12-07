@@ -44,6 +44,11 @@ public class FabricPlatformHelper implements IPlatformHelper {
         return FabricLoader.getInstance().isDevelopmentEnvironment();
     }
 
+    @Override
+    public String loaderName() {
+        return "fabric";
+    }
+
     /**
      * Fabric 没有流体翻译键接口，交由 RegistryScanner 按 fluid / block / 桶物品的候选键猜测。
      */
