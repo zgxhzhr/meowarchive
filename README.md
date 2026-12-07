@@ -7,7 +7,8 @@ MIT License。
 ## 功能
 
 - 物品 / 方块（BlockItem）图标：32×32、128×128，GUI 内真实渲染
-- 实体图标：128×128 离屏渲染，失败/空白会标记
+- 实体图标：默认虚空拍照（真实召唤实体并由完整渲染管线绘制），可切换为 128×128 离屏渲染；失败/空白会标记
+- 虚空拍照默认「速度优先」固定机位；可在导出界面切到「质量优先」，每次换新槽位并每 tick 清理当前区域
 - 技术性实体（中英文名都缺失，如内部辅助实体）直接跳过，不写入 JSON
 - BUFF / DEBUFF 图标：直接读取 `textures/mob_effect/<id>.png` 原图，NEAREST 放大，并校验颜色数
 - 物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 为每行一条的 JSON
@@ -67,7 +68,10 @@ meowarchive-export/
   "animatedIcons": true,
   "iconBrightness": 1.0,
   "autoConfirm": true,
-  "exitWhenDone": false
+  "exitWhenDone": false,
+  "requiredMods": ["fabric-api"],
+  "loader": "fabric",
+  "minMemoryMb": 1024
 }
 ```
 
@@ -76,7 +80,7 @@ meowarchive-export/
 | 字段 | 说明 |
 |---|---|
 | `namespace` | 要导出的命名空间，必填；留空即关闭自动导出 |
-| `world` | 启动后自动进入该名字的存档，省掉手动点「单人游戏」 |
+| `world` | 启动后自动进入该名字的存档；存档不存在时自动新建超平坦创造世界 |
 | `targets` | 导出类型：`items`、`entities`、`effects`、`fluids`，缺省四类全导 |
 | `sizes` | 图标尺寸列表，缺省 `[32, 128]` |
 | `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
@@ -86,10 +90,19 @@ meowarchive-export/
 | `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
 | `autoConfirm` | 自动确认启动提示，默认 `true` |
 | `exitWhenDone` | 导出结束后关闭客户端，默认 `false` |
+| `requiredMods` | 预检要求必须加载的模组 id 数组，缺省不检查 |
+| `loader` | 预检期望的加载器（`fabric` / `forge`），留空不检查 |
+| `minMemoryMb` | 预检要求的最小最大堆（MB），默认 1024；设为 0 跳过 |
 
 自动配置只覆盖本次运行的内存值，不会写回 `config/meowarchive.json`。
 
 `timeoutSeconds`：无人值守超时秒数，默认 600，超时后强制收尾。
+
+退出码：`0` 成功，`1` 导出失败，`2` 进世界失败，`3` 超时，`4` 预检失败。仅当 `exitWhenDone` 为 `true` 时关闭客户端；预检失败但未开启退出时，只停用自动导出并保留客户端。
+
+启动前预检会检查 Java 版本、加载器、必需前置模组、最大堆和输出目录，结果写入 `events.jsonl` 的 `preflight` / `preflight_failed` 事件。`requiredMods`、`loader`、`minMemoryMb` 也可用系统属性 `-Dmeowarchive.requiredMods=fabric-api,forge`、`-Dmeowarchive.loader=fabric`、`-Dmeowarchive.minMemoryMb=2048` 覆盖。
+
+虚空拍照相关配置在 `config/meowarchive.json`：`voidCapture`（默认 `true`）控制是否启用真实实体拍照，关闭后实体全部走离屏渲染；`voidCaptureQuality`（默认 `false`）为 `false` 时固定机位（速度优先），为 `true` 时每次拍照换槽位并逐 tick 清理（质量优先）。拍照期间会锁定第一人称、FOV、动态 FOV、视角摇晃并释放鼠标，导出结束自动还原。
 
 ## 构建
 
