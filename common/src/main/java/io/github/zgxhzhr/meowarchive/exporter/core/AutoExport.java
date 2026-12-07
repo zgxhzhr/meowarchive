@@ -10,20 +10,42 @@ import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.GenericDirtMessageScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldDimensions;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.List;
 import java.util.ArrayList;
+import java.util.function.Function;
 
 /**
  * 开发/回归用自动导出。存在 config/meowarchive-auto.json 时，进入世界后自动跑一次。
  * 这不是 agent 协议，只是用来在没有输入设备的情况下验证导出链路。
  */
 public final class AutoExport {
+    /** 自动流程退出码：0 成功，1 导出失败，2 进世界失败，3 超时，4 预检失败。 */
+    private static final int EXIT_OK = 0;
+    private static final int EXIT_EXPORT_FAILED = 1;
+    private static final int EXIT_ENTRY_FAILED = 2;
+    private static final int EXIT_TIMEOUT = 3;
+    private static final int EXIT_PREFLIGHT_FAILED = 4;
+    private static final String EVENTS_FILE = "events.jsonl";
+
     private static final Gson GSON = new Gson();
+    private static final long RUN_ID = System.currentTimeMillis();
     private static boolean loaded;
     private static boolean autoConfirm = true;
     /** 自动导出可覆盖的手动选项：类型与尺寸。 */
@@ -33,8 +55,15 @@ public final class AutoExport {
     private static String namespace = "";
     private static String world = "";
     private static boolean exitWhenDone;
+    /** 预检可选的硬性要求；requiredMods 为空、loader 为空、minMemoryMb 为 0 时跳过对应检查。 */
+    private static String[] requiredMods = new String[0];
+    private static String expectedLoader = "";
+    private static int minMemoryMb = 1024;
+    private static boolean preflightOk = true;
     private static boolean started;
     private static boolean finished;
+    private static boolean exitEmitted;
+    private static int exitCode = EXIT_OK;
     private static boolean worldAttempted;
     private static boolean tickLogged;
     private static boolean worldDiagLogged;
@@ -62,6 +91,14 @@ public final class AutoExport {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
+        if (!preflightOk) {
+            // 预检失败：无人值守模式下按退出码 4 收尾，否则只停用自动流程、保留客户端
+            if (exitWhenDone) {
+                markFinished(EXIT_PREFLIGHT_FAILED);
+                maybeExit(mc);
+            }
+            return;
+        }
         if (mc.level == null) {
             if (!worldDiagLogged && ++worldDiagTicks > 100) {
                 worldDiagLogged = true;
@@ -70,6 +107,7 @@ public final class AutoExport {
                         mc.getOverlay() == null ? "null" : mc.getOverlay().getClass().getName());
             }
             openWorldIfIdle(mc);
+            maybeExit(mc);
             return;
         }
         if (!started) {
@@ -77,6 +115,12 @@ public final class AutoExport {
                 return;
             }
             if (++waitTicks < 40) {
+                return;
+            }
+            if (namespace.isBlank()) {
+                // 只配置了 world 时只负责进世界，不做导出
+                started = true;
+                finish(EXIT_OK);
                 return;
             }
             started = true;
@@ -96,16 +140,71 @@ public final class AutoExport {
             String error = ExportService.get().start(request);
             if (error != null) {
                 ExporterLog.LOG.error("自动导出启动失败: {}", error);
-                finish();
+                JsonObject detail = new JsonObject();
+                detail.addProperty("error", error);
+                event("export_failed", detail);
+                markFinished(EXIT_EXPORT_FAILED);
+            } else {
+                JsonObject detail = new JsonObject();
+                detail.addProperty("namespace", namespace);
+                JsonArray kinds = new JsonArray();
+                for (Target.Kind kind : request.kinds) {
+                    kinds.add(kind.name().toLowerCase(Locale.ROOT));
+                }
+                detail.add("targets", kinds);
+                JsonArray sizes = new JsonArray();
+                for (int size : request.sizes) {
+                    sizes.add(size);
+                }
+                detail.add("sizes", sizes);
+                event("export_start", detail);
             }
             return;
         }
         if (!finished && !ExportService.get().isRunning()) {
-            finish();
+            finish(ExportService.get().error().isEmpty() ? EXIT_OK : EXIT_EXPORT_FAILED);
         }
-        if (finished && exitWhenDone && System.currentTimeMillis() - finishedAt > 3000L) {
-            ExporterLog.LOG.info("自动导出结束，关闭客户端");
+        maybeExit(mc);
+    }
+
+    /** 追加一行 events.jsonl。写失败只记日志，绝不影响导出。 */
+    static void event(String name, JsonObject detail) {
+        JsonObject line = new JsonObject();
+        line.addProperty("ts", Instant.now().toString());
+        line.addProperty("run", RUN_ID);
+        line.addProperty("event", name);
+        if (detail != null) {
+            for (String key : detail.keySet()) {
+                line.add(key, detail.get(key));
+            }
+        }
+        try {
+            Path dir = ExporterConfig.get().outputPath();
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve(EVENTS_FILE), GSON.toJson(line) + System.lineSeparator(),
+                    StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Exception e) {
+            ExporterLog.LOG.warn("写入 events.jsonl 失败: {}", e.toString());
+        }
+    }
+
+    /** 收尾后统一决定退出码；只有 exitWhenDone 为真才真正关闭客户端。 */
+    private static void maybeExit(Minecraft mc) {
+        if (!finished || !exitWhenDone || exitEmitted) {
+            return;
+        }
+        if (System.currentTimeMillis() - finishedAt <= 3000L) {
+            return;
+        }
+        exitEmitted = true;
+        JsonObject detail = new JsonObject();
+        detail.addProperty("code", exitCode);
+        event("exit", detail);
+        ExporterLog.LOG.info("自动导出结束，关闭客户端（exit={}）", exitCode);
+        try {
             mc.stop();
+        } finally {
+            System.exit(exitCode);
         }
     }
 
@@ -127,16 +226,58 @@ public final class AutoExport {
             return;
         }
         worldAttempted = true;
-        if (!mc.getLevelSource().levelExists(world)) {
-            ExporterLog.LOG.warn("自动世界不存在: {}", world);
-            return;
+        try {
+            if (mc.getLevelSource().levelExists(world)) {
+                ExporterLog.LOG.info("自动打开世界：{}", world);
+                JsonObject detail = new JsonObject();
+                detail.addProperty("action", "load");
+                detail.addProperty("world", world);
+                event("world", detail);
+                mc.createWorldOpenFlows().checkForBackupAndLoad(world, () -> mc.setScreen(new TitleScreen()));
+                return;
+            }
+            LevelSettings settings = new LevelSettings(world, GameType.CREATIVE, false, Difficulty.NORMAL,
+                    true, new GameRules(), WorldDataConfiguration.DEFAULT);
+            Function<RegistryAccess, WorldDimensions> dims = ra ->
+                    ra.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.FLAT)
+                            .value().createWorldDimensions();
+            ExporterLog.LOG.info("自动新建超平坦创造世界：{}", world);
+            JsonObject detail = new JsonObject();
+            detail.addProperty("action", "create");
+            detail.addProperty("world", world);
+            event("world", detail);
+            mc.createWorldOpenFlows().createFreshLevel(world, settings, WorldOptions.defaultWithRandomSeed(), dims,
+                    new TitleScreen());
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("自动进入世界失败: {}", t.toString());
+            JsonObject detail = new JsonObject();
+            detail.addProperty("world", world);
+            detail.addProperty("error", t.toString());
+            event("world_failed", detail);
+            markFinished(EXIT_ENTRY_FAILED);
         }
-        ExporterLog.LOG.info("自动打开世界 {}（当前界面 {}）", world, mc.screen.getClass().getSimpleName());
-        mc.createWorldOpenFlows().checkForBackupAndLoad(world, () -> mc.setScreen(new TitleScreen()));
     }
 
-    private static void finish() {
+    private static void finish(int code) {
+        if (finished) {
+            return;
+        }
+        markFinished(code);
+        JsonObject detail = new JsonObject();
+        detail.addProperty("state", code == EXIT_OK ? "DONE" : "FAILED");
+        detail.addProperty("failed", ExportService.get().failed());
+        detail.addProperty("noVisual", ExportService.get().noVisual());
+        detail.addProperty("suspect", ExportService.get().suspect());
+        detail.addProperty("message", ExportService.get().lastResult());
+        event("export_done", detail);
+    }
+
+    private static void markFinished(int code) {
+        if (finished) {
+            return;
+        }
         finished = true;
+        exitCode = code;
         finishedAt = System.currentTimeMillis();
     }
 
@@ -144,7 +285,6 @@ public final class AutoExport {
         loaded = true;
         AutoConfirmScreens.reset();
         Path path = Services.PLATFORM.gameDir().resolve("config").resolve("meowarchive-auto.json");
-        ExporterLog.LOG.info("AutoExport 读取配置 {}（存在={}）", path, Files.isRegularFile(path));
         if (Files.isRegularFile(path)) {
             try {
                 JsonObject json = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), JsonObject.class);
@@ -157,6 +297,11 @@ public final class AutoExport {
                     applyExportOverrides(json);
 
                     exitWhenDone = json.has("exitWhenDone") && json.get("exitWhenDone").getAsBoolean();
+                    requiredMods = stringsFrom(json, "requiredMods");
+                    expectedLoader = json.has("loader") ? json.get("loader").getAsString().trim() : "";
+                    if (json.has("minMemoryMb")) {
+                        minMemoryMb = Math.max(0, json.get("minMemoryMb").getAsInt());
+                    }
                 }
             } catch (Exception e) {
                 ExporterLog.LOG.warn("读取 meowarchive-auto.json 失败: {}", e.toString());
@@ -175,9 +320,65 @@ public final class AutoExport {
         if (!propConfirm.isEmpty()) {
             autoConfirm = Boolean.parseBoolean(propConfirm);
         }
-        if (!namespace.isBlank()) {
-            ExporterLog.LOG.info("自动导出已配置：namespace={}, exit={}", namespace, exitWhenDone);
+        String propMods = System.getProperty("meowarchive.requiredMods", "");
+        if (!propMods.isBlank()) {
+            List<String> values = new ArrayList<>();
+            for (String value : propMods.split(",")) {
+                if (!value.isBlank()) {
+                    values.add(value.trim());
+                }
+            }
+            requiredMods = values.toArray(new String[0]);
         }
+        String propLoader = System.getProperty("meowarchive.loader", "");
+        if (!propLoader.isBlank()) {
+            expectedLoader = propLoader.trim();
+        }
+        String propMemory = System.getProperty("meowarchive.minMemoryMb", "");
+        if (!propMemory.isBlank()) {
+            try {
+                minMemoryMb = Math.max(0, Integer.parseInt(propMemory.trim()));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (!namespace.isBlank() || !world.isBlank()) {
+            ExporterLog.LOG.info("自动导出已配置：namespace={}, world={}, exit={}", namespace, world, exitWhenDone);
+            JsonObject detail = new JsonObject();
+            detail.addProperty("namespace", namespace);
+            detail.addProperty("world", world);
+            detail.addProperty("exitWhenDone", exitWhenDone);
+            JsonArray targets = new JsonArray();
+            for (String target : autoTargets) {
+                targets.add(target);
+            }
+            detail.add("targets", targets);
+            JsonArray sizes = new JsonArray();
+            for (int size : autoSizes) {
+                sizes.add(size);
+            }
+            detail.add("sizes", sizes);
+            event("config", detail);
+            preflightOk = Preflight.run(namespace, world, exitWhenDone,
+                    expectedLoader, requiredMods, minMemoryMb);
+        }
+    }
+
+    /** 读取 auto 配置里的字符串数组；缺省返回空数组。 */
+    private static String[] stringsFrom(JsonObject json, String key) {
+        if (!json.has(key) || !json.get(key).isJsonArray()) {
+            return new String[0];
+        }
+        JsonArray array = json.getAsJsonArray(key);
+        List<String> values = new ArrayList<>();
+        for (JsonElement element : array) {
+            if (element != null && !element.isJsonNull()) {
+                String value = element.getAsString().trim();
+                if (!value.isEmpty()) {
+                    values.add(value);
+                }
+            }
+        }
+        return values.toArray(new String[0]);
     }
 
     /** 读取 auto 配置里的 targets；缺省时保持原来的四类。 */
