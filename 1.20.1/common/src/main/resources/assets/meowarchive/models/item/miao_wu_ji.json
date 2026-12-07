@@ -1,0 +1,26 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "meowarchive:item/miao_wu_ji/00"
+  },
+  "overrides": [
+    { "predicate": { "custom_model_data": 1 }, "model": "meowarchive:item/miao_wu_ji_01" },
+    { "predicate": { "custom_model_data": 2 }, "model": "meowarchive:item/miao_wu_ji_02" },
+    { "predicate": { "custom_model_data": 3 }, "model": "meowarchive:item/miao_wu_ji_03" },
+    { "predicate": { "custom_model_data": 4 }, "model": "meowarchive:item/miao_wu_ji_04" },
+    { "predicate": { "custom_model_data": 5 }, "model": "meowarchive:item/miao_wu_ji_05" },
+    { "predicate": { "custom_model_data": 6 }, "model": "meowarchive:item/miao_wu_ji_06" },
+    { "predicate": { "custom_model_data": 7 }, "model": "meowarchive:item/miao_wu_ji_07" },
+    { "predicate": { "custom_model_data": 8 }, "model": "meowarchive:item/miao_wu_ji_08" },
+    { "predicate": { "custom_model_data": 9 }, "model": "meowarchive:item/miao_wu_ji_09" },
+    { "predicate": { "custom_model_data": 10 }, "model": "meowarchive:item/miao_wu_ji_10" },
+    { "predicate": { "custom_model_data": 11 }, "model": "meowarchive:item/miao_wu_ji_11" },
+    { "predicate": { "custom_model_data": 12 }, "model": "meowarchive:item/miao_wu_ji_12" },
+    { "predicate": { "custom_model_data": 13 }, "model": "meowarchive:item/miao_wu_ji_13" },
+    { "predicate": { "custom_model_data": 14 }, "model": "meowarchive:item/miao_wu_ji_14" },
+    { "predicate": { "custom_model_data": 15 }, "model": "meowarchive:item/miao_wu_ji_15" },
+    { "predicate": { "custom_model_data": 16 }, "model": "meowarchive:item/miao_wu_ji_16" },
+    { "predicate": { "custom_model_data": 17 }, "model": "meowarchive:item/miao_wu_ji_17" },
+    { "predicate": { "custom_model_data": 18 }, "model": "meowarchive:item/miao_wu_ji_18" }
+  ]
+}

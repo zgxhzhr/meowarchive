@@ -1,0 +1,9 @@
+* text=auto
+
+*.jar binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.zip binary
+*.class binary

@@ -1,0 +1,464 @@
+package io.github.zgxhzhr.meowarchive.exporter.gui;
+
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.core.Target;
+import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.SpawnEggItem;
+
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * 单条图标导出：图标网格 + 搜索 + 类型选择 + 命名空间选择。
+ *
+ * <p>物品直接渲染物品图标（与原版物品栏一致），流体显示桶、效果显示颜色块，
+ * 实体优先显示刷怪蛋。命名空间不是浮层下拉，而是在网格区域就地展开列表，
+ * 避免物品图标渲染批次盖住浮层。
+ */
+public final class TargetPickerScreen extends Screen {
+    private static final int CELL = 20;
+    private static final int MAX_COLS = 12;
+    private static final int PAD = 14;
+    private static final int NS_ROW_H = 24;
+
+    private final Screen parent;
+    private final ExportRequest template;
+    private final List<Target> all = new ArrayList<>();
+    private final List<Target> filtered = new ArrayList<>();
+    private final List<String> namespaces = new ArrayList<>();
+    private final Map<String, String> namespaceNames = new HashMap<>();
+    private final Set<Target.Kind> kinds = EnumSet.allOf(Target.Kind.class);
+    private EditBox search;
+    private WoodButton nsButton;
+    private WoodButton itemsButton;
+    private WoodButton entitiesButton;
+    private WoodButton effectsButton;
+    private WoodButton fluidsButton;
+    private String selectedNamespace = "";
+    private boolean nsOpen;
+    private int nsScroll;
+    private int scroll;
+    private String message = "";
+
+    private int panelX;
+    private int panelY;
+    private int panelW;
+    private int panelH;
+    private int contentLeft;
+    private int contentRight;
+    private int gridX;
+    private int gridY;
+    private int gridW;
+    private int cols;
+    private int rows;
+    private int actionY;
+    private int nsX;
+    private int nsY;
+    private int nsW;
+
+    public TargetPickerScreen(Screen parent, ExportRequest template) {
+        super(Component.literal("选择要导出的条目"));
+        this.parent = parent;
+        this.template = template;
+    }
+
+    @Override
+    protected void init() {
+        all.clear();
+        try {
+            all.addAll(RegistryScanner.scan(template));
+        } catch (Throwable e) {
+            message = "扫描失败：" + e.getMessage();
+        }
+
+        panelW = Math.min(300, width - 32);
+        panelH = height - 32;
+        panelX = (width - panelW) / 2;
+        panelY = (height - panelH) / 2;
+        contentLeft = panelX + PAD;
+        contentRight = panelX + panelW - PAD;
+        int contentW = contentRight - contentLeft;
+
+        namespaceNames.clear();
+        Map<String, String> modIdByLower = new HashMap<>();
+        for (String id : Services.PLATFORM.loadedModIds()) {
+            modIdByLower.put(id.toLowerCase(Locale.ROOT), id);
+        }
+        for (Target target : all) {
+            String ns = target.namespace();
+            if (namespaceNames.containsKey(ns)) {
+                continue;
+            }
+            String modId = modIdByLower.get(ns.toLowerCase(Locale.ROOT));
+            namespaceNames.put(ns, modId == null ? ns : Services.PLATFORM.modName(modId));
+        }
+        rebuildNamespaces();
+
+        search = addRenderableWidget(new EditBox(font, contentLeft, panelY + 33,
+                contentW, 16, Component.literal("搜索")));
+        search.setHint(Component.literal("搜索中文名、英文名或注册名…"));
+        search.setMaxLength(128);
+        search.setResponder(text -> {
+            scroll = 0;
+            refresh();
+        });
+
+        nsX = contentLeft;
+        nsY = panelY + 53;
+        nsW = contentW;
+        nsButton = addRenderableWidget(new WoodButton(nsX, nsY, nsW, 20, nsLabel(), () -> {
+            nsOpen = !nsOpen;
+            nsScroll = 0;
+        }));
+
+        int gap = 4;
+        int kindW = (contentW - gap * 3) / 4;
+        int kindY = panelY + 77;
+        itemsButton = addRenderableWidget(new WoodButton(contentLeft, kindY, kindW, 20,
+                Component.literal("物品"), () -> toggleKind(Target.Kind.ITEM))
+                .withCheckBox(kinds.contains(Target.Kind.ITEM)));
+        entitiesButton = addRenderableWidget(new WoodButton(contentLeft + kindW + gap, kindY, kindW, 20,
+                Component.literal("实体"), () -> toggleKind(Target.Kind.ENTITY))
+                .withCheckBox(kinds.contains(Target.Kind.ENTITY)));
+        effectsButton = addRenderableWidget(new WoodButton(contentLeft + (kindW + gap) * 2, kindY, kindW, 20,
+                Component.literal("效果"), () -> toggleKind(Target.Kind.EFFECT))
+                .withCheckBox(kinds.contains(Target.Kind.EFFECT)));
+        fluidsButton = addRenderableWidget(new WoodButton(contentLeft + (kindW + gap) * 3, kindY, kindW, 20,
+                Component.literal("流体"), () -> toggleKind(Target.Kind.FLUID))
+                .withCheckBox(kinds.contains(Target.Kind.FLUID)));
+
+        actionY = panelY + panelH - PAD - 20;
+        gridY = panelY + 102;
+        cols = Math.max(1, Math.min(MAX_COLS, Math.max(CELL, contentW) / CELL));
+        gridW = cols * CELL;
+        gridX = panelX + (panelW - gridW) / 2;
+        rows = Math.max(2, (actionY - 16 - gridY) / CELL);
+
+        addRenderableWidget(new WoodButton(contentRight - 80, actionY, 80, 20,
+                Component.literal("返回"), this::onClose));
+        refresh();
+    }
+
+    private void toggleKind(Target.Kind kind) {
+        if (kinds.contains(kind)) {
+            if (kinds.size() == 1) {
+                return;
+            }
+            kinds.remove(kind);
+        } else {
+            kinds.add(kind);
+        }
+        itemsButton.setChecked(kinds.contains(Target.Kind.ITEM));
+        entitiesButton.setChecked(kinds.contains(Target.Kind.ENTITY));
+        effectsButton.setChecked(kinds.contains(Target.Kind.EFFECT));
+        fluidsButton.setChecked(kinds.contains(Target.Kind.FLUID));
+        nsOpen = false;
+        rebuildNamespaces();
+        scroll = 0;
+        refresh();
+    }
+
+    private void rebuildNamespaces() {
+        Set<String> set = new TreeSet<>();
+        for (Target target : all) {
+            if (kinds.contains(target.kind)) {
+                set.add(target.namespace());
+            }
+        }
+        namespaces.clear();
+        namespaces.addAll(set);
+        if (!selectedNamespace.isEmpty() && !namespaces.contains(selectedNamespace)) {
+            selectedNamespace = "";
+            if (nsButton != null) {
+                nsButton.setMessage(nsLabel());
+            }
+        }
+    }
+
+    private void refresh() {
+        String query = search == null ? "" : search.getValue().trim().toLowerCase(Locale.ROOT);
+        filtered.clear();
+        for (Target target : all) {
+            if (!kinds.contains(target.kind)) {
+                continue;
+            }
+            if (!selectedNamespace.isEmpty() && !selectedNamespace.equals(target.namespace())) {
+                continue;
+            }
+            String hay = (target.nameZh + " " + target.nameEn + " " + target.id).toLowerCase(Locale.ROOT);
+            if (query.isEmpty() || hay.contains(query)) {
+                filtered.add(target);
+            }
+        }
+        int maxScroll = Math.max(0, (filtered.size() + cols - 1) / cols - rows);
+        scroll = Math.min(scroll, maxScroll);
+    }
+
+    private Component nsLabel() {
+        return Component.literal("命名空间：" + (selectedNamespace.isEmpty() ? "全部" : selectedNamespace));
+    }
+
+    private int nsOptionCount() {
+        return namespaces.size() + 1;
+    }
+
+    private int nsListRows() {
+        return Math.max(1, rows * CELL / NS_ROW_H);
+    }
+
+    private void pick(Target target) {
+        ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
+        request.namespaces.addAll(template.namespaces);
+        request.kinds.addAll(template.kinds);
+        request.sizes.addAll(template.sizes);
+        request.singleTarget = target;
+        String error = ExportService.get().start(request);
+        if (error != null) {
+            message = error;
+            return;
+        }
+        Minecraft.getInstance().gui.setScreen(parent);
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        // 纯色底，不用原版模糊背景
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        graphics.fill(0, 0, width, height, MeowArchiveStyle.SCREEN_BG);
+        MeowArchiveStyle.panel(graphics, panelX, panelY, panelW, panelH);
+
+        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+
+        MeowArchiveStyle.centered(graphics, font, title.getString(), width / 2, panelY + 9, MeowArchiveStyle.HEADER_COLOR);
+        MeowArchiveStyle.separator(graphics, panelX + 10, panelX + panelW - 10, panelY + 25);
+
+        if (nsOpen) {
+            renderNamespaceList(graphics, mouseX, mouseY);
+        } else {
+            graphics.fill(gridX, gridY, gridX + gridW, gridY + rows * CELL, MeowArchiveStyle.LIST_BG);
+            graphics.outline(gridX, gridY, gridW, rows * CELL, 0x558B5A2B);
+            renderGrid(graphics, mouseX, mouseY);
+        }
+
+        String hint = nsOpen
+                ? "选择命名空间 · 滚轮翻页 · Esc 关闭"
+                : "共 " + filtered.size() + " 条 · 滚轮翻页 · 点击导出该条图标";
+        graphics.text(font, MeowArchiveStyle.clamp(font, hint, contentRight - contentLeft - 88),
+                contentLeft, actionY + 6, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        if (!message.isEmpty()) {
+            graphics.text(font, MeowArchiveStyle.clamp(font, message, contentRight - contentLeft - 88),
+                    contentLeft, actionY - 9, MeowArchiveStyle.DANGER, false);
+        }
+    }
+
+    private void renderNamespaceList(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        int listH = rows * CELL;
+        graphics.fill(gridX, gridY, gridX + gridW, gridY + listH, MeowArchiveStyle.LIST_BG);
+        graphics.outline(gridX, gridY, gridW, listH, MeowArchiveStyle.PANEL_BORDER);
+
+        int visibleRows = nsListRows();
+        int total = nsOptionCount();
+        graphics.enableScissor(gridX + 1, gridY + 1, gridX + gridW - 1, gridY + listH - 1);
+        for (int row = 0; row < visibleRows; row++) {
+            int option = nsScroll + row;
+            if (option >= total) {
+                break;
+            }
+            int rowY = gridY + 1 + row * NS_ROW_H;
+            String ns = option == 0 ? "" : namespaces.get(option - 1);
+            boolean isSelected = ns.equals(selectedNamespace);
+            boolean hover = MeowArchiveStyle.inRect(gridX + 1, rowY, gridW - 2, NS_ROW_H, mouseX, mouseY);
+            if (isSelected) {
+                graphics.fill(gridX + 1, rowY, gridX + gridW - 1, rowY + NS_ROW_H - 1,
+                        MeowArchiveStyle.ROW_SELECTED);
+            } else if (hover) {
+                graphics.fill(gridX + 1, rowY, gridX + gridW - 1, rowY + NS_ROW_H - 1,
+                        MeowArchiveStyle.ROW_HOVER);
+            }
+            int color = isSelected ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR;
+            if (option == 0) {
+                graphics.text(font, "全部命名空间", gridX + 6, rowY + 3, color, false);
+                graphics.text(font, "不按命名空间过滤", gridX + 6, rowY + 13,
+                        MeowArchiveStyle.SUBTEXT_COLOR, false);
+            } else {
+                String display = namespaceNames.get(ns);
+                String top = display == null || display.isBlank() ? ns : display;
+                graphics.text(font, MeowArchiveStyle.clamp(font, top, gridW - 12),
+                        gridX + 6, rowY + 3, color, false);
+                graphics.text(font, MeowArchiveStyle.clamp(font, ns, gridW - 12),
+                        gridX + 6, rowY + 13, MeowArchiveStyle.SUBTEXT_COLOR, false);
+            }
+        }
+        graphics.disableScissor();
+
+        if (total > visibleRows) {
+            int trackH = listH - 4;
+            int thumbH = Math.max(16, trackH * visibleRows / total);
+            int maxScroll = total - visibleRows;
+            int progress = Math.min(trackH - thumbH,
+                    (int) ((long) nsScroll * (trackH - thumbH) / Math.max(1, maxScroll)));
+            int barX = gridX + gridW - 4;
+            graphics.fill(barX, gridY + 2 + progress, barX + 2, gridY + 2 + progress + thumbH, 0x66FFFFFF);
+        }
+    }
+
+    private void renderGrid(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        if (filtered.isEmpty()) {
+            graphics.text(font, "没有匹配的条目", gridX + 8, gridY + 8,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+            return;
+        }
+        int start = scroll * cols;
+        Target hovered = null;
+        for (int i = 0; i < cols * rows; i++) {
+            int idx = start + i;
+            if (idx >= filtered.size()) {
+                break;
+            }
+            int col = i % cols;
+            int row = i / cols;
+            int cellX = gridX + col * CELL;
+            int cellY = gridY + row * CELL;
+            int iconX = cellX + 2;
+            int iconY = cellY + 2;
+            Target target = filtered.get(idx);
+            if (MeowArchiveStyle.inRect(cellX, cellY, CELL, CELL, mouseX, mouseY)) {
+                graphics.fill(cellX, cellY, cellX + CELL - 1, cellY + CELL - 1, MeowArchiveStyle.ROW_HOVER);
+                hovered = target;
+            }
+            renderIcon(graphics, target, iconX, iconY);
+        }
+
+        if (hovered != null) {
+            ItemStack stack = hovered.kind == Target.Kind.ITEM ? hovered.stack : null;
+            if (hovered.kind == Target.Kind.FLUID && hovered.bucket != null && !hovered.bucket.isEmpty()) {
+                stack = hovered.bucket;
+            }
+            if (stack != null) {
+                graphics.setTooltipForNextFrame(font, stack, mouseX, mouseY);
+            } else {
+                String name = !hovered.nameZh.isEmpty() ? hovered.nameZh
+                        : (!hovered.nameEn.isEmpty() ? hovered.nameEn : hovered.id.getPath());
+                graphics.setTooltipForNextFrame(Component.literal(name + "\n" + hovered.id), mouseX, mouseY);
+            }
+        }
+    }
+
+    private void renderIcon(GuiGraphicsExtractor graphics, Target target, int x, int y) {
+        switch (target.kind) {
+            case ITEM -> {
+                graphics.item(target.stack, x, y);
+                graphics.itemDecorations(font, target.stack, x, y);
+            }
+            case FLUID -> {
+                if (target.bucket != null && !target.bucket.isEmpty()) {
+                    graphics.item(target.bucket, x, y);
+                } else {
+                    int rgb = target.fluidColor < 0 ? 0x3F76E4 : target.fluidColor;
+                    graphics.fill(x + 1, y + 1, x + 15, y + 15, 0xFF000000 | (rgb & 0xFFFFFF));
+                }
+            }
+            case EFFECT -> graphics.fill(x + 1, y + 1, x + 15, y + 15,
+                    0xFF000000 | (target.color & 0xFFFFFF));
+            default -> {
+                ItemStack egg = SpawnEggItem.byId(target.entityType)
+                        .map(h -> new ItemStack(h.value())).orElse(null);
+                if (egg != null) {
+                    graphics.item(egg, x, y);
+                } else {
+                    graphics.fill(x + 1, y + 1, x + 15, y + 15, 0xFF1F4040);
+                    String letter = target.id.getPath().isEmpty() ? "?"
+                            : target.id.getPath().substring(0, 1).toUpperCase(Locale.ROOT);
+                    graphics.text(font, letter, x + 5, y + 4, 0xFF66E0E0, false);
+                }
+            }
+        }
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        double mouseX = event.x();
+        double mouseY = event.y();
+        if (nsOpen) {
+            if (MeowArchiveStyle.inRect(gridX, gridY, gridW, rows * CELL, mouseX, mouseY)) {
+                int row = (int) ((mouseY - (gridY + 1)) / NS_ROW_H) + nsScroll;
+                if (row >= 0 && row < nsOptionCount()) {
+                    selectedNamespace = row == 0 ? "" : namespaces.get(row - 1);
+                    nsOpen = false;
+                    nsButton.setMessage(nsLabel());
+                    scroll = 0;
+                    refresh();
+                }
+                return true;
+            }
+            nsOpen = false;
+        }
+        if (super.mouseClicked(event, doubleClick)) {
+            return true;
+        }
+        if (MeowArchiveStyle.inRect(gridX, gridY, gridW, rows * CELL, mouseX, mouseY)) {
+            int col = (int) ((mouseX - gridX) / CELL);
+            int row = (int) ((mouseY - gridY) / CELL) + scroll;
+            int idx = row * cols + col;
+            if (col >= 0 && col < cols && idx >= 0 && idx < filtered.size()) {
+                pick(filtered.get(idx));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (MeowArchiveStyle.inRect(gridX, gridY, gridW, rows * CELL, mouseX, mouseY)) {
+            if (nsOpen) {
+                int maxScroll = Math.max(0, nsOptionCount() - nsListRows());
+                nsScroll = Math.max(0, Math.min(maxScroll, nsScroll - (int) Math.signum(scrollY)));
+            } else {
+                int maxScroll = Math.max(0, (filtered.size() + cols - 1) / cols - rows);
+                scroll = Math.max(0, Math.min(maxScroll, scroll - (int) Math.signum(scrollY)));
+            }
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (nsOpen && event.isEscape()) {
+            nsOpen = false;
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
+    public void onClose() {
+        Minecraft.getInstance().gui.setScreen(parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}

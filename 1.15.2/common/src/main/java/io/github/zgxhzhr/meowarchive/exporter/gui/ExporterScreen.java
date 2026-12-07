@@ -1,0 +1,626 @@
+package io.github.zgxhzhr.meowarchive.exporter.gui;
+
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
+import io.github.zgxhzhr.meowarchive.exporter.core.Target;
+import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.Registry;
+import net.minecraft.network.chat.TranslatableComponent;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 导出主界面：命名空间、类型、尺寸、模式、进度。
+ *
+ * <p>视觉层级：纯色底 → 木色主面板 → 分区（命名空间 / 导出选项 / 状态 / 操作）。
+ */
+public final class ExporterScreen extends Screen {
+    private static final int ROW_H = 24;
+    private static final int PAD = 14;
+    private static final float MIN_BRIGHTNESS = 0.5F;
+    private static final float MAX_BRIGHTNESS = 3.0F;
+    private static final float DEFAULT_BRIGHTNESS = 1.0F;
+
+    private final List<NsEntry> namespaces = new ArrayList<>();
+    private final List<NsEntry> filteredNamespaces = new ArrayList<>();
+    private final Set<String> selected = new HashSet<>();
+    private EditBox nsSearch;
+    private ExportMode mode = ExportMode.FULL;
+    private boolean items = true;
+    private boolean entities = true;
+    private boolean effects = true;
+    private boolean fluids = true;
+    private boolean size32 = true;
+    private boolean size128 = true;
+    private boolean animated = true;
+    private EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
+    private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
+    private int scroll;
+    private String message = "";
+    private WoodButton modeButton;
+    private WoodButton itemsButton;
+    private WoodButton entitiesButton;
+    private WoodButton effectsButton;
+    private WoodButton fluidsButton;
+    private WoodButton size32Button;
+    private WoodButton size128Button;
+    private WoodButton animatedButton;
+    private WoodButton captureButton;
+    private WoodButton offscreenButton;
+    private WoodButton vanillaItemButton;
+    private WoodButton offscreenItemButton;
+    private WoodButton startButton;
+    private int hintY;
+    private int itemModeLabelY;
+    private int entityModeLabelY;
+
+    private int panelX;
+    private int panelY;
+    private int panelW;
+    private int panelH;
+    private int contentLeft;
+    private int contentRight;
+    private int contentTop;
+    private int listX;
+    private int listY;
+    private int listW;
+    private int listH;
+    private int visibleRows;
+    private int rightX;
+    private int rightW;
+    private int statusY;
+    private int actionY;
+    private int brightX;
+    private int brightY;
+    private int brightW;
+    private boolean brightnessDragging;
+
+    public ExporterScreen() {
+        super(new TranslatableComponent("screen.meowarchive.exporter"));
+    }
+
+    @Override
+    protected void init() {
+        namespaces.clear();
+        animated = ExporterConfig.get().animatedIcons;
+        Set<String> contentNamespaces = contentNamespaces();
+        Map<String, String> modIdByLower = new HashMap<>();
+        for (String id : Services.PLATFORM.loadedModIds()) {
+            if (isHiddenNamespace(id)) {
+                continue;
+            }
+            modIdByLower.put(id.toLowerCase(Locale.ROOT), id);
+        }
+        List<String> domains = new ArrayList<>(contentNamespaces);
+        Collections.sort(domains);
+        for (String domain : domains) {
+            if (isHiddenNamespace(domain)) {
+                continue;
+            }
+            // 注册域被 ResourceLocation 强制小写，modId 却可能是 "GTCEu" 这类带大写的名字；
+            // 按小写匹配回原始 modId 取显示名，匹配不到就直接用域名，避免整块内容被漏掉。
+            String modId = modIdByLower.get(domain.toLowerCase(Locale.ROOT));
+            namespaces.add(new NsEntry(domain, modId == null ? domain : Services.PLATFORM.modName(modId)));
+        }
+        if (contentNamespaces.contains("minecraft")) {
+            namespaces.add(0, new NsEntry("minecraft", "Minecraft"));
+        }
+        if (selected.isEmpty() && !namespaces.isEmpty()) {
+            selected.add(namespaces.get(0).id);
+        }
+
+        panelW = Math.min(560, width - 32);
+        panelH = height - 32;
+        panelX = (width - panelW) / 2;
+        panelY = (height - panelH) / 2;
+        contentLeft = panelX + PAD;
+        contentRight = panelX + panelW - PAD;
+        contentTop = panelY + 32;
+
+        rightW = Math.min(208, Math.max(150, (contentRight - contentLeft) / 2));
+        rightX = contentRight - rightW;
+        listX = contentLeft;
+        listW = rightX - 12 - listX;
+        listY = contentTop + 33;
+
+        actionY = panelY + panelH - PAD - 20;
+        statusY = actionY - 30;
+        listH = Math.max(36, statusY - 8 - listY);
+        visibleRows = Math.max(2, listH / ROW_H);
+
+        nsSearch = addButton(new EditBox(font, listX, contentTop + 13, listW, 16, "搜索命名空间"));
+        nsSearch.setMaxLength(64);
+        nsSearch.setResponder(text -> {
+            scroll = 0;
+            refreshNamespaces();
+        });
+        refreshNamespaces();
+
+        int y = contentTop + 13;
+        modeButton = addButton(new WoodButton(rightX, y, rightW, 20, modeLabel(), () -> {
+            switch (mode) {
+                case FULL:
+                    mode = ExportMode.JSON_ONLY;
+                    break;
+                case JSON_ONLY:
+                    mode = ExportMode.ICONS_ONLY;
+                    break;
+                default:
+                    mode = ExportMode.FULL;
+                    break;
+            }
+            modeButton.setMessage(modeLabel());
+        }));
+
+        int half = (rightW - 8) / 2;
+        itemsButton = addButton(new WoodButton(rightX, y + 25, half, 20, "物品 / 方块", () -> {
+            items = !items;
+            itemsButton.setChecked(items);
+        }).withCheckBox(items));
+        entitiesButton = addButton(new WoodButton(rightX + rightW - half, y + 25, half, 20, "实体", () -> {
+            entities = !entities;
+            entitiesButton.setChecked(entities);
+        }).withCheckBox(entities));
+        effectsButton = addButton(new WoodButton(rightX, y + 50, half, 20, "效果", () -> {
+            effects = !effects;
+            effectsButton.setChecked(effects);
+        }).withCheckBox(effects));
+        fluidsButton = addButton(new WoodButton(rightX + rightW - half, y + 50, half, 20, "流体", () -> {
+            fluids = !fluids;
+            fluidsButton.setChecked(fluids);
+        }).withCheckBox(fluids));
+
+        size32Button = addButton(new WoodButton(rightX, y + 75, half, 20, "32×32", () -> {
+            size32 = !size32;
+            size32Button.setChecked(size32);
+        }).withCheckBox(size32));
+        size128Button = addButton(new WoodButton(rightX + rightW - half, y + 75, half, 20, "128×128", () -> {
+            size128 = !size128;
+            size128Button.setChecked(size128);
+        }).withCheckBox(size128));
+
+        addButton(new WoodButton(rightX, y + 100, half, 20, "单个图标…", () ->
+                Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
+        animatedButton = addButton(new WoodButton(rightX + rightW - half, y + 100, half, 20, "动图导出", () -> {
+            animated = !animated;
+            ExporterConfig.get().animatedIcons = animated;
+            ExporterConfig.save();
+            animatedButton.setChecked(animated);
+        }).withCheckBox(animated));
+
+        int resetW = 40;
+        brightX = rightX;
+        brightY = y + 125;
+        brightW = rightW - resetW - 4;
+        addButton(new WoodButton(rightX + rightW - resetW, y + 125, resetW, 20, "默认", () -> {
+            ExporterConfig.get().iconBrightness = DEFAULT_BRIGHTNESS;
+            ExporterConfig.save();
+        }));
+
+        // 物品渲染方式：二选一（单选），组标题画在按钮上方
+        itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
+        itemModeLabelY = y + 149;
+        int itemModeY = y + 159;
+        vanillaItemButton = addButton(new WoodButton(rightX, itemModeY, half, 20,
+                ItemRenderMode.VANILLA.label,
+                () -> setItemRenderMode(ItemRenderMode.VANILLA))
+                .withCheckBox(itemRenderMode == ItemRenderMode.VANILLA));
+        offscreenItemButton = addButton(new WoodButton(rightX + rightW - half, itemModeY, half, 20,
+                ItemRenderMode.OFFSCREEN.label,
+                () -> setItemRenderMode(ItemRenderMode.OFFSCREEN))
+                .withCheckBox(itemRenderMode == ItemRenderMode.OFFSCREEN));
+
+        // 实体渲染方式：二选一（单选），组标题画在按钮上方
+        entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
+        entityModeLabelY = y + 183;
+        int modeY = y + 193;
+        captureButton = addButton(new WoodButton(rightX, modeY, half, 20, EntityRenderMode.VOID.label,
+                () -> setEntityRenderMode(EntityRenderMode.VOID))
+                .withCheckBox(entityRenderMode == EntityRenderMode.VOID));
+        offscreenButton = addButton(new WoodButton(rightX + rightW - half, modeY, half, 20,
+                EntityRenderMode.OFFSCREEN.label,
+                () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
+                .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN));
+        hintY = modeY + 23;
+
+        int gap = 8;
+        int closeW = 72;
+        int openW = 92;
+        int cancelW = 80;
+        int startW = Math.max(90, contentRight - contentLeft - closeW - openW - cancelW - gap * 3);
+        startButton = addButton(new WoodButton(contentLeft, actionY, startW, 20, "开始导出", this::start));
+        addButton(new WoodButton(contentLeft + startW + gap, actionY, cancelW, 20, "中断导出", this::cancelExport));
+        addButton(new WoodButton(contentLeft + startW + gap + cancelW + gap, actionY, openW, 20, "打开目录", this::openOutput));
+        addButton(new WoodButton(contentRight - closeW, actionY, closeW, 20, "关闭", this::onClose));
+    }
+
+    /** 切换物品渲染方式（互斥单选），并立刻写入配置。 */
+    private void setItemRenderMode(ItemRenderMode mode) {
+        itemRenderMode = mode;
+        ExporterConfig.get().itemRenderMode = mode.id;
+        ExporterConfig.save();
+        if (vanillaItemButton != null) {
+            vanillaItemButton.setChecked(mode == ItemRenderMode.VANILLA);
+        }
+        if (offscreenItemButton != null) {
+            offscreenItemButton.setChecked(mode == ItemRenderMode.OFFSCREEN);
+        }
+    }
+
+    /** 切换实体渲染方式（互斥单选），并立刻写入配置。 */
+    private void setEntityRenderMode(EntityRenderMode mode) {
+        entityRenderMode = mode;
+        ExporterConfig.get().entityRenderMode = mode.id;
+        ExporterConfig.save();
+        if (captureButton != null) {
+            captureButton.setChecked(mode == EntityRenderMode.VOID);
+        }
+        if (offscreenButton != null) {
+            offscreenButton.setChecked(mode == EntityRenderMode.OFFSCREEN);
+        }
+    }
+
+    private void cancelExport() {
+        if (!ExportService.get().isRunning()) {
+            message = "当前没有进行中的导出";
+            return;
+        }
+        ExportService.get().cancel();
+        message = "正在中断导出…";
+    }
+
+    private void start() {
+        if (ExportService.get().isRunning()) {
+            message = "已有任务在运行";
+            return;
+        }
+        if (selected.isEmpty()) {
+            message = "至少选择一个命名空间";
+            return;
+        }
+        if (!items && !entities && !effects && !fluids) {
+            message = "至少选择一种类型";
+            return;
+        }
+        message = "";
+        ExporterConfig.save();
+        String err = ExportService.get().start(baseRequest(mode));
+        if (err != null) {
+            message = err;
+        }
+    }
+
+    private ExportRequest baseRequest(ExportMode exportMode) {
+        ExportRequest request = new ExportRequest(exportMode);
+        request.entityRenderMode = entityRenderMode;
+        request.itemRenderMode = itemRenderMode;
+        request.namespaces.addAll(selected);
+        if (items) {
+            request.kinds.add(Target.Kind.ITEM);
+        }
+        if (entities) {
+            request.kinds.add(Target.Kind.ENTITY);
+        }
+        if (effects) {
+            request.kinds.add(Target.Kind.EFFECT);
+        }
+        if (fluids) {
+            request.kinds.add(Target.Kind.FLUID);
+        }
+        if (size32) {
+            request.sizes.add(32);
+        }
+        if (size128) {
+            request.sizes.add(128);
+        }
+        return request;
+    }
+
+    /**
+     * 单个导出的选择器需要浏览全部命名空间与类型，不能沿用主界面当前的勾选，
+     * 否则只能看到默认选中的那一个命名空间。
+     */
+    private ExportRequest pickerRequest() {
+        ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
+        request.entityRenderMode = entityRenderMode;
+        request.itemRenderMode = itemRenderMode;
+        for (NsEntry entry : namespaces) {
+            request.namespaces.add(entry.id);
+        }
+        request.kinds.add(Target.Kind.ITEM);
+        request.kinds.add(Target.Kind.ENTITY);
+        request.kinds.add(Target.Kind.EFFECT);
+        request.kinds.add(Target.Kind.FLUID);
+        if (size32) {
+            request.sizes.add(32);
+        }
+        if (size128) {
+            request.sizes.add(128);
+        }
+        return request;
+    }
+
+    private void openOutput() {
+        Path path = ExporterConfig.get().outputPath();
+        try {
+            Util.getPlatform().openUri(path.toUri().toString());
+        } catch (Throwable e) {
+            message = "无法打开目录：" + e.getMessage();
+        }
+    }
+
+    private String modeLabel() {
+        return "模式：" + mode.label;
+    }
+
+    private Set<String> contentNamespaces() {
+        Set<String> out = new HashSet<>();
+        Registry.ITEM.keySet().forEach(id -> out.add(id.getNamespace()));
+        Registry.MOB_EFFECT.keySet().forEach(id -> out.add(id.getNamespace()));
+        Registry.ENTITY_TYPE.keySet().forEach(id -> out.add(id.getNamespace()));
+        Registry.FLUID.keySet().forEach(id -> out.add(id.getNamespace()));
+        return out;
+    }
+
+    private static boolean isHiddenNamespace(String id) {
+        return "minecraft".equals(id) || "java".equals(id) || "forge".equals(id)
+                || "fml".equals(id) || "mcp".equals(id) || (id != null && id.startsWith("fabric"));
+    }
+
+    @Override
+    public void renderBackground() {
+        // 不使用原版模糊/泥土背景：纯色底更稳，也避免世界画面透上来降低可读性。
+    }
+
+    @Override
+    public void renderBackground(int vOffset) {
+        // 同上
+    }
+
+    @Override
+    public void render(int mouseX, int mouseY, float partialTick) {
+        MeowArchiveStyle.fill(0, 0, width, height, MeowArchiveStyle.SCREEN_BG);
+        MeowArchiveStyle.panel(panelX, panelY, panelW, panelH);
+
+        Font font = this.font;
+        MeowArchiveStyle.centered(font, title.getString(), width / 2, panelY + 9, MeowArchiveStyle.HEADER_COLOR);
+        MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 25);
+
+        // 分区标题
+        font.draw("命名空间", listX, contentTop, MeowArchiveStyle.HEADER_COLOR);
+        String count = "已选 " + selected.size() + " · 显示 " + filteredNamespaces.size() + "/" + namespaces.size();
+        font.draw(count, listX + listW - font.width(count), contentTop,
+                MeowArchiveStyle.SUBTEXT_COLOR);
+        font.draw("导出选项", rightX, contentTop, MeowArchiveStyle.HEADER_COLOR);
+
+        renderList(mouseX, mouseY);
+        renderStatus();
+        renderBrightnessSlider(mouseX, mouseY);
+        // 渲染方式的分组标题与提示：物品、实体各自一组，效果不理想时可以切换
+        font.draw(MeowArchiveStyle.clamp(font, "物品", rightW), rightX, itemModeLabelY,
+                MeowArchiveStyle.SUBTEXT_COLOR);
+        font.draw(MeowArchiveStyle.clamp(font, "实体", rightW), rightX, entityModeLabelY,
+                MeowArchiveStyle.SUBTEXT_COLOR);
+        font.draw(MeowArchiveStyle.clamp(font, "效果不理想时可切换渲染方式", rightW),
+                rightX, hintY, MeowArchiveStyle.SUBTEXT_COLOR);
+
+        super.render(mouseX, mouseY, partialTick);
+    }
+
+    /** 图标亮度滑条：上行标签+数值，下行轨道+手柄。 */
+    private void renderBrightnessSlider(int mouseX, int mouseY) {
+        Font font = this.font;
+        float brightness = ExporterConfig.get().iconBrightness;
+        font.draw("图标亮度", brightX, brightY, MeowArchiveStyle.TEXT_COLOR);
+        String value = String.format(Locale.ROOT, "%.2f×", brightness);
+        font.draw(value, brightX + brightW - font.width(value), brightY, MeowArchiveStyle.SUBTEXT_COLOR);
+
+        int trackY = brightY + 12;
+        int trackH = 6;
+        MeowArchiveStyle.fill(brightX, trackY, brightX + brightW, trackY + trackH, 0xFF1A1510);
+        MeowArchiveStyle.outline(brightX, trackY, brightW, trackH, 0x558B5A2B);
+        float t = (brightness - MIN_BRIGHTNESS) / (MAX_BRIGHTNESS - MIN_BRIGHTNESS);
+        int handleX = brightX + Math.round(t * (brightW - 1));
+        MeowArchiveStyle.fill(brightX, trackY, handleX + 1, trackY + trackH, MeowArchiveStyle.ACCENT);
+        boolean hover = MeowArchiveStyle.inRect(brightX, brightY, brightW, 22, mouseX, mouseY);
+        int handleColor = hover || brightnessDragging ? 0xFFFFE082 : MeowArchiveStyle.PANEL_BORDER;
+        MeowArchiveStyle.fill(handleX - 1, trackY - 1, handleX + 2, trackY + trackH + 1, handleColor);
+    }
+
+    /** 按鼠标横坐标换算亮度值，范围 [MIN_BRIGHTNESS, MAX_BRIGHTNESS]，步进到 0.01。 */
+    private void applyBrightnessMouse(double mouseX) {
+        double t = brightW <= 1 ? 0.0 : (mouseX - brightX) / (brightW - 1.0);
+        t = Math.max(0.0, Math.min(1.0, t));
+        float next = Math.round((MIN_BRIGHTNESS + (MAX_BRIGHTNESS - MIN_BRIGHTNESS) * t) * 100.0F) / 100.0F;
+        ExporterConfig.get().iconBrightness = Math.max(MIN_BRIGHTNESS, Math.min(MAX_BRIGHTNESS, next));
+    }
+
+    private void renderList(int mouseX, int mouseY) {
+        Font font = this.font;
+        MeowArchiveStyle.fill(listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
+        MeowArchiveStyle.outline(listX, listY, listW, listH, 0x558B5A2B);
+
+        if (filteredNamespaces.isEmpty()) {
+            font.draw(namespaces.isEmpty() ? "没有可导出的命名空间" : "没有匹配的命名空间", listX + 8, listY + 8,
+                    MeowArchiveStyle.SUBTEXT_COLOR);
+            return;
+        }
+
+        MeowArchiveStyle.enableScissor(Minecraft.getInstance(), listX, listY, listW, listH);
+        for (int row = 0; row < visibleRows; row++) {
+            int idx = scroll + row;
+            if (idx >= filteredNamespaces.size()) {
+                break;
+            }
+            NsEntry entry = filteredNamespaces.get(idx);
+            int rowY = listY + row * ROW_H;
+            boolean on = selected.contains(entry.id);
+            boolean hover = MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY);
+            if (on) {
+                MeowArchiveStyle.fill(listX, rowY, listX + listW, rowY + ROW_H - 1, MeowArchiveStyle.ROW_SELECTED);
+            } else if (hover) {
+                MeowArchiveStyle.fill(listX, rowY, listX + listW, rowY + ROW_H - 1, MeowArchiveStyle.ROW_HOVER);
+            }
+            MeowArchiveStyle.checkBox(listX + 6, rowY + 7, on);
+            int textLeft = listX + 6 + MeowArchiveStyle.checkSize() + 6;
+            int textW = listX + listW - 6 - textLeft;
+            font.draw(MeowArchiveStyle.clamp(font, entry.name, textW), textLeft, rowY + 3,
+                    on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR);
+            font.draw(MeowArchiveStyle.clamp(font, entry.id, textW), textLeft, rowY + 13,
+                    MeowArchiveStyle.SUBTEXT_COLOR);
+        }
+        MeowArchiveStyle.disableScissor();
+
+        int contentH = filteredNamespaces.size() * ROW_H;
+        if (contentH > listH) {
+            int trackH = listH - 4;
+            int thumbH = Math.max(16, trackH * listH / contentH);
+            int maxScroll = contentH - listH;
+            int progress = Math.min(trackH - thumbH,
+                    (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
+            int barX = listX + listW - 4;
+            MeowArchiveStyle.fill(barX, listY + 2 + progress, barX + 2,
+                    listY + 2 + progress + thumbH, 0x66FFFFFF);
+        }
+    }
+
+    private void renderStatus() {
+        Font font = this.font;
+        ExportService service = ExportService.get();
+        if (service.isRunning()) {
+            String label = MeowArchiveStyle.clamp(font, "导出中：" + service.currentLabel(),
+                    contentRight - contentLeft);
+            font.draw(label, contentLeft, statusY, MeowArchiveStyle.ACCENT);
+            int barW = contentRight - contentLeft;
+            MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
+            int filled = service.total() == 0 ? 0 : (int) (barW * (service.done() / (float) service.total()));
+            MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + filled, statusY + 17, 0xFFD0A060);
+            String detail = service.done() + " / " + service.total();
+            List<String> log = service.recentLog();
+            if (!log.isEmpty()) {
+                detail += " · " + log.get(log.size() - 1);
+            }
+            font.draw(MeowArchiveStyle.clamp(font, detail, contentRight - contentLeft),
+                    contentLeft, statusY + 20, MeowArchiveStyle.SUBTEXT_COLOR);
+            return;
+        }
+        String line;
+        int color;
+        if (!message.isEmpty()) {
+            line = message;
+            color = MeowArchiveStyle.ACCENT;
+        } else if (!service.error().isEmpty()) {
+            line = service.error();
+            color = MeowArchiveStyle.DANGER;
+        } else if (!service.lastResult().isEmpty()) {
+            line = service.lastResult();
+            color = MeowArchiveStyle.ACCENT;
+        } else {
+            line = "就绪";
+            color = MeowArchiveStyle.SUBTEXT_COLOR;
+        }
+        font.draw(MeowArchiveStyle.clamp(font, line, contentRight - contentLeft),
+                contentLeft, statusY, color);
+        font.draw(MeowArchiveStyle.clamp(font, "输出：" + ExporterConfig.get().outputPath(),
+                        contentRight - contentLeft),
+                contentLeft, statusY + 11, MeowArchiveStyle.SUBTEXT_COLOR);
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0 && MeowArchiveStyle.inRect(brightX, brightY, brightW, 22, mouseX, mouseY)) {
+            brightnessDragging = true;
+            applyBrightnessMouse(mouseX);
+            return true;
+        }
+        if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
+            int row = (int) ((mouseY - listY) / ROW_H);
+            int idx = scroll + row;
+            if (idx < filteredNamespaces.size()) {
+                String id = filteredNamespaces.get(idx).id;
+                if (!selected.remove(id)) {
+                    selected.add(id);
+                }
+                return true;
+            }
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (brightnessDragging) {
+            applyBrightnessMouse(mouseX);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        brightnessDragging = false;
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
+        if (filteredNamespaces.size() > visibleRows
+                && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
+            scroll = Math.max(0, Math.min(filteredNamespaces.size() - visibleRows,
+                    scroll - (int) Math.signum(scrollY)));
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollY);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+
+    @Override
+    public void onClose() {
+        // 亮度滑条只在拖动时更新内存值，关闭界面时统一落盘。
+        ExporterConfig.save();
+        super.onClose();
+    }
+
+    private void refreshNamespaces() {
+        String query = nsSearch == null ? "" : nsSearch.getValue().trim().toLowerCase(Locale.ROOT);
+        filteredNamespaces.clear();
+        for (NsEntry entry : namespaces) {
+            if (query.isEmpty()
+                    || entry.id.toLowerCase(Locale.ROOT).contains(query)
+                    || entry.name.toLowerCase(Locale.ROOT).contains(query)) {
+                filteredNamespaces.add(entry);
+            }
+        }
+    }
+
+    private static final class NsEntry {
+        final String id;
+        final String name;
+
+        NsEntry(String id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+    }
+}

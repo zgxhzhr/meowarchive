@@ -1,0 +1,33 @@
+{
+    "schemaVersion": 1,
+    "id": "meowarchive",
+    "version": "${version}",
+    "name": "${mod_name}",
+    "description": "${description}",
+    "authors": [
+        "${mod_author}"
+    ],
+    "contact": {
+        "homepage": "https://github.com/zgxhzhr/meowarchive",
+        "sources": "https://github.com/zgxhzhr/meowarchive"
+    },
+    "license": "${license}",
+    "icon": "assets/meowarchive/icon.png",
+    "environment": "client",
+    "mixins": [
+        "meowarchive.mixins.json"
+    ],
+    "entrypoints": {
+        "main": [
+            "io.github.zgxhzhr.meowarchive.exporter.MeowArchiveExporter"
+        ],
+        "client": [
+            "io.github.zgxhzhr.meowarchive.exporter.MeowArchiveExporter"
+        ]
+    },
+    "depends": {
+        "fabricloader": ">=0.14.12",
+        "minecraft": "${minecraft_version}",
+        "java": ">=${java_version}"
+    }
+}
