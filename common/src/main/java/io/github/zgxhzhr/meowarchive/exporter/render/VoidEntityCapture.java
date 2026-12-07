@@ -8,13 +8,21 @@ import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTexture;
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.GraphicsStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.ParticleEngine;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
@@ -41,6 +49,9 @@ import java.awt.image.BufferedImage;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -82,12 +93,16 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private static final double CAM_YAW_OFFSET_DEG = 25.0;
     /** 俯视角度：镜头抬高一点，能看到顶面细节。 */
     private static final double CAM_ELEVATION_DEG = 15.0;
+    /** 抓拍时锁定的 FOV，避免玩家 FOV 设置改变构图。 */
+    private static final int CAPTURE_FOV = 70;
     /** 首次进入维度的等待 tick 数（等维度切换+区块）。 */
     private static final int WAIT_DIMENSION = 30;
     /** 后续实体的等待 tick 数（等实体同步）。 */
     private static final int WAIT_ENTITY = 3;
     /** 捕获超时（tick），超时后放弃并回退离屏渲染。 */
-    private static final int FAILSAFE = 60;
+    private static final int FAILSAFE = 160;
+    /** 客户端还没收到目标实体时，每次多等 5 tick，最多再等 MAX_SYNC_WAITS 轮。 */
+    private static final int MAX_SYNC_WAITS = 6;
     /** 空帧/脏帧的最多重拍次数。 */
     private static final int MAX_ATTEMPTS = 6;
     /** 目标实体出场即死时，最多重新召唤的次数。 */
@@ -96,7 +111,33 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     /** 一个像素固定 4 字节（RGBA8）。 */
     private static final int BYTES_PER_PIXEL = 4;
 
+    private static final Gson GSON = new Gson();
+    /** 临时实体统一标签：即使实体误入其它维度，也只清理由虚空拍摄生成的实体。 */
+    private static final String TEMP_TAG = "meowarchive_void_temp";
+    private static final String SESSION_FILE = "meowarchive-void.json";
+    private static final String QUARANTINE_FILE = "meowarchive-void-quarantine.json";
+    private static final String POSITION_FILE = "meowarchive-void-position.json";
+    /** 每次拍照使用新的水平位置，避免复用上次可能残留坏实体的区块。 */
+    private static final double SLOT_SPACING = 512.0;
+    /** 拍完先让实体掉落一段时间，再尝试清除。 */
+    private static final long DISPOSE_DELAY_MS = 3000L;
+    /** 场景清理半径；小于槽位间距，避免误删其它槽位正在掉落的实体。 */
+    private static final double CLEAN_RADIUS = 128.0;
+
     private enum Phase { IDLE, WAIT_SYNC, READY, CAPTURING, DONE, FAILED }
+
+    /** 已拍完、等待掉落后再清理的实体。 */
+    private static final class Disposal {
+        final UUID id;
+        final long dueAt;
+        final Vec3 pos;
+
+        Disposal(UUID id, long dueAt, Vec3 pos) {
+            this.id = id;
+            this.dueAt = dueAt;
+            this.pos = pos;
+        }
+    }
 
     /** 渲染阶段，由各加载器的世界渲染事件转发过来。 */
     public enum Stage { BEFORE_ENTITIES, AFTER_ENTITIES, AFTER_LEVEL }
@@ -111,9 +152,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private int ticksLeft;
     private int failsafe;
     private int attempts;
-    private volatile UUID spawnedId;
-    /** 场景清理节流计数（每 2 tick 清一次非目标实体）。 */
+    /** 速度优先沿用的清理节流计数。 */
     private int cleanCooldown;
+    private volatile UUID spawnedId;
+    /** 服务端实体网络 id，用来确认客户端已经收到目标实体再抓帧。 */
+    private volatile int spawnedNetId = -1;
+    private int syncWaits;
     /** clearParticles 在该版本已不存在，只能反射尝试。 */
     private static final Method CLEAR_PARTICLES = findClearParticles();
     private BufferedImage hiRes;
@@ -121,6 +165,15 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     /** 是否已经切到虚空维度并把玩家机位摆好。 */
     private boolean sceneReady;
+
+    /** 当前这次拍照的实体站位；每次拍照都会换到新的槽位。 */
+    private volatile Vec3 spawnPos = SPAWN;
+
+    /** 已拍完、等待掉落后再清理的实体。 */
+    private final List<Disposal> pendingDisposals = new ArrayList<>();
+
+    /** 启动恢复只尝试一次；服务端未就绪时保持 false，下一 tick 重试。 */
+    private boolean startupChecked;
 
     /** 拍照期间临时关闭的云设置，拍完还原。 */
     private CloudStatus prevClouds;
@@ -140,6 +193,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private volatile float camYaw = CAM_YAW;
     /** 机位漂移后重新传送的次数上限。 */
     private int reteleports;
+    /** 抓拍期间临时锁定的相机类型、FOV、动态 FOV 和视角摇晃，结束还原。 */
+    private CameraType prevCameraType;
+    private Integer prevFov;
+    private Double prevFovEffectScale;
+    private Boolean prevBobView;
+    private Boolean prevMouseGrabbed;
 
     /** 临时开启飞行前保存的玩家能力，用于还原。 */
     private boolean abilitiesSaved;
@@ -205,7 +264,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     @Override
     public synchronized void reset() {
         captureGen++;
+        restoreView();
         discardSpawned();
+        discardPendingNow();
         scheduleClearVoidScene();
         restoreDayTime();
         restorePlayer();
@@ -234,6 +295,14 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             fail(type, "void dimension missing");
             return;
         }
+        if (!ExporterConfig.get().voidCapture) {
+            fail(type, "void capture disabled");
+            return;
+        }
+        if (isQuarantined(type)) {
+            fail(type, "quarantined after previous crash");
+            return;
+        }
         // 有些模组实体没有注册客户端渲染器。这类实体一旦被召唤进世界，
         // 原版在实体渲染阶段取 renderer 会得到 null 并抛 NPE，直接崩掉整个客户端。
         // 所以召唤前先检查，缺失就判定失败，交给离屏渲染兜底（其内部会吞掉异常返回 null）。
@@ -257,14 +326,22 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         cache.clear();
         attempts = 0;
         failsafe = 0;
-        reteleports = 0;
         respawns = 0;
+        syncWaits = 0;
+        spawnedNetId = -1;
+        reteleports = 0;
+        // 速度优先固定在基准点；质量优先每次换一个槽位
+        final Vec3 pos = nextSpawnPos();
+        spawnPos = pos;
         switchToFancy();
         suppressClouds();
         suppressHitboxes();
         suppressReach();
-        ticksLeft = sceneReady ? WAIT_ENTITY : WAIT_DIMENSION;
+        ticksLeft = (!ExporterConfig.get().voidCaptureQuality && sceneReady)
+                ? WAIT_ENTITY : WAIT_DIMENSION;
         phase = Phase.WAIT_SYNC;
+        // 抓拍期间锁定第一人称/FOV/动态 FOV/bobView，避免玩家设置改变构图
+        lockView();
 
         final UUID playerId = mc.player.getUUID();
         camPlayerId = playerId;
@@ -285,13 +362,15 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     prevDayTime = voidLevel.getDayTime();
                 }
                 voidLevel.setDayTime(6000L);
+                // 先清掉新槽位附近上次崩溃/异常退出可能残留的实体，避免旧实体在新一轮里 tick 崩溃
+                purgeNear(voidLevel, pos, CLEAN_RADIUS);
                 // 1) 生成目标实体
-                Entity e = spawnTarget(voidLevel, sp);
+                Entity e = spawnTarget(voidLevel, sp, pos);
                 if (e == null) {
                     return;
                 }
                 // 上一只实体或本次出场可能已经在场景里留下召唤物/区域效果云/闪电
-                clearStrayEntities(voidLevel);
+                clearStrayEntities(voidLevel, pos, CLEAN_RADIUS);
 
                 // 2) 首次进入时保存玩家状态与能力
                 if (needTeleport && !playerSaved) {
@@ -311,11 +390,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 double h = Math.max(0.6, e.getBbHeight());
                 double wid = Math.max(0.6, e.getBbWidth());
                 double dist = Math.max(2.4, Math.max(h, wid) * 1.9 + 0.8);
-                double centerY = SPAWN.y + h * 0.5;
+                double centerY = pos.y + h * 0.5;
                 // 绕实体偏转一点 + 抬高俯视，比正对更能看清侧面与顶面细节
                 double yawRad = Math.toRadians(CAM_YAW_OFFSET_DEG);
-                double camX = SPAWN.x + dist * Math.sin(yawRad);
-                double camZ = SPAWN.z + dist * Math.cos(yawRad);
+                double camX = pos.x + dist * Math.sin(yawRad);
+                double camZ = pos.z + dist * Math.cos(yawRad);
                 float yaw = (float) (CAM_YAW - CAM_YAW_OFFSET_DEG);
                 double eyeY = centerY + dist * Math.tan(Math.toRadians(CAM_ELEVATION_DEG));
                 float pitch = (float) CAM_ELEVATION_DEG;
@@ -348,12 +427,17 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         ExporterLog.LOG.warn("[VoidCap] give up {}: {}", type, reason);
         phase = Phase.FAILED;
         failedFor = type;
+        Minecraft.getInstance().execute(this::restoreView);
         discardSpawned();
     }
 
     // ==================== tick ====================
 
     public synchronized void onClientTick() {
+        if (!startupChecked) {
+            startupChecked = recoverFromCrash();
+        }
+        processPendingDisposals();
         Phase p = phase;
         if (p == Phase.IDLE || p == Phase.DONE || p == Phase.FAILED) {
             return;
@@ -361,7 +445,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         // 抓拍期间场景要干净：实体出场常会顺带召唤仆从、生成区域效果云/闪电，
         // 还会冒粒子。这些内容留在画面里会污染当前这张、甚至下一张图标。
         clearClientPollution();
-        if (++cleanCooldown % 2 == 0) {
+        // 速度优先沿用旧节奏每 2 tick 清一次；质量优先每只换槽位，逐 tick 清更稳
+        if (ExporterConfig.get().voidCaptureQuality || ++cleanCooldown % 2 == 0) {
             scheduleCleanVoidEntities();
         }
         failsafe++;
@@ -381,6 +466,18 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                             + (mc.level == null ? "null" : mc.level.dimension()));
                     return;
                 }
+                // 新槽位首次进入时，客户端可能还没收到实体。没收到就继续等，
+                // 否则抓到的是一张空帧，重试也救不回来。
+                if (spawnedNetId >= 0 && mc.level.getEntity(spawnedNetId) == null) {
+                    if (syncWaits < MAX_SYNC_WAITS) {
+                        syncWaits++;
+                        ticksLeft = 5;
+                        ExporterLog.LOG.info("[VoidCap] waiting for client entity {}/{}",
+                                syncWaits, MAX_SYNC_WAITS);
+                        return;
+                    }
+                    ExporterLog.LOG.warn("[VoidCap] client entity still missing, capture anyway");
+                }
                 // 客户端若在传送后下坠过，机位会偏低，先拉回原点再抓帧
                 Vec3 cam = camPos;
                 if (cam != null && mc.player != null
@@ -396,6 +493,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     ExporterLog.LOG.warn("[VoidCap] camera still drifted, capture anyway");
                 }
                 phase = Phase.READY;
+                // 进入 READY 的这一帧回正一次；鼠标已释放，后续不会漂移
+                if (mc.player != null) {
+                    mc.player.setYRot(camYaw);
+                    mc.player.setXRot(camPitch);
+                    mc.player.setYHeadRot(camYaw);
+                }
                 ExporterLog.LOG.info("[VoidCap] ready to capture {}", current);
             }
         }
@@ -431,6 +534,61 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 ExporterLog.LOG.warn("[VoidCap] re-teleport failed: {}", t.toString());
             }
         });
+    }
+
+    /** 抓拍期间锁定玩家视角相关设置，避免玩家设置改变构图。 */
+    private void lockView() {
+        Minecraft mc = Minecraft.getInstance();
+        if (prevCameraType == null) {
+            prevCameraType = mc.options.getCameraType();
+        }
+        if (prevFov == null) {
+            prevFov = mc.options.fov().get();
+        }
+        if (prevFovEffectScale == null) {
+            prevFovEffectScale = mc.options.fovEffectScale().get();
+        }
+        if (prevBobView == null) {
+            prevBobView = mc.options.bobView().get();
+        }
+        mc.options.setCameraType(CameraType.FIRST_PERSON);
+        mc.options.fov().set(CAPTURE_FOV);
+        mc.options.fovEffectScale().set(0.0);
+        mc.options.bobView().set(false);
+        // 释放鼠标，彻底屏蔽视角输入；比每 tick 回正便宜，也不需要 mixin
+        if (prevMouseGrabbed == null) {
+            prevMouseGrabbed = mc.mouseHandler != null && mc.mouseHandler.isMouseGrabbed();
+            if (prevMouseGrabbed && mc.mouseHandler != null) {
+                mc.mouseHandler.releaseMouse();
+            }
+        }
+    }
+
+    /** 恢复抓拍前的视角设置。 */
+    private void restoreView() {
+        Minecraft mc = Minecraft.getInstance();
+        if (prevCameraType != null) {
+            mc.options.setCameraType(prevCameraType);
+            prevCameraType = null;
+        }
+        if (prevFov != null) {
+            mc.options.fov().set(prevFov);
+            prevFov = null;
+        }
+        if (prevFovEffectScale != null) {
+            mc.options.fovEffectScale().set(prevFovEffectScale);
+            prevFovEffectScale = null;
+        }
+        if (prevBobView != null) {
+            mc.options.bobView().set(prevBobView);
+            prevBobView = null;
+        }
+        if (prevMouseGrabbed != null) {
+            if (prevMouseGrabbed && mc.mouseHandler != null) {
+                mc.mouseHandler.grabMouse();
+            }
+            prevMouseGrabbed = null;
+        }
     }
 
     // ==================== 渲染阶段 ====================
@@ -538,7 +696,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             phase = Phase.DONE;
             ExporterLog.LOG.info("[VoidCap] captured {} bbox={}x{}", current,
                     hiRes.getWidth(), hiRes.getHeight());
-            discardSpawned();
+            releaseForDisposal();
         }
     }
 
@@ -658,7 +816,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     // ==================== 场景清理 / 保活 ====================
 
     /** 按原版召唤流程生成目标实体，并套上通用保活处理。 */
-    private Entity spawnTarget(ServerLevel level, ServerPlayer owner) {
+    private Entity spawnTarget(ServerLevel level, ServerPlayer owner, Vec3 pos) {
         EntityType<?> type = current;
         if (type == null) {
             return null;
@@ -674,9 +832,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             ExporterLog.LOG.warn("[VoidCap] create entity failed: {}", type);
             return null;
         }
-        e.setPos(SPAWN);
+        e.setPos(pos);
         // 无参构造出来的下落方块实体（含模组子类）可能没有方块状态，tick 时会直接 NPE。
-        e = fixFallingBlockState(level, e);
+        e = fixFallingBlockState(level, e, pos);
         // 必须补上原版召唤流程里的 finalizeSpawn：很多模组实体在它里面初始化
         // 生命数/变体等状态（守护者使魔就在这里随机 1~5 条命），
         // 不调用的话实体带着默认 0 值出场，第一个 tick 就自杀。
@@ -709,16 +867,21 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return null;
         }
         // 预 tick / 序列化可能改动姿态，重新摆回机位
-        e.setPos(SPAWN);
+        e.setPos(pos);
         e.setOldPosAndRot();
         e.setYRot(0.0F);
         e.setXRot(0.0F);
         e.setDeltaMovement(Vec3.ZERO);
+        e.addTag(TEMP_TAG);
+        // 先落标记再进世界：崩溃后下次启动能据此隔离类型并清理残留
+        writeSessionMarker(type, e.getUUID(), pos);
         if (!level.addFreshEntity(e)) {
+            clearSessionMarker();
             ExporterLog.LOG.warn("[VoidCap] addFreshEntity refused: {}", type);
             return null;
         }
         spawnedId = e.getUUID();
+        spawnedNetId = e.getId();
         return e;
     }
 
@@ -726,7 +889,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
      * 下落方块实体的方块状态在无参构造/模组子类里可能为空，tick 会直接读父类字段而 NPE。
      * 直接写父类字段保留子类类型；反射失败时仅对原版类用带方块状态的构造器重建兜底。
      */
-    private static Entity fixFallingBlockState(ServerLevel level, Entity e) {
+    private Entity fixFallingBlockState(ServerLevel level, Entity e, Vec3 pos) {
         if (!(e instanceof FallingBlockEntity fb)) {
             return e;
         }
@@ -753,7 +916,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 Constructor<FallingBlockEntity> ctor = FallingBlockEntity.class.getDeclaredConstructor(
                         Level.class, double.class, double.class, double.class, BlockState.class);
                 ctor.setAccessible(true);
-                return ctor.newInstance(level, SPAWN.x, SPAWN.y, SPAWN.z,
+                return ctor.newInstance(level, pos.x, pos.y, pos.z,
                         Blocks.SAND.defaultBlockState());
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("[VoidCap] rebuild falling block failed: {}", t.toString());
@@ -799,18 +962,27 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         }
         respawns++;
         ExporterLog.LOG.warn("[VoidCap] target vanished, respawn #{} ({})", respawns, current);
-        spawnTarget(level, owner);
+        spawnTarget(level, owner, spawnPos);
     }
 
     /**
-     * 清掉虚空维度里除目标实体（含其乘客）和玩家以外的所有实体。
+     * 清掉当前槽位附近除目标实体（含其乘客）和玩家以外的实体。
      * 实体出场时可能召唤仆从、生成区域效果云或闪电，这些都会进入画面污染图标。
+     * 只清半径内的实体，避免误删其它槽位正在掉落、等待清理的实体。
      */
-    private void clearStrayEntities(ServerLevel level) {
+    private void clearStrayEntities(ServerLevel level, Vec3 center, double radius) {
         UUID targetId = spawnedId;
+        double r2 = radius * radius;
         List<Entity> extras = new ArrayList<>();
         for (Entity e : level.getAllEntities()) {
             if (e instanceof ServerPlayer) {
+                continue;
+            }
+            if (e.position().distanceToSqr(center) > r2) {
+                continue;
+            }
+            // 已拍完、正在等待掉落的实体不参与清理
+            if (isPendingDisposal(e.getUUID())) {
                 continue;
             }
             // getRootVehicle 对普通实体返回自身，对乘客返回载具根；
@@ -839,7 +1011,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             if (level == null) {
                 return;
             }
-            clearStrayEntities(level);
+            clearStrayEntities(level, spawnPos, CLEAN_RADIUS);
             // 初始召唤任务可能还没执行，此时不要抢着补一只，避免双生
             if (spawnedId == null) {
                 return;
@@ -859,18 +1031,22 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         }
         server.execute(() -> {
             ServerLevel level = server.getLevel(VOID_KEY);
-            if (level == null) {
-                return;
+            if (level != null) {
+                purgeVoidScene(level);
             }
-            List<Entity> extras = new ArrayList<>();
-            for (Entity e : level.getAllEntities()) {
-                if (!(e instanceof ServerPlayer)) {
-                    extras.add(e);
+            ServerLevel end = server.getLevel(END_FALLBACK_KEY);
+            if (end != null) {
+                List<Entity> extras = new ArrayList<>();
+                for (Entity e : end.getAllEntities()) {
+                    if (!(e instanceof ServerPlayer) && e.getTags().contains(TEMP_TAG)) {
+                        extras.add(e);
+                    }
+                }
+                for (Entity e : extras) {
+                    e.discard();
                 }
             }
-            for (Entity e : extras) {
-                e.discard();
-            }
+            clearSessionMarker();
         });
     }
 
@@ -902,27 +1078,425 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private void discardSpawned() {
         UUID id = spawnedId;
         spawnedId = null;
+        spawnedNetId = -1;
         Minecraft mc = Minecraft.getInstance();
         MinecraftServer server = mc.getSingleplayerServer();
-        if (id == null || server == null) {
+        if (id == null) {
+            // 没有本次召唤的实体；保留可能存在的崩溃标记，交给启动恢复处理
+            return;
+        }
+        if (server == null) {
+            // 服务端不可用，保留标记，下次启动由 recoverFromCrash 清理
+            return;
+        }
+        server.execute(() -> {
+            boolean cleared = false;
+            try {
+                ServerLevel lvl = server.getLevel(VOID_KEY);
+                if (lvl != null) {
+                    int cx = ((int) Math.floor(spawnPos.x)) >> 4;
+                    int cz = ((int) Math.floor(spawnPos.z)) >> 4;
+                    lvl.getChunk(cx, cz);
+                    Entity e = lvl.getEntity(id);
+                    if (e != null) {
+                        e.discard();
+                    }
+                    cleared = true;
+                } else {
+                    ServerLevel end = server.getLevel(END_FALLBACK_KEY);
+                    if (end != null) {
+                        Entity e = end.getEntity(id);
+                        if (e != null && e.getTags().contains(TEMP_TAG)) {
+                            e.discard();
+                        }
+                        cleared = true;
+                    }
+                }
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] discard spawned failed: {}", t.toString());
+            }
+            if (cleared) {
+                clearSessionMarkerIf(id);
+            }
+        });
+    }
+
+    /**
+     * 清掉虚空维度里所有非玩家实体；先加载出生区块，
+     * 确保上次崩溃残留、但区块尚未加载的实体也能被移除。
+     */
+    private void purgeVoidScene(ServerLevel level) {
+        List<Entity> extras = new ArrayList<>();
+        for (Entity e : level.getAllEntities()) {
+            if (!(e instanceof ServerPlayer)) {
+                extras.add(e);
+            }
+        }
+        for (Entity e : extras) {
+            e.discard();
+        }
+        if (!extras.isEmpty()) {
+            ExporterLog.LOG.info("[VoidCap] purged {} leftover entities", extras.size());
+        }
+    }
+
+    /** 只清理指定位置附近的实体；必要时先把该区块加载出来。 */
+    private void purgeNear(ServerLevel level, Vec3 center, double radius) {
+        try {
+            int cx = ((int) Math.floor(center.x)) >> 4;
+            int cz = ((int) Math.floor(center.z)) >> 4;
+            level.getChunk(cx, cz);
+        } catch (Throwable ignored) {
+        }
+        double r2 = radius * radius;
+        List<Entity> extras = new ArrayList<>();
+        for (Entity e : level.getAllEntities()) {
+            if (e instanceof ServerPlayer) {
+                continue;
+            }
+            if (e.position().distanceToSqr(center) <= r2) {
+                extras.add(e);
+            }
+        }
+        for (Entity e : extras) {
+            e.discard();
+        }
+        if (!extras.isEmpty()) {
+            ExporterLog.LOG.info("[VoidCap] purged {} entities near {}", extras.size(), center);
+        }
+    }
+
+    /** 拍完不立刻删除：先解除保护与反重力，让实体自己往下掉，过几秒再兜底清除。 */
+    private void releaseForDisposal() {
+        UUID id = spawnedId;
+        spawnedId = null;
+        spawnedNetId = -1;
+        if (id == null) {
+            return;
+        }
+        MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
+        if (server == null) {
             return;
         }
         server.execute(() -> {
             try {
-                ServerLevel lvl = server.getLevel(VOID_KEY);
-                if (lvl == null) {
-                    lvl = server.getLevel(END_FALLBACK_KEY);
-                }
-                if (lvl == null) {
-                    return;
-                }
-                Entity e = lvl.getEntity(id);
+                ServerLevel level = server.getLevel(VOID_KEY);
+                Entity e = level == null ? null : level.getEntity(id);
                 if (e != null) {
-                    e.discard();
+                    e.setInvulnerable(false);
+                    e.setNoGravity(false);
+                    e.setDeltaMovement(Vec3.ZERO);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] release for disposal failed: {}", t.toString());
             }
         });
+        pendingDisposals.add(new Disposal(id, System.currentTimeMillis() + DISPOSE_DELAY_MS, spawnPos));
+    }
+
+    /** 到点后尝试清除已经掉落的实体；掉出世界被原版移除时这里是空操作。 */
+    private void processPendingDisposals() {
+        if (pendingDisposals.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        List<Disposal> due = null;
+        for (Disposal d : pendingDisposals) {
+            if (now >= d.dueAt) {
+                if (due == null) {
+                    due = new ArrayList<>();
+                }
+                due.add(d);
+            }
+        }
+        if (due == null) {
+            return;
+        }
+        pendingDisposals.removeAll(due);
+        MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        final List<Disposal> batch = due;
+        server.execute(() -> {
+            ServerLevel level = server.getLevel(VOID_KEY);
+            if (level == null) {
+                return;
+            }
+            for (Disposal d : batch) {
+                discardAt(level, d);
+            }
+        });
+    }
+
+    /** 导出收尾：不再等延迟，把等待清理的实体立即处理掉。 */
+    private void discardPendingNow() {
+        if (pendingDisposals.isEmpty()) {
+            return;
+        }
+        final List<Disposal> batch = new ArrayList<>(pendingDisposals);
+        pendingDisposals.clear();
+        MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        server.execute(() -> {
+            ServerLevel level = server.getLevel(VOID_KEY);
+            if (level == null) {
+                return;
+            }
+            for (Disposal d : batch) {
+                discardAt(level, d);
+            }
+        });
+    }
+
+    /** 按记录的位置加载区块再删除，避免实体所在区块未加载时漏清。 */
+    private void discardAt(ServerLevel level, Disposal d) {
+        try {
+            int cx = ((int) Math.floor(d.pos.x)) >> 4;
+            int cz = ((int) Math.floor(d.pos.z)) >> 4;
+            level.getChunk(cx, cz);
+            Entity e = level.getEntity(d.id);
+            if (e != null) {
+                e.discard();
+            }
+            clearSessionMarkerIf(d.id);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 该实体是否在等待掉落后清理。 */
+    private boolean isPendingDisposal(UUID id) {
+        for (Disposal d : pendingDisposals) {
+            if (d.id.equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 读取并推进槽位号，返回本次拍照的新站位。速度优先固定在基准点；质量优先才换槽位。 */
+    private Vec3 nextSpawnPos() {
+        if (!ExporterConfig.get().voidCaptureQuality) {
+            return SPAWN;
+        }
+        int slot = readSlot();
+        writeSlot(slot + 1);
+        double x = 0.5 + (slot % 32) * SLOT_SPACING;
+        double z = 0.5 + (slot / 32) * SLOT_SPACING;
+        double y = SPAWN.y + (slot % 4) * 16.0;
+        return new Vec3(x, y, z);
+    }
+
+    private int readSlot() {
+        Path path = configDir().resolve(POSITION_FILE);
+        if (!Files.isRegularFile(path)) {
+            return 0;
+        }
+        try {
+            JsonObject json = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), JsonObject.class);
+            if (json != null && json.has("next")) {
+                return Math.max(0, json.get("next").getAsInt());
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] read position counter failed: {}", t.toString());
+        }
+        return 0;
+    }
+
+    private void writeSlot(int slot) {
+        try {
+            JsonObject json = new JsonObject();
+            json.addProperty("next", slot);
+            Path path = configDir().resolve(POSITION_FILE);
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, GSON.toJson(json), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] write position counter failed: {}", t.toString());
+        }
+    }
+
+    /**
+     * 启动恢复：上次运行如果在虚空场景里异常退出（崩溃/强杀），标记文件会留下实体类型。
+     * 这里把该类型加入隔离名单并清空虚空维度残留，避免下次进入时同一实体再次把客户端搞崩。
+     *
+     * @return true 表示已处理或无需处理；false 表示服务端尚未就绪，下一 tick 重试
+     */
+    private boolean recoverFromCrash() {
+        Path marker = configDir().resolve(SESSION_FILE);
+        if (!Files.isRegularFile(marker)) {
+            return true;
+        }
+        String type = "";
+        double x = 0.5;
+        double y = SPAWN.y;
+        double z = 0.5;
+        try {
+            JsonObject json = GSON.fromJson(Files.readString(marker, StandardCharsets.UTF_8), JsonObject.class);
+            if (json != null) {
+                if (json.has("entity")) {
+                    type = json.get("entity").getAsString();
+                }
+                if (json.has("x")) {
+                    x = json.get("x").getAsDouble();
+                }
+                if (json.has("y")) {
+                    y = json.get("y").getAsDouble();
+                }
+                if (json.has("z")) {
+                    z = json.get("z").getAsDouble();
+                }
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] read session marker failed: {}", t.toString());
+        }
+        MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
+        if (server == null) {
+            return false;
+        }
+        if (!type.isEmpty()) {
+            quarantine(type);
+            ExporterLog.LOG.warn("[VoidCap] previous run left {} in void scene; quarantined", type);
+        }
+        final Vec3 sceneCenter = new Vec3(x, y, z);
+        server.execute(() -> {
+            try {
+                ServerLevel level = server.getLevel(VOID_KEY);
+                if (level != null) {
+                    // 先把上次站位附近的区块加载出来，确保残留实体能被清掉
+                    purgeNear(level, sceneCenter, CLEAN_RADIUS);
+                    purgeVoidScene(level);
+                }
+                ServerLevel end = server.getLevel(END_FALLBACK_KEY);
+                if (end != null) {
+                    List<Entity> extras = new ArrayList<>();
+                    for (Entity e : end.getAllEntities()) {
+                        if (!(e instanceof ServerPlayer) && e.getTags().contains(TEMP_TAG)) {
+                            extras.add(e);
+                        }
+                    }
+                    for (Entity e : extras) {
+                        e.discard();
+                    }
+                }
+                clearSessionMarker();
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] crash recovery failed: {}", t.toString());
+            }
+        });
+        return true;
+    }
+
+    private static Path configDir() {
+        return Services.PLATFORM.configDir();
+    }
+
+    /** 实体进世界前写会话标记；正常清理后删除，残留则说明上次运行异常结束。 */
+    private void writeSessionMarker(EntityType<?> type, UUID id, Vec3 pos) {
+        try {
+            ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+            if (key == null) {
+                return;
+            }
+            JsonObject json = new JsonObject();
+            json.addProperty("entity", key.toString());
+            json.addProperty("uuid", id.toString());
+            json.addProperty("x", pos.x);
+            json.addProperty("y", pos.y);
+            json.addProperty("z", pos.z);
+            json.addProperty("ts", System.currentTimeMillis());
+            Path path = configDir().resolve(SESSION_FILE);
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, GSON.toJson(json), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] write session marker failed: {}", t.toString());
+        }
+    }
+
+    private void clearSessionMarker() {
+        try {
+            Files.deleteIfExists(configDir().resolve(SESSION_FILE));
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] clear session marker failed: {}", t.toString());
+        }
+    }
+
+    /** 只有标记仍指向该实体时才删除，避免误删下一次拍照的新标记。 */
+    private void clearSessionMarkerIf(UUID id) {
+        Path path = configDir().resolve(SESSION_FILE);
+        if (!Files.isRegularFile(path)) {
+            return;
+        }
+        try {
+            JsonObject json = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), JsonObject.class);
+            if (json != null && json.has("uuid") && id.toString().equals(json.get("uuid").getAsString())) {
+                Files.deleteIfExists(path);
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] clear session marker failed: {}", t.toString());
+        }
+    }
+
+    /** 上次崩溃涉及的实体类型；本轮直接跳过虚空拍照，回退离屏渲染。 */
+    private boolean isQuarantined(EntityType<?> type) {
+        ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        if (key == null) {
+            return false;
+        }
+        String id = key.toString();
+        for (String value : readQuarantine()) {
+            if (value.equalsIgnoreCase(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void quarantine(String id) {
+        List<String> values = readQuarantine();
+        for (String value : values) {
+            if (value.equalsIgnoreCase(id)) {
+                return;
+            }
+        }
+        values.add(id);
+        writeQuarantine(values);
+    }
+
+    private List<String> readQuarantine() {
+        List<String> values = new ArrayList<>();
+        Path path = configDir().resolve(QUARANTINE_FILE);
+        if (!Files.isRegularFile(path)) {
+            return values;
+        }
+        try {
+            JsonElement root = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), JsonElement.class);
+            if (root != null && root.isJsonArray()) {
+                for (JsonElement element : root.getAsJsonArray()) {
+                    if (element != null && !element.isJsonNull()) {
+                        values.add(element.getAsString());
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] read quarantine failed: {}", t.toString());
+        }
+        return values;
+    }
+
+    private void writeQuarantine(List<String> values) {
+        try {
+            JsonArray array = new JsonArray();
+            for (String value : values) {
+                array.add(value);
+            }
+            Path path = configDir().resolve(QUARANTINE_FILE);
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, GSON.toJson(array), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] write quarantine failed: {}", t.toString());
+        }
     }
 
     /** 导出结束：还原抓拍期间被固定成白天的世界时间。 */
