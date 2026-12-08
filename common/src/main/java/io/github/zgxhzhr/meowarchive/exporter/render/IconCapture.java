@@ -96,6 +96,12 @@ public final class IconCapture {
             } finally {
                 // 异常退出时也只把残留几何冲进离屏纹理，避免漏到主屏幕
                 buffers.endBatch();
+                // 部分模组渲染器（例如 GeckoLib 的护甲层）只用全局 level 缓冲，不理会传入的 MultiBufferSource；
+                // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
+                try {
+                    Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
+                } catch (Throwable ignored) {
+                }
                 buffers.close();
                 mc.gameRenderer.setPanoramicMode(wasPanoramic);
                 override = null;
