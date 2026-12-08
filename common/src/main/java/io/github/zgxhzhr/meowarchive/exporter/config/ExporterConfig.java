@@ -35,6 +35,8 @@ public final class ExporterConfig {
     public boolean voidCapture = true;
     /** 虚空拍照位置策略：false = 速度优先（固定位置），true = 质量优先（每次换槽位）。 */
     public boolean voidCaptureQuality = false;
+    /** 断点续跑：复用 outputDir 中已有的 PNG/GIF，只补缺失尺寸。 */
+    public boolean resume = false;
 
     public static ExporterConfig get() {
         if (instance == null) {
