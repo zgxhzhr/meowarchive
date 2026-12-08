@@ -4,15 +4,15 @@
 
 ## 当前状态
 
-v0.1 以 GUI 为主，但已提供无人值守自动导出。还没有 job 文件协议，不要假设存在
-`-Dmeowarchive.job`。
+v0.1 以 GUI 为主，但已提供无人值守自动导出和 `-Dmeowarchive.job=<path>` job 文件。
 
 可用入口：
 
 - 客户端命令：`/meowarchive` 打开导出界面。
 - 配置：`config/meowarchive.json` → `outputDir`。
 - 自动导出：`config/meowarchive-auto.json`（`namespace` 或 `world` 非空时生效）。
-- 启动预检：自动导出配置存在时，首次 tick 检查 Java、loader、必需前置模组、内存和输出目录；
+- job 文件：`-Dmeowarchive.job=<path>`（JSON，字段与自动导出配置一致）。
+- 启动预检：自动导出配置或 job 文件存在时，首次 tick 检查 Java、loader、必需前置模组、内存和输出目录；
   失败写 `preflight_failed`，`exitWhenDone: true` 时以退出码 4 结束。
 - 机器可读状态：`<output>/status.json`（任务结束时写入）。
 - 事件流：`<output>/events.jsonl`（每次运行追加，一行一个 JSON）。
@@ -43,13 +43,23 @@ v0.1 以 GUI 为主，但已提供无人值守自动导出。还没有 job 文�
 | `minMemoryMb` | 最低最大堆内存（MB），缺省 `1024`；`0` 表示不检查 |
 | `voidCapture` | 是否启用虚空实体拍照，缺省 `true`；`false` 时实体图标全部走离屏渲染 |
 | `voidCaptureQuality` | 虚空拍照位置：`false`（默认）速度优先=固定位置；`true` 质量优先=每次换槽位 |
+| `timeoutSeconds` | 硬超时秒数，`0` 表示不启用；到期写 `timeout` 并以退出码 3 结束 |
+| `heartbeatSeconds` | `heartbeat` 事件间隔秒数，缺省 `30`；`0` 表示不写 |
+| `resume` | 断点续跑：复用 `outputDir` 中已有 PNG/GIF，只补缺失尺寸；缺省 `false` |
 
 `world` 行为：存档存在则直接载入；不存在才新建超平坦创造世界；`world` 为空不自动进世界。
 任何情况下都不会删除已有存档。
 
+## job 文件
+
+`-Dmeowarchive.job=<path>` 指定一个 JSON job 文件，字段与 `meowarchive-auto.json` 相同。
+相对路径按游戏目录解析；job 文件存在时优先于 `config/meowarchive-auto.json`。
+job 模式下 `exitWhenDone` 缺省为 `true`；`meowarchive.autoNamespace` 等系统属性仍可覆盖。
+job 文件缺失或无法解析时写 `preflight_failed`，`exitWhenDone: true` 时以退出码 4 结束。
+
 ## 预检
 
-自动导出配置存在时，在首次 tick 读取配置后执行，检查项：
+自动导出配置或 job 文件存在时，在首次 tick 读取配置后执行，检查项：
 
 - Java 主版本不低于当前版本要求。
 - `loader` 非空时，与实际加载器一致。
@@ -100,15 +110,18 @@ v0.1 以 GUI 为主，但已提供无人值守自动导出。还没有 job 文�
 
 | 事件 | 关键字段 | 说明 |
 |---|---|---|
-| `config` | `namespace`、`world`、`exitWhenDone`、`targets`、`sizes` | 读取到自动配置 |
+| `config` | `namespace`、`world`、`exitWhenDone`、`targets`、`sizes`、`source`、`timeoutSeconds`、`heartbeatSeconds` | 读取到自动配置或 job 文件 |
 | `preflight` | `java`、`loader`、`memoryMb`、`outputDir` | 预检通过 |
-| `preflight_failed` | `java`、`loader`、`memoryMb`、`outputDir`、`problems` | 预检失败 |
+| `preflight_failed` | `java`、`loader`、`memoryMb`、`outputDir`、`problems`、`source`、`job` | 预检或 job 配置失败 |
 | `world` | `action`（`load` / `create`）、`world` | 载入或新建世界 |
 | `world_failed` | `world`、`error` | 进入世界抛异常 |
 | `export_start` | `namespace`、`targets`、`sizes` | 导出开始 |
 | `export_done` | `state`（`DONE` / `FAILED`）、`failed`、`noVisual`、`suspect`、`message` | 导出收尾 |
 | `export_failed` | `error` | 导出启动失败 |
-| `timeout` | `seconds`、`started` | 超时（仅配置了 `timeoutSeconds` 的版本） |
+| `heartbeat` | `elapsedSeconds`、`state`、`namespace`、`world`、`exportRunning` | 周期性心跳 |
+| `resume` | `reusedTargets`、`total` | 断点续跑复用了已有图标 |
+| `timeout` | `seconds`、`started`、`elapsedSeconds` | 硬超时 |
+| `target_error` | `kind`、`namespace`、`id`、`phase`、`error` | 单条目异常，已计入 `failures` |
 | `exit` | `code` | 即将退出及退出码 |
 
 ## 退出码
@@ -120,7 +133,7 @@ v0.1 以 GUI 为主，但已提供无人值守自动导出。还没有 job 文�
 | 0 | 导出完成（`status.json` 为 `DONE`；允许个别条目失败） |
 | 1 | 导出启动失败或致命导出失败（`status.json` 为 `FAILED`） |
 | 2 | 进入 / 创建世界失败 |
-| 3 | 超时（仅支持 `timeoutSeconds` 的版本） |
+| 3 | 超时（`timeoutSeconds` 到期） |
 | 4 | 预检失败（Java / loader / 前置模组 / 内存 / 输出目录） |
 
 ## 自动化注意事项
@@ -135,15 +148,11 @@ v0.1 以 GUI 为主，但已提供无人值守自动导出。还没有 job 文�
 - `status.json` 在任务结束时写入，不是实时心跳；需要过程事件请读 `events.jsonl`。
 - 图标文件在对应条目完成时写入，早于 JSON。
 
-## 路线图（未实现）
+## 路线图
 
-- `-Dmeowarchive.job=<path>` job 文件。
-- 纯 CLI 模式（不打开界面）。
-- 断点续跑 / 缓存。
-- **外部 supervisor**：监控客户端进程、启动超时、`crash-reports/`、`logs/latest.log`，
-  以及缺失 `exit` 事件的情况，判定 `CRASH` / `STUCK` 并重试或切换实例。
-  硬崩溃（JVM 直接挂掉）只能靠这一层发现，进程内协议来不及写事件。
-- **统一心跳与硬超时**：定期写 `heartbeat` 事件；所有版本统一支持 `timeoutSeconds`，
-  卡死时由 supervisor 终止并返回超时。目前只有部分老版本支持 `timeoutSeconds`。
-- **按条目隔离**：单个模组条目渲染异常只写 `target_error` 并计入 `failures`，
-  不拖垮整个导出。现有实现已有失败汇总，可在此基础上细化。
+已实现：`-Dmeowarchive.job=<path>` job 文件、`heartbeat` 事件、`timeoutSeconds` 硬超时、
+按条目隔离（`target_error` / `failures`）、断点续跑（`resume`）。
+
+说明：不做纯 CLI/无头模式；图标渲染依赖客户端 GL 上下文。无人值守请使用 job 文件 + 自动导出。
+
+外部 supervisor 不属于 mod，协议见仓库根目录 `EXTERNAL_SUPERVISOR.md`。

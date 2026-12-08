@@ -17,6 +17,7 @@ import net.minecraft.world.WorldType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.Locale;
@@ -63,9 +64,16 @@ public final class AutoExport {
     private static int menuTicks;
     private static long finishedAt;
     private static int waitTicks;
-    /** 无人值守流程的硬上限：超过后无论导出是否完成都收尾，避免客户端永远卡住。 */
-    private static long deadline;
-    private static int timeoutSeconds = 600;
+    /** 配置来源：auto=config/meowarchive-auto.json，job=-Dmeowarchive.job 指定的文件。 */
+    private static String configSource = "auto";
+    private static String jobPath = "";
+    private static String configError = "";
+    /** 硬超时，0 表示不启用；心跳间隔，0 表示不写 heartbeat。 */
+    private static int timeoutSeconds;
+    private static int heartbeatSeconds = 30;
+    private static long runStartedAt;
+    private static long lastHeartbeatAt;
+    private static boolean timeoutEmitted;
 
     private AutoExport() {
     }
@@ -78,9 +86,6 @@ public final class AutoExport {
             return;
         }
         AutoConfirmScreens.onClientTick(Minecraft.getMinecraft());
-        if (namespace.isEmpty() && world.isEmpty()) {
-            return;
-        }
         Minecraft mc = Minecraft.getMinecraft();
         if (!preflightOk) {
             // 预检失败：无人值守模式下按退出码 4 收尾，否则只停用自动流程、保留客户端
@@ -90,18 +95,11 @@ public final class AutoExport {
             }
             return;
         }
-        if (deadline == 0L) {
-            deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
+        if (namespace.isEmpty() && world.isEmpty()) {
+            return;
         }
-        if (!finished && System.currentTimeMillis() > deadline) {
-            ExporterLog.LOG.warn("自动导出超时（{} 秒），强制收尾：started={}, running={}",
-                    timeoutSeconds, started, ExportService.get().isRunning());
-            writeTimeoutStatus();
-            JsonObject detail = new JsonObject();
-            detail.addProperty("seconds", timeoutSeconds);
-            detail.addProperty("started", started);
-            event("timeout", detail);
-            finish(EXIT_TIMEOUT);
+        checkHeartbeat(mc);
+        if (checkTimeout(mc)) {
             return;
         }
         if (!started) {
@@ -195,6 +193,62 @@ public final class AutoExport {
         }
     }
 
+    /** 定期写 heartbeat，供外部 supervisor 判断进程是否卡死。 */
+    private static void checkHeartbeat(Minecraft mc) {
+        if (heartbeatSeconds <= 0 || runStartedAt == 0L) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastHeartbeatAt < heartbeatSeconds * 1000L) {
+            return;
+        }
+        lastHeartbeatAt = now;
+        JsonObject detail = new JsonObject();
+        detail.addProperty("elapsedSeconds", (now - runStartedAt) / 1000L);
+        detail.addProperty("state", currentState(mc));
+        detail.addProperty("namespace", namespace);
+        detail.addProperty("world", world);
+        detail.addProperty("exportRunning", ExportService.get().isRunning());
+        event("heartbeat", detail);
+    }
+
+    /** 硬超时：到时取消导出并走退出码 3。返回 true 表示本次 tick 已处理超时。 */
+    private static boolean checkTimeout(Minecraft mc) {
+        if (timeoutSeconds <= 0 || runStartedAt == 0L || finished) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (now - runStartedAt < timeoutSeconds * 1000L) {
+            return false;
+        }
+        if (!timeoutEmitted) {
+            timeoutEmitted = true;
+            JsonObject detail = new JsonObject();
+            detail.addProperty("seconds", timeoutSeconds);
+            detail.addProperty("started", Instant.ofEpochMilli(runStartedAt).toString());
+            detail.addProperty("elapsedSeconds", (now - runStartedAt) / 1000L);
+            event("timeout", detail);
+            ExporterLog.LOG.warn("自动导出超时（{} 秒），取消导出", timeoutSeconds);
+            try {
+                ExportService.get().cancel();
+            } catch (Throwable ignored) {
+            }
+            markFinished(EXIT_TIMEOUT);
+        }
+        maybeExit(mc);
+        return true;
+    }
+
+    private static String currentState(Minecraft mc) {
+        if (finished) {
+            return "finished";
+        }
+        if (!started) {
+            return mc.theWorld == null ? "waiting_world" : "waiting_ready";
+        }
+        return ExportService.get().isRunning() ? "exporting" : "finishing";
+    }
+
     /** 收尾后统一决定退出码；只有 exitWhenDone 为真才真正关闭客户端。 */
     private static void maybeExit(Minecraft mc) {
         if (!finished || !exitWhenDone || exitEmitted) {
@@ -244,23 +298,6 @@ public final class AutoExport {
         finished = true;
     }
 
-    /** 超时时补一份 FAILED 状态，外部自动化流程读取 status.json 即可判定失败，而不是无期限等待。 */
-    private static void writeTimeoutStatus() {
-        try {
-            JsonObject o = new JsonObject();
-            o.addProperty("state", "FAILED");
-            o.addProperty("message", "自动导出超时（" + timeoutSeconds + " 秒）"
-                    + (started ? "，导出未能在时限内完成" : "，未能进入世界或启动导出"));
-            o.addProperty("timeoutSeconds", timeoutSeconds);
-            o.addProperty("started", started);
-            Path dir = io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputPath();
-            Files.createDirectories(dir);
-            Files.write(dir.resolve("status.json"), GSON.toJson(o).getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            ExporterLog.LOG.warn("写入超时状态失败: {}", e.toString());
-        }
-    }
-
     /** 配置了 world 且停在主菜单时，自动创建（不存在则新建）并进入该存档，全程创造模式避免被打断。 */
     private static void launchWorldIfConfigured(Minecraft mc) {
         if (world.isEmpty() || worldRequested) {
@@ -295,44 +332,43 @@ public final class AutoExport {
     private static void load() {
         loaded = true;
         AutoConfirmScreens.reset();
-        Path path = ClientPlatform.configDir().resolve("meowarchive-auto.json");
-        if (Files.isRegularFile(path)) {
+        Path autoPath = ClientPlatform.configDir().resolve("meowarchive-auto.json");
+        String job = System.getProperty("meowarchive.job", "").trim();
+        boolean jobMode = !job.isEmpty();
+        JsonObject json = null;
+        if (jobMode) {
+            configSource = "job";
+            Path jobFile = Paths.get(job);
+            if (!jobFile.isAbsolute()) {
+                jobFile = ClientPlatform.gameDir().resolve(jobFile);
+            }
+            jobPath = jobFile.toString();
             try {
-                String text = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-                JsonObject json = GSON.fromJson(text, JsonObject.class);
-                if (json != null) {
-                    namespace = json.has("namespace") ? json.get("namespace").getAsString() : "";
-                    autoConfirm = !json.has("autoConfirm") || json.get("autoConfirm").getAsBoolean();
-                    world = json.has("world") ? json.get("world").getAsString() : "";
-                    autoTargets = targetsFrom(json);
-                    autoSizes = sizesFrom(json);
-                    applyExportOverrides(json);
-
-                    exitWhenDone = json.has("exitWhenDone") && json.get("exitWhenDone").getAsBoolean();
-                    requiredMods = stringsFrom(json, "requiredMods");
-                    expectedLoader = json.has("loader") ? json.get("loader").getAsString().trim() : "";
-                    if (json.has("minMemoryMb")) {
-                        minMemoryMb = Math.max(0, json.get("minMemoryMb").getAsInt());
-                    }
-                    if (json.has("timeoutSeconds")) {
-                        timeoutSeconds = Math.max(10, json.get("timeoutSeconds").getAsInt());
-                    }
+                json = GSON.fromJson(new String(Files.readAllBytes(jobFile), StandardCharsets.UTF_8),
+                        JsonObject.class);
+                if (json == null) {
+                    throw new IllegalArgumentException("job 文件为空");
                 }
+            } catch (Exception e) {
+                configError = "job 文件不可用: " + jobFile + " (" + e + ")";
+                exitWhenDone = true;
+            }
+        } else if (Files.isRegularFile(autoPath)) {
+            try {
+                String text = new String(Files.readAllBytes(autoPath), StandardCharsets.UTF_8);
+                json = GSON.fromJson(text, JsonObject.class);
             } catch (Exception e) {
                 ExporterLog.LOG.warn("读取 meowarchive-auto.json 失败: {}", e.toString());
             }
         }
+        if (json != null) {
+            applyConfig(json, jobMode);
+        }
+
         String prop = System.getProperty("meowarchive.autoNamespace", "");
-        if (!prop.isEmpty()) {
+        if (!prop.trim().isEmpty()) {
             namespace = prop;
             exitWhenDone = Boolean.getBoolean("meowarchive.autoExit");
-        }
-        String timeoutProp = System.getProperty("meowarchive.autoTimeoutSeconds", "");
-        if (!timeoutProp.isEmpty()) {
-            try {
-                timeoutSeconds = Math.max(10, Integer.parseInt(timeoutProp.trim()));
-            } catch (NumberFormatException ignored) {
-            }
         }
         String propWorld = System.getProperty("meowarchive.autoWorld", "");
         if (!propWorld.isEmpty()) {
@@ -343,7 +379,7 @@ public final class AutoExport {
             autoConfirm = Boolean.parseBoolean(propConfirm);
         }
         String propMods = System.getProperty("meowarchive.requiredMods", "");
-        if (!propMods.isEmpty()) {
+        if (!propMods.trim().isEmpty()) {
             List<String> values = new ArrayList<>();
             for (String value : propMods.split(",")) {
                 if (!value.trim().isEmpty()) {
@@ -363,15 +399,53 @@ public final class AutoExport {
             } catch (NumberFormatException ignored) {
             }
         }
-        if (!namespace.isEmpty()) {
-            ExporterLog.LOG.info("自动导出已配置：namespace={}, exit={}, timeout={}s",
-                    namespace, exitWhenDone, timeoutSeconds);
+        String propTimeout = System.getProperty("meowarchive.timeoutSeconds", "");
+        if (!propTimeout.trim().isEmpty()) {
+            try {
+                timeoutSeconds = Math.max(0, Integer.parseInt(propTimeout.trim()));
+            } catch (NumberFormatException ignored) {
+            }
         }
+        String propHeartbeat = System.getProperty("meowarchive.heartbeatSeconds", "");
+        if (!propHeartbeat.trim().isEmpty()) {
+            try {
+                heartbeatSeconds = Math.max(0, Integer.parseInt(propHeartbeat.trim()));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+
+        if (!configError.isEmpty()) {
+            JsonObject detail = new JsonObject();
+            detail.addProperty("namespace", namespace);
+            detail.addProperty("world", world);
+            detail.addProperty("source", configSource);
+            if (!jobPath.isEmpty()) {
+                detail.addProperty("job", jobPath);
+            }
+            JsonArray problems = new JsonArray();
+            problems.add(new JsonPrimitive(configError));
+            detail.add("problems", problems);
+            event("preflight_failed", detail);
+            ExporterLog.LOG.error("自动导出配置失败：{}", configError);
+            preflightOk = false;
+            return;
+        }
+
         if (!namespace.isEmpty() || !world.isEmpty()) {
+            runStartedAt = System.currentTimeMillis();
+            lastHeartbeatAt = runStartedAt;
+            ExporterLog.LOG.info("自动导出已配置：namespace={}, world={}, exit={}, source={}",
+                    namespace, world, exitWhenDone, configSource);
             JsonObject detail = new JsonObject();
             detail.addProperty("namespace", namespace);
             detail.addProperty("world", world);
             detail.addProperty("exitWhenDone", exitWhenDone);
+            detail.addProperty("source", configSource);
+            if (!jobPath.isEmpty()) {
+                detail.addProperty("job", jobPath);
+            }
+            detail.addProperty("timeoutSeconds", timeoutSeconds);
+            detail.addProperty("heartbeatSeconds", heartbeatSeconds);
             JsonArray targets = new JsonArray();
             for (String target : autoTargets) {
                 targets.add(new JsonPrimitive(target));
@@ -385,6 +459,28 @@ public final class AutoExport {
             event("config", detail);
             preflightOk = Preflight.run(namespace, world, exitWhenDone,
                     expectedLoader, requiredMods, minMemoryMb);
+        }
+    }
+
+    /** 把 auto/job JSON 的字段应用到本次运行；job 模式下 exitWhenDone 默认 true。 */
+    private static void applyConfig(JsonObject json, boolean jobMode) {
+        namespace = json.has("namespace") ? json.get("namespace").getAsString() : "";
+        autoConfirm = !json.has("autoConfirm") || json.get("autoConfirm").getAsBoolean();
+        world = json.has("world") ? json.get("world").getAsString() : "";
+        autoTargets = targetsFrom(json);
+        autoSizes = sizesFrom(json);
+        applyExportOverrides(json);
+        exitWhenDone = json.has("exitWhenDone") ? json.get("exitWhenDone").getAsBoolean() : jobMode;
+        requiredMods = stringsFrom(json, "requiredMods");
+        expectedLoader = json.has("loader") ? json.get("loader").getAsString().trim() : "";
+        if (json.has("minMemoryMb")) {
+            minMemoryMb = Math.max(0, json.get("minMemoryMb").getAsInt());
+        }
+        if (json.has("timeoutSeconds")) {
+            timeoutSeconds = Math.max(0, json.get("timeoutSeconds").getAsInt());
+        }
+        if (json.has("heartbeatSeconds")) {
+            heartbeatSeconds = Math.max(0, json.get("heartbeatSeconds").getAsInt());
         }
     }
 
@@ -473,6 +569,9 @@ public final class AutoExport {
         }
         if (json.has("itemRenderMode")) {
             config.itemRenderMode = ItemRenderMode.byId(json.get("itemRenderMode").getAsString()).id;
+        }
+        if (json.has("resume")) {
+            config.resume = json.get("resume").getAsBoolean();
         }
     }
 

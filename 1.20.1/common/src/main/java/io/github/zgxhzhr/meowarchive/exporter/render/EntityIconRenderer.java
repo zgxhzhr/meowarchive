@@ -297,6 +297,7 @@ public final class EntityIconRenderer {
         return 15.0F;
     }
 
+
     private static void prepare(Entity entity, float yaw, EntityRenderOptions options) {
         entity.setPos(0.0, 0.0, 0.0);
         entity.setYRot(yaw);
@@ -523,24 +524,6 @@ public final class EntityIconRenderer {
         }
     }
 
-    /**
-     * 本体（发光着色器）与后续图层共用同一批缓冲，且都写深度。模组开始提交新的渲染类型时，
-     * 先把本体冲刷进画布并清一次深度，否则本体深度会把骨架/发光层整层挡掉。
-     */
-    private static MultiBufferSource wrapLayerBreaks(MultiBufferSource.BufferSource buffers) {
-        java.util.Set<RenderType> seen =
-                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        return type -> {
-            boolean first = seen.isEmpty();
-            seen.add(type);
-            if (!first) {
-                buffers.endBatch();
-                GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
-            }
-            return buffers.getBuffer(type);
-        };
-    }
-
     private static BufferedImage draw(Entity entity, int size, float yaw, float pitch,
                                       float tx, float ty, float scale, float brightness,
                                       boolean direct) {
@@ -601,7 +584,7 @@ public final class EntityIconRenderer {
                 java.util.Map<Object, Object> citadelEffects = suppressCitadelPostEffects();
                 try {
                     mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, yaw, 0.0F, pose,
-                            wrapLayerBreaks(buffers), 0xF000F0);
+                            buffers, 0xF000F0);
                 } finally {
                     restoreCitadelPostEffects(citadelEffects);
                     restoreMainTarget(mc, previousMain);
@@ -610,6 +593,12 @@ public final class EntityIconRenderer {
                 target.bindWrite(true);
             }
             buffers.endBatch();
+            // GeckoLib 的 GeoArmorRenderer 固定使用全局 level 缓冲，不理会传入的 MultiBufferSource；
+            // 在离屏画布仍绑定时把它冲进来，否则护甲层会丢到主画面。
+            try {
+                mc.renderBuffers().bufferSource().endBatch();
+            } catch (Throwable ignored) {
+            }
             pose.popPose();
             // 读像素前再确认一次绑定，否则可能读到游戏主画面。
             target.bindWrite(true);

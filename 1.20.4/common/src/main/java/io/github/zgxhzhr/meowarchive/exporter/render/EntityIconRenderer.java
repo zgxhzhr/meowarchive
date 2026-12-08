@@ -312,6 +312,12 @@ public final class EntityIconRenderer {
             mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, yaw, 0.0F, pose,
                     buffers, 0xF000F0);
             buffers.endBatch();
+            // 部分模组渲染器（例如 GeckoLib 系）只用全局 level 缓冲，不理会传入的 MultiBufferSource；
+            // 在离屏画布仍绑定时把全局缓冲冲进来，避免护甲/装饰层丢到主画面。
+            try {
+                mc.renderBuffers().bufferSource().endBatch();
+            } catch (Throwable ignored) {
+            }
             pose.popPose();
 
             buffer = MemoryUtil.memAlloc(size * size * 4);

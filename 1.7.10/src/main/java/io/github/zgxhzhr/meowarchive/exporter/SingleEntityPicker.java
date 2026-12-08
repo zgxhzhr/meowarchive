@@ -1,14 +1,19 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
+import io.github.zgxhzhr.meowarchive.exporter.gui.BlockPreviewScreen;
 import io.github.zgxhzhr.meowarchive.exporter.gui.EntityPreviewScreen;
+import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.init.Blocks;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.MovingObjectPosition;
 import org.lwjgl.input.Mouse;
 
 /**
- * 中键拾取：手持喵呜机时对准实体按鼠标中键，打开单实体渲染界面。
+ * 中键拾取：手持喵呜机时对准实体或方块按鼠标中键，打开对应的单独渲染界面。
  * 用直接读鼠标状态 + 边沿检测实现，不依赖按键映射，也不需要 mixin。
  *
  * <p>1.7.10 的鼠标事件在 runTick 内处理，而 FML 的 ClientTickEvent START 发生在它之前，
@@ -37,8 +42,7 @@ public final class SingleEntityPicker {
         if (!holding(mc)) {
             return;
         }
-        Entity target = crosshairEntity(mc);
-        if (target == null) {
+        if (!hasCrosshairTarget(mc)) {
             return;
         }
         // 1.7.10 没有可复用的按键队列：界面在 START 阶段打开后会接管本次鼠标事件，
@@ -51,32 +55,63 @@ public final class SingleEntityPicker {
         } catch (Throwable ignored) {
             // 字段不可用时忽略
         }
-        mc.displayGuiScreen(new EntityPreviewScreen(target));
+        openForCrosshair(mc);
     }
 
-    /** 命令入口：对准的实体直接打开界面。返回是否找到实体。 */
+    /** 命令入口：对准的实体或方块直接打开界面。返回是否找到目标。 */
     public static boolean openForCrosshair() {
-        Minecraft mc = Minecraft.getMinecraft();
-        Entity target = crosshairEntity(mc);
-        if (target == null) {
+        return openForCrosshair(Minecraft.getMinecraft());
+    }
+
+    private static boolean openForCrosshair(Minecraft mc) {
+        MovingObjectPosition hit = mc.objectMouseOver;
+        if (hit == null || mc.theWorld == null) {
             return false;
         }
-        mc.displayGuiScreen(new EntityPreviewScreen(target));
-        return true;
+        if (hit.typeOfHit == MovingObjectPosition.MovingObjectType.ENTITY && hit.entityHit != null) {
+            mc.displayGuiScreen(new EntityPreviewScreen(hit.entityHit));
+            return true;
+        }
+        if (hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK) {
+            mc.displayGuiScreen(blockScreen(mc, hit.blockX, hit.blockY, hit.blockZ));
+            return true;
+        }
+        return false;
+    }
+
+    /** 打开前把方块实体 NBT 拷贝出来，避免界面打开后世界里的方块变化影响预览。 */
+    private static BlockPreviewScreen blockScreen(Minecraft mc, int x, int y, int z) {
+        Block block = mc.theWorld.getBlock(x, y, z);
+        int metadata = mc.theWorld.getBlockMetadata(x, y, z);
+        NBTTagCompound tag = null;
+        TileEntity tileEntity = mc.theWorld.getTileEntity(x, y, z);
+        if (tileEntity != null) {
+            try {
+                tag = new NBTTagCompound();
+                tileEntity.writeToNBT(tag);
+            } catch (Throwable ignored) {
+                tag = null;
+            }
+        }
+        return new BlockPreviewScreen(block, metadata, x, y, z, tag);
+    }
+
+    private static boolean hasCrosshairTarget(Minecraft mc) {
+        MovingObjectPosition hit = mc.objectMouseOver;
+        if (hit == null) {
+            return false;
+        }
+        if (hit.typeOfHit == MovingObjectPosition.MovingObjectType.ENTITY) {
+            return hit.entityHit != null;
+        }
+        return hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK
+                && mc.theWorld != null
+                && mc.theWorld.getBlock(hit.blockX, hit.blockY, hit.blockZ) != Blocks.air;
     }
 
     private static boolean holding(Minecraft mc) {
         EntityPlayer player = mc.thePlayer;
         return player != null && player.getHeldItem() != null
                 && player.getHeldItem().getItem() == ModItems.MIAO_WU_JI;
-    }
-
-    private static Entity crosshairEntity(Minecraft mc) {
-        MovingObjectPosition hit = mc.objectMouseOver;
-        if (hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.ENTITY
-                && hit.entityHit != null) {
-            return hit.entityHit;
-        }
-        return null;
     }
 }
