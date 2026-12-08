@@ -19,6 +19,7 @@ import net.minecraft.client.Minecraft;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import javax.imageio.ImageIO;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -106,6 +107,16 @@ public final class ExportService {
             running = false;
             return "无法创建输出目录：" + e.getMessage();
         }
+        if (ExporterConfig.get().resume) {
+            int reused = resumeExisting(targets);
+            if (reused > 0) {
+                log.add("断点续跑：复用 " + reused + " 个条目的已有图标");
+                JsonObject detail = new JsonObject();
+                detail.addProperty("reusedTargets", reused);
+                detail.addProperty("total", targets.size());
+                AutoExport.event("resume", detail);
+            }
+        }
         log.add("开始导出 " + targets.size() + " 条 → " + output);
         return null;
     }
@@ -125,15 +136,48 @@ public final class ExportService {
         }
         Target target = targets.get(index);
         currentLabel = displayName(target);
+        boolean pending;
+        try {
+            pending = renderTarget(target);
+        } catch (Throwable t) {
+            recordTargetError(target, "render", t);
+            pending = false;
+        }
+        if (pending) {
+            return;
+        }
+        index++;
+        if (targetDone()) {
+            String message;
+            if (request.mode == ExportMode.SINGLE_ICON) {
+                message = "单个图标导出完成（仅写入 PNG）";
+            } else if (request.mode == ExportMode.ICONS_ONLY) {
+                message = "图标导出完成";
+            } else if (request.mode == ExportMode.JSON_ONLY) {
+                message = "仅 JSON 导出完成";
+            } else {
+                message = "导出完成";
+            }
+            try {
+                finish(message);
+            } catch (Throwable t) {
+                fail("导出收尾失败：" + t);
+            }
+        }
+    }
+
+    /** 处理单个条目；返回 true 表示本帧需要等待（虚空拍照未就绪），不推进下一条。 */
+    private boolean renderTarget(Target target) {
         // 虚空拍照是异步的：还没出结果就跳过本帧，不推进下一条
         if (target.kind == Target.Kind.ENTITY
                 && request.entityRenderMode == EntityRenderMode.VOID) {
             EntityCapture.Backend cap = EntityCapture.get();
             if (cap != null && cap.isPending()) {
-                return;
+                return true;
             }
         }
-        boolean any = false;
+        // 断点续跑时已有图标也算成功，避免全部复用后被判定为渲染为空
+        boolean any = !target.icons.isEmpty();
         int baseSize = 128;
         BufferedImage base = null;
         if (target.kind != Target.Kind.EFFECT && target.kind != Target.Kind.FLUID) {
@@ -149,7 +193,7 @@ public final class ExportService {
                         if (base == null) {
                             if (!cap.isFailed(target.entityClass)) {
                                 // 虚空拍照还在进行：本帧什么都不写，下一帧再来
-                                return;
+                                return true;
                             }
                             base = EntityIconRenderer.render(target.entityClass, baseSize);
                         }
@@ -175,6 +219,15 @@ public final class ExportService {
             if (target.kind == Target.Kind.ITEM) {
                 // 平面动画物品额外导出 GIF，静态 PNG 仍保留作兜底
                 exportAnimated(target, size);
+            }
+            // 断点续跑复用了 PNG 时，已有缓存会直接跳过渲染，但缺失的 GIF 仍要补
+            if (target.kind == Target.Kind.FLUID) {
+                if ("cube".equals(target.fluidIconSource)) {
+                    exportFluidAnimated(target, size);
+                }
+                if (size == 32 && "texture".equals(target.fluidStillIconSource)) {
+                    exportFluidStillAnimated(target, size);
+                }
             }
             if (target.icons.containsKey(size)) {
                 continue;
@@ -257,24 +310,106 @@ public final class ExportService {
             log.add("渲染为空：" + target.uid());
             ExporterLog.LOG.warn("渲染为空：{}", target.uid());
         }
-        index++;
-        if (targetDone()) {
-            String message;
-            if (request.mode == ExportMode.SINGLE_ICON) {
-                message = "单个图标导出完成（仅写入 PNG）";
-            } else if (request.mode == ExportMode.ICONS_ONLY) {
-                message = "图标导出完成";
-            } else if (request.mode == ExportMode.JSON_ONLY) {
-                message = "仅 JSON 导出完成";
-            } else {
-                message = "导出完成";
-            }
-            finish(message);
-        }
+        return false;
+    }
+
+    /** 单个条目异常只记失败并写 target_error，不中断整个导出。 */
+    private void recordTargetError(Target target, String phase, Throwable t) {
+        String id = target.uid();
+        String reason = phase + "：" + t;
+        failures.putIfAbsent(id, reason);
+        log.add("条目失败 " + id + "：" + reason);
+        ExporterLog.LOG.warn("条目导出失败: {} ({})", id, phase, t);
+        JsonObject detail = new JsonObject();
+        detail.addProperty("kind", target.kind.name().toLowerCase(java.util.Locale.ROOT));
+        detail.addProperty("namespace", target.namespace());
+        detail.addProperty("id", id);
+        detail.addProperty("phase", phase);
+        detail.addProperty("error", t.toString());
+        AutoExport.event("target_error", detail);
     }
 
     private boolean targetDone() {
         return running && index >= targets.size();
+    }
+
+    /** 断点续跑：从 outputDir 读回已有图标，缺失的尺寸仍会重新渲染。 */
+    private int resumeExisting(List<Target> targets) {
+        int reused = 0;
+        for (Target target : targets) {
+            boolean any = false;
+            for (int size : ALL_ICON_SIZES) {
+                BufferedImage image = readPng(target, size, "");
+                if (image != null) {
+                    target.icons.put(size, image);
+                    any = true;
+                }
+                if (target.kind == Target.Kind.FLUID) {
+                    BufferedImage still = readPng(target, size, "_still");
+                    if (still != null) {
+                        target.stillIcons.put(size, still);
+                        target.fluidStillIconSource = "texture";
+                        any = true;
+                    }
+                }
+                byte[] gif = readBytes(target, size, "", "gif");
+                if (gif != null) {
+                    target.animatedGifs.put(size, gif);
+                }
+                if (target.kind == Target.Kind.FLUID) {
+                    byte[] stillGif = readBytes(target, size, "_still", "gif");
+                    if (stillGif != null) {
+                        target.stillAnimatedGifs.put(size, stillGif);
+                    }
+                }
+            }
+            if (!target.icons.isEmpty() && target.kind == Target.Kind.FLUID) {
+                target.fluidIconSource = "cube";
+            }
+            if (any) {
+                reused++;
+            }
+        }
+        return reused;
+    }
+
+    private BufferedImage readPng(Target target, int size, String extraSuffix) {
+        Path file = iconFile(target, size, extraSuffix, "png");
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            BufferedImage image = ImageIO.read(file.toFile());
+            if (image == null || ImageUtil.blank(image)) {
+                return null;
+            }
+            return image;
+        } catch (IOException e) {
+            ExporterLog.LOG.warn("读取缓存图标失败: {}", file, e);
+            return null;
+        }
+    }
+
+    private byte[] readBytes(Target target, int size, String extraSuffix, String ext) {
+        Path file = iconFile(target, size, extraSuffix, ext);
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            return Files.readAllBytes(file);
+        } catch (IOException e) {
+            ExporterLog.LOG.warn("读取缓存文件失败: {}", file, e);
+            return null;
+        }
+    }
+
+    private Path iconFile(Target target, int size, String extraSuffix, String ext) {
+        String suffix = target.kind == Target.Kind.ITEM && target.stack.getItemDamage() != 0
+                ? "_" + target.stack.getItemDamage()
+                : "";
+        suffix += extraSuffix;
+        return output.resolve(target.namespace()).resolve("icons")
+                .resolve(fileBase(target) + suffix + "_" + size + "." + ext);
     }
 
     private boolean writePng(Target target, int size, BufferedImage image) {
@@ -302,8 +437,7 @@ public final class ExportService {
             Files.write(file, ImageUtil.png(image));
             return true;
         } catch (IOException e) {
-            failures.putIfAbsent(target.uid(), "写图失败：" + e.getMessage());
-            log.add("写图失败：" + target.uid() + "：" + e.getMessage());
+            recordTargetError(target, "write_png", e);
             return false;
         }
     }
@@ -311,6 +445,9 @@ public final class ExportService {
     /** 平面动画物品：合成 GIF 落盘并缓存字节，供 JSON / 预览页直接内嵌。 */
     private void exportAnimated(Target target, int size) {
         if (!ExporterConfig.get().animatedIcons) {
+            return;
+        }
+        if (target.animatedGifs.containsKey(size)) {
             return;
         }
         try {
@@ -324,6 +461,7 @@ public final class ExportService {
                 log.add("动图 " + target.uid() + " @" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
+            recordTargetError(target, "animated", t);
             ExporterLog.LOG.warn("GIF 导出失败: " + target.uid(), t);
         }
     }
@@ -331,6 +469,9 @@ public final class ExportService {
     /** 动画流体：逐帧合成 still + flowing 的立体图标并写 GIF。 */
     private void exportFluidAnimated(Target target, int size) {
         if (!ExporterConfig.get().animatedIcons) {
+            return;
+        }
+        if (target.animatedGifs.containsKey(size)) {
             return;
         }
         try {
@@ -344,6 +485,7 @@ public final class ExportService {
                 log.add("动图 " + target.uid() + " @" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
+            recordTargetError(target, "fluid_animated", t);
             ExporterLog.LOG.warn("流体 GIF 导出失败: " + target.uid(), t);
         }
     }
@@ -351,6 +493,9 @@ public final class ExportService {
     /** 动画流体单面静止贴图：只取静止贴图逐帧合成 GIF，供小图标内嵌。 */
     private void exportFluidStillAnimated(Target target, int size) {
         if (!ExporterConfig.get().animatedIcons) {
+            return;
+        }
+        if (target.stillAnimatedGifs.containsKey(size)) {
             return;
         }
         try {
@@ -364,6 +509,7 @@ public final class ExportService {
                 log.add("动图 " + target.uid() + " @still" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
+            recordTargetError(target, "fluid_still_animated", t);
             ExporterLog.LOG.warn("流体静止 GIF 导出失败: " + target.uid(), t);
         }
     }
@@ -391,8 +537,7 @@ public final class ExportService {
             Files.write(dir.resolve(fileBase(target) + suffix + "_" + size + ".gif"), gif);
             return true;
         } catch (IOException e) {
-            failures.putIfAbsent(target.uid(), "写 GIF 失败：" + e.getMessage());
-            log.add("写 GIF 失败：" + target.uid() + "：" + e.getMessage());
+            recordTargetError(target, "write_gif", e);
             return false;
         }
     }
@@ -445,6 +590,13 @@ public final class ExportService {
         request = null;
     }
 
+    /** 仅中断当前导出，不影响自动流程（超时收尾用）。 */
+    public void cancel() {
+        if (running) {
+            cancelRequested = true;
+        }
+    }
+
     /** 请求中断当前导出（下一次 HUD 阶段生效）。 */
     public void requestCancel() {
         cancelRequested = true;
@@ -458,6 +610,7 @@ public final class ExportService {
         o.addProperty("message", message);
         o.addProperty("total", targets.size());
         o.addProperty("failed", failures.size());
+        o.addProperty("failures", failures.size());
         o.addProperty("noVisual", noVisualTargets.size());
         o.addProperty("suspect", suspectTargets.size());
         o.add("failedEntries", entriesArray(failures));
