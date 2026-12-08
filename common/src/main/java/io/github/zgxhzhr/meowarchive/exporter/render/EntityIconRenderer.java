@@ -336,6 +336,12 @@ public final class EntityIconRenderer {
             mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, yaw, 0.0F, pose,
                     buffers, 0xF000F0);
             buffers.endBatch();
+            // GeckoLib 的 GeoArmorRenderer 固定使用全局 level 缓冲，不理会传入的 MultiBufferSource；
+            // 在离屏画布仍绑定时把它冲进来，否则护甲层会丢到主画面。
+            try {
+                mc.renderBuffers().bufferSource().endBatch();
+            } catch (Throwable ignored) {
+            }
             pose.popPose();
 
             return target.read();
