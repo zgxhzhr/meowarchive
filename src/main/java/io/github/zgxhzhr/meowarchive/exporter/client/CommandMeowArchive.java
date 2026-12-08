@@ -26,7 +26,7 @@ public final class CommandMeowArchive extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/meowarchive [entity]";
+        return "/meowarchive [entity|block]";
     }
 
     @Override
@@ -40,8 +40,12 @@ public final class CommandMeowArchive extends CommandBase {
             sender.addChatMessage(new ChatComponentText("请先进入一个世界"));
             return;
         }
-        if (args.length > 0 && "entity".equalsIgnoreCase(args[0])) {
-            SingleEntityPicker.openForCrosshair();
+        if (args.length > 0
+                && ("entity".equalsIgnoreCase(args[0]) || "block".equalsIgnoreCase(args[0]))) {
+            // 方块优先于实体，命中什么就打开对应的预览界面
+            if (!SingleEntityPicker.openForCrosshair()) {
+                sender.addChatMessage(new ChatComponentText("准星没有对准实体或方块"));
+            }
             return;
         }
         Minecraft.getMinecraft().displayGuiScreen(new ExporterScreen());
@@ -51,8 +55,14 @@ public final class CommandMeowArchive extends CommandBase {
     public List addTabCompletionOptions(ICommandSender sender, String[] args,
                                         net.minecraft.util.BlockPos pos) {
         List<String> out = new ArrayList<>();
-        if (args.length == 1 && "entity".startsWith(args[0].toLowerCase(java.util.Locale.ROOT))) {
-            out.add("entity");
+        if (args.length == 1) {
+            String prefix = args[0].toLowerCase(java.util.Locale.ROOT);
+            if ("entity".startsWith(prefix)) {
+                out.add("entity");
+            }
+            if ("block".startsWith(prefix)) {
+                out.add("block");
+            }
         }
         return out;
     }
