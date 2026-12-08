@@ -2,6 +2,8 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockStandingSign;
+import net.minecraft.block.BlockWallSign;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.OpenGlHelper;
@@ -63,7 +65,8 @@ public final class BlockIconRenderer {
         PreviewAccess access = new PreviewAccess(mc.theWorld, state, pos);
         try {
             float pitch = clamp(options.pitch, -90.0F, 90.0F);
-            float yaw = options.yaw;
+            float yaw = options.yaw + frontYaw(state.getBlock(),
+                    state.getBlock().getMetaFromState(state));
 
             // 探测：用更大的画布量出模型实际占据的像素范围，避免门、告示牌这类高模型被裁切。
             int probeSize = Math.max(size * 2, 256);
@@ -279,6 +282,31 @@ public final class BlockIconRenderer {
 
     private static float clamp(float value, float min, float max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /**
+     * 告示牌默认把正面转向镜头，否则文字会反着、支撑木棍挡在板子前面。
+     *
+     * <p>1.8.9 墙式告示牌沿用 1.7.10 的 metadata：2=北 3=南 4=西 5=东，
+     * 分别对应 180/0/90/270 度；站立告示牌 metadata 是 0..15 的旋转档位，每档 22.5 度。
+     */
+    private static float frontYaw(Block block, int metadata) {
+        if (block instanceof BlockStandingSign) {
+            return (metadata & 15) * 22.5F;
+        }
+        if (block instanceof BlockWallSign) {
+            switch (metadata & 15) {
+                case 2:
+                    return 180.0F;
+                case 4:
+                    return 90.0F;
+                case 5:
+                    return 270.0F;
+                default:
+                    return 0.0F;
+            }
+        }
+        return 0.0F;
     }
 
     /**

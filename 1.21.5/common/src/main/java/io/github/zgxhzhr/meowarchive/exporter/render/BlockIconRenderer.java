@@ -9,21 +9,38 @@ import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.BlockModelPart;
 import net.minecraft.client.renderer.block.model.BlockStateModel;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.AbstractBannerBlock;
+import net.minecraft.world.level.block.AbstractChestBlock;
+import net.minecraft.world.level.block.AbstractSkullBlock;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.BellBlock;
+import net.minecraft.world.level.block.CeilingHangingSignBlock;
+import net.minecraft.world.level.block.ConduitBlock;
+import net.minecraft.world.level.block.DecoratedPotBlock;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.level.block.SignBlock;
+import net.minecraft.world.level.block.WallHangingSignBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.Vec3;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -54,14 +71,12 @@ public final class BlockIconRenderer {
             done.accept(null);
             return;
         }
-        if (state.getRenderShape() == RenderShape.INVISIBLE) {
-            done.accept(null);
-            return;
-        }
+        // 告示牌等方块在部分版本是 RenderShape.INVISIBLE，模型完全交给方块实体渲染器，
+        // 不能在这里直接判空，否则会在 createBlockEntity 之前就返回。
         BlockEntity blockEntity = createBlockEntity(state, blockEntityTag);
         try {
             float pitch = clamp(options.pitch, -90.0F, 90.0F);
-            float yaw = options.yaw;
+            float yaw = options.yaw + frontYaw(state);
 
             // 探测：用更大的画布量出模型实际占据的像素范围，避免门、告示牌这类高模型被裁切。
             int probeSize = Math.max(size * 2, 256);
@@ -115,7 +130,10 @@ public final class BlockIconRenderer {
                 pose.mulPose(Axis.XP.rotationDegrees(pitch));
                 pose.translate(-0.5F, -0.5F, -0.5F);
 
-                if (state.getRenderShape() == RenderShape.MODEL) {
+                // 告示牌、箱子、床、旗帜这类方块的完整模型由方块实体渲染器负责；
+                // renderSingleBlock 里的特殊模型渲染器会再画一遍，叠在一起就成了两个方块。
+                if (!isSpecialFullBlock(state) && !berDrawsWholeModel(state, blockEntity, mc)
+                        && state.getRenderShape() == RenderShape.MODEL) {
                     renderBlockModel(state, pos, pose, buffers, mc);
                 }
                 renderBlockEntity(blockEntity, pose, buffers, mc);
@@ -243,5 +261,74 @@ public final class BlockIconRenderer {
 
     private static float clamp(float value, float min, float max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /** 这些方块的完整模型由方块实体渲染器绘制，方块模型只应作为空占位。 */
+    private static boolean isSpecialFullBlock(BlockState state) {
+        return state.getBlock() instanceof SignBlock
+                || state.getBlock() instanceof CeilingHangingSignBlock
+                || state.getBlock() instanceof WallHangingSignBlock
+                || state.getBlock() instanceof AbstractBannerBlock
+                || state.getBlock() instanceof BedBlock
+                || state.getBlock() instanceof BellBlock
+                || state.getBlock() instanceof AbstractChestBlock<?>
+                || state.getBlock() instanceof ShulkerBoxBlock
+                || state.getBlock() instanceof ConduitBlock
+                || state.getBlock() instanceof DecoratedPotBlock
+                || state.getBlock() instanceof AbstractSkullBlock;
+    }
+
+    /**
+     * 模组方块如果模型为空、又有方块实体渲染器，说明模型只是占位，
+     * 真正的外观由实体渲染器画。此时再走 renderSingleBlock 的特殊模型路径会画重。
+     */
+    private static boolean berDrawsWholeModel(BlockState state, BlockEntity blockEntity, Minecraft mc) {
+        if (blockEntity == null) {
+            return false;
+        }
+        if (mc.getBlockEntityRenderDispatcher().getRenderer(blockEntity) == null) {
+            return false;
+        }
+        BlockStateModel model = mc.getBlockRenderer().getBlockModel(state);
+        for (BlockModelPart part : model.collectParts(RandomSource.create(42L))) {
+            if (hasQuads(part.getQuads(null))) {
+                return false;
+            }
+            for (Direction direction : Direction.values()) {
+                if (hasQuads(part.getQuads(direction))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasQuads(List<BakedQuad> quads) {
+        return quads != null && !quads.isEmpty();
+    }
+
+    /**
+     * 告示牌、箱子、楼梯这类带朝向的方块，默认把正面转向镜头。
+     * 否则打开界面时可能正对着背面，告示牌的文字会反着、支撑木棍挡在板子前面。
+     */
+    @SuppressWarnings("unchecked")
+    private static float frontYaw(BlockState state) {
+        for (Property<?> property : state.getProperties()) {
+            if (!"facing".equals(property.getName())) {
+                continue;
+            }
+            if (property.getValueClass() != Direction.class) {
+                continue;
+            }
+            Direction facing = (Direction) state.getValue((Property<Direction>) property);
+            if (!facing.getAxis().isHorizontal()) {
+                continue;
+            }
+            if (facing == Direction.SOUTH) return 0.0F;
+            if (facing == Direction.WEST) return 90.0F;
+            if (facing == Direction.NORTH) return 180.0F;
+            if (facing == Direction.EAST) return 270.0F;
+        }
+        return 0.0F;
     }
 }
