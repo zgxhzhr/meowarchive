@@ -26,7 +26,7 @@ public final class CommandMeowArchive extends CommandBase {
 
     @Override
     public String getCommandUsage(ICommandSender sender) {
-        return "/meowarchive [entity]";
+        return "/meowarchive [entity|block]";
     }
 
     @Override
@@ -40,9 +40,10 @@ public final class CommandMeowArchive extends CommandBase {
             sender.addChatMessage(new ChatComponentText("请先进入一个世界"));
             return;
         }
-        if (args.length > 0 && "entity".equalsIgnoreCase(args[0])) {
+        if (args.length > 0
+                && ("entity".equalsIgnoreCase(args[0]) || "block".equalsIgnoreCase(args[0]))) {
             if (!SingleEntityPicker.openForCrosshair()) {
-                sender.addChatMessage(new ChatComponentText("准星没有对准实体"));
+                sender.addChatMessage(new ChatComponentText("准星没有对准实体或方块"));
             }
             return;
         }
@@ -54,6 +55,7 @@ public final class CommandMeowArchive extends CommandBase {
         List<String> out = new ArrayList<>();
         if (args.length <= 1) {
             out.add("entity");
+            out.add("block");
         }
         return out;
     }
