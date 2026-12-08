@@ -75,6 +75,12 @@ public final class IconCapture {
         iconBuffers.endBatch();
         iconCrumblingBuffers.endBatch();
         iconOutlineBuffers.endOutlineBatch();
+        // 部分模组渲染器（例如 GeckoLib 系护甲层）只用全局 level 缓冲，不理会本类私有的缓冲源；
+        // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
+        try {
+            Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
