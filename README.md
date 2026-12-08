@@ -92,7 +92,10 @@ meowarchive-export/
 
 自动配置只覆盖本次运行的内存值，不会写回 `config/meowarchive.json`。
 
-`timeoutSeconds`：无人值守超时秒数，默认 600，超时后强制收尾。
+`timeoutSeconds`：硬超时秒数，默认 `0`（不启用）；到期写 `timeout` 并以退出码 3 结束。
+`heartbeatSeconds`：`heartbeat` 事件间隔，默认 `30`；`0` 表示不写。
+`resume`：为 `true` 时复用 `outputDir` 中已有的 PNG/GIF，只补缺失尺寸。
+`-Dmeowarchive.job=<path>` 可指定 job 文件，字段与自动导出配置相同，且优先于本文件。
 
 ### 无人值守与退出码
 
@@ -112,7 +115,8 @@ meowarchive-export/
 
 过程事件追加写入 `<output>/events.jsonl`（每行一个 JSON，含 `ts`、`run`、`event`）。
 关键事件：`config`、`preflight`、`preflight_failed`、`world`、`world_failed`、
-`export_start`、`export_done`、`export_failed`、`timeout`、`exit`。
+`export_start`、`export_done`、`export_failed`、`heartbeat`、`resume`、
+`timeout`、`target_error`、`exit`。
 
 ### 虚空拍照与视角锁定
 
