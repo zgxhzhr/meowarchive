@@ -1,14 +1,20 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import io.github.zgxhzhr.meowarchive.exporter.gui.BlockPreviewScreen;
 import io.github.zgxhzhr.meowarchive.exporter.gui.EntityPreviewScreen;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 
 /**
- * 中键拾取：手持喵呜机时对准实体按鼠标中键，打开单实体渲染界面。
+ * 中键拾取：手持喵呜机时对准实体或方块按鼠标中键，打开对应的单独渲染界面。
  * 用直接读 GLFW 鼠标状态 + 边沿检测实现，跨加载器通用，不依赖按键映射，也不需要 mixin。
  */
 public final class SingleEntityPicker {
@@ -25,7 +31,7 @@ public final class SingleEntityPicker {
 
     /**
      * 必须在原版处理“选取方块”之前调用（Fabric START_CLIENT_TICK / NeoForge ClientTickEvent.Pre）。
-     * 命中实体且手持喵呜机时，先吞掉排队的选取点击，再打开界面，避免手里的喵呜机被换成刷怪蛋。
+     * 命中实体或方块且手持喵呜机时，先吞掉排队的选取点击，再打开界面，避免手里的喵呜机被替换。
      */
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
@@ -48,7 +54,7 @@ public final class SingleEntityPicker {
 
         // 有些加载器/版本的客户端 tick 事件排在原版处理按键之后，单靠清点击队列拦不住选取方块。
         boolean suppress = mc.screen == null && mc.player != null && holding(mc)
-                && mc.hitResult instanceof EntityHitResult;
+                && (mc.hitResult instanceof EntityHitResult || mc.hitResult instanceof BlockHitResult);
         suppressPickKey(mc, suppress);
 
         if (!edge || mc.screen != null || mc.player == null) {
@@ -57,15 +63,14 @@ public final class SingleEntityPicker {
         if (!holding(mc)) {
             return;
         }
-        Entity target = crosshairEntity(mc);
-        if (target == null) {
+        if (!(mc.hitResult instanceof EntityHitResult) && !(mc.hitResult instanceof BlockHitResult)) {
             return;
         }
         // 事件排在原版之前的加载器：点击已经进了队列，这里再清一次
         while (mc.options.keyPickItem.consumeClick()) {
             // 丢弃这次点击
         }
-        mc.setScreen(new EntityPreviewScreen(target));
+        openForCrosshair(mc);
     }
 
     private static void suppressPickKey(Minecraft mc, boolean suppress) {
@@ -113,14 +118,35 @@ public final class SingleEntityPicker {
         return null;
     }
 
-    /** 命令入口：对准的实体直接打开界面。 */
+    /** 命令入口：对准的实体或方块直接打开对应界面。 */
     public static void openForCrosshair() {
-        Minecraft mc = Minecraft.getInstance();
-        Entity target = crosshairEntity(mc);
-        if (target == null) {
+        openForCrosshair(Minecraft.getInstance());
+    }
+
+    private static void openForCrosshair(Minecraft mc) {
+        if (mc.level == null) {
             return;
         }
-        mc.setScreen(new EntityPreviewScreen(target));
+        if (mc.hitResult instanceof EntityHitResult hit) {
+            mc.setScreen(new EntityPreviewScreen(hit.getEntity()));
+        } else if (mc.hitResult instanceof BlockHitResult hit) {
+            mc.setScreen(blockScreen(mc, hit.getBlockPos()));
+        }
+    }
+
+    /** 打开前把方块实体 NBT 拷贝出来，避免界面打开后世界里的方块变化影响预览。 */
+    private static Screen blockScreen(Minecraft mc, BlockPos pos) {
+        BlockState state = mc.level.getBlockState(pos);
+        BlockEntity blockEntity = mc.level.getBlockEntity(pos);
+        CompoundTag tag = null;
+        if (blockEntity != null) {
+            try {
+                tag = blockEntity.saveWithFullMetadata(mc.level.registryAccess());
+            } catch (Throwable ignored) {
+                tag = null;
+            }
+        }
+        return new BlockPreviewScreen(state, pos, tag);
     }
 
     private static boolean holding(Minecraft mc) {
@@ -128,10 +154,4 @@ public final class SingleEntityPicker {
                 || mc.player.getOffhandItem().is(ModItems.MIAO_WU_JI);
     }
 
-    private static Entity crosshairEntity(Minecraft mc) {
-        if (mc.hitResult instanceof EntityHitResult hit) {
-            return hit.getEntity();
-        }
-        return null;
-    }
 }
