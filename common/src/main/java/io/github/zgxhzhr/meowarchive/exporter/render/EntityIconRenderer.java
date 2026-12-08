@@ -830,6 +830,12 @@ public final class EntityIconRenderer {
             mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, yaw, 0.0F, pose,
                     buffers, 0xF000F0);
             buffers.endBatch();
+            // 部分模组渲染器（例如 GeckoLib 的护甲层）只写全局 level 缓冲，不理会传入的
+            // MultiBufferSource；在离屏画布仍绑定时把全局缓冲冲进来，避免护甲层丢到主画面。
+            try {
+                mc.renderBuffers().bufferSource().endBatch();
+            } catch (Throwable ignored) {
+            }
             pose.popPose();
 
             RenderSystem.popMatrix();
@@ -902,6 +908,11 @@ public final class EntityIconRenderer {
             mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, entity.yRot, 0.0F, pose,
                     buffers, 0xF000F0);
             buffers.endBatch();
+            // 同上：把只写全局 level 缓冲的渲染层（GeckoLib 护甲等）冲进离屏画布。
+            try {
+                mc.renderBuffers().bufferSource().endBatch();
+            } catch (Throwable ignored) {
+            }
             pose.popPose();
 
             RenderSystem.popMatrix();
