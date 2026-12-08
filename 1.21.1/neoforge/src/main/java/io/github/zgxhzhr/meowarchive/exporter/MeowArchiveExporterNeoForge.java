@@ -56,6 +56,7 @@ public final class MeowArchiveExporterNeoForge {
 
     private void clientTick(ClientTickEvent.Post event) {
         ExportService.get().tick();
+        triggerReiExportIfRequested();
         AutoExport.tick();
     }
 
@@ -70,6 +71,64 @@ public final class MeowArchiveExporterNeoForge {
         }).then(Commands.literal("entity").executes(context -> {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
             return 1;
-        })));
+        })).then(Commands.literal("rei")
+                .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(context -> {
+                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                    .getString(context, "namespace");
+                            var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
+                                    .gameDir().resolve(
+                                            io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputDir);
+                            var result = io.github.zgxhzhr.meowarchive.exporter.recipe.rei.ReiExportService
+                                    .run(ns, root);
+                            context.getSource().sendSuccess(() -> net.minecraft.network.chat.Component
+                                    .literal(result.message()), false);
+                            return 1;
+                        }))));
+    }
+
+    private static boolean reiTriggerChecked;
+
+    /**
+     * 无界面触发：游戏目录放 {@code rei_export.txt}（首行命名空间，次行可选条数上限）。
+     * 与 REI fork 的调试触发同思路，避免依赖键盘输入。
+     */
+    private static void triggerReiExportIfRequested() {
+        if (reiTriggerChecked) {
+            return;
+        }
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.level == null) {
+            return;
+        }
+        reiTriggerChecked = true;
+        java.io.File trigger = new java.io.File(mc.gameDirectory, "jei_export.txt");
+        if (!trigger.isFile()) {
+            return;
+        }
+        String ns = "create";
+        int limit = -1;
+        try {
+            var lines = java.nio.file.Files.readAllLines(trigger.toPath());
+            if (!lines.isEmpty() && !lines.get(0).isBlank()) {
+                ns = lines.get(0).trim();
+            }
+            if (lines.size() > 1 && !lines.get(1).isBlank()) {
+                limit = Integer.parseInt(lines.get(1).trim());
+            }
+        } catch (Exception ignored) {
+        }
+        // 注册表可能还没重建（刚进世界时 categories=0），保留触发文件等下一 tick
+
+        trigger.delete();
+        var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
+                .gameDir().resolve(io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputDir);
+        var result = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiExportService.run(ns, root, limit);
+        if (mc.player != null) {
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(result.message()), false);
+        }
     }
 }
+
+
+
