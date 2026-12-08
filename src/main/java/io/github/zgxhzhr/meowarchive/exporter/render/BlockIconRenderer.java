@@ -12,9 +12,11 @@ import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.state.IProperty;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.EnumBlockRenderType;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import org.lwjgl.opengl.GL11;
 
@@ -49,13 +51,12 @@ public final class BlockIconRenderer {
         if (mc.world == null) {
             return null;
         }
-        if (state.getRenderType() == EnumBlockRenderType.INVISIBLE) {
-            return null;
-        }
+        // 告示牌在 1.13.2 是 INVISIBLE，模型完全交给方块实体渲染器，
+        // 不能在这里直接判空，否则会在创建方块实体之前就返回；空图最终由 draw 返回 null。
         TileEntity tile = createTileEntity(mc, pos, blockEntityTag);
         try {
             float pitch = clamp(options.pitch, -90.0F, 90.0F);
-            float yaw = options.yaw;
+            float yaw = options.yaw + frontYaw(state);
 
             // 探测：用更大的画布量出模型实际占据的像素范围，避免门、告示牌这类高模型被裁切。
             int probeSize = Math.max(size * 2, 256);
@@ -283,5 +284,36 @@ public final class BlockIconRenderer {
                 image.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
             }
         }
+    }
+
+    /**
+     * 告示牌、箱子、楼梯这类带水平朝向的方块，默认把正面转向镜头，
+     * 否则告示牌的文字会反着、支撑木棍挡在板子前面。
+     *
+     * <p>1.13.2 仍是 IBlockState/EnumFacing 的过渡期映射，没有 BlockStateProperties 常量表，
+     * 只能按属性名 facing 查找；竖直朝向（上/下）不参与旋转。
+     */
+    private static float frontYaw(IBlockState state) {
+        for (IProperty<?> property : state.getProperties()) {
+            if (!"facing".equals(property.getName())) {
+                continue;
+            }
+            Comparable<?> value = state.getValues().get(property);
+            if (value instanceof EnumFacing) {
+                switch ((EnumFacing) value) {
+                    case SOUTH:
+                        return 0.0F;
+                    case WEST:
+                        return 90.0F;
+                    case NORTH:
+                        return 180.0F;
+                    case EAST:
+                        return 270.0F;
+                    default:
+                        return 0.0F;
+                }
+            }
+        }
+        return 0.0F;
     }
 }
