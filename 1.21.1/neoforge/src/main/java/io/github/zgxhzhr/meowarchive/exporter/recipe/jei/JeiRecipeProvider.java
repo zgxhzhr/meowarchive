@@ -130,7 +130,7 @@ public final class JeiRecipeProvider implements RecipeProvider {
         record.provider = id();
         record.providerVersion = version();
         record.displayedBy = "jei";
-        record.recipeId = category.getRecipeType().getUid() + "#" + Math.abs(recipe.hashCode());
+
 
         RecipeExportRenderer.Rendered clean = RecipeExportRenderer.render(layout, true);
         if (imageSink != null) {
@@ -168,6 +168,13 @@ public final class JeiRecipeProvider implements RecipeProvider {
                 record.inputs.add(input);
             }
         });
+        // 稳定 id：基于内容签名而不是对象 hashCode（后者跨运行会变）
+        StringBuilder sig = new StringBuilder();
+        record.inputs.forEach(in -> sig.append("i:").append(in.registerName).append(';'));
+        record.outputs.forEach(out -> sig.append("o:").append(out.registerName).append(';'));
+        record.recipeId = category.getRecipeType().getUid() + "#"
+                + io.github.zgxhzhr.meowarchive.exporter.recipe.Hashes
+                        .sha256Hex(sig.toString()).substring(0, 8);
         if (!keep(record)) {
             return null;
         }
@@ -178,7 +185,14 @@ public final class JeiRecipeProvider implements RecipeProvider {
         return namespace.isBlank() || (id != null && id.startsWith(namespace + ":"));
     }
 
+    /**
+     * 规则：产出物必须命中目标命名空间才导出；没有产出物的配方一律不导出
+     * （它们无法满足"产出物含有目标模组物品"这条判据）。
+     */
     private boolean keep(RecipeRecord record) {
+        if (record.outputs.isEmpty()) {
+            return false;
+        }
         if (namespace.isBlank()) {
             return true;
         }
@@ -187,12 +201,9 @@ public final class JeiRecipeProvider implements RecipeProvider {
                 return true;
             }
         }
-        for (RecipeInput input : record.inputs) {
-            if (matches(input.registerName)) {
-                return true;
-            }
-        }
         return false;
     }
 }
+
+
 
