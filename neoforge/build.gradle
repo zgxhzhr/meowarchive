@@ -25,3 +25,12 @@ neoForge {
         }
     }
 }
+
+// REI fork（本地构建产物）：编译期用于对接导出接口，运行期由实机安装的 REI 提供
+dependencies {
+    compileOnly files('libs/jei-1.21.1-neoforge-19.76.1.9999.jar')
+
+    compileOnly files('libs/RoughlyEnoughItems-16.0.9999-neoforge.jar')
+    runtimeOnly files('libs/RoughlyEnoughItems-16.0.9999-neoforge.jar')
+}
+

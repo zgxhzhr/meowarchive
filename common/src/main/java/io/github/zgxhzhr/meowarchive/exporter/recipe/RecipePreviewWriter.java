@@ -1,0 +1,261 @@
+package io.github.zgxhzhr.meowarchive.exporter.recipe;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 生成自包含的配方预览页。
+ *
+ * <p>卡片是"干净背景 + 独立物品图层"：底图里没有物品（重放时抑制过 renderItem），
+ * 物品是从资产表里取出来的图标，按槽位坐标绝对定位叠加。这样悬停时可以让物品
+ * 自己晃一下，明确表示它是浮在上面的，而不是烤在底图里的。
+ */
+public final class RecipePreviewWriter {
+    private static final Gson PRETTY = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+
+    private RecipePreviewWriter() {
+    }
+
+    public static Path write(Path root, String namespace, List<RecipeRecord> records, AssetTable assets, Layout layout)
+            throws IOException {
+        List<RecipeRecord> sorted = new ArrayList<>(records);
+        sorted.sort(Comparator.comparing(r -> r.recipeId));
+
+        StringBuilder html = new StringBuilder(1 << 17);
+        html.append("<!doctype html><html lang=\"zh\"><head><meta charset=\"utf-8\">");
+        html.append("<title>配方预览 - ").append(escape(namespace)).append("</title>");
+        html.append("<style>");
+        html.append("body{background:#1b1f23;color:#d8dee4;font:13px/1.5 system-ui,sans-serif;margin:24px}");
+        html.append("h1{font-size:20px;margin:0 0 4px}.meta{color:#8b949e;margin-bottom:20px}");
+        html.append(".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}");
+        html.append(".card{background:#22272e;border:1px solid #30363d;border-radius:8px;padding:10px}");
+        html.append(".stage{position:relative;display:block;margin-top:8px}");
+        // 底图不接收指针事件，避免整块 stage 被判定为 hover；只有物品图层响应
+        html.append(".stage img{image-rendering:pixelated;pointer-events:none}");
+        html.append(".layer-item{position:absolute;width:32px;height:32px;cursor:help;pointer-events:auto;"
+                + "transition:transform .12s ease-out;transform-origin:50% 50%}");
+        html.append(".layer-item:hover{transform:rotate(-8deg) scale(1.25);z-index:2;"
+                + "filter:drop-shadow(0 0 6px #f0b429) brightness(1.15)}");
+        html.append(".layer-item img{width:32px;height:32px;display:block;pointer-events:none}");
+        // 数量数字原本由 renderItemDecorations 画在底图上，抑制后要在这里补回来
+        html.append(".count{position:absolute;right:1px;bottom:-1px;font:bold 13px/1 ui-monospace,monospace;"
+                + "color:#fff;text-shadow:1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000}");
+        html.append(".name{font-weight:600}.reg{color:#8b949e;font-family:ui-monospace,Consolas,monospace;font-size:12px}");
+        html.append("ul{margin:4px 0 0 18px;padding:0}li{margin:1px 0}");
+        html.append("pre{white-space:pre-wrap;word-break:break-all;font-size:11px;color:#9fb0c0;"
+                + "background:#1b1f23;border-radius:6px;padding:8px;max-height:320px;overflow:auto}");
+        html.append("</style></head><body>");
+        html.append("<h1>配方预览 · ").append(escape(namespace)).append("</h1>");
+        html.append("<div class=\"meta\">").append(sorted.size())
+                .append(" 条配方。底图已去掉物品，物品是独立图层；把鼠标移到物品上会晃动并显示注册名。</div>");
+        html.append("<input id=\"q\" placeholder=\"搜索产物名称 / 注册名 / 配方 id…\" ")
+                .append("style=\"width:100%;max-width:420px;margin:8px 0;padding:6px 8px;border-radius:6px;")
+                .append("border:1px solid #30363d;background:#1b1f23;color:#c9d1d9\">");
+        html.append("<div class=\"grid\">");
+
+        for (RecipeRecord record : sorted) {
+            // data-search 里放产物名称、注册名与配方 id，供顶部搜索框筛选
+            StringBuilder haystack = new StringBuilder();
+            haystack.append(outputTitle(record)).append(' ').append(record.recipeId);
+            for (RecipeOutput output : record.outputs) {
+                haystack.append(' ').append(output.name).append(' ').append(output.registerName);
+            }
+            html.append("<div class=\"card\" data-search=\"")
+                    .append(escape(haystack.toString().toLowerCase(java.util.Locale.ROOT)))
+                    .append("\">");
+            html.append("<div class=\"name\">").append(escape(outputTitle(record))).append("</div>");
+            String machineName = record.machine == null ? "未知" : record.machine.name;
+            html.append("<div class=\"reg\">").append(escape(machineName)).append(" · ")
+                    .append(escape(record.recipeId)).append("</div>");
+
+            // 优先用"抑制物品后抓到的干净底板"，物品以独立图层叠上（可交互）；
+            // 没有底板时才退回完整图（那图里已经有物品，不能再叠层）。
+            RecipeAsset background = record.background == null ? null : assets.get(record.background);
+            boolean overlay = background != null;
+            if (background == null && record.preview != null) {
+                background = assets.get(record.preview);
+            }
+            if (background != null) {
+                html.append("<div class=\"stage\" style=\"width:").append(background.width())
+                        .append("px;max-width:100%;height:auto\">");
+                html.append("<img src=\"data:image/png;base64,").append(background.base64())
+                        .append("\" style=\"width:100%;height:auto;display:block\" alt=\"\">");
+                if (overlay) {
+                    appendItemLayers(html, record, background, assets);
+                }
+                html.append("</div>");
+            } else {
+                html.append("<div class=\"reg\">（无画面）</div>");
+            }
+
+            html.append("<div><span class=\"reg\">输入</span><ul>");
+            for (RecipeInput input : record.inputs) {
+                html.append("<li>").append(escape(inputLabel(input))).append("</li>");
+            }
+            html.append("</ul></div>");
+
+            // 产出：名称 + 注册名 + 数量，和图上的产出格对得上
+            if (!record.outputs.isEmpty()) {
+                html.append("<div><span class=\"reg\">产出</span><ul>");
+                for (RecipeOutput output : record.outputs) {
+                    html.append("<li>").append(escape(output.name));
+                    if (output.count > 1) {
+                        html.append(" ×").append(output.count);
+                    }
+                    html.append(" <span class=\"reg\">").append(escape(output.registerName))
+                            .append("</span></li>");
+                }
+                html.append("</ul></div>");
+            }
+
+            if (!record.texts.isEmpty()) {
+                html.append("<div><span class=\"reg\">界面文字</span><ul>");
+                for (RecipeText text : record.texts) {
+                    html.append("<li>").append(escape(text.text())).append("</li>");
+                }
+                html.append("</ul></div>");
+            }
+
+            html.append("<details style=\"margin-top:6px\"><summary class=\"reg\">原始背景图（1:1，已去掉物品）</summary>");
+            if (background != null) {
+                html.append("<div><img src=\"data:image/png;base64,").append(background.base64())
+                        .append("\" width=\"").append(background.width()).append("\" height=\"")
+                        .append(background.height())
+                        .append("\" style=\"image-rendering:pixelated\" alt=\"\"></div>");
+            } else {
+                html.append("<div class=\"reg\">（未生成）</div>");
+            }
+            html.append("</details>");
+            html.append("<details style=\"margin-top:6px\"><summary class=\"reg\">原始 JSON</summary><pre>")
+                    .append(escape(stripBase64(pretty(record, layout, assets))))
+                    .append("</pre></details>");
+            html.append("</div>");
+        }
+
+        // 搜索：按产物名称 / 注册名 / 配方 id 过滤卡片，纯前端，不需要服务器
+        html.append("<script>(function(){")
+                .append("var q=document.getElementById('q');")
+                .append("var cards=[].slice.call(document.querySelectorAll('.card'));")
+                .append("q.addEventListener('input',function(){")
+                .append("var v=q.value.trim().toLowerCase();")
+                .append("cards.forEach(function(c){")
+                .append("c.style.display=(!v||(c.getAttribute('data-search')||'').indexOf(v)>=0)?'':'none';")
+                .append("});});")
+                .append("})();</script>");
+        html.append("</div></body></html>");
+        Path dir = root.resolve(namespace);
+        Files.createDirectories(dir);
+        Path file = dir.resolve(namespace + "_recipes_preview.html");
+        Files.writeString(file, html.toString(), StandardCharsets.UTF_8);
+        return file;
+    }
+
+    /**
+     * 物品图层：每个有注册名的槽位贴一张独立图标，悬停时晃动。
+     * 图标来自资产表（内容哈希键），没有对应资产时退化成只带 tooltip 的热区。
+     */
+    private static void appendItemLayers(StringBuilder html, RecipeRecord record,
+                                         RecipeAsset background, AssetTable assets) {
+        Map<Integer, String> names = new HashMap<>();
+        Map<Integer, String> icons = new HashMap<>();
+        Map<Integer, Integer> counts = new HashMap<>();
+        for (RecipeInput input : record.inputs) {
+            if (input.slot >= 0) {
+                names.put(input.slot, inputLabel(input));
+                icons.put(input.slot, input.icon32);
+                counts.put(input.slot, input.count);
+            }
+        }
+        String firstOutputName = record.outputs.isEmpty() ? null : record.outputs.getFirst().registerName;
+        String firstOutputIcon = record.outputs.isEmpty() ? null : record.outputs.getFirst().icon32;
+        int firstOutputCount = record.outputs.isEmpty() ? 1 : record.outputs.getFirst().count;
+        for (RecipeSlot slot : record.slots) {
+            if (RecipeSlot.ROLE_OUTPUT.equals(slot.role()) && firstOutputName != null
+                    && !names.containsKey(slot.index())) {
+                names.put(slot.index(), firstOutputName);
+                icons.put(slot.index(), firstOutputIcon);
+                counts.put(slot.index(), firstOutputCount);
+            }
+        }
+        for (RecipeSlot slot : record.slots) {
+            String name = names.get(slot.index());
+            if (name == null || slot.x() < 0 || slot.y() < 0
+                    || slot.x() >= background.width() || slot.y() >= background.height()) {
+                continue;
+            }
+            int count = counts.getOrDefault(slot.index(), 1);
+            String countHtml = count > 1 ? "<span class=\"count\">" + count + "</span>" : "";
+            RecipeAsset icon = assets.get(icons.get(slot.index()));
+            if (icon == null) {
+                // 没有图标资产时保留一个透明热区，至少悬停能看到注册名
+                html.append("<div class=\"layer-item\" title=\"").append(escape(name))
+                        .append("\" style=\"left:").append(slot.x()).append("px;top:")
+                        .append(slot.y()).append("px\">").append(countHtml).append("</div>");
+                continue;
+            }
+            html.append("<div class=\"layer-item\" title=\"").append(escape(name))
+                    .append("\" style=\"left:").append(slot.x()).append("px;top:")
+                    .append(slot.y()).append("px\"><img src=\"data:image/png;base64,")
+                    .append(icon.base64()).append("\" alt=\"\">").append(countHtml).append("</div>");
+        }
+    }
+
+    private static String pretty(RecipeRecord record, Layout layout, AssetTable assets) {
+        JsonObject json = RecipeJson.recipe(record, layout, assets);
+        return PRETTY.toJson(json);
+    }
+
+    private static String outputTitle(RecipeRecord record) {
+        if (record.outputs.isEmpty()) {
+            return record.recipeId;
+        }
+        RecipeOutput output = record.outputs.getFirst();
+        String name = output.name == null || output.name.isBlank() ? output.registerName : output.name;
+        return output.count > 1 ? name + " ×" + output.count : name;
+    }
+
+    private static String inputLabel(RecipeInput input) {
+        switch (input.kind) {
+            case RecipeInput.KIND_TAG:
+                return input.tag + "（" + input.candidates.size() + " 种）";
+            case RecipeInput.KIND_ANY:
+                return String.join(" / ", input.candidates);
+            case RecipeInput.KIND_FLUID:
+                return input.fluid + " ×" + input.amount;
+            case RecipeInput.KIND_ENERGY:
+                return input.amount + (input.unit == null ? "" : input.unit);
+            default:
+                String name = input.name == null || input.name.isBlank() ? input.registerName : input.name;
+                return input.count > 1 ? name + " ×" + input.count : name;
+        }
+    }
+
+    /** 原始 JSON 里的 base64 太长，展示时替换成占位符。 */
+    private static String stripBase64(String json) {
+        return json.replaceAll("\"[A-Za-z0-9_]+\"\\s*:\\s*\"[A-Za-z0-9+/=]{40,}\"",
+                "\"<base64 omitted>\"");
+    }
+
+    private static String escape(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;");
+    }
+}
+
+
+
+
