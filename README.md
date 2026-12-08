@@ -71,7 +71,10 @@ meowarchive-export/
   "exitWhenDone": false,
   "requiredMods": ["fabric-api"],
   "loader": "fabric",
-  "minMemoryMb": 1024
+  "minMemoryMb": 1024,
+  "timeoutSeconds": 0,
+  "heartbeatSeconds": 30,
+  "resume": false
 }
 ```
 
@@ -93,10 +96,30 @@ meowarchive-export/
 | `requiredMods` | 预检要求必须加载的模组 id 数组，缺省不检查 |
 | `loader` | 预检期望的加载器（`fabric` / `forge`），留空不检查 |
 | `minMemoryMb` | 预检要求的最小最大堆（MB），默认 1024；设为 0 跳过 |
+| `timeoutSeconds` | 硬超时秒数，默认 `0`（不启用）；到期写 `timeout` 并以退出码 3 结束 |
+| `heartbeatSeconds` | `heartbeat` 事件间隔秒数，默认 30；`0` 表示不写 |
+| `resume` | 断点续跑：复用输出目录中已有 PNG/GIF，只补缺失尺寸，默认 `false` |
 
 自动配置只覆盖本次运行的内存值，不会写回 `config/meowarchive.json`。
 
-`timeoutSeconds`：无人值守超时秒数，默认 600，超时后强制收尾。
+`timeoutSeconds` 也可用系统属性 `-Dmeowarchive.timeoutSeconds=3600` 覆盖，`heartbeatSeconds` 对应 `-Dmeowarchive.heartbeatSeconds=30`。
+
+### job 文件
+
+`-Dmeowarchive.job=<path>` 指定 JSON job 文件，字段与 `config/meowarchive-auto.json` 相同。相对路径按游戏目录解析；job 文件存在时优先于自动配置。job 模式下 `exitWhenDone` 缺省为 `true`。job 文件缺失或无法解析时写 `preflight_failed`，`exitWhenDone: true` 时以退出码 4 结束。
+
+### 事件流
+
+`<outputDir>/events.jsonl` 每次运行追加一行 JSON。除 `config`、`preflight`、`world`、`export_start`、`export_done`、`exit` 外，还包括：
+
+| 事件 | 关键字段 | 说明 |
+|---|---|---|
+| `heartbeat` | `elapsedSeconds`、`state`、`exportRunning` | 周期性心跳 |
+| `resume` | `reusedTargets`、`total` | 断点续跑复用数量 |
+| `timeout` | `seconds`、`started`、`elapsedSeconds` | 硬超时 |
+| `target_error` | `kind`、`namespace`、`id`、`phase`、`error` | 单条目异常，已计入 `failures` |
+
+`status.json` 同时写入 `failed` 与 `failures` 计数；单条目异常不会中断整体导出。
 
 退出码：`0` 成功，`1` 导出失败，`2` 进世界失败，`3` 超时，`4` 预检失败。仅当 `exitWhenDone` 为 `true` 时关闭客户端；预检失败但未开启退出时，只停用自动导出并保留客户端。
 
