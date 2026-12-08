@@ -1,0 +1,35 @@
+package io.github.zgxhzhr.meowarchive.exporter.recipe;
+
+import com.google.gson.JsonObject;
+
+/**
+ * 一条产出。**只写具体注册名，不接受矿物词典**；标签输出由上游展开成多条并标
+ * {@code expandedFromTag}，见 docs/recipe-export.md §4.6。
+ */
+public final class RecipeOutput {
+    public String registerName = "";
+    public String name = "";
+    public String englishName = "";
+    public int count = 1;
+    public String chanceText = "";
+    public String expandedFromTag = "";
+    public String icon32 = "";
+    public String icon128 = "";
+
+    public JsonObject toJson(Layout layout, AssetTable assets) {
+        JsonObject o = new JsonObject();
+        o.addProperty("registerName", registerName);
+        o.addProperty("name", name);
+        o.addProperty("englishName", englishName);
+        o.addProperty("count", count);
+        if (chanceText != null && !chanceText.isBlank()) {
+            o.addProperty("chanceText", chanceText);
+        }
+        if (expandedFromTag != null && !expandedFromTag.isBlank()) {
+            o.addProperty("expandedFromTag", expandedFromTag);
+        }
+        RecipeJson.putRef(o, "icon32", icon32, layout, assets);
+        RecipeJson.putRef(o, "icon128", icon128, layout, assets);
+        return o;
+    }
+}
