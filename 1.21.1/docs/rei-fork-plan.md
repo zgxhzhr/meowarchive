@@ -15,17 +15,27 @@
 
 ### 必须遵守的义务
 
-1. 保留上游 `LICENSE` 原文（含版权行），不得删除或改写
-2. 分发修改版时，须在显著位置说明**这是修改版**，并注明改动内容
-3. 修改后的源码继续以 MIT 分发，并向使用者提供获取源码的途径
-4. 内置的 Auto Config 部分单独遵循 Apache 2.0，不得按 MIT 重新授权
+### MIT 的强制义务（只有这一条）
 
-建议做法：
+MIT 原文：`The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.`
+
+即**分发时保留版权行与许可声明**。除此之外 MIT 不要求开源、不要求提供源码、
+不要求标注修改、不要求衍生作品沿用同一许可——那些是 GPL/MPL 一类的义务。
+
+### Apache 2.0 部分（内置 Auto Config）
+
+需保留其许可文本与归属声明（NOTICE，如有），不得按 MIT 重新授权。
+
+### 我们主动做的（不是义务）
 
 - 仓库根保留 `LICENSE`（MIT 原文）
-- 新增 `NOTICE.md`：写明 fork 来源、上游提交 hash、改动清单、MIT/Apache-2.0 分区
-- 每个改动文件头部加一行：`// Modified by MeowArchive on <date>, see NOTICE.md`
-- 发布 jar 时附带 `LICENSE` 与 `NOTICE.md`
+- 新增 `NOTICE.md`：fork 来源、上游提交 hash、改动清单、MIT/Apache-2.0 分区
+- 改动文件头加一行：`// Modified by MeowArchive on <date>, see NOTICE.md`
+- 发布 jar 附 `LICENSE` 与 `NOTICE.md`
+
+理由：这个 fork 会以同名分发，不标注容易让使用者误以为是上游原版。
+但必须说清楚：**除"保留版权与许可声明"外，其余都不是 MIT 的要求**。
 
 ## 2. 分工边界
 
