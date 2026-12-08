@@ -588,6 +588,9 @@ public final class AutoExport {
         if (json.has("itemRenderMode")) {
             config.itemRenderMode = json.get("itemRenderMode").getAsString();
         }
+        if (json.has("resume")) {
+            config.resume = json.get("resume").getAsBoolean();
+        }
     }
 
     private static Target.Kind kindOf(String name) {

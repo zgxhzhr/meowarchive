@@ -45,6 +45,7 @@ v0.1 以 GUI 为主，但已提供无人值守自动导出和 `-Dmeowarchive.job
 | `voidCaptureQuality` | 虚空拍照位置：`false`（默认）速度优先=固定位置；`true` 质量优先=每次换槽位 |
 | `timeoutSeconds` | 硬超时秒数，`0` 表示不启用；到期写 `timeout` 并以退出码 3 结束 |
 | `heartbeatSeconds` | `heartbeat` 事件间隔秒数，缺省 `30`；`0` 表示不写 |
+| `resume` | 断点续跑：复用 `outputDir` 中已有 PNG/GIF，只补缺失尺寸；缺省 `false` |
 
 `world` 行为：存档存在则直接载入；不存在才新建超平坦创造世界；`world` 为空不自动进世界。
 任何情况下都不会删除已有存档。
@@ -118,6 +119,7 @@ job 文件缺失或无法解析时写 `preflight_failed`，`exitWhenDone: true` 
 | `export_done` | `state`（`DONE` / `FAILED`）、`failed`、`noVisual`、`suspect`、`message` | 导出收尾 |
 | `export_failed` | `error` | 导出启动失败 |
 | `heartbeat` | `elapsedSeconds`、`state`、`namespace`、`world`、`exportRunning` | 周期性心跳 |
+| `resume` | `reusedTargets`、`total` | 断点续跑复用了已有图标 |
 | `timeout` | `seconds`、`started`、`elapsedSeconds` | 硬超时 |
 | `target_error` | `kind`、`namespace`、`id`、`phase`、`error` | 单条目异常，已计入 `failures` |
 | `exit` | `code` | 即将退出及退出码 |
@@ -148,12 +150,9 @@ job 文件缺失或无法解析时写 `preflight_failed`，`exitWhenDone: true` 
 
 ## 路线图
 
-已实现（1.21.8）：`-Dmeowarchive.job=<path>` job 文件、`heartbeat` 事件、`timeoutSeconds` 硬超时、按条目隔离。
+已实现（1.21.8）：`-Dmeowarchive.job=<path>` job 文件、`heartbeat` 事件、`timeoutSeconds` 硬超时、按条目隔离、断点续跑/缓存。
 
-未实现：
+说明：不做纯 CLI/无头模式；图标渲染依赖客户端 GL 上下文。无人值守请使用 job 文件 + 自动导出。
 
-- 纯 CLI 模式（不打开界面）。
-- 断点续跑 / 缓存。
-- **外部 supervisor**：监控客户端进程、启动超时、`crash-reports/`、`logs/latest.log`，
-  以及缺失 `exit` 事件的情况，判定 `CRASH` / `STUCK` 并重试或切换实例。
-  硬崩溃（JVM 直接挂掉）只能靠这一层发现，进程内协议来不及写事件。
+mod 侧路线图已清空。外部 supervisor 不属于 mod，协议见仓库根目录 `EXTERNAL_SUPERVISOR.md`；
+它由启动器/脚本/CI 实现，mod 只提供 job 文件、`events.jsonl`、`status.json` 和退出码。
