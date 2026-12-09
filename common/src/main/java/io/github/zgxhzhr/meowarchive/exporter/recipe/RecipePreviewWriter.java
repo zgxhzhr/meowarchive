@@ -97,18 +97,10 @@ public final class RecipePreviewWriter {
                 html.append("<img src=\"data:image/png;base64,").append(background.base64())
                         .append("\" style=\"width:100%;height:auto;display:block\" alt=\"\">");
                 if (overlay) {
-                    // 优先用"完整图 − 底图"得到的物品图层：与底图同尺寸，直接铺满即可对齐
-                    RecipeAsset items = record.preview == null ? null : assets.get(record.preview);
-                    if (items != null) {
-                        html.append("<img class=\"layer-items\" style=\"position:absolute;left:0;top:0;")
-                                .append("width:100%;height:100%;pointer-events:none\" src=\"")
-                                .append("data:image/png;base64,").append(items.base64())
-                                .append("\" alt=\"\">");
-                    } else {
-                        appendItemLayers(html, record, background, assets);
-                    }
+                    // 槽位坐标已改为读 JEI API，位置可信：用逐物品图标（可悬停、带注册名）
+                    appendItemLayers(html, record, background, assets);
+                    appendTextImage(html, record, assets);
                 }
-                appendTextImage(html, record, assets);
                 html.append("</div>");
             } else {
                 html.append("<div class=\"reg\">（无画面）</div>");
@@ -207,6 +199,10 @@ public final class RecipePreviewWriter {
             int count = slot.count() > 1 ? slot.count() : counts.getOrDefault(slot.index(), 1);
             String countHtml = count > 1 ? "<span class=\"count\">" + count + "</span>" : "";
             RecipeAsset icon = assets.get(iconKey);
+            // 产出槽没有 slot->icon 映射，回退到首个产出的 icon32
+            if (icon == null && RecipeSlot.ROLE_OUTPUT.equals(slot.role()) && firstOutputIcon != null) {
+                icon = assets.get(firstOutputIcon);
+            }
             int bgW = Math.max(1, background.width());
             int bgH = Math.max(1, background.height());
             // 图标与槽位同尺寸 1:1 贴合，不做居中假设
