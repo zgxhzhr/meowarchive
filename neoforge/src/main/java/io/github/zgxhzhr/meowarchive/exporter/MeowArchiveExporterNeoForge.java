@@ -157,6 +157,7 @@ public final class MeowArchiveExporterNeoForge {
         }
         String ns = "create";
         int limit = -1;
+        java.util.Set<String> linked = new java.util.LinkedHashSet<>();
         try {
             var lines = java.nio.file.Files.readAllLines(trigger.toPath());
             if (!lines.isEmpty() && !lines.get(0).isBlank()) {
@@ -164,6 +165,14 @@ public final class MeowArchiveExporterNeoForge {
             }
             if (lines.size() > 1 && !lines.get(1).isBlank()) {
                 limit = Integer.parseInt(lines.get(1).trim());
+            }
+            if (lines.size() > 2 && !lines.get(2).isBlank()) {
+                for (String part : lines.get(2).split(",")) {
+                    String t = part.trim();
+                    if (!t.isEmpty()) {
+                        linked.add(t);
+                    }
+                }
             }
         } catch (Exception ignored) {
         }
@@ -173,6 +182,10 @@ public final class MeowArchiveExporterNeoForge {
         // 图标渲染必须在帧内（RenderGuiEvent），帧外读回的 framebuffer 是空的
         pendingNamespace = ns;
         pendingLimit = limit;
+        var provider = io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.provider();
+        if (provider != null) {
+            provider.setAllowedNamespaces(linked);
+        }
         pendingExport = true;
     }
 
