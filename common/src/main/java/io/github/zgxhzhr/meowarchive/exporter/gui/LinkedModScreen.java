@@ -1,0 +1,173 @@
+package io.github.zgxhzhr.meowarchive.exporter.gui;
+
+import io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 导出配方前的确认页：问"这个模组的配方是否必须依赖其它模组"，
+ * 勾选的模组会作为"联动模组"放行命名空间过滤（它们的机器/合成逻辑不再被剔除）。
+ *
+ * <p>每次导出临时选，不写配置。
+ */
+public class LinkedModScreen extends Screen {
+
+    private static final int ROW_H = 18;
+
+    private final Screen parent;
+    private final String namespace;
+    private final List<String[]> mods;      // {id, 显示名}
+    private final Set<String> picked = new LinkedHashSet<>();
+
+    private int panelX;
+    private int panelY;
+    private int panelW;
+    private int panelH;
+    private int listX;
+    private int listY;
+    private int listW;
+    private int listH;
+    private int visibleRows;
+    private int scroll;
+    private int confirmX;
+    private int confirmY;
+    private int confirmW;
+    private int cancelX;
+    private int cancelW;
+
+    public LinkedModScreen(Screen parent, String namespace, List<String[]> mods) {
+        super(Component.literal("导出配方"));
+        this.parent = parent;
+        this.namespace = namespace;
+        this.mods = mods == null ? List.of() : mods;
+    }
+
+    @Override
+    protected void init() {
+        panelW = Math.min(width - 20, Math.max(300, (int) Math.round(width * 0.8)));
+        panelH = Math.min(height - 20, Math.max(170, (int) Math.round(height * 0.86)));
+        panelX = (width - panelW) / 2;
+        panelY = (height - panelH) / 2;
+
+        listX = panelX + 12;
+        listW = panelW - 24;
+        listY = panelY + 46;
+        int buttonsY = panelY + panelH - 26;
+        listH = Math.max(ROW_H, buttonsY - 10 - listY);
+        visibleRows = Math.max(1, listH / ROW_H);
+
+        cancelW = 90;
+        confirmW = 110;
+        int gap = 8;
+        confirmX = panelX + panelW - 12 - confirmW;
+        cancelX = confirmX - gap - cancelW;
+        confirmY = buttonsY;
+    }
+
+    private void confirm() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (picked.isEmpty()) {
+            RecipeExportApi.start(namespace);
+        } else {
+            RecipeExportApi.startWithMods(namespace, picked);
+        }
+        minecraft.setScreen(null);
+    }
+
+    @Override
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        graphics.fill(0, 0, width, height, MeowArchiveStyle.SCREEN_BG);
+        super.render(graphics, mouseX, mouseY, partialTick);
+
+        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, MeowArchiveStyle.PANEL_BG);
+        MeowArchiveStyle.centered(graphics, font, "导出配方 · " + namespace,
+                panelX + panelW / 2, panelY + 10, MeowArchiveStyle.HEADER_COLOR);
+        graphics.drawString(font,
+                "这个模组的配方是否必须依赖其它模组的机器 / 合成逻辑？勾选的模组不会被过滤。",
+                listX, panelY + 26, MeowArchiveStyle.SUBTEXT_COLOR, false);
+
+        for (int row = 0; row < visibleRows; row++) {
+            int idx = scroll + row;
+            if (idx >= mods.size()) {
+                break;
+            }
+            String[] entry = mods.get(idx);
+            int rowY = listY + row * ROW_H;
+            boolean on = picked.contains(entry[0]);
+            if (on) {
+                graphics.fill(listX - 2, rowY - 1, listX + listW, rowY + ROW_H - 2, MeowArchiveStyle.ROW_SELECTED);
+            }
+            graphics.drawString(font, on ? "[x]" : "[ ]", listX, rowY + 3,
+                    on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.SUBTEXT_COLOR, false);
+            graphics.drawString(font, MeowArchiveStyle.clamp(font, entry[1], listW - 30),
+                    listX + 24, rowY + 3, MeowArchiveStyle.TEXT_COLOR, false);
+            graphics.drawString(font, MeowArchiveStyle.clamp(font, entry[0], listW - 30),
+                    listX + 24, rowY + 11, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        }
+
+        int contentH = mods.size() * ROW_H;
+        if (contentH > listH) {
+            int trackH = listH - 4;
+            int thumbH = Math.max(14, trackH * listH / Math.max(1, contentH));
+            int maxScroll = Math.max(1, mods.size() - visibleRows);
+            int progress = (int) ((long) Math.min(scroll, maxScroll) * (trackH - thumbH) / maxScroll);
+            int barX = listX + listW - 6;
+            graphics.fill(barX, listY + 2, barX + 4, listY + 2 + trackH, 0x40000000);
+            graphics.fill(barX, listY + 2 + progress, barX + 4, listY + 2 + progress + thumbH, 0xCCFFFFFF);
+        }
+
+        graphics.fill(cancelX, confirmY, cancelX + cancelW, confirmY + 20, MeowArchiveStyle.BUTTON_BG);
+        MeowArchiveStyle.centered(graphics, font, "取消", cancelX + cancelW / 2, confirmY + 6,
+                MeowArchiveStyle.TEXT_COLOR);
+        graphics.fill(confirmX, confirmY, confirmX + confirmW, confirmY + 20, MeowArchiveStyle.BUTTON_BG);
+        MeowArchiveStyle.centered(graphics, font,
+                picked.isEmpty() ? "直接导出" : "导出（" + picked.size() + " 个联动）",
+                confirmX + confirmW / 2, confirmY + 6, MeowArchiveStyle.ACCENT);
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (MeowArchiveStyle.inRect(confirmX, confirmY, confirmW, 20, mouseX, mouseY)) {
+            confirm();
+            return true;
+        }
+        if (MeowArchiveStyle.inRect(cancelX, confirmY, cancelW, 20, mouseX, mouseY)) {
+            Minecraft.getInstance().setScreen(parent);
+            return true;
+        }
+        if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
+            int row = (int) ((mouseY - listY) / ROW_H);
+            int idx = scroll + row;
+            if (idx >= 0 && idx < mods.size()) {
+                String id = mods.get(idx)[0];
+                if (!picked.remove(id)) {
+                    picked.add(id);
+                }
+            }
+            return true;
+        }
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (mods.size() > visibleRows && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
+            scroll = Math.max(0, Math.min(mods.size() - visibleRows,
+                    scroll - (int) Math.signum(scrollY) * 2));
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}

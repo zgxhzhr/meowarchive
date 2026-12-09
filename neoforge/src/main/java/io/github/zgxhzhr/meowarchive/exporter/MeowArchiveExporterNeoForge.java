@@ -57,6 +57,9 @@ public final class MeowArchiveExporterNeoForge {
     private void clientTick(ClientTickEvent.Post event) {
         io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .installStarter(MeowArchiveExporterNeoForge::requestRecipeExport);
+        // 带联动模组的启动：白名单已由 RecipeExportApi 写进提供方，这里只需开始导出
+        io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
+                .installStarterWithMods((ns, mods) -> requestRecipeExport(ns));
         ExportService.get().tick();
         triggerReiExportIfRequested();
         AutoExport.tick();
