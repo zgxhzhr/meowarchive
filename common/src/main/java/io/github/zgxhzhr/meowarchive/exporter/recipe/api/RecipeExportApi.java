@@ -14,6 +14,7 @@ public final class RecipeExportApi {
 
     private static final AtomicReference<RecipeExportProvider> PROVIDER = new AtomicReference<>();
     private static volatile java.util.function.Consumer<String> starter;
+    private static volatile java.util.function.BiConsumer<String, java.util.Set<String>> starterWithMods;
 
     private RecipeExportApi() {
     }
@@ -50,6 +51,26 @@ public final class RecipeExportApi {
         }
         s.accept(namespace);
         return true;
+    }
+
+    /** 启动一次配方导出，并指定联动模组（这些命名空间不再被过滤）。 */
+    public static boolean startWithMods(String namespace, java.util.Set<String> linkedMods) {
+        java.util.function.BiConsumer<String, java.util.Set<String>> s = starterWithMods;
+        if (s == null || !available()) {
+            return false;
+        }
+        RecipeExportProvider p = PROVIDER.get();
+        if (p != null) {
+            p.setAllowedNamespaces(linkedMods == null ? java.util.Set.of() : linkedMods);
+        }
+        s.accept(namespace, linkedMods == null ? java.util.Set.of() : linkedMods);
+        return true;
+    }
+
+    /** 导出机安装带联动模组的启动回调。 */
+    public static void installStarterWithMods(
+            java.util.function.BiConsumer<String, java.util.Set<String>> launcher) {
+        starterWithMods = launcher;
     }
 
     /** 当前提供方；未注册时返回 null。 */
