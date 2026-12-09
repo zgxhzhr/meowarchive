@@ -55,7 +55,15 @@ public final class MeowArchiveExporterNeoForge {
     }
 
     private void clientTick(ClientTickEvent.Post event) {
-        ExportService.get().tick();
+        // 配方导出依赖 fork 过的 JEI：模组不存在就不安装，界面按钮也随之隐藏
+        if (net.neoforged.fml.ModList.get().isLoaded("meowarchive_jei")
+                || net.neoforged.fml.ModList.get().isLoaded("jei")) {
+            io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeExportBridge
+                    .install(MeowArchiveExporterNeoForge::requestRecipeExport);
+        } else {
+            io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeExportBridge
+                    .markUnavailable("未安装支持导出的 JEI");
+        }        ExportService.get().tick();
         triggerReiExportIfRequested();
         AutoExport.tick();
     }
@@ -128,6 +136,13 @@ public final class MeowArchiveExporterNeoForge {
      * 无界面触发：游戏目录放 {@code rei_export.txt}（首行命名空间，次行可选条数上限）。
      * 与 REI fork 的调试触发同思路，避免依赖键盘输入。
      */
+    /** 供界面调用：对指定命名空间启动配方导出（走同一套分帧流程）。 */
+    public static void requestRecipeExport(String namespace) {
+        pendingNamespace = namespace;
+        pendingLimit = -1;
+        pendingExport = true;
+    }
+
     private static void triggerReiExportIfRequested() {
 
         var mc = net.minecraft.client.Minecraft.getInstance();
@@ -186,6 +201,7 @@ public final class MeowArchiveExporterNeoForge {
                 x, barY + barH + 2, 0xFFD0D8E0, false);
     }
 }
+
 
 
 
