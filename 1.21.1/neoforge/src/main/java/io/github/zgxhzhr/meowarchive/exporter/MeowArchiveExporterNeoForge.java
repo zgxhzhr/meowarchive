@@ -62,6 +62,37 @@ public final class MeowArchiveExporterNeoForge {
 
     private void renderGui(RenderGuiEvent.Post event) {
         ExportService.get().onHudRender(event.getGuiGraphics());
+        if (pendingExport) {
+            var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
+                    .gameDir().resolve(io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputDir);
+            if (io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport
+                    .begin(pendingNamespace, root, pendingLimit)) {
+                pendingExport = false;
+                pendingTries = 0;
+            } else if (++pendingTries > 900) {
+                // JEI runtime 一直没就绪：放弃并提示，避免无限重试
+                pendingExport = false;
+                pendingTries = 0;
+                var mc0 = net.minecraft.client.Minecraft.getInstance();
+                if (mc0.player != null) {
+                    mc0.player.displayClientMessage(net.minecraft.network.chat.Component
+                            .literal("JEI 配方枚举为空（runtime 未就绪或该命名空间无配方）"), false);
+                }
+            }
+        }
+        if (io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.active()) {
+            // 每帧固定条数，界面保持响应
+            boolean done = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.step(3);
+            drawBatchProgress(event.getGuiGraphics());
+            if (done) {
+                String msg = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.finish();
+                var mc = net.minecraft.client.Minecraft.getInstance();
+                if (mc.player != null) {
+                    mc.player.displayClientMessage(
+                            net.minecraft.network.chat.Component.literal(msg), false);
+                }
+            }
+        }
     }
 
     private void registerClientCommands(RegisterClientCommandsEvent event) {
@@ -88,20 +119,22 @@ public final class MeowArchiveExporterNeoForge {
     }
 
     private static boolean reiTriggerChecked;
+    private static boolean pendingExport;
+    private static int pendingTries;
+    private static String pendingNamespace = "create";
+    private static int pendingLimit = -1;
 
     /**
      * 无界面触发：游戏目录放 {@code rei_export.txt}（首行命名空间，次行可选条数上限）。
      * 与 REI fork 的调试触发同思路，避免依赖键盘输入。
      */
     private static void triggerReiExportIfRequested() {
-        if (reiTriggerChecked) {
-            return;
-        }
+
         var mc = net.minecraft.client.Minecraft.getInstance();
         if (mc.level == null) {
             return;
         }
-        reiTriggerChecked = true;
+
         java.io.File trigger = new java.io.File(mc.gameDirectory, "jei_export.txt");
         if (!trigger.isFile()) {
             return;
@@ -121,14 +154,42 @@ public final class MeowArchiveExporterNeoForge {
         // 注册表可能还没重建（刚进世界时 categories=0），保留触发文件等下一 tick
 
         trigger.delete();
-        var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
-                .gameDir().resolve(io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputDir);
-        var result = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiExportService.run(ns, root, limit);
-        if (mc.player != null) {
-            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(result.message()), false);
+        // 图标渲染必须在帧内（RenderGuiEvent），帧外读回的 framebuffer 是空的
+        pendingNamespace = ns;
+        pendingLimit = limit;
+        pendingExport = true;
+    }
+
+    /** 导出进度条：分帧期间每帧绘制。 */
+    private static void drawBatchProgress(net.minecraft.client.gui.GuiGraphics graphics) {
+        int done = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.processed();
+        int total = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.total();
+        if (total <= 0) {
+            return;
         }
+        var font = net.minecraft.client.Minecraft.getInstance().font;
+        int x = 10;
+        int y = 10;
+        int w = 220;
+        int barH = 10;
+        int panelH = 34;
+        // 固定底板：避免与游戏 HUD 交替绘制导致闪烁
+        graphics.fill(x - 6, y - 6, x + w + 6, y + panelH, 0xE0101418);
+        graphics.fill(x - 6, y - 6, x + w + 6, y - 5, 0xFF3A4450);
+        graphics.drawString(font, "喵呜档案 · 配方导出", x, y, 0xFFB8C4D0, false);
+        int barY = y + 14;
+        graphics.fill(x, barY, x + w, barY + barH, 0xFF1B2129);
+        int filled = (int) ((long) w * done / total);
+        graphics.fill(x, barY, x + filled, barY + barH, 0xFF4CAF50);
+        int pct = (int) (100L * done / total);
+        graphics.drawString(font, done + "/" + total + "  " + pct + "%",
+                x, barY + barH + 2, 0xFFD0D8E0, false);
     }
 }
+
+
+
+
 
 
 

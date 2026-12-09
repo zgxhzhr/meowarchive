@@ -41,7 +41,30 @@ public final class RecipeRecord {
     /** 同一配方被多个类别收录时，除主类别外的其余类别 id。 */
     public final List<String> alsoDisplayedBy = new ArrayList<>();
 
+    /** 配方原文 JSON（经该配方自己的 Codec 编码），字段覆盖以此为准。 */
+    public com.google.gson.JsonObject raw;
+    /** 加工时间（ticks）；0 表示不适用。 */
+    public int processingTime;
+    /** 熔炉类烹饪时间（ticks）。 */
+    public int cookingTime;
+    /** 经验值（熔炉类）。 */
+    public float experience;
+    /** 配方分组。 */
+    public String group = "";
+    /** 配方子分类（building/misc 等）。 */
+    public String category = "";
+    /** 加载条件（neoforge:conditions）原文。 */
+    public final List<String> conditions = new ArrayList<>();
+    /** 有序配方排布：pattern 行 + key 映射。 */
+    public List<String> pattern;
+    public java.util.Map<String, List<String>> keyMap;
+    public boolean keepHeldItem;
+    public final List<String> ammo = new ArrayList<>();
+    /** 是否触发过这些扩展字段（用于省略空字段）。 */
+    public boolean hasExtras;
+
     public String provider = "";
     public String providerVersion = "";
 }
+
 

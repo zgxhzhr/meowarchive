@@ -59,7 +59,54 @@ public final class RecipeJson {
         o.add("texts", texts);
 
         putRef(o, "background", r.background, layout, assets);
+        if (r.hasExtras) {
+            if (r.processingTime > 0) {
+                o.addProperty("processingTime", r.processingTime);
+            }
+            if (r.cookingTime > 0) {
+                o.addProperty("cookingTime", r.cookingTime);
+            }
+            if (r.experience > 0) {
+                o.addProperty("experience", r.experience);
+            }
+            if (r.group != null && !r.group.isBlank()) {
+                o.addProperty("group", r.group);
+            }
+            if (r.category != null && !r.category.isBlank()) {
+                o.addProperty("category", r.category);
+            }
+            if (!r.conditions.isEmpty()) {
+                var arr = new com.google.gson.JsonArray();
+                r.conditions.forEach(arr::add);
+                o.add("conditions", arr);
+            }
+            if (r.pattern != null && !r.pattern.isEmpty()) {
+                var arr = new com.google.gson.JsonArray();
+                r.pattern.forEach(arr::add);
+                o.add("pattern", arr);
+            }
+            if (r.keyMap != null && !r.keyMap.isEmpty()) {
+                var obj = new com.google.gson.JsonObject();
+                r.keyMap.forEach((k, v) -> {
+                    var arr = new com.google.gson.JsonArray();
+                    v.forEach(arr::add);
+                    obj.add(k, arr);
+                });
+                o.add("key", obj);
+            }
+            if (r.keepHeldItem) {
+                o.addProperty("keepHeldItem", true);
+            }
+            if (!r.ammo.isEmpty()) {
+                var arr = new com.google.gson.JsonArray();
+                r.ammo.forEach(arr::add);
+                o.add("ammo", arr);
+            }
+        }
         putRef(o, "preview", r.preview, layout, assets);
+        if (r.raw != null) {
+            o.add("raw", r.raw);
+        }
 
         o.addProperty("hidden", r.hidden);
         o.addProperty("displayedBy", r.displayedBy);
@@ -81,4 +128,5 @@ public final class RecipeJson {
         return o.toString();
     }
 }
+
 
