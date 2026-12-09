@@ -81,15 +81,23 @@ public final class RecipeArchiveWriter {
         List<RecipeRecord> normalized = prepared.records();
         errors.addAll(danglingRefs(normalized, assets));
 
+        boolean wantGuis = io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
+                .exportGuis();
+        boolean guisOnly = io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
+                .guisOnly();
         List<String> recipeLines = new ArrayList<>(normalized.size());
-        for (RecipeRecord record : normalized) {
-            recipeLines.add(RecipeJson.line(RecipeJson.recipe(record, layout, assets)));
+        if (!guisOnly) {
+            for (RecipeRecord record : normalized) {
+                recipeLines.add(RecipeJson.line(RecipeJson.recipe(record, layout, assets)));
+            }
         }
 
         // GUI 导出：同一条底图按 id 去重，单独落成 <ns>_guis.json
-        java.util.List<String> guiLines = new ArrayList<>();
-        java.util.Set<String> seenGuis = new java.util.LinkedHashSet<>();
+        java.util.List<String> guiLines = new ArrayList<>();        java.util.Set<String> seenGuis = new java.util.LinkedHashSet<>();
         for (RecipeRecord record : normalized) {
+            if (!wantGuis) {
+                break;
+            }
             if (record.background == null || record.background.isBlank()
                     || !seenGuis.add(record.background)) {
                 continue;
@@ -104,7 +112,20 @@ public final class RecipeArchiveWriter {
             gui.addProperty("type", record.type == null || record.type.isBlank() ? "" : record.type);
             gui.addProperty("width", asset.width());
             gui.addProperty("height", asset.height());
-            gui.addProperty("data", asset.base64() == null ? "" : asset.base64());
+            // 出图：每张底图写成独立 PNG，JSON 只留相对路径
+            try {
+                java.nio.file.Path guiDir = root.resolve(namespace).resolve("guis");
+                java.nio.file.Files.createDirectories(guiDir);
+                String fileName = record.background.replaceAll("[^A-Za-z0-9_-]", "_") + ".png";
+                if (asset.base64() != null && !asset.base64().isBlank()) {
+                    java.nio.file.Files.write(guiDir.resolve(fileName),
+                            java.util.Base64.getDecoder().decode(asset.base64()));
+                    gui.addProperty("file", "guis/" + fileName);
+                }
+            } catch (Throwable ignored) {
+                // 写文件失败时退回内嵌 base64，保证数据不丢
+                gui.addProperty("data", asset.base64() == null ? "" : asset.base64());
+            }
             guiLines.add(gui.toString());
         }
 

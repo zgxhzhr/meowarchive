@@ -73,6 +73,28 @@ public final class RecipeExportApi {
         starterWithMods = launcher;
     }
 
+    private static volatile boolean exportGuis = true;
+
+    /** 是否同时导出 GUI 底图（<ns>_guis.json）。由导出确认页设置。 */
+    public static void setExportGuis(boolean value) {
+        exportGuis = value;
+    }
+
+    public static boolean exportGuis() {
+        return exportGuis;
+    }
+
+    private static volatile boolean guisOnly = false;
+
+    /** 只导出 GUI 底图（点击「导出 GUI」时置 true，普通导出置 false）。 */
+    public static void setGuisOnly(boolean value) {
+        guisOnly = value;
+    }
+
+    public static boolean guisOnly() {
+        return guisOnly;
+    }
+
     /** 当前提供方；未注册时返回 null。 */
     public static RecipeExportProvider provider() {
         return PROVIDER.get();
