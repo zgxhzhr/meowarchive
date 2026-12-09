@@ -42,11 +42,26 @@ public class LinkedModScreen extends Screen {
     private int cancelX;
     private int cancelW;
 
+    private final List<String[]> candidates = new ArrayList<>();
+    private boolean exportGuis = true;
+
     public LinkedModScreen(Screen parent, String namespace, List<String[]> mods) {
         super(Component.literal("导出配方"));
         this.parent = parent;
         this.namespace = namespace;
-        this.mods = mods == null ? List.of() : mods;
+        // minecraft 与模组自身本来就包含在内，不在列表里出现
+        if (mods != null) {
+            for (String[] entry : mods) {
+                if (entry == null || entry.length < 2) {
+                    continue;
+                }
+                if ("minecraft".equals(entry[0]) || namespace.equals(entry[0])) {
+                    continue;
+                }
+                candidates.add(entry);
+            }
+        }
+        this.mods = candidates;
     }
 
     @Override
@@ -58,7 +73,7 @@ public class LinkedModScreen extends Screen {
 
         listX = panelX + 12;
         listW = panelW - 24;
-        listY = panelY + 46;
+        listY = panelY + 66;
         int buttonsY = panelY + panelH - 26;
         listH = Math.max(ROW_H, buttonsY - 10 - listY);
         visibleRows = Math.max(1, listH / ROW_H);
@@ -72,6 +87,7 @@ public class LinkedModScreen extends Screen {
     }
 
     private void confirm() {
+        RecipeExportApi.setExportGuis(exportGuis);
         Minecraft minecraft = Minecraft.getInstance();
         if (picked.isEmpty()) {
             RecipeExportApi.start(namespace);
@@ -92,6 +108,12 @@ public class LinkedModScreen extends Screen {
         graphics.drawString(font,
                 "这个模组的配方是否必须依赖其它模组的机器 / 合成逻辑？勾选的模组不会被过滤。",
                 listX, panelY + 26, MeowArchiveStyle.SUBTEXT_COLOR, false);
+
+        int toggleY = panelY + 44;
+        graphics.drawString(font, exportGuis ? "[x]" : "[ ]", listX, toggleY,
+                exportGuis ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.SUBTEXT_COLOR, false);
+        graphics.drawString(font, "同时导出 GUI 底图（去重后单独成文件）", listX + 24, toggleY,
+                MeowArchiveStyle.TEXT_COLOR, false);
 
         for (int row = 0; row < visibleRows; row++) {
             int idx = scroll + row;
@@ -140,6 +162,10 @@ public class LinkedModScreen extends Screen {
         }
         if (MeowArchiveStyle.inRect(cancelX, confirmY, cancelW, 20, mouseX, mouseY)) {
             Minecraft.getInstance().setScreen(parent);
+            return true;
+        }
+        if (MeowArchiveStyle.inRect(listX, panelY + 44, listW, 12, mouseX, mouseY)) {
+            exportGuis = !exportGuis;
             return true;
         }
         if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
