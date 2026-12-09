@@ -1,0 +1,60 @@
+package io.github.zgxhzhr.meowarchive.exporter.recipe.api;
+
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 配方导出 API 的注册点。
+ *
+ * <p>助手模组（如 fork 过的 JEI）在初始化时调用 {@link #register}，把自己的实现装进来；
+ * 导出机只持有 {@link RecipeExportProvider}，不引用具体模组类型。
+ */
+public final class RecipeExportApi {
+
+    private static final AtomicReference<RecipeExportProvider> PROVIDER = new AtomicReference<>();
+    private static volatile java.util.function.Consumer<String> starter;
+
+    private RecipeExportApi() {
+    }
+
+    /** 助手模组初始化时调用。后注册的覆盖先注册的。 */
+    public static void register(RecipeExportProvider provider) {
+        if (provider == null) {
+            return;
+        }
+        PROVIDER.set(provider);
+        ExporterLog.LOG.info("配方导出提供方已注册：{} {}", provider.id(), provider.version());
+    }
+
+    /** 是否有可用的配方导出提供方。 */
+    public static boolean available() {
+        RecipeExportProvider p = PROVIDER.get();
+        try {
+            return p != null && p.isAvailable();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 导出机自己在初始化时安装"启动一次导出"的回调。 */
+    public static void installStarter(java.util.function.Consumer<String> launcher) {
+        starter = launcher;
+    }
+
+    /** 启动一次配方导出；不可用返回 false。 */
+    public static boolean start(String namespace) {
+        java.util.function.Consumer<String> s = starter;
+        if (s == null || !available()) {
+            return false;
+        }
+        s.accept(namespace);
+        return true;
+    }
+
+    /** 当前提供方；未注册时返回 null。 */
+    public static RecipeExportProvider provider() {
+        return PROVIDER.get();
+    }
+}
+

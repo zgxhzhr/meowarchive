@@ -55,15 +55,9 @@ public final class MeowArchiveExporterNeoForge {
     }
 
     private void clientTick(ClientTickEvent.Post event) {
-        // 配方导出依赖 fork 过的 JEI：模组不存在就不安装，界面按钮也随之隐藏
-        if (net.neoforged.fml.ModList.get().isLoaded("meowarchive_jei")
-                || net.neoforged.fml.ModList.get().isLoaded("jei")) {
-            io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeExportBridge
-                    .install(MeowArchiveExporterNeoForge::requestRecipeExport);
-        } else {
-            io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeExportBridge
-                    .markUnavailable("未安装支持导出的 JEI");
-        }        ExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
+                .installStarter(MeowArchiveExporterNeoForge::requestRecipeExport);
+        ExportService.get().tick();
         triggerReiExportIfRequested();
         AutoExport.tick();
     }
@@ -73,7 +67,7 @@ public final class MeowArchiveExporterNeoForge {
         if (pendingExport) {
             var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
                     .gameDir().resolve(io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputDir);
-            if (io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport
+            if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport
                     .begin(pendingNamespace, root, pendingLimit)) {
                 pendingExport = false;
                 pendingTries = 0;
@@ -88,12 +82,12 @@ public final class MeowArchiveExporterNeoForge {
                 }
             }
         }
-        if (io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.active()) {
+        if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {
             // 每帧固定条数，界面保持响应
-            boolean done = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.step(3);
+            boolean done = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.step(3);
             drawBatchProgress(event.getGuiGraphics());
             if (done) {
-                String msg = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.finish();
+                String msg = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.finish();
                 var mc = net.minecraft.client.Minecraft.getInstance();
                 if (mc.player != null) {
                     mc.player.displayClientMessage(
@@ -118,10 +112,14 @@ public final class MeowArchiveExporterNeoForge {
                             var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
                                     .gameDir().resolve(
                                             io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputDir);
-                            var result = io.github.zgxhzhr.meowarchive.exporter.recipe.rei.ReiExportService
-                                    .run(ns, root);
-                            context.getSource().sendSuccess(() -> net.minecraft.network.chat.Component
-                                    .literal(result.message()), false);
+                            if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
+                                    .start(ns)) {
+                                context.getSource().sendSuccess(() -> net.minecraft.network.chat
+                                        .Component.literal("已开始配方导出：" + ns), false);
+                            } else {
+                                context.getSource().sendFailure(net.minecraft.network.chat
+                                        .Component.literal("没有可用的配方导出提供方"));
+                            }
                             return 1;
                         }))));
     }
@@ -177,8 +175,8 @@ public final class MeowArchiveExporterNeoForge {
 
     /** 导出进度条：分帧期间每帧绘制。 */
     private static void drawBatchProgress(net.minecraft.client.gui.GuiGraphics graphics) {
-        int done = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.processed();
-        int total = io.github.zgxhzhr.meowarchive.exporter.recipe.jei.JeiBatchExport.total();
+        int done = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.processed();
+        int total = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.total();
         if (total <= 0) {
             return;
         }
@@ -201,6 +199,8 @@ public final class MeowArchiveExporterNeoForge {
                 x, barY + barH + 2, 0xFFD0D8E0, false);
     }
 }
+
+
 
 
 
