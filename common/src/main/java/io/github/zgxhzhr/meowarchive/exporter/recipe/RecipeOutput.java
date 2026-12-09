@@ -12,6 +12,10 @@ public final class RecipeOutput {
     public String englishName = "";
     public int count = 1;
     public String chanceText = "";
+    /** 产出概率 0-1；1 表示必然产出。 */
+    public double chance = 1.0;
+    /** 权重（与 chance 配合，0 表示未设置）。 */
+    public double weight = 0;
     public String expandedFromTag = "";
     public String icon32 = "";
     public String icon128 = "";
@@ -22,6 +26,12 @@ public final class RecipeOutput {
         o.addProperty("name", name);
         o.addProperty("englishName", englishName);
         o.addProperty("count", count);
+        if (chance != 1.0) {
+            o.addProperty("chance", chance);
+        }
+        if (weight > 0) {
+            o.addProperty("weight", weight);
+        }
         if (chanceText != null && !chanceText.isBlank()) {
             o.addProperty("chanceText", chanceText);
         }

@@ -42,12 +42,12 @@ public final class RecipePreviewWriter {
         html.append(".card{background:#22272e;border:1px solid #30363d;border-radius:8px;padding:10px}");
         html.append(".stage{position:relative;display:block;margin-top:8px}");
         // 底图不接收指针事件，避免整块 stage 被判定为 hover；只有物品图层响应
-        html.append(".stage img{image-rendering:pixelated;pointer-events:none}");
-        html.append(".layer-item{position:absolute;width:32px;height:32px;cursor:help;pointer-events:auto;"
+        html.append(".stage img{image-rendering:pixelated;pointer-events:none;display:block;width:100%;height:auto}");
+        html.append(".layer-item{position:absolute;cursor:help;pointer-events:auto;"
                 + "transition:transform .12s ease-out;transform-origin:50% 50%}");
         html.append(".layer-item:hover{transform:rotate(-8deg) scale(1.25);z-index:2;"
                 + "filter:drop-shadow(0 0 6px #f0b429) brightness(1.15)}");
-        html.append(".layer-item img{width:32px;height:32px;display:block;pointer-events:none}");
+        html.append(".layer-item img{width:100%;height:100%;display:block;pointer-events:none}");
         // 数量数字原本由 renderItemDecorations 画在底图上，抑制后要在这里补回来
         html.append(".count{position:absolute;right:1px;bottom:-1px;font:bold 13px/1 ui-monospace,monospace;"
                 + "color:#fff;text-shadow:1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000}");
@@ -92,7 +92,16 @@ public final class RecipePreviewWriter {
                 html.append("<img src=\"data:image/png;base64,").append(background.base64())
                         .append("\" style=\"width:100%;height:auto;display:block\" alt=\"\">");
                 if (overlay) {
-                    appendItemLayers(html, record, background, assets);
+                    // 优先用"完整图 − 底图"得到的物品图层：与底图同尺寸，直接铺满即可对齐
+                    RecipeAsset items = record.preview == null ? null : assets.get(record.preview);
+                    if (items != null) {
+                        html.append("<img class=\"layer-items\" style=\"position:absolute;left:0;top:0;")
+                                .append("width:100%;height:100%;pointer-events:none\" src=\"")
+                                .append("data:image/png;base64,").append(items.base64())
+                                .append("\" alt=\"\">");
+                    } else {
+                        appendItemLayers(html, record, background, assets);
+                    }
                 }
                 html.append("</div>");
             } else {
@@ -181,32 +190,34 @@ public final class RecipePreviewWriter {
         String firstOutputIcon = record.outputs.isEmpty() ? null : record.outputs.getFirst().icon32;
         int firstOutputCount = record.outputs.isEmpty() ? 1 : record.outputs.getFirst().count;
         for (RecipeSlot slot : record.slots) {
-            if (RecipeSlot.ROLE_OUTPUT.equals(slot.role()) && firstOutputName != null
-                    && !names.containsKey(slot.index())) {
-                names.put(slot.index(), firstOutputName);
-                icons.put(slot.index(), firstOutputIcon);
-                counts.put(slot.index(), firstOutputCount);
-            }
-        }
-        for (RecipeSlot slot : record.slots) {
-            String name = names.get(slot.index());
+            // 槽位是独立单元：优先用槽位自带的物品信息与图标
+            String name = slot.name() != null && !slot.name().isBlank()
+                    ? slot.name() : names.get(slot.index());
+            String iconKey = slot.icon() != null && !slot.icon().isBlank()
+                    ? slot.icon() : icons.get(slot.index());
             if (name == null || slot.x() < 0 || slot.y() < 0
                     || slot.x() >= background.width() || slot.y() >= background.height()) {
                 continue;
             }
-            int count = counts.getOrDefault(slot.index(), 1);
+            int count = slot.count() > 1 ? slot.count() : counts.getOrDefault(slot.index(), 1);
             String countHtml = count > 1 ? "<span class=\"count\">" + count + "</span>" : "";
-            RecipeAsset icon = assets.get(icons.get(slot.index()));
+            RecipeAsset icon = assets.get(iconKey);
+            int bgW = Math.max(1, background.width());
+            int bgH = Math.max(1, background.height());
+            // 图标与槽位同尺寸 1:1 贴合，不做居中假设
+            double lx = (double) slot.x() / bgW * 100.0;
+            double ly = (double) slot.y() / bgH * 100.0;
+            double iw = (double) slot.width() / bgW * 100.0;
+            String pos = String.format(java.util.Locale.ROOT,
+                    "left:%.3f%%;top:%.3f%%;width:%.3f%%;aspect-ratio:1/1", lx, ly, iw);
             if (icon == null) {
-                // 没有图标资产时保留一个透明热区，至少悬停能看到注册名
                 html.append("<div class=\"layer-item\" title=\"").append(escape(name))
-                        .append("\" style=\"left:").append(slot.x()).append("px;top:")
-                        .append(slot.y()).append("px\">").append(countHtml).append("</div>");
+                        .append("\" style=\"").append(pos).append("\">")
+                        .append(countHtml).append("</div>");
                 continue;
             }
             html.append("<div class=\"layer-item\" title=\"").append(escape(name))
-                    .append("\" style=\"left:").append(slot.x()).append("px;top:")
-                    .append(slot.y()).append("px\"><img src=\"data:image/png;base64,")
+                    .append("\" style=\"").append(pos).append("\"><img src=\"data:image/png;base64,")
                     .append(icon.base64()).append("\" alt=\"\">").append(countHtml).append("</div>");
         }
     }
@@ -255,6 +266,9 @@ public final class RecipePreviewWriter {
                 .replace("\"", "&quot;");
     }
 }
+
+
+
 
 
 

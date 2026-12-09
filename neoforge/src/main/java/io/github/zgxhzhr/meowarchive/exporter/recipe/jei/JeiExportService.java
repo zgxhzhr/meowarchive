@@ -70,7 +70,7 @@ public final class JeiExportService {
         }
     }
 
-    private static String storeImage(AssetTable assets, BufferedImage image) {
+    public static String storeImage(AssetTable assets, BufferedImage image) {
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ImageIO.write(image, "png", out);
@@ -86,3 +86,4 @@ public final class JeiExportService {
         }
     }
 }
+
