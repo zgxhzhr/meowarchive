@@ -42,6 +42,11 @@ public final class RecipePreviewWriter {
         html.append(".card{background:#22272e;border:1px solid #30363d;border-radius:8px;padding:10px}");
         html.append(".stage{position:relative;display:block;margin-top:8px}");
         // 底图不接收指针事件，避免整块 stage 被判定为 hover；只有物品图层响应
+        html.append(".stage{container-type:inline-size}");
+        // 文字按容器宽度等比缩放，与底图一起缩放，避免错位
+        html.append(".layer-text{position:absolute;white-space:pre;pointer-events:none;"
+                + "color:#fff;font-family:\"Minecraft\",monospace;line-height:1;"
+                + "text-shadow:1px 1px 0 rgba(0,0,0,.85)}");
         html.append(".stage img{image-rendering:pixelated;pointer-events:none;display:block;width:100%;height:auto}");
         html.append(".layer-item{position:absolute;cursor:help;pointer-events:auto;"
                 + "transition:transform .12s ease-out;transform-origin:50% 50%}");
@@ -103,6 +108,7 @@ public final class RecipePreviewWriter {
                         appendItemLayers(html, record, background, assets);
                     }
                 }
+                appendTextLayer(html, record, background);
                 html.append("</div>");
             } else {
                 html.append("<div class=\"reg\">（无画面）</div>");
@@ -264,6 +270,36 @@ public final class RecipePreviewWriter {
         }
         return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("\"", "&quot;");
+    }
+
+    /** 把导出的文字按坐标画回图上：JSON 里仍可编辑，预览保持游戏内观感。 */
+    private static void appendTextLayer(StringBuilder html, RecipeRecord record,
+                                        RecipeAsset background) {
+        if (record.texts == null || record.texts.isEmpty()) {
+            return;
+        }
+        int bgW = Math.max(1, background.width());
+        int bgH = Math.max(1, background.height());
+        // 字号：游戏内 9px 字高，按槽位单位（16px）与 GUI 缩放换算到图像像素
+        double unit = 3.0;
+        for (RecipeSlot slot : record.slots) {
+            if (slot.width() > 0) {
+                unit = slot.width() / 16.0;
+                break;
+            }
+        }
+        double fontCqw = 9.0 * unit / bgW * 100.0;
+        for (RecipeText text : record.texts) {
+            if (text.text() == null || text.text().isBlank()) {
+                continue;
+            }
+            double left = (double) text.x() / bgW * 100.0;
+            double top = (double) text.y() / bgH * 100.0;
+            html.append("<span class=\"layer-text\" style=\"")
+                    .append(String.format(java.util.Locale.ROOT,
+                            "left:%.3f%%;top:%.3f%%;font-size:%.3fcqw", left, top, fontCqw))
+                    .append("\">").append(escape(text.text())).append("</span>");
+        }
     }
 }
 

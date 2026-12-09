@@ -24,7 +24,7 @@
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `kind` | string | 恒为 `"recipe"`，与物品/实体文件区分 |
-| `targets` | string[] | 本条命中的目标物品（排序去重）。当前版本为空数组，保留字段 |
+| `targets` | string[] | 本条配方命中了目标命名空间的哪些物品（排序去重），供站点按物品归档 |
 | `recipeId` | string | 稳定 id，格式 `类别uid#内容签名前8位`，见下 |
 | `shapeless` | boolean | 有序/无序，`null` 时不写 |
 | `machine` | object | 合成机器，见下 |
@@ -209,7 +209,10 @@ create:mixing#1a2b3c4d
 | `inputs` 的 `kind` | `item` 3597、`tag` 1671、`fluid` 35、`any` 13 |
 | `machine.catalysts` | 有催化物的类别全部填充 |
 | `shapeless` | 从 `raw.type` 推导，取到 1299 条（其中 551 条为无序） |
-| `texts` | 1299 条记录、2695 段文字（Goety 全量实测） |
+| `texts` | 720 条记录（Goety 全量实测） |
+| `inputs[].icon32` | 13136 / 13136（Goety 全量实测） |
+| `outputs[].icon32` | 1895 / 1895（Goety 全量实测） |
+| `targets` | 按产出物匹配命名空间填充 |
 ## 示例（截断）
 
 ```json
@@ -248,5 +251,6 @@ create:mixing#1a2b3c4d
   "source": {"provider": "jei", "providerVersion": "19.76.1.9999"}
 }
 ```
+
 
 
