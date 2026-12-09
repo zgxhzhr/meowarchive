@@ -126,8 +126,10 @@ public final class ExporterScreen extends Screen {
         }
 
         // 自适应：屏幕 70% 宽 / 80% 高，并保证最小可用尺寸
-        panelW = Math.max(640, Math.min(width - 32, (int) Math.round(width * 0.7)));
-        panelH = Math.max(400, Math.min(height - 32, (int) Math.round(height * 0.8)));
+        // 不能超过屏幕可用区域（GUI 缩放 4 时可用宽度只有 ~317 单位），
+        // 做法是在屏幕范围内取 92% 宽 / 94% 高，再按需要保留边距
+        panelW = Math.min(width - 20, Math.max(280, (int) Math.round(width * 0.92)));
+        panelH = Math.min(height - 20, Math.max(150, (int) Math.round(height * 0.94)));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
         contentLeft = panelX + PAD;
