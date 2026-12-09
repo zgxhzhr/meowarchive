@@ -196,15 +196,14 @@ public final class RecipePreviewWriter {
         String firstOutputIcon = record.outputs.isEmpty() ? null : record.outputs.getFirst().icon32;
         int firstOutputCount = record.outputs.isEmpty() ? 1 : record.outputs.getFirst().count;
         for (RecipeSlot slot : record.slots) {
-            // 槽位是独立单元：优先用槽位自带的物品信息与图标
+            // 槽位是独立单元：名称优先用槽位自带，图标取自 inputs/outputs 的 icon32
             String name = slot.name() != null && !slot.name().isBlank()
                     ? slot.name() : names.get(slot.index());
-            String iconKey = slot.icon() != null && !slot.icon().isBlank()
-                    ? slot.icon() : icons.get(slot.index());
             if (name == null || slot.x() < 0 || slot.y() < 0
                     || slot.x() >= background.width() || slot.y() >= background.height()) {
                 continue;
             }
+            String iconKey = icons.get(slot.index());
             int count = slot.count() > 1 ? slot.count() : counts.getOrDefault(slot.index(), 1);
             String countHtml = count > 1 ? "<span class=\"count\">" + count + "</span>" : "";
             RecipeAsset icon = assets.get(iconKey);

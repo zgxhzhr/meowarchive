@@ -116,7 +116,7 @@ create:mixing#1a2b3c4d
 
 ## `slots[]`
 
-槽位是独立单元，自带"这个格子里是什么"：
+槽位是独立单元，自带"这个格子里是什么"；图标见 `inputs`/`outputs` 的 `icon32`：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -127,7 +127,6 @@ create:mixing#1a2b3c4d
 | `item` | string | 该槽物品 id（流体槽为流体 id），空槽不写 |
 | `name` | string | 显示名 |
 | `count` | int | 数量 |
-| `icon` | string | 该槽图标资产键（当前版本通常为空，见"已知限制"） |
 
 坐标与图片**同一像素空间**：`x/y` 直接可用于在 `background` 上定位，不需要再乘缩放。
 
@@ -191,7 +190,6 @@ create:mixing#1a2b3c4d
 |---|---|---|
 | `targets` | 0 / 1869 | 当前不使用，保留字段 |
 | `shapeless` | 0 / 1869 | 有序性未从助手模组取得 |
-| `slots[].icon` | 0 / 7846 | 物品位置由 `preview` 图层承载，不再逐槽出图 |
 | `inputs[].icon32` | 0 / 5316 | 同上 |
 | `outputs[].chanceText` | 0 / 2198 | 概率改由数值 `chance` 表达 |
 | `outputs[].expandedFromTag` | 0 / 2198 | 标签展开未启用 |
