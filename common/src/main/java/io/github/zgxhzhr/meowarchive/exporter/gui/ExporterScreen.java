@@ -538,8 +538,10 @@ public final class ExporterScreen extends Screen {
             int maxScroll = contentH - listH;
             int progress = Math.min(trackH - thumbH,
                     (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
-            int barX = listX + listW - 4;
-            graphics.fill(barX, listY + 2 + progress, barX + 2, listY + 2 + progress + thumbH, 0x66FFFFFF);
+            int barX = listX + listW - 7;
+            // 轨道 + 加粗滑块（原来 2px 半透明，小窗口下几乎看不见）
+            graphics.fill(barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            graphics.fill(barX, listY + 2 + progress, barX + 5, listY + 2 + progress + thumbH, 0xCCFFFFFF);
         }
     }
 
