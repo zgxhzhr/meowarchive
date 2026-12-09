@@ -104,6 +104,8 @@ public final class RecipeJson {
             }
         }
         putRef(o, "preview", r.preview, layout, assets);
+        // 文字层与图标一样作为独立资产：inline 时带 base64，sidecar 时是独立 PNG 文件
+        putRef(o, "textLayer", r.textsLayer, layout, assets);
         if (r.raw != null) {
             o.add("raw", r.raw);
         }
