@@ -121,6 +121,8 @@ public final class RecipeArchiveWriter {
                     java.nio.file.Files.write(guiDir.resolve(fileName),
                             java.util.Base64.getDecoder().decode(asset.base64()));
                     gui.addProperty("file", "guis/" + fileName);
+                    // 同时内嵌 base64：既能当文件用，也能像图标一样单独取用
+                    gui.addProperty("data", asset.base64());
                 }
             } catch (Throwable ignored) {
                 // 写文件失败时退回内嵌 base64，保证数据不丢

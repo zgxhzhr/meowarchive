@@ -166,6 +166,11 @@ public final class MeowArchiveExporterNeoForge {
             if (lines.size() > 1 && !lines.get(1).isBlank()) {
                 limit = Integer.parseInt(lines.get(1).trim());
             }
+            if (lines.size() > 3 && lines.get(3).trim().equalsIgnoreCase("gui")) {
+                io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setGuisOnly(true);
+            } else {
+                io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setGuisOnly(false);
+            }
             if (lines.size() > 2 && !lines.get(2).isBlank()) {
                 for (String part : lines.get(2).split(",")) {
                     String t = part.trim();
