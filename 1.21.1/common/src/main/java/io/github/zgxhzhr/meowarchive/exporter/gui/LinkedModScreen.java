@@ -44,9 +44,15 @@ public class LinkedModScreen extends Screen {
 
     private final List<String[]> candidates = new ArrayList<>();
     private boolean exportGuis = true;
+    private final boolean guiMode;
 
     public LinkedModScreen(Screen parent, String namespace, List<String[]> mods) {
-        super(Component.literal("导出配方"));
+        this(parent, namespace, mods, false);
+    }
+
+    public LinkedModScreen(Screen parent, String namespace, List<String[]> mods, boolean guiMode) {
+        super(Component.literal(guiMode ? "导出 GUI" : "导出配方"));
+        this.guiMode = guiMode;
         this.parent = parent;
         this.namespace = namespace;
         // minecraft 与模组自身本来就包含在内，不在列表里出现
@@ -87,7 +93,8 @@ public class LinkedModScreen extends Screen {
     }
 
     private void confirm() {
-        RecipeExportApi.setExportGuis(exportGuis);
+        RecipeExportApi.setExportGuis(guiMode || exportGuis);
+        RecipeExportApi.setGuisOnly(guiMode);
         Minecraft minecraft = Minecraft.getInstance();
         if (picked.isEmpty()) {
             RecipeExportApi.start(namespace);
@@ -103,7 +110,7 @@ public class LinkedModScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
 
         graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, MeowArchiveStyle.PANEL_BG);
-        MeowArchiveStyle.centered(graphics, font, "导出配方 · " + namespace,
+        MeowArchiveStyle.centered(graphics, font, (guiMode ? "导出 GUI · " : "导出配方 · ") + namespace,
                 panelX + panelW / 2, panelY + 10, MeowArchiveStyle.HEADER_COLOR);
         graphics.drawString(font,
                 "这个模组的配方是否必须依赖其它模组的机器 / 合成逻辑？勾选的模组不会被过滤。",
@@ -150,7 +157,8 @@ public class LinkedModScreen extends Screen {
                 MeowArchiveStyle.TEXT_COLOR);
         graphics.fill(confirmX, confirmY, confirmX + confirmW, confirmY + 20, MeowArchiveStyle.BUTTON_BG);
         MeowArchiveStyle.centered(graphics, font,
-                picked.isEmpty() ? "直接导出" : "导出（" + picked.size() + " 个联动）",
+                guiMode ? "导出 GUI"
+                        : (picked.isEmpty() ? "直接导出" : "导出（" + picked.size() + " 个联动）"),
                 confirmX + confirmW / 2, confirmY + 6, MeowArchiveStyle.ACCENT);
     }
 
