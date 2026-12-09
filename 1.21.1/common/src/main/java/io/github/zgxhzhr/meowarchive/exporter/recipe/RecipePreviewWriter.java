@@ -108,7 +108,7 @@ public final class RecipePreviewWriter {
                         appendItemLayers(html, record, background, assets);
                     }
                 }
-                appendTextLayer(html, record, background);
+                appendTextImage(html, record, assets);
                 html.append("</div>");
             } else {
                 html.append("<div class=\"reg\">（无画面）</div>");
@@ -273,33 +273,18 @@ public final class RecipePreviewWriter {
     }
 
     /** 把导出的文字按坐标画回图上：JSON 里仍可编辑，预览保持游戏内观感。 */
-    private static void appendTextLayer(StringBuilder html, RecipeRecord record,
-                                        RecipeAsset background) {
-        if (record.texts == null || record.texts.isEmpty()) {
+    /** 文字层：直接用导出时渲染的文字图叠加，保证与游戏内字体/颜色一致。 */
+    private static void appendTextImage(StringBuilder html, RecipeRecord record, AssetTable assets) {
+        if (record.textsLayer == null || record.textsLayer.isBlank()) {
             return;
         }
-        int bgW = Math.max(1, background.width());
-        int bgH = Math.max(1, background.height());
-        // 字号：游戏内 9px 字高，按槽位单位（16px）与 GUI 缩放换算到图像像素
-        double unit = 3.0;
-        for (RecipeSlot slot : record.slots) {
-            if (slot.width() > 0) {
-                unit = slot.width() / 16.0;
-                break;
-            }
+        RecipeAsset layer = assets.get(record.textsLayer);
+        if (layer == null) {
+            return;
         }
-        double fontCqw = 9.0 * unit / bgW * 100.0;
-        for (RecipeText text : record.texts) {
-            if (text.text() == null || text.text().isBlank()) {
-                continue;
-            }
-            double left = (double) text.x() / bgW * 100.0;
-            double top = (double) text.y() / bgH * 100.0;
-            html.append("<span class=\"layer-text\" style=\"")
-                    .append(String.format(java.util.Locale.ROOT,
-                            "left:%.3f%%;top:%.3f%%;font-size:%.3fcqw", left, top, fontCqw))
-                    .append("\">").append(escape(text.text())).append("</span>");
-        }
+        html.append("<img class=\"layer-text\" style=\"position:absolute;left:0;top:0;")
+                .append("width:100%;height:100%;pointer-events:none;image-rendering:pixelated\" src=\"")
+                .append("data:image/png;base64,").append(layer.base64()).append("\" alt=\"\">");
     }
 }
 
