@@ -86,6 +86,28 @@ public final class RecipeArchiveWriter {
             recipeLines.add(RecipeJson.line(RecipeJson.recipe(record, layout, assets)));
         }
 
+        // GUI 导出：同一条底图按 id 去重，单独落成 <ns>_guis.json
+        java.util.List<String> guiLines = new ArrayList<>();
+        java.util.Set<String> seenGuis = new java.util.LinkedHashSet<>();
+        for (RecipeRecord record : normalized) {
+            if (record.background == null || record.background.isBlank()
+                    || !seenGuis.add(record.background)) {
+                continue;
+            }
+            RecipeAsset asset = assets.get(record.background);
+            if (asset == null) {
+                continue;
+            }
+            com.google.gson.JsonObject gui = new com.google.gson.JsonObject();
+            gui.addProperty("kind", "gui");
+            gui.addProperty("id", record.background);
+            gui.addProperty("type", record.type == null || record.type.isBlank() ? "" : record.type);
+            gui.addProperty("width", asset.width());
+            gui.addProperty("height", asset.height());
+            gui.addProperty("data", asset.base64() == null ? "" : asset.base64());
+            guiLines.add(gui.toString());
+        }
+
         List<JsonObject> assetObjects = new ArrayList<>();
         if (layout != Layout.INLINE) {
             for (RecipeAsset asset : assets.sorted()) {
@@ -96,6 +118,7 @@ public final class RecipeArchiveWriter {
         Path dir = root.resolve(namespace);
         Files.createDirectories(dir);
         Path recipesFile = dir.resolve(namespace + "_recipes.json");
+        Path guisFile = dir.resolve(namespace + "_guis.json");
         Path assetsFile = null;
 
         long recipeBytes;
@@ -119,6 +142,10 @@ public final class RecipeArchiveWriter {
                 recipeBytes = writeAtomic(recipesFile, recipeLines);
             }
             default -> recipeBytes = writeAtomic(recipesFile, recipeLines);
+        }
+
+        if (!guiLines.isEmpty()) {
+            writeAtomic(guisFile, guiLines);
         }
 
         return new Result(recipesFile, assetsFile, normalized.size(),
