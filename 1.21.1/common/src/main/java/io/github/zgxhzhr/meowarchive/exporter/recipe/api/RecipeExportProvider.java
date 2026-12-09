@@ -22,6 +22,10 @@ public interface RecipeExportProvider {
     default void setNamespace(String namespace) {
     }
 
+    /** 联动模组放行：这些命名空间的类别与配方不再被命名空间过滤剔除。 */
+    default void setAllowedNamespaces(java.util.Set<String> namespaces) {
+    }
+
     /** 枚举待处理条目，返回不透明的条目对象列表；{@code limit <= 0} 表示不限制。 */
     java.util.List<?> enumerate(int limit);
 
