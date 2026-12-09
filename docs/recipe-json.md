@@ -95,7 +95,6 @@ create:mixing#1a2b3c4d
 | `chanceText` | string | 概率的原始展示文本（如 `20%`），来自类别绘制 |
 | `expandedFromTag` | string | 若该产出由标签展开而来，记录原标签 |
 | `icon32` / `icon32Data` | string | 32×32 图标资产键 / base64 |
-| `icon128` / `icon128Data` | string | 128×128 图标 |
 
 **概率语义**：`chance` 缺省表示"必然产出"。看到 `"chance": 0.25` 就是 25% 概率，不能当作必得。
 
@@ -194,7 +193,6 @@ create:mixing#1a2b3c4d
 | `shapeless` | 0 / 1869 | 有序性未从助手模组取得 |
 | `slots[].icon` | 0 / 7846 | 物品位置由 `preview` 图层承载，不再逐槽出图 |
 | `inputs[].icon32` | 0 / 5316 | 同上 |
-| `outputs[].icon32`、`icon128` | 0 / 2198 | 同上 |
 | `outputs[].chanceText` | 0 / 2198 | 概率改由数值 `chance` 表达 |
 | `outputs[].expandedFromTag` | 0 / 2198 | 标签展开未启用 |
 | `texts` | 0 / 1869 | 类别绘制的文字未采集 |
