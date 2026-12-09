@@ -41,6 +41,8 @@ public final class JeiRecipeProvider implements RecipeProvider {
     private String namespace = "";
     private int limit = -1;
     /** 因不匹配目标命名空间而跳过的条数（不是失败）。 */
+    private static boolean CAT_LOG_DONE;
+
     public int skipped;
     /** 真正渲染失败的条数。 */
     public int failed;
@@ -289,6 +291,34 @@ public final class JeiRecipeProvider implements RecipeProvider {
                         .sha256Hex(sig.toString()).substring(0, 8);
         // 配方原文：用该配方自己的 Codec 编码，数据包字段以此为准（含 chance/weight 等）
         record.raw = rawOf(recipe);
+        // 合成机器来源：类别 uid 的命名空间即所属模组，写进 machine 字段
+        try {
+            var uid = category.getRecipeType().getUid();
+            var machine = new io.github.zgxhzhr.meowarchive.exporter.recipe.MachineRef();
+            machine.categoryId = uid.toString();
+            machine.namespace = uid.getNamespace();
+            machine.source = io.github.zgxhzhr.meowarchive.exporter.recipe.MachineRef
+                    .sourceOf(machine.namespace);
+            machine.modName = net.neoforged.fml.ModList.get()
+                    .getModContainerById(machine.namespace)
+                    .map(c -> c.getModInfo().getDisplayName()).orElse(machine.namespace);
+            if (category.getTitle() != null) {
+                machine.name = category.getTitle().getString();
+            }
+            record.machine = machine;
+            // 催化物：这个配方能在哪些机器/方块上做（JEI 的 catalyst 列表）
+            try {
+                var catalysts = Internal.getJeiRuntime().getRecipeManager()
+                        .createRecipeCatalystLookup(category.getRecipeType())
+                        .getItemStack()
+                        .map(s -> BuiltInRegistries.ITEM.getKey(s.getItem()).toString())
+                        .distinct()
+                        .toList();
+                machine.catalysts.addAll(catalysts);
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
         fillFromRaw(record);
         if (!keep(record)) {
             return null;
@@ -350,8 +380,17 @@ public final class JeiRecipeProvider implements RecipeProvider {
      * （它们无法满足"产出物含有目标模组物品"这条判据）。
      */
     private boolean keep(RecipeRecord record) {
-        // 没有数据包原文的配方是 JEI 运行时合成的（如铁砧附魔组合），不是真实配方，不导出
-        if (record.raw == null) {
+        // 只排除 JEI 运行时合成的铁砧组合（附魔/修复），它们是组合而非配方；
+        // 其余拿不到 raw 的类别照常导出，否则整类机器配方会被静默丢掉
+        String catId = record.recipeId.split("#")[0];
+        // 只保留原版合成逻辑与目标模组自己的合成逻辑（自己的机器/祭坛/魔法等），
+        // 其它模组的机器不导出（例如用 Create 机器产出 AE2 物品的配方）
+        String catNs = catId.contains(":") ? catId.substring(0, catId.indexOf(':')) : catId;
+        if (!catNs.equals("minecraft") && !catNs.equals(namespace)) {
+            skipped++;
+            return false;
+        }
+        if ("minecraft:anvil".equals(catId)) {
             skipped++;
             return false;
         }
@@ -383,6 +422,13 @@ public final class JeiRecipeProvider implements RecipeProvider {
             return out;
         }
         IRecipeManager manager = rt.getRecipeManager();
+        if (!CAT_LOG_DONE) {
+            CAT_LOG_DONE = true;
+            ExporterLog.LOG.info("JEI 类别清单: {}",
+                    rt.getRecipeManager().createRecipeCategoryLookup().includeHidden().get()
+                            .map(c -> c.getRecipeType().getUid().toString())
+                            .sorted().toList());
+        }
         for (IRecipeCategory<?> category : manager.createRecipeCategoryLookup()
                 .includeHidden().get().toList()) {
             if (limit > 0 && out.size() >= limit) {
@@ -651,6 +697,7 @@ public final class JeiRecipeProvider implements RecipeProvider {
         }
     }
 }
+
 
 
 
