@@ -165,9 +165,9 @@ public final class ExporterScreen extends Screen {
         int labelH = 10;
         int rowTop = contentTop + 13;
         int rowAvail = statusY - 6 - rowTop;
-        int rowH = Math.max(12, Math.min(20,
-                (rowAvail - sliderH - labelH - 8 * rowGap) / 8));
-        tooSmall = rowAvail < 8 * 12 + 8 * 2 + sliderH + labelH;
+        int rowH = Math.max(10, Math.min(20,
+                (rowAvail - sliderH - labelH - 9 * rowGap) / 8));
+        tooSmall = rowAvail < 9 * 10 + 9 * 2 + sliderH + labelH;
         if (!tooSmall) {
             int y = rowTop;
             modeButton = addRenderableWidget(new WoodButton(rightX, y, rightW, rowH, modeLabel(), () -> {
@@ -179,6 +179,22 @@ public final class ExporterScreen extends Screen {
                 modeButton.setMessage(modeLabel());
             }));
             y += rowH + rowGap;
+
+            // 配方导出：依赖 fork 过的 JEI，缺失时不显示
+            if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.available()) {
+                final Set<String> sel = selected;
+                addRenderableWidget(new WoodButton(rightX, y, rightW, rowH,
+                        Component.literal("导出配方"), () -> {
+                    String ns = sel.isEmpty() ? null : sel.iterator().next();
+                    if (ns == null) {
+                        return;
+                    }
+                    if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.start(ns)) {
+                        Minecraft.getInstance().setScreen(null);
+                    }
+                }));
+                y += rowH + rowGap;
+            }
 
             int half = (rightW - 8) / 2;
             itemsButton = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
@@ -621,3 +637,5 @@ public final class ExporterScreen extends Screen {
     private record NsEntry(String id, String name) {
     }
 }
+
+

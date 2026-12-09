@@ -1,0 +1,134 @@
+package io.github.zgxhzhr.meowarchive.exporter.recipe;
+
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi;
+import io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportProvider;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 分帧配方导出：与具体助手模组无关，只面向 {@link RecipeExportProvider}。
+ *
+ * <p>整批一次性渲染会独占渲染线程导致假死，因此拆成"枚举一次 + 每帧处理固定条数"，
+ * 界面保持响应并可显示进度。
+ */
+public final class RecipeBatchExport {
+
+    private static Session session;
+
+    private RecipeBatchExport() {
+    }
+
+    private static final class Session {
+        private final RecipeExportProvider provider;
+        private final List<?> queue;
+        private final List<RecipeRecord> records = new ArrayList<>();
+        private final AssetTable assets = new AssetTable();
+        private final String namespace;
+        private final Path root;
+        private int cursor;
+        private int failed;
+
+        private Session(RecipeExportProvider provider, List<?> queue, String namespace, Path root) {
+            this.provider = provider;
+            this.queue = queue;
+            this.namespace = namespace;
+            this.root = root;
+        }
+    }
+
+    public static boolean active() {
+        return session != null;
+    }
+
+    public static int processed() {
+        return session == null ? 0 : session.cursor;
+    }
+
+    public static int total() {
+        return session == null ? 0 : session.queue.size();
+    }
+
+    /** 枚举待处理条目；返回是否成功开始。 */
+    public static boolean begin(String namespace, Path root, int limit) {
+        RecipeExportProvider provider = RecipeExportApi.provider();
+        if (provider == null || !provider.isAvailable()) {
+            return false;
+        }
+        // 命名空间必须传给提供方，否则过滤失效、会导出全部配方
+        provider.setNamespace(namespace);
+        List<?> queue;
+        try {
+            queue = provider.enumerate(limit);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("配方枚举失败: {}", t.toString());
+            return false;
+        }
+        if (queue == null || queue.isEmpty()) {
+            return false;
+        }
+        session = new Session(provider, queue, namespace, root);
+        ExporterLog.LOG.info("配方导出开始：{} 条（分帧，来源 {}）", queue.size(), provider.id());
+        return true;
+    }
+
+    /** 处理一批；返回 true 表示全部处理完。 */
+    public static boolean step(int batch) {
+        if (session == null) {
+            return true;
+        }
+        RecipeCollector collector = new RecipeCollector() {
+            @Override
+            public void accept(RecipeRecord record) {
+                session.records.add(record);
+            }
+
+            @Override
+            public AssetTable assets() {
+                return session.assets;
+            }
+        };
+        int end = Math.min(session.queue.size(), session.cursor + Math.max(1, batch));
+        for (int i = session.cursor; i < end; i++) {
+            try {
+                session.provider.renderOne(session.queue.get(i), collector);
+            } catch (Throwable t) {
+                session.failed++;
+                ExporterLog.LOG.warn("配方渲染失败: {}", t.toString());
+            }
+        }
+        session.cursor = end;
+        return session.cursor >= session.queue.size();
+    }
+
+    /** 写出产物并结束会话。 */
+    public static String finish() {
+        if (session == null) {
+            return "无导出会话";
+        }
+        Session s = session;
+        session = null;
+        try {
+            RecipeArchiveWriter.Result written = RecipeArchiveWriter.write(
+                    s.root, s.namespace, s.records, s.assets, Layout.INLINE);
+            Path preview = RecipePreviewWriter.write(
+                    s.root, s.namespace, written.records(), s.assets, Layout.INLINE);
+            int skipped = 0;
+            try {
+                skipped = s.provider.skipped();
+            } catch (Throwable ignored) {
+            }
+            String msg = "配方导出完成：%d 条（跳过 %d，失败 %d），%d 字节，预览 %s"
+                    .formatted(written.recipeCount(), skipped, s.failed,
+                            written.totalBytes(), preview.getFileName());
+            ExporterLog.LOG.info(msg);
+            return msg;
+        } catch (Exception e) {
+            ExporterLog.LOG.error("配方导出写出失败", e);
+            return "写出失败：" + e;
+        }
+    }
+}
+
