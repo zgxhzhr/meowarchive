@@ -34,6 +34,9 @@ public final class RecipeJson {
         o.add("targets", targets);
 
         o.addProperty("recipeId", r.recipeId);
+        if (r.type != null && !r.type.isBlank()) {
+            o.addProperty("type", r.type);
+        }
 
         if (r.shapeless != null) {
             o.addProperty("shapeless", r.shapeless);

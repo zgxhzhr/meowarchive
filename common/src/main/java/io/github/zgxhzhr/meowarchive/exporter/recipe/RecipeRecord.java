@@ -16,6 +16,9 @@ public final class RecipeRecord {
     /** 优先 {@code RecipeHolder.id()}；取不到时才用槽位哈希。 */
     public String recipeId = "";
 
+    /** 配方类型唯一 id（如 minecraft:crafting_shaped）；取不到数据包 type 时退化成类别 uid。 */
+    public String type;
+
     /** 有序/无序。{@code null} 表示不适用或无法判定，写出时省略整个字段。 */
     public Boolean shapeless;
 
