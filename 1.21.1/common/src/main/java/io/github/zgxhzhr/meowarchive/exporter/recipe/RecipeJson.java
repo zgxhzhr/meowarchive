@@ -61,7 +61,10 @@ public final class RecipeJson {
         r.texts.forEach(text -> texts.add(text.toJson()));
         o.add("texts", texts);
 
-        putRef(o, "background", r.background, layout, assets);
+        // 底图单独成 GUI 导出物（<ns>_guis.json），行内只留唯一 id，避免每条内嵌一份 base64
+        if (r.background != null && !r.background.isBlank()) {
+            o.addProperty("background", r.background);
+        }
         if (r.hasExtras) {
             if (r.processingTime > 0) {
                 o.addProperty("processingTime", r.processingTime);
