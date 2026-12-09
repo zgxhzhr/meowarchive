@@ -264,9 +264,6 @@ public final class RecipeArchiveWriter {
                 if (!blank(output.icon32) && !assets.contains(output.icon32)) {
                     problems.add("output.icon32:" + output.icon32 + "@" + record.recipeId);
                 }
-                if (!blank(output.icon128) && !assets.contains(output.icon128)) {
-                    problems.add("output.icon128:" + output.icon128 + "@" + record.recipeId);
-                }
             }
         }
         return problems;

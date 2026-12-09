@@ -21,7 +21,6 @@ public final class RecipeOutput {
     public double weight = 0;
     public String expandedFromTag = "";
     public String icon32 = "";
-    public String icon128 = "";
 
     public JsonObject toJson(Layout layout, AssetTable assets) {
         JsonObject o = new JsonObject();
@@ -46,7 +45,7 @@ public final class RecipeOutput {
             o.addProperty("expandedFromTag", expandedFromTag);
         }
         RecipeJson.putRef(o, "icon32", icon32, layout, assets);
-        RecipeJson.putRef(o, "icon128", icon128, layout, assets);
         return o;
     }
 }
+
