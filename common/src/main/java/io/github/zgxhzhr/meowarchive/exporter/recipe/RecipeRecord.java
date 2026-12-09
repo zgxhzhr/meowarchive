@@ -33,6 +33,9 @@ public final class RecipeRecord {
     /** 完整配方图（含物品与箭头）的资产键。 */
     public String preview;
 
+    /** 文字图层资产键：像素级还原游戏字体，仅供预览页叠加，不写进 JSON。 */
+    public String textsLayer;
+
     public boolean hidden;
 
     /** {@code jei} / {@code rei} / {@code none}。 */
@@ -66,5 +69,6 @@ public final class RecipeRecord {
     public String provider = "";
     public String providerVersion = "";
 }
+
 
 
