@@ -75,7 +75,7 @@ create:mixing#1a2b3c4d
 | `namespace` | string | 类别所属命名空间，用来判断机器归属 |
 | `modName` | string | 模组显示名，如 `Touhou Little Maid` |
 | `source` | string | `vanilla`（namespace 为 `minecraft`）或 `mod` |
-| `icon` / `iconData` | string | 机器图标资产键 / base64 |
+| `icon` / `iconData` | string | 机器图标资产键 / base64（当前未采集，通常为空） |
 | `catalysts` | string[] | 该配方可在哪些方块/机器上做（物品 id，排序） |
 
 `catalysts` 来自助手模组注册的催化物列表；为空表示该类别没有注册催化物。
@@ -179,36 +179,34 @@ create:mixing#1a2b3c4d
 1. **非标准配方没有 `raw`**：如车万女仆的祭坛配方，其配方对象不是原版 `Recipe`、也没有对应数据包文件，只能拿到画面与槽位
 2. **未注册到助手模组的类别无法导出**：如 AE2 在本整合包中没有向 JEI 注册配方类别，压印器配方无法取得
 3. **类别标题没有英文**：`machine.englishName` 通常为空
-4. **槽位 `icon` 当前为空**：物品位置由 `preview` 图层承载，逐槽图标不再单独渲染
-5. **流体产出不写 `registerName`**：以 `fluid` 字段为准
+4. **流体产出不写 `registerName`**：以 `fluid` 字段为准
+5. **`texts` 的样式不做数据化**：只记录文字与坐标，颜色/字体不单独存；需要像素级外观时用预览页的文字图层
 
-## 字段实际填充情况（Create 全量实测，1869 条）
+## 字段实际填充情况（Goety / 车万女仆全量实测）
 
-下面这些字段在当前实现里**始终为空/不写**，消费方不必按"有值"来设计：
+**始终为空或不写**的字段：
 
-| 字段 | 实测 | 原因 |
-|---|---|---|
-| `targets` | 0 / 1869 | 当前不使用，保留字段 |
-| `shapeless` | 0 / 1869 | 有序性未从助手模组取得 |
-| `inputs[].icon32` | 0 / 5316 | 同上 |
-| `outputs[].chanceText` | 0 / 2198 | 概率改由数值 `chance` 表达 |
-| `outputs[].expandedFromTag` | 0 / 2198 | 标签展开未启用 |
-| `texts` | 0 / 1869 | 类别绘制的文字未采集 |
+| 字段 | 说明 |
+|---|---|
+| `outputs[].chanceText` | 概率改由数值 `chance` 表达，不再采集展示文本 |
+| `outputs[].expandedFromTag` | 标签展开策略已取消（标签写在输入侧） |
+| `hidden` | 当前恒为 `false` |
+| `alsoDisplayedBy` | 未被多类别收录时不写 |
 
-有值的字段（同批数据）：
+**有值**的字段：
 
 | 字段 | 实测 |
 |---|---|
-| `raw` | 1869 / 1869 |
-| `slots[].item` | 5785 / 7846（空槽无物品） |
-| `outputs[].chance` | 104 条（含概率的配方） |
-| `inputs` 的 `kind` | `item` 3597、`tag` 1671、`fluid` 35、`any` 13 |
-| `machine.catalysts` | 有催化物的类别全部填充 |
-| `shapeless` | 从 `raw.type` 推导，取到 1299 条（其中 551 条为无序） |
-| `texts` | 720 条记录（Goety 全量实测） |
-| `inputs[].icon32` | 13136 / 13136（Goety 全量实测） |
-| `outputs[].icon32` | 1895 / 1895（Goety 全量实测） |
-| `targets` | 按产出物匹配命名空间填充 |
+| `raw` | Goety 1895 / 1895 |
+| `targets` | 按产出物匹配目标命名空间填充 |
+| `shapeless` | 从 `raw.type` 推导（Create 全量取到 1299 条，其中 551 条无序） |
+| `inputs[].icon32` | Goety 13136 / 13136；车万女仆 252 / 252 |
+| `outputs[].icon32` | Goety 1895 / 1895 |
+| `outputs[].chance` | 仅含概率的配方（Create 全量 104 条） |
+| `texts` | Goety 720 条记录（如 `总灵魂消耗: 2000`、`仪式时间: 10 sec`） |
+| `slots[].item` | 有物品的槽位才写（空槽不写） |
+| `machine.catalysts` | 注册了催化物的类别全部填充 |
+| `preview` / `previewData` | 全部记录（物品图层，保留） |
 ## 示例（截断）
 
 ```json
@@ -247,6 +245,8 @@ create:mixing#1a2b3c4d
   "source": {"provider": "jei", "providerVersion": "19.76.1.9999"}
 }
 ```
+
+
 
 
 
