@@ -44,9 +44,13 @@ public final class RecipePreviewWriter {
         // 底图不接收指针事件，避免整块 stage 被判定为 hover；只有物品图层响应
         html.append(".stage{container-type:inline-size}");
         // 文字按容器宽度等比缩放，与底图一起缩放，避免错位
-        html.append(".layer-text{position:absolute;white-space:pre;pointer-events:none;"
+        html.append(".layer-text{position:absolute;white-space:pre;cursor:help;"
                 + "color:#fff;font-family:\"Minecraft\",monospace;line-height:1;"
                 + "text-shadow:1px 1px 0 rgba(0,0,0,.85)}");
+        html.append(".layer-text{pointer-events:auto;transition:transform .12s ease-out;"
+                + "transform-origin:50% 50%}");
+        html.append(".layer-text:hover{transform:rotate(-1.5deg) scale(1.02);"
+                + "filter:drop-shadow(0 0 6px #f0b429)}");
         html.append(".stage img{image-rendering:pixelated;pointer-events:none;display:block;width:100%;height:auto}");
         html.append(".layer-item{position:absolute;cursor:help;pointer-events:auto;"
                 + "transition:transform .12s ease-out;transform-origin:50% 50%}");
@@ -98,8 +102,9 @@ public final class RecipePreviewWriter {
                         .append("\" style=\"width:100%;height:auto;display:block\" alt=\"\">");
                 if (overlay) {
                     // 槽位坐标已改为读 JEI API，位置可信：用逐物品图标（可悬停、带注册名）
-                    appendItemLayers(html, record, background, assets);
+                    // 文字层在下、物品热点在上：否则全尺寸透明文字图会挡住物品悬停
                     appendTextImage(html, record, assets);
+                    appendItemLayers(html, record, background, assets);
                 }
                 html.append("</div>");
             } else {
@@ -223,6 +228,18 @@ public final class RecipePreviewWriter {
         }
     }
 
+    /** 文字层的 title：把所有文字拼起来，悬停时能看到内容。 */
+    private static String textTitle(RecipeRecord record) {
+        StringBuilder sb = new StringBuilder();
+        for (RecipeText t : record.texts) {
+            if (sb.length() > 0) {
+                sb.append("  ");
+            }
+            sb.append(t.text());
+        }
+        return sb.toString();
+    }
+
     private static String pretty(RecipeRecord record, Layout layout, AssetTable assets) {
         JsonObject json = RecipeJson.recipe(record, layout, assets);
         return PRETTY.toJson(json);
@@ -279,7 +296,8 @@ public final class RecipePreviewWriter {
             return;
         }
         html.append("<img class=\"layer-text\" style=\"position:absolute;left:0;top:0;")
-                .append("width:100%;height:100%;pointer-events:none;image-rendering:pixelated\" src=\"")
+                .append("width:100%;height:100%;image-rendering:pixelated\" title=\"")
+                .append(escape(textTitle(record))).append("\" src=\"")
                 .append("data:image/png;base64,").append(layer.base64()).append("\" alt=\"\">");
     }
 }
