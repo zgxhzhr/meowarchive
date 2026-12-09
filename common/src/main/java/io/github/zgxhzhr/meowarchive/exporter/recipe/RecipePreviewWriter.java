@@ -259,8 +259,9 @@ public final class RecipePreviewWriter {
 
     /** 原始 JSON 里的 base64 太长，展示时替换成占位符。 */
     private static String stripBase64(String json) {
-        return json.replaceAll("\"[A-Za-z0-9_]+\"\\s*:\\s*\"[A-Za-z0-9+/=]{40,}\"",
-                "\"<base64 omitted>\"");
+        // 只替换 base64 值，保留键名与冒号——否则内嵌 JSON 会变成非法 JSON
+        return json.replaceAll("(\"[A-Za-z0-9_]+\"\\s*:\\s*)\"[A-Za-z0-9+/=]{40,}\"",
+                "$1\"<base64 omitted>\"");
     }
 
     private static String escape(String value) {

@@ -1,6 +1,6 @@
 # 配方导出 JSON 字段说明
 
-本文说明喵呜档案导出机产出的配方文件格式。面向**下游消费方**（站点导入、数据校验、二次处理）。
+本文说明喵呜档案导出机产出的配方文件格式。
 
 ## 文件位置
 
@@ -207,6 +207,12 @@ create:mixing#1a2b3c4d
 | `slots[].item` | 有物品的槽位才写（空槽不写） |
 | `machine.catalysts` | 注册了催化物的类别全部填充 |
 | `preview` / `previewData` | 全部记录（物品图层，保留） |
+## 预览页里的 JSON
+
+预览页每张卡片的"原始 JSON"与 `<ns>_recipes.json` 的行**字段完全一致**，
+只有一处差异：base64 值被替换成 `"<base64 omitted>"` 占位（键名保留），
+否则每张卡片会内嵌几十 KB 图片数据。
+
 ## 示例（截断）
 
 ```json
@@ -245,6 +251,7 @@ create:mixing#1a2b3c4d
   "source": {"provider": "jei", "providerVersion": "19.76.1.9999"}
 }
 ```
+
 
 
 
