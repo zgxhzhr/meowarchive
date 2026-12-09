@@ -181,7 +181,7 @@ public final class ExporterScreen extends Screen {
             y += rowH + rowGap;
 
             // 配方导出：依赖 fork 过的 JEI，缺失时不显示
-            if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeExportBridge.available()) {
+            if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.available()) {
                 final Set<String> sel = selected;
                 addRenderableWidget(new WoodButton(rightX, y, rightW, rowH,
                         Component.literal("导出配方"), () -> {
@@ -189,7 +189,7 @@ public final class ExporterScreen extends Screen {
                     if (ns == null) {
                         return;
                     }
-                    if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeExportBridge.start(ns)) {
+                    if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.start(ns)) {
                         Minecraft.getInstance().setScreen(null);
                     }
                 }));
@@ -637,3 +637,5 @@ public final class ExporterScreen extends Screen {
     private record NsEntry(String id, String name) {
     }
 }
+
+
