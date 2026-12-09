@@ -11,6 +11,9 @@ public final class RecipeOutput {
     public String name = "";
     public String englishName = "";
     public int count = 1;
+    /** 流体产出：流体 id 与数量（mB）；非流体产出时为空。 */
+    public String fluid = "";
+    public int amount;
     public String chanceText = "";
     /** 产出概率 0-1；1 表示必然产出。 */
     public double chance = 1.0;
@@ -26,6 +29,10 @@ public final class RecipeOutput {
         o.addProperty("name", name);
         o.addProperty("englishName", englishName);
         o.addProperty("count", count);
+        if (fluid != null && !fluid.isBlank()) {
+            o.addProperty("fluid", fluid);
+            o.addProperty("amount", amount);
+        }
         if (chance != 1.0) {
             o.addProperty("chance", chance);
         }
