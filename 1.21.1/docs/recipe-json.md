@@ -136,8 +136,15 @@ create:mixing#1a2b3c4d
 
 | 字段 | 说明 |
 |---|---|
-| `text` | 文字内容 |
-| `x` / `y` | 相对底图的像素坐标 |
+| `text` | 文字内容，如 `总灵魂消耗: 2000`、`仪式时间: 10 sec` |
+| `x` / `y` | 相对底图的像素坐标（文字左下角起点） |
+
+类别自己画的文字（概率、耗时、消耗等）在导出期被**拦截**：内容与坐标记进这里，
+同时不再画到图上，所以 `background` 是真正干净的底板。
+
+实现方式：导出时换用 `GuiGraphics` 子类，覆盖 `drawString`/`drawCenteredString`。
+只要类别使用传入的 graphics 绘制（第三方模组通常如此），文字都会被捕获——
+不需要 mixin，也不依赖 JEI 自己的文字类。
 
 ## 图片字段
 
@@ -201,6 +208,8 @@ create:mixing#1a2b3c4d
 | `outputs[].chance` | 104 条（含概率的配方） |
 | `inputs` 的 `kind` | `item` 3597、`tag` 1671、`fluid` 35、`any` 13 |
 | `machine.catalysts` | 有催化物的类别全部填充 |
+| `shapeless` | 从 `raw.type` 推导，取到 1299 条（其中 551 条为无序） |
+| `texts` | 1299 条记录、2695 段文字（Goety 全量实测） |
 ## 示例（截断）
 
 ```json
@@ -239,4 +248,5 @@ create:mixing#1a2b3c4d
   "source": {"provider": "jei", "providerVersion": "19.76.1.9999"}
 }
 ```
+
 
