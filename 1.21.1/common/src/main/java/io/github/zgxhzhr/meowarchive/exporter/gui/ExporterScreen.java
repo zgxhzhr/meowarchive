@@ -192,9 +192,13 @@ public final class ExporterScreen extends Screen {
                     if (ns == null) {
                         return;
                     }
-                    if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.start(ns)) {
-                        Minecraft.getInstance().setScreen(null);
+                    // 先问一句"是否依赖其它模组"，勾选的模组会放行命名空间过滤
+                    java.util.List<String[]> mods = new java.util.ArrayList<>();
+                    for (NsEntry entry : filteredNamespaces) {
+                        mods.add(new String[]{entry.id(), entry.name()});
                     }
+                    Minecraft.getInstance().setScreen(
+                            new LinkedModScreen(this, ns, mods));
                 }));
                 y += rowH + rowGap;
             }
