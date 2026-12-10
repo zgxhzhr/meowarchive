@@ -93,7 +93,12 @@ public final class RecipeArchiveWriter {
             if (record.background == null || record.background.isBlank()) {
                 continue;
             }
-            String key = layoutKeyOf(record, assets);
+            // 合并条件必须包含内容：仅几何相同不能证明画面相同，
+            // 否则会把不同底图误并到一张，出现“底图与配方不符”
+            if (record.slots == null || record.slots.isEmpty()) {
+                continue;
+            }
+            String key = layoutKeyOf(record, assets) + "|" + record.background;
             String kept = canonical.get(key);
             if (kept == null) {
                 // 语义 id：类别 + 尺寸 + 槽位签名，跨导出稳定；内容哈希另存为 hash
