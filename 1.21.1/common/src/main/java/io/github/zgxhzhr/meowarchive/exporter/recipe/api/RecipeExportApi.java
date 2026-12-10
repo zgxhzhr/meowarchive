@@ -95,6 +95,17 @@ public final class RecipeExportApi {
         return guisOnly;
     }
 
+    private static volatile boolean backgroundPhase;
+
+    /** 当前是否处于“只采底图”阶段（阶段 A）。 */
+    public static void setBackgroundPhase(boolean value) {
+        backgroundPhase = value;
+    }
+
+    public static boolean backgroundPhase() {
+        return backgroundPhase;
+    }
+
     /** 当前提供方；未注册时返回 null。 */
     public static RecipeExportProvider provider() {
         return PROVIDER.get();

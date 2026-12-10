@@ -41,6 +41,11 @@ public interface RecipeExportProvider {
         return true;
     }
 
+    /** 该条目所属类别的稳定键（用于按类别去重采底图）；未知返回 null。 */
+    default String categoryKeyOf(Object entry) {
+        return null;
+    }
+
     /** 枚举待处理条目，返回不透明的条目对象列表；{@code limit <= 0} 表示不限制。 */
     java.util.List<?> enumerate(int limit);
 
