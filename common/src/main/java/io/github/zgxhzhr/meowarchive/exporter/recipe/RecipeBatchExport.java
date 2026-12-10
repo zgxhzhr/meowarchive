@@ -26,6 +26,9 @@ public final class RecipeBatchExport {
         private final List<?> queue;
         private final List<RecipeRecord> records = new ArrayList<>();
         private boolean animBusy;
+        private boolean backgroundPhase;
+        private final List<Object> bgQueue = new ArrayList<>();
+        private int bgCursor;
         private final AssetTable assets = new AssetTable();
         private final String namespace;
         private final Path root;
@@ -72,6 +75,17 @@ public final class RecipeBatchExport {
         }
         session = new Session(provider, queue, namespace, root);
         ExporterLog.LOG.info("配方导出开始：{} 条（分帧，来源 {}）", queue.size(), provider.id());
+        // 阶段 A 队列：每个类别取一条规范配方采底图
+        if (session.provider.supportsFrames()) {
+            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+            for (Object entry : session.queue) {
+                String cat = session.provider.categoryKeyOf(entry);
+                if (cat != null && seen.add(cat)) {
+                    session.bgQueue.add(entry);
+                }
+            }
+            session.backgroundPhase = !session.bgQueue.isEmpty();
+        }
         return true;
     }
 
@@ -91,6 +105,29 @@ public final class RecipeBatchExport {
                 return session.assets;
             }
         };
+        // 阶段 A：逐类别采底图（含动图），一条一条推进
+        if (session.backgroundPhase) {
+            io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setBackgroundPhase(true);
+            if (session.animBusy) {
+                if (session.provider.nextFrame(collector)) {
+                    session.animBusy = false;
+                    session.bgCursor++;
+                }
+            } else if (session.bgCursor < session.bgQueue.size()) {
+                if (session.provider.beginFrames(session.bgQueue.get(session.bgCursor), collector)) {
+                    session.bgCursor++;
+                } else {
+                    session.animBusy = true;
+                }
+            }
+            if (session.bgCursor >= session.bgQueue.size() && !session.animBusy) {
+                session.backgroundPhase = false;
+                io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
+                        .setBackgroundPhase(false);
+            }
+            return false;
+        }
+
         // 动图模式：一次只处理一条，逐帧采集（每帧推进一次游戏渲染）
         if (session.provider.supportsFrames()) {
             if (session.animBusy) {
