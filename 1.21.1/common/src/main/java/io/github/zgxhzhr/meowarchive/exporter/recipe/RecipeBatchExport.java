@@ -74,7 +74,19 @@ public final class RecipeBatchExport {
             return false;
         }
         session = new Session(provider, queue, namespace, root);
-        ExporterLog.LOG.info("配方导出开始：{} 条（分帧，来源 {}）", queue.size(), provider.id());
+        // 阶段 A：每个「布局」采一次底图（含动图），避免每条配方重复采集
+        if (provider.supportsFrames()) {
+            java.util.Set<String> seenLayout = new java.util.LinkedHashSet<>();
+            for (Object entry : queue) {
+                String key = provider.categoryKeyOf(entry);
+                if (key != null && seenLayout.add(key)) {
+                    session.bgQueue.add(entry);
+                }
+            }
+            session.backgroundPhase = !session.bgQueue.isEmpty();
+        }
+        ExporterLog.LOG.info("配方导出开始：{} 条，{} 个布局（分帧，来源 {}）",
+                queue.size(), session.bgQueue.size(), provider.id());
         return true;
     }
 
