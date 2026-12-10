@@ -98,7 +98,13 @@ public final class RecipePreviewWriter {
             if (background != null) {
                 html.append("<div class=\"stage\" style=\"width:").append(background.width())
                         .append("px;max-width:100%;height:auto\">");
-                html.append("<img src=\"data:image/png;base64,").append(background.base64())
+                // 有动图就用动图：预览页因此会真正动起来
+                RecipeAsset animAsset = record.backgroundAnim == null ? null
+                        : assets.get(record.backgroundAnim);
+                RecipeAsset stageAsset = animAsset != null ? animAsset : background;
+                String stageMime = animAsset != null ? "image/gif" : "image/png";
+                html.append("<img src=\"data:").append(stageMime).append(";base64,")
+                        .append(stageAsset.base64())
                         .append("\" style=\"width:100%;height:auto;display:block\" alt=\"\">");
                 if (overlay) {
                     // 槽位坐标已改为读 JEI API，位置可信：用逐物品图标（可悬停、带注册名）

@@ -92,8 +92,7 @@ public final class RecipeBatchExport {
             }
         };
         // 动图模式：一次只处理一条，逐帧采集（每帧推进一次游戏渲染）
-        if (session.provider.supportsFrames()
-                && io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.guisOnly()) {
+        if (session.provider.supportsFrames()) {
             if (session.animBusy) {
                 if (session.provider.nextFrame(collector)) {
                     session.animBusy = false;
