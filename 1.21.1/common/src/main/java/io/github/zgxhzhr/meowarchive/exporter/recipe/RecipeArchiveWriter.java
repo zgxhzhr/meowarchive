@@ -91,6 +91,7 @@ public final class RecipeArchiveWriter {
         java.util.Map<String, String> semanticOfLayout = new java.util.LinkedHashMap<>();
         java.util.Map<String, String> animOfLayout = new java.util.LinkedHashMap<>();
         java.util.Map<String, Integer> framesOfLayout = new java.util.LinkedHashMap<>();
+        java.util.Map<String, RecipeRecord> firstOfLayout = new java.util.LinkedHashMap<>();
         for (RecipeRecord record : normalized) {
             if (record.background == null || record.background.isBlank()
                     || record.slots == null || record.slots.isEmpty()) {
@@ -106,6 +107,7 @@ public final class RecipeArchiveWriter {
                     + ":" + asset.width() + "x" + asset.height() + ":" + sig;
             if (!semanticOfLayout.containsKey(semantic)) {
                 semanticOfLayout.put(semantic, record.background);
+                firstOfLayout.put(semantic, record);
                 if (assets.get(semantic) == null) {
                     assets.add(new RecipeAsset(semantic, asset.type(), asset.width(),
                             asset.height(), asset.base64()));
@@ -166,6 +168,33 @@ public final class RecipeArchiveWriter {
             gui.addProperty("type", record.type == null || record.type.isBlank() ? "" : record.type);
             gui.addProperty("width", asset.width());
             gui.addProperty("height", asset.height());
+            // 槽位几何：GUI 自己的属性，配方不再重复
+            RecipeRecord first = firstOfLayout.get(record.background);
+            if (first != null && first.slots != null) {
+                com.google.gson.JsonArray slotArr = new com.google.gson.JsonArray();
+                for (RecipeSlot slot : first.slots) {
+                    com.google.gson.JsonObject so = new com.google.gson.JsonObject();
+                    so.addProperty("index", slot.index());
+                    so.addProperty("role", slot.role());
+                    so.addProperty("x", slot.x());
+                    so.addProperty("y", slot.y());
+                    so.addProperty("w", slot.width());
+                    so.addProperty("h", slot.height());
+                    slotArr.add(so);
+                }
+                gui.add("slots", slotArr);
+            }
+            // 预填名称与机器：人工只需校正
+            if (first != null && first.machine != null) {
+                if (first.machine.name != null && !first.machine.name.isBlank()) {
+                    gui.addProperty("name", first.machine.name);
+                }
+                com.google.gson.JsonArray items = new com.google.gson.JsonArray();
+                first.machine.catalysts.stream().sorted().forEach(items::add);
+                if (items.size() > 0) {
+                    gui.add("items", items);
+                }
+            }
             // 每条只留一份：有动图就出 GIF，静态才出 PNG
             RecipeAsset animAsset = record.backgroundAnim == null ? null
                     : assets.get(record.backgroundAnim);
