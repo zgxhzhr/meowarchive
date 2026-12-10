@@ -87,6 +87,16 @@ public final class RecipeArchiveWriter {
                 .guisOnly();
         // 底图归并：一个「布局」= 一条稳定语义 id；同布局下的不同画面 = 该 id 的变体。
         // 语义 id 不含内容哈希（跨导出稳定）；变体按内容哈希区分（不会张冠李戴）。
+        // 底图哈希 → 动图资产（哪些记录带了 GIF，就归到那面底图上）
+        java.util.Map<String, String> animByImage = new java.util.LinkedHashMap<>();
+        java.util.Map<String, Integer> framesByImage = new java.util.LinkedHashMap<>();
+        for (RecipeRecord record : normalized) {
+            if (record.background != null && record.backgroundAnim != null
+                    && !record.backgroundAnim.isBlank()) {
+                animByImage.putIfAbsent(record.background, record.backgroundAnim);
+                framesByImage.putIfAbsent(record.background, record.backgroundFrames);
+            }
+        }
         java.util.Map<String, RecipeRecord> firstOfLayout = new java.util.LinkedHashMap<>();
         java.util.Map<String, java.util.Map<String, RecipeRecord>> variantsOf = new java.util.LinkedHashMap<>();
         for (RecipeRecord record : normalized) {
@@ -170,15 +180,18 @@ public final class RecipeArchiveWriter {
                 }
             }
             com.google.gson.JsonArray variants = new com.google.gson.JsonArray();
-            boolean animAdded = false;
+            java.util.Set<String> animAdded = new java.util.HashSet<>();
             try {
                 java.nio.file.Path guiDir = root.resolve(namespace).resolve("guis");
                 java.nio.file.Files.createDirectories(guiDir);
                 for (var v : entry.getValue().entrySet()) {
                     String hash = v.getKey();
                     RecipeRecord rec = v.getValue();
-                    RecipeAsset animAsset = rec.backgroundAnim == null || animAdded ? null
-                            : assets.get(rec.backgroundAnim);
+                    // 每种图案各自可以有自己的动图，按「图案 + 动图」去重
+                    String animKeyForHash = animByImage.get(hash);
+                    RecipeAsset animAsset = animKeyForHash == null
+                            || !animAdded.add(hash + "|" + animKeyForHash)
+                            ? null : assets.get(animKeyForHash);
                     RecipeAsset chosen = animAsset != null ? animAsset : assets.get(hash);
                     if (chosen == null || chosen.base64() == null) {
                         continue;
@@ -193,8 +206,7 @@ public final class RecipeArchiveWriter {
                     vo.addProperty("data", chosen.base64());
                     if (animAsset != null) {
                         vo.addProperty("animated", true);
-                        vo.addProperty("frames", rec.backgroundFrames);
-                        animAdded = true;
+                        vo.addProperty("frames", framesByImage.getOrDefault(hash, 0));
                     }
                     variants.add(vo);
                 }

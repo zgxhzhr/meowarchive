@@ -667,10 +667,17 @@ public final class ExportService {
     }
 
     public int done() {
+        // 配方导出期间用配方阶段自己的计数，否则进度条一直是物品导出的旧值
+        if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {
+            return io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.processed();
+        }
         return index;
     }
 
     public int total() {
+        if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {
+            return io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.total();
+        }
         return targets.size();
     }
 
