@@ -92,6 +92,15 @@ public final class RecipeArchiveWriter {
             }
         }
 
+        int animCount = 0;
+        for (RecipeRecord r : normalized) {
+            if (r.backgroundAnim != null && !r.backgroundAnim.isBlank()) {
+                animCount++;
+            }
+        }
+        io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
+                "写入前：{} 条记录，其中 {} 条带动图", normalized.size(), animCount);
+
         // GUI 导出：同一条底图按 id 去重，单独落成 <ns>_guis.json
         java.util.List<String> guiLines = new ArrayList<>();        java.util.Set<String> seenGuis = new java.util.LinkedHashSet<>();
         for (RecipeRecord record : normalized) {
@@ -127,6 +136,27 @@ public final class RecipeArchiveWriter {
             } catch (Throwable ignored) {
                 // 写文件失败时退回内嵌 base64，保证数据不丢
                 gui.addProperty("data", asset.base64() == null ? "" : asset.base64());
+            }
+            // 动图：类别有动画时另存 GIF，并标注帧数
+            if (record.backgroundAnim != null && !record.backgroundAnim.isBlank()) {
+                io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
+                        "动图检查: key={} 资产={}", record.backgroundAnim,
+                        assets.get(record.backgroundAnim) == null ? "null" : "ok");
+                RecipeAsset anim = assets.get(record.backgroundAnim);
+                if (anim != null && anim.base64() != null && !anim.base64().isBlank()) {
+                    try {
+                        java.nio.file.Path guiDir = root.resolve(namespace).resolve("guis");
+                        java.nio.file.Files.createDirectories(guiDir);
+                        String gifName = record.background.replaceAll("[^A-Za-z0-9_-]", "_") + ".gif";
+                        java.nio.file.Files.write(guiDir.resolve(gifName),
+                                java.util.Base64.getDecoder().decode(anim.base64()));
+                        gui.addProperty("anim", "guis/" + gifName);
+                        gui.addProperty("frames", record.backgroundFrames);
+                    } catch (Throwable ignored) {
+                        gui.addProperty("animData", anim.base64());
+                        gui.addProperty("frames", record.backgroundFrames);
+                    }
+                }
             }
             guiLines.add(gui.toString());
         }

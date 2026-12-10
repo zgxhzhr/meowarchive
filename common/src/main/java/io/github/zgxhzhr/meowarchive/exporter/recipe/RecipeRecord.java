@@ -39,6 +39,11 @@ public final class RecipeRecord {
     /** 文字图层资产键：像素级还原游戏字体，仅供预览页叠加，不写进 JSON。 */
     public String textsLayer;
 
+    /** 底图动图（GIF）资产键：类别本身有动画时才有。 */
+    public String backgroundAnim;
+    /** 动图帧数。 */
+    public int backgroundFrames;
+
     public boolean hidden;
 
     /** {@code jei} / {@code rei} / {@code none}。 */

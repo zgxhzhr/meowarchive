@@ -26,6 +26,21 @@ public interface RecipeExportProvider {
     default void setAllowedNamespaces(java.util.Set<String> namespaces) {
     }
 
+    /** 是否支持跨帧采集（动图）。返回 false 时走一次性渲染。 */
+    default boolean supportsFrames() {
+        return false;
+    }
+
+    /** 开始采集一条：返回 true 表示这条无需逐帧（直接完成），false 表示继续调 nextFrame。 */
+    default boolean beginFrames(Object entry, RecipeCollector collector) {
+        return true;
+    }
+
+    /** 采集下一帧；返回 true 表示这条已结束。 */
+    default boolean nextFrame(RecipeCollector collector) {
+        return true;
+    }
+
     /** 枚举待处理条目，返回不透明的条目对象列表；{@code limit <= 0} 表示不限制。 */
     java.util.List<?> enumerate(int limit);
 

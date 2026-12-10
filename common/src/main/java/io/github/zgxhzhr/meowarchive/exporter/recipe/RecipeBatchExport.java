@@ -25,6 +25,7 @@ public final class RecipeBatchExport {
         private final RecipeExportProvider provider;
         private final List<?> queue;
         private final List<RecipeRecord> records = new ArrayList<>();
+        private boolean animBusy;
         private final AssetTable assets = new AssetTable();
         private final String namespace;
         private final Path root;
@@ -90,6 +91,24 @@ public final class RecipeBatchExport {
                 return session.assets;
             }
         };
+        // 动图模式：一次只处理一条，逐帧采集（每帧推进一次游戏渲染）
+        if (session.provider.supportsFrames()
+                && io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.guisOnly()) {
+            if (session.animBusy) {
+                if (session.provider.nextFrame(collector)) {
+                    session.animBusy = false;
+                    session.cursor++;
+                }
+            } else if (session.cursor < session.queue.size()) {
+                if (session.provider.beginFrames(session.queue.get(session.cursor), collector)) {
+                    session.cursor++;
+                } else {
+                    session.animBusy = true;
+                }
+            }
+            return session.cursor >= session.queue.size() && !session.animBusy;
+        }
+
         int end = Math.min(session.queue.size(), session.cursor + Math.max(1, batch));
         for (int i = session.cursor; i < end; i++) {
             try {
