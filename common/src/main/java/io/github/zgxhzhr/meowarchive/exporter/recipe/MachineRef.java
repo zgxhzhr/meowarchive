@@ -21,6 +21,9 @@ public final class MachineRef {
     public String modName = "";
     public String source = SOURCE_MOD;
     public String icon = "";
+
+    /** 该机器是否来自“联动模组”（导出确认页勾选放行）。 */
+    public boolean linked;
     public final List<String> catalysts = new ArrayList<>();
 
     /** 命名空间是 {@code minecraft} 即原版；不看中文名，站点改译名也不会崩。 */
@@ -36,6 +39,9 @@ public final class MachineRef {
         o.addProperty("namespace", namespace);
         o.addProperty("modName", modName);
         o.addProperty("source", source);
+        if (linked) {
+            o.addProperty("linked", true);
+        }
         RecipeJson.putRef(o, "icon", icon, layout, assets);
         JsonArray arr = new JsonArray();
         catalysts.stream().sorted().forEach(arr::add);
