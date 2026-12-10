@@ -124,6 +124,7 @@ public final class RecipeArchiveWriter {
                 }
             }
             record.background = semantic;
+            record.gui = semantic;
             record.backgroundAnim = animOfLayout.get(semantic);
             record.backgroundFrames = framesOfLayout.getOrDefault(semantic, 0);
         }
