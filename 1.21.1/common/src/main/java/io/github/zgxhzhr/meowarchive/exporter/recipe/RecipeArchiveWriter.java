@@ -85,6 +85,36 @@ public final class RecipeArchiveWriter {
                 .exportGuis();
         boolean guisOnly = io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .guisOnly();
+        // 底图去重：同「类别 + 尺寸 + 槽位布局」只保留一张，
+        // 配方行统一指向它（渲染仍逐条做，保证对齐；这里只合并重复引用）
+        java.util.Map<String, String> canonical = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> semanticOfHash = new java.util.LinkedHashMap<>();
+        for (RecipeRecord record : normalized) {
+            if (record.background == null || record.background.isBlank()) {
+                continue;
+            }
+            String key = layoutKeyOf(record, assets);
+            String kept = canonical.get(key);
+            if (kept == null) {
+                // 语义 id：类别 + 尺寸 + 槽位签名，跨导出稳定；内容哈希另存为 hash
+                RecipeAsset asset = assets.get(record.background);
+                String semantic = "gui:"
+                        + (record.type == null || record.type.isBlank() ? "unknown" : record.type)
+                        + ":" + (asset == null ? "?" : asset.width() + "x" + asset.height())
+                        + ":" + Integer.toHexString(key.hashCode());
+                if (asset != null && assets.get(semantic) == null) {
+                    // 以语义 id 再登记一份，预览页与下游都按语义 id 取图
+                    assets.add(new RecipeAsset(semantic, asset.type(), asset.width(),
+                            asset.height(), asset.base64()));
+                }
+                canonical.put(key, semantic);
+                semanticOfHash.put(record.background, semantic);
+                record.background = semantic;
+            } else {
+                record.background = kept;
+            }
+        }
+
         List<String> recipeLines = new ArrayList<>(normalized.size());
         if (!guisOnly) {
             for (RecipeRecord record : normalized) {
@@ -117,7 +147,17 @@ public final class RecipeArchiveWriter {
             }
             com.google.gson.JsonObject gui = new com.google.gson.JsonObject();
             gui.addProperty("kind", "gui");
+            String contentHash = null;
+            for (var e : semanticOfHash.entrySet()) {
+                if (e.getValue().equals(record.background)) {
+                    contentHash = e.getKey();
+                    break;
+                }
+            }
             gui.addProperty("id", record.background);
+            if (contentHash != null) {
+                gui.addProperty("hash", contentHash);
+            }
             gui.addProperty("type", record.type == null || record.type.isBlank() ? "" : record.type);
             gui.addProperty("width", asset.width());
             gui.addProperty("height", asset.height());
@@ -342,6 +382,19 @@ public final class RecipeArchiveWriter {
             }
         }
         return problems;
+    }
+
+    /** 布局键：类别 + 底图尺寸 + 槽位坐标签名。 */
+    private static String layoutKeyOf(RecipeRecord record, AssetTable assets) {
+        RecipeAsset asset = assets.get(record.background);
+        StringBuilder sb = new StringBuilder();
+        sb.append(record.type == null ? "" : record.type).append('|')
+                .append(asset == null ? "?" : asset.width() + "x" + asset.height()).append('|');
+        for (RecipeSlot slot : record.slots) {
+            sb.append(slot.x()).append(',').append(slot.y()).append(',')
+                    .append(slot.width()).append('x').append(slot.height()).append(';');
+        }
+        return sb.toString();
     }
 
     private static boolean blank(String value) {
