@@ -85,39 +85,45 @@ public final class RecipeArchiveWriter {
                 .exportGuis();
         boolean guisOnly = io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .guisOnly();
-        // 底图去重：同「类别 + 尺寸 + 槽位布局」只保留一张，
-        // 配方行统一指向它（渲染仍逐条做，保证对齐；这里只合并重复引用）
-        java.util.Map<String, String> canonical = new java.util.LinkedHashMap<>();
-        java.util.Map<String, String> semanticOfHash = new java.util.LinkedHashMap<>();
+        // 底图归并：每个「类别 + 尺寸 + 槽位布局」只保留一条稳定语义 id。
+        // 语义 id 不含内容哈希 → 跨导出稳定，可直接与百科已有 GUI 对齐；
+        // 同布局若出现多种内容（动画相位等），保留首次出现的那份作为该 id 的图像。
+        java.util.Map<String, String> semanticOfLayout = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> animOfLayout = new java.util.LinkedHashMap<>();
+        java.util.Map<String, Integer> framesOfLayout = new java.util.LinkedHashMap<>();
         for (RecipeRecord record : normalized) {
-            if (record.background == null || record.background.isBlank()) {
+            if (record.background == null || record.background.isBlank()
+                    || record.slots == null || record.slots.isEmpty()) {
                 continue;
             }
-            // 合并条件必须包含内容：仅几何相同不能证明画面相同，
-            // 否则会把不同底图误并到一张，出现“底图与配方不符”
-            if (record.slots == null || record.slots.isEmpty()) {
+            RecipeAsset asset = assets.get(record.background);
+            if (asset == null) {
                 continue;
             }
-            String key = layoutKeyOf(record, assets) + "|" + record.background;
-            String kept = canonical.get(key);
-            if (kept == null) {
-                // 语义 id：类别 + 尺寸 + 槽位签名，跨导出稳定；内容哈希另存为 hash
-                RecipeAsset asset = assets.get(record.background);
-                String semantic = "gui:"
-                        + (record.type == null || record.type.isBlank() ? "unknown" : record.type)
-                        + ":" + (asset == null ? "?" : asset.width() + "x" + asset.height())
-                        + ":" + Integer.toHexString(key.hashCode());
-                if (asset != null && assets.get(semantic) == null) {
-                    // 以语义 id 再登记一份，预览页与下游都按语义 id 取图
+            String sig = Integer.toHexString(layoutKeyOf(record, assets).hashCode());
+            String semantic = "gui:"
+                    + (record.type == null || record.type.isBlank() ? "unknown" : record.type)
+                    + ":" + asset.width() + "x" + asset.height() + ":" + sig;
+            if (!semanticOfLayout.containsKey(semantic)) {
+                semanticOfLayout.put(semantic, record.background);
+                if (assets.get(semantic) == null) {
                     assets.add(new RecipeAsset(semantic, asset.type(), asset.width(),
                             asset.height(), asset.base64()));
                 }
-                canonical.put(key, semantic);
-                semanticOfHash.put(record.background, semantic);
-                record.background = semantic;
-            } else {
-                record.background = kept;
+                if (record.backgroundAnim != null && !record.backgroundAnim.isBlank()) {
+                    RecipeAsset animAsset = assets.get(record.backgroundAnim);
+                    String animKey = semantic + "#anim";
+                    if (animAsset != null && assets.get(animKey) == null) {
+                        assets.add(new RecipeAsset(animKey, animAsset.type(), animAsset.width(),
+                                animAsset.height(), animAsset.base64()));
+                        animOfLayout.put(semantic, animKey);
+                        framesOfLayout.put(semantic, record.backgroundFrames);
+                    }
+                }
             }
+            record.background = semantic;
+            record.backgroundAnim = animOfLayout.get(semantic);
+            record.backgroundFrames = framesOfLayout.getOrDefault(semantic, 0);
         }
 
         List<String> recipeLines = new ArrayList<>(normalized.size());
@@ -152,13 +158,7 @@ public final class RecipeArchiveWriter {
             }
             com.google.gson.JsonObject gui = new com.google.gson.JsonObject();
             gui.addProperty("kind", "gui");
-            String contentHash = null;
-            for (var e : semanticOfHash.entrySet()) {
-                if (e.getValue().equals(record.background)) {
-                    contentHash = e.getKey();
-                    break;
-                }
-            }
+            String contentHash = semanticOfLayout.get(record.background);
             gui.addProperty("id", record.background);
             if (contentHash != null) {
                 gui.addProperty("hash", contentHash);
