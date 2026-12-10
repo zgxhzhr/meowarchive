@@ -1,9 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import io.github.zgxhzhr.meowarchive.exporter.gui.BlockPreviewScreen;
 import io.github.zgxhzhr.meowarchive.exporter.gui.EntityPreviewScreen;
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
@@ -12,21 +10,27 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
+import org.lwjgl.sdl.SDLMouse;
 
 /**
  * 中键拾取：手持喵呜机时对准实体或方块按鼠标中键，打开对应的单独渲染界面。
- * 用直接读 GLFW 鼠标状态 + 边沿检测实现，跨加载器通用，不依赖按键映射，也不需要 mixin。
+ * 26.4 的 MouseHandler 不再暴露中键状态，直接读 SDL 的物理鼠标按键，避免受“选取方块”键位设置影响。
  */
 public final class SingleEntityPicker {
     private static boolean wasDown;
-    private static boolean pickSuppressed;
-    private static InputConstants.Key pickKeyBackup;
-    private static java.lang.reflect.Field pickKeyField;
-    private static boolean pickKeyUnavailable;
     /** 上一次看到的客户端 level，用来识别维度切换。 */
     private static Object lastLevel;
 
     private SingleEntityPicker() {
+    }
+
+    /** 物理鼠标中键是否按下；与键位绑定无关。 */
+    private static boolean middleDown() {
+        try {
+            return (SDLMouse.SDL_GetMouseState(null, null) & SDLMouse.SDL_BUTTON_MMASK) != 0;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /**
@@ -48,14 +52,17 @@ public final class SingleEntityPicker {
         if (mc.getWindow() == null) {
             return;
         }
-        boolean down = mc.options.keyPickItem.isDown();
+        boolean down = middleDown();
         boolean edge = down && !wasDown;
         wasDown = down;
 
-        // 有些加载器/版本的客户端 tick 事件排在原版处理按键之后，单靠清点击队列拦不住选取方块。
-        boolean suppress = mc.gui.screen() == null && mc.player != null && holding(mc)
-                && (mc.hitResult instanceof EntityHitResult || mc.hitResult instanceof BlockHitResult);
-        suppressPickKey(mc, suppress);
+        // 手持喵呜机时吞掉排队的选取点击，避免原版“选取方块”把手里的物品换掉。
+        // 键位被解绑时这里没有点击可清，也不影响下面的物理中键检测。
+        if (mc.gui.screen() == null && mc.player != null && holding(mc)) {
+            while (mc.options.keyPickItem.consumeClick()) {
+                // 丢弃这次点击
+            }
+        }
 
         if (!edge || mc.gui.screen() != null || mc.player == null) {
             return;
@@ -66,56 +73,7 @@ public final class SingleEntityPicker {
         if (!(mc.hitResult instanceof EntityHitResult) && !(mc.hitResult instanceof BlockHitResult)) {
             return;
         }
-        // 事件排在原版之前的加载器：点击已经进了队列，这里再清一次
-        while (mc.options.keyPickItem.consumeClick()) {
-            // 丢弃这次点击
-        }
         openForCrosshair(mc);
-    }
-
-    private static void suppressPickKey(Minecraft mc, boolean suppress) {
-        if (suppress == pickSuppressed || pickKeyUnavailable) {
-            return;
-        }
-        try {
-            java.lang.reflect.Field field = pickKeyField();
-            if (field == null) {
-                pickKeyUnavailable = true;
-                return;
-            }
-            if (suppress) {
-                pickKeyBackup = (InputConstants.Key) field.get(mc.options.keyPickItem);
-                field.set(mc.options.keyPickItem, InputConstants.UNKNOWN);
-            } else if (pickKeyBackup != null) {
-                field.set(mc.options.keyPickItem, pickKeyBackup);
-                pickKeyBackup = null;
-            }
-            pickSuppressed = suppress;
-            // setKey 只改实例字段，静态查找表要重建后才会生效
-            KeyMapping.resetMapping();
-        } catch (Throwable ignored) {
-            // 反射拿不到字段时放弃解绑，仍由上面的 consumeClick 兜底
-            pickKeyUnavailable = true;
-        }
-    }
-
-    /**
-     * 各版本 KeyMapping 没有公开的 getKey()，字段名在加载器运行时也不同（Fabric 是 intermediary）。
-     * 这里按类型找“可写的 InputConstants.Key 字段”，不依赖字段名。
-     */
-    private static java.lang.reflect.Field pickKeyField() {
-        if (pickKeyField != null) {
-            return pickKeyField;
-        }
-        for (java.lang.reflect.Field field : KeyMapping.class.getDeclaredFields()) {
-            if (field.getType() == InputConstants.Key.class
-                    && !java.lang.reflect.Modifier.isFinal(field.getModifiers())) {
-                field.setAccessible(true);
-                pickKeyField = field;
-                return field;
-            }
-        }
-        return null;
     }
 
     /** 命令入口：对准的实体或方块直接打开对应界面。 */

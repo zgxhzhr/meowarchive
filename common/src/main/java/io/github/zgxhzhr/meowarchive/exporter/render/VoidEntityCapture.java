@@ -158,8 +158,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private BufferedImage hiRes;
     private final Map<Integer, BufferedImage> cache = new HashMap<>();
 
-    /** 是否已经切到虚空维度并把玩家机位摆好。 */
-    private boolean sceneReady;
+    /** 是否已经切到虚空维度并把玩家机位摆好。服务端线程写、客户端线程读，必须 volatile。 */
+    private volatile boolean sceneReady;
 
     /** 当前这次拍照的实体站位；每次拍照都会换到新的槽位。 */
     private volatile Vec3 spawnPos = SPAWN;
@@ -343,8 +343,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         suppressReach();
         // 清掉准星拾取结果：方块/实体选中框会在实体之后绘制，混进回读帧
         mc.hitResult = null;
-        ticksLeft = (!ExporterConfig.get().voidCaptureQuality && sceneReady)
-                ? WAIT_ENTITY : WAIT_DIMENSION;
+        // 速度优先从第二只起只等 3 tick。这里同时看客户端当前维度：
+        // 第一只拍完客户端必然已进入虚空维度，不再依赖服务端线程写的 sceneReady，
+        // 避免跨线程可见性问题导致每只都退回 30 tick。
+        final boolean quality = ExporterConfig.get().voidCaptureQuality;
+        final boolean inVoid = mc.level != null && VOID_KEY.equals(mc.level.dimension());
+        ticksLeft = (!quality && (sceneReady || inVoid)) ? WAIT_ENTITY : WAIT_DIMENSION;
         phase = Phase.WAIT_SYNC;
         // 抓拍期间锁定第一人称/FOV/动态 FOV/bobView，避免玩家设置改变构图
         lockView();
@@ -430,7 +434,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 ExporterLog.LOG.warn("[VoidCap] spawn runnable failed: {}", t.toString());
             }
         });
-        ExporterLog.LOG.info("[VoidCap] begin {} wait={}", type, ticksLeft);
+        ExporterLog.LOG.info("[VoidCap] begin {} wait={} quality={} inVoid={} sceneReady={}",
+                type, ticksLeft, quality, inVoid, sceneReady);
     }
 
     private synchronized void fail(EntityType<?> type, String reason) {
@@ -925,11 +930,19 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             fail(current, "NBT probe failed: " + t);
             return null;
         }
-        // 预 tick / 序列化可能改动姿态，重新摆回机位
+        // 预 tick / 序列化可能改动姿态，重新摆回机位。
+        // 26.4 的实体渲染会按 yRotO/yRot 插值，必须先回正再 setOldPosAndRot，
+        // 否则旧朝向会留在 yRotO 里，拍出来就是侧身/歪头。
         e.setPos(pos);
-        e.setOldPosAndRot();
         e.setYRot(0.0F);
         e.setXRot(0.0F);
+        e.setYHeadRot(0.0F);
+        e.setYBodyRot(0.0F);
+        e.setOldPosAndRot();
+        if (e instanceof LivingEntity living) {
+            living.yHeadRotO = 0.0F;
+            living.yBodyRotO = 0.0F;
+        }
         e.setDeltaMovement(Vec3.ZERO);
         e.addTag(TEMP_TAG);
         // 先落标记再进世界：崩溃后下次启动能据此隔离类型并清理残留
