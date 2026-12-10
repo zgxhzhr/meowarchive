@@ -75,17 +75,6 @@ public final class RecipeBatchExport {
         }
         session = new Session(provider, queue, namespace, root);
         ExporterLog.LOG.info("配方导出开始：{} 条（分帧，来源 {}）", queue.size(), provider.id());
-        // 阶段 A 队列：每个类别取一条规范配方采底图
-        if (session.provider.supportsFrames()) {
-            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
-            for (Object entry : session.queue) {
-                String cat = session.provider.categoryKeyOf(entry);
-                if (cat != null && seen.add(cat)) {
-                    session.bgQueue.add(entry);
-                }
-            }
-            session.backgroundPhase = !session.bgQueue.isEmpty();
-        }
         return true;
     }
 
@@ -129,7 +118,8 @@ public final class RecipeBatchExport {
         }
 
         // 动图模式：一次只处理一条，逐帧采集（每帧推进一次游戏渲染）
-        if (session.provider.supportsFrames()) {
+        if (session.provider.supportsFrames()
+                && io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.guisOnly()) {
             if (session.animBusy) {
                 if (session.provider.nextFrame(collector)) {
                     session.animBusy = false;
