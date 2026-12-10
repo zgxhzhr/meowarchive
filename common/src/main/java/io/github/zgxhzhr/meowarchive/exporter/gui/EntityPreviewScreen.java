@@ -325,9 +325,9 @@ public final class EntityPreviewScreen extends Screen {
             SingleEntityExporter.exportAsync(entity, cfg.options, cfg.sizes, result -> message = result);
         }
         if (preview.ready()) {
-            // 26.4 的 blit 参数是 (x, y, 宽, 高) + 归一化 UV
+            // 26.4 的 blit 参数是 (x0, y0, x1, y1) + 归一化 UV
             graphics.blit(preview.view(), preview.sampler(),
-                    previewX, previewY, previewBox, previewBox,
+                    previewX, previewY, previewX + previewBox, previewY + previewBox,
                     0.0F, 1.0F, 0.0F, 1.0F);
         } else {
             MeowArchiveStyle.centered(graphics, font, "渲染中…", previewX + previewBox / 2,
