@@ -48,11 +48,32 @@ public final class RecipeBatchExport {
     }
 
     public static int processed() {
-        return session == null ? 0 : session.cursor;
+        if (session == null) {
+            return 0;
+        }
+        // 阶段 A（逐布局采底图，可能耗时数十秒一条）也要计入，否则进度条长时间不动
+        int bgDone = session.backgroundPhase
+                ? Math.min(session.bgCursor, session.bgQueue.size())
+                : session.bgQueue.size();
+        return bgDone + session.cursor;
     }
 
     public static int total() {
-        return session == null ? 0 : session.queue.size();
+        if (session == null) {
+            return 0;
+        }
+        return session.queue.size() + session.bgQueue.size();
+    }
+
+    /** 当前阶段名，用于界面上说明"为什么这么慢"。 */
+    public static String phaseLabel() {
+        if (session == null) {
+            return "";
+        }
+        return session.backgroundPhase
+                ? "采集底图 " + Math.min(session.bgCursor, session.bgQueue.size())
+                        + "/" + session.bgQueue.size()
+                : "导出配方 " + session.cursor + "/" + session.queue.size();
     }
 
     /** 枚举待处理条目；返回是否成功开始。 */
@@ -130,8 +151,9 @@ public final class RecipeBatchExport {
         }
 
         // 动图模式：一次只处理一条，逐帧采集（每帧推进一次游戏渲染）
-        if (session.provider.supportsFrames()
-                && io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.guisOnly()) {
+        // 配方导出同样走逐帧入口：提供方内部会判断「该图案是否已采过动图」，
+        // 已采过就直接渲染，未采过才补采
+        if (session.provider.supportsFrames()) {
             if (session.animBusy) {
                 if (session.provider.nextFrame(collector)) {
                     session.animBusy = false;
