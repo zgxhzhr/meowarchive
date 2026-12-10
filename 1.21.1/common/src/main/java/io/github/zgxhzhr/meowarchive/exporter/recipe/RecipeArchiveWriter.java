@@ -85,48 +85,28 @@ public final class RecipeArchiveWriter {
                 .exportGuis();
         boolean guisOnly = io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .guisOnly();
-        // 底图归并：每个「类别 + 尺寸 + 槽位布局」只保留一条稳定语义 id。
-        // 语义 id 不含内容哈希 → 跨导出稳定，可直接与百科已有 GUI 对齐；
-        // 同布局若出现多种内容（动画相位等），保留首次出现的那份作为该 id 的图像。
-        java.util.Map<String, String> semanticOfLayout = new java.util.LinkedHashMap<>();
-        java.util.Map<String, String> animOfLayout = new java.util.LinkedHashMap<>();
-        java.util.Map<String, Integer> framesOfLayout = new java.util.LinkedHashMap<>();
+        // 底图归并：一个「布局」= 一条稳定语义 id；同布局下的不同画面 = 该 id 的变体。
+        // 语义 id 不含内容哈希（跨导出稳定）；变体按内容哈希区分（不会张冠李戴）。
         java.util.Map<String, RecipeRecord> firstOfLayout = new java.util.LinkedHashMap<>();
+        java.util.Map<String, java.util.Map<String, RecipeRecord>> variantsOf = new java.util.LinkedHashMap<>();
         for (RecipeRecord record : normalized) {
-            if (record.background == null || record.background.isBlank()
-                    || record.slots == null || record.slots.isEmpty()) {
+            if (record.background == null || record.background.isBlank()) {
                 continue;
             }
             RecipeAsset asset = assets.get(record.background);
             if (asset == null) {
                 continue;
             }
-            String sig = Integer.toHexString(layoutKeyOf(record, assets).hashCode());
+            String layoutSig = record.slots == null || record.slots.isEmpty()
+                    ? "noslots"
+                    : Integer.toHexString(layoutKeyOf(record, assets).hashCode());
             String semantic = "gui:"
                     + (record.type == null || record.type.isBlank() ? "unknown" : record.type)
-                    + ":" + asset.width() + "x" + asset.height() + ":" + sig;
-            if (!semanticOfLayout.containsKey(semantic)) {
-                semanticOfLayout.put(semantic, record.background);
-                firstOfLayout.put(semantic, record);
-                if (assets.get(semantic) == null) {
-                    assets.add(new RecipeAsset(semantic, asset.type(), asset.width(),
-                            asset.height(), asset.base64()));
-                }
-                if (record.backgroundAnim != null && !record.backgroundAnim.isBlank()) {
-                    RecipeAsset animAsset = assets.get(record.backgroundAnim);
-                    String animKey = semantic + "#anim";
-                    if (animAsset != null && assets.get(animKey) == null) {
-                        assets.add(new RecipeAsset(animKey, animAsset.type(), animAsset.width(),
-                                animAsset.height(), animAsset.base64()));
-                        animOfLayout.put(semantic, animKey);
-                        framesOfLayout.put(semantic, record.backgroundFrames);
-                    }
-                }
-            }
-            record.background = semantic;
+                    + ":" + asset.width() + "x" + asset.height() + ":" + layoutSig;
+            firstOfLayout.putIfAbsent(semantic, record);
+            variantsOf.computeIfAbsent(semantic, k -> new java.util.LinkedHashMap<>())
+                    .putIfAbsent(record.background, record);
             record.gui = semantic;
-            record.backgroundAnim = animOfLayout.get(semantic);
-            record.backgroundFrames = framesOfLayout.getOrDefault(semantic, 0);
         }
 
         List<String> recipeLines = new ArrayList<>(normalized.size());
@@ -145,33 +125,27 @@ public final class RecipeArchiveWriter {
         io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
                 "写入前：{} 条记录，其中 {} 条带动图", normalized.size(), animCount);
 
-        // GUI 导出：同一条底图按 id 去重，单独落成 <ns>_guis.json
-        java.util.List<String> guiLines = new ArrayList<>();        java.util.Set<String> seenGuis = new java.util.LinkedHashSet<>();
-        for (RecipeRecord record : normalized) {
+        // GUI 导出：一个布局一条记录，画面差异放进 variants
+        java.util.List<String> guiLines = new ArrayList<>();
+        for (var entry : variantsOf.entrySet()) {
             if (!wantGuis) {
                 break;
             }
-            if (record.background == null || record.background.isBlank()
-                    || !seenGuis.add(record.background)) {
-                continue;
-            }
-            RecipeAsset asset = assets.get(record.background);
-            if (asset == null) {
+            String semantic = entry.getKey();
+            RecipeRecord first = firstOfLayout.get(semantic);
+            if (first == null) {
                 continue;
             }
             com.google.gson.JsonObject gui = new com.google.gson.JsonObject();
             gui.addProperty("kind", "gui");
-            String contentHash = semanticOfLayout.get(record.background);
-            gui.addProperty("id", record.background);
-            if (contentHash != null) {
-                gui.addProperty("hash", contentHash);
+            gui.addProperty("id", semantic);
+            gui.addProperty("type", first.type == null || first.type.isBlank() ? "" : first.type);
+            RecipeAsset baseAsset = assets.get(first.background);
+            if (baseAsset != null) {
+                gui.addProperty("width", baseAsset.width());
+                gui.addProperty("height", baseAsset.height());
             }
-            gui.addProperty("type", record.type == null || record.type.isBlank() ? "" : record.type);
-            gui.addProperty("width", asset.width());
-            gui.addProperty("height", asset.height());
-            // 槽位几何：GUI 自己的属性，配方不再重复
-            RecipeRecord first = firstOfLayout.get(record.background);
-            if (first != null && first.slots != null) {
+            if (first.slots != null) {
                 com.google.gson.JsonArray slotArr = new com.google.gson.JsonArray();
                 for (RecipeSlot slot : first.slots) {
                     com.google.gson.JsonObject so = new com.google.gson.JsonObject();
@@ -185,8 +159,7 @@ public final class RecipeArchiveWriter {
                 }
                 gui.add("slots", slotArr);
             }
-            // 预填名称与机器：人工只需校正
-            if (first != null && first.machine != null) {
+            if (first.machine != null) {
                 if (first.machine.name != null && !first.machine.name.isBlank()) {
                     gui.addProperty("name", first.machine.name);
                 }
@@ -196,28 +169,38 @@ public final class RecipeArchiveWriter {
                     gui.add("items", items);
                 }
             }
-            // 每条只留一份：有动图就出 GIF，静态才出 PNG
-            RecipeAsset animAsset = record.backgroundAnim == null ? null
-                    : assets.get(record.backgroundAnim);
-            RecipeAsset chosen = animAsset != null ? animAsset : asset;
-            boolean animated = animAsset != null;
+            com.google.gson.JsonArray variants = new com.google.gson.JsonArray();
             try {
                 java.nio.file.Path guiDir = root.resolve(namespace).resolve("guis");
                 java.nio.file.Files.createDirectories(guiDir);
-                String stem = record.background.replaceAll("[^A-Za-z0-9_-]", "_");
-                String fileName = stem + (animated ? ".gif" : ".png");
-                if (chosen.base64() != null && !chosen.base64().isBlank()) {
+                for (var v : entry.getValue().entrySet()) {
+                    String hash = v.getKey();
+                    RecipeRecord rec = v.getValue();
+                    RecipeAsset animAsset = rec.backgroundAnim == null ? null
+                            : assets.get(rec.backgroundAnim);
+                    RecipeAsset chosen = animAsset != null ? animAsset : assets.get(hash);
+                    if (chosen == null || chosen.base64() == null) {
+                        continue;
+                    }
+                    String stem = hash.replaceAll("[^A-Za-z0-9_-]", "_");
+                    String fileName = stem + (animAsset != null ? ".gif" : ".png");
                     java.nio.file.Files.write(guiDir.resolve(fileName),
                             java.util.Base64.getDecoder().decode(chosen.base64()));
-                    gui.addProperty("file", "guis/" + fileName);
-                    gui.addProperty("data", chosen.base64());
-                    if (animated) {
-                        gui.addProperty("animated", true);
-                        gui.addProperty("frames", record.backgroundFrames);
+                    com.google.gson.JsonObject vo = new com.google.gson.JsonObject();
+                    vo.addProperty("hash", hash);
+                    vo.addProperty("file", "guis/" + fileName);
+                    vo.addProperty("data", chosen.base64());
+                    if (animAsset != null) {
+                        vo.addProperty("animated", true);
+                        vo.addProperty("frames", rec.backgroundFrames);
                     }
+                    variants.add(vo);
                 }
             } catch (Throwable ignored) {
-                gui.addProperty("data", chosen.base64() == null ? "" : chosen.base64());
+                // 写文件失败时仍保留 id 与几何
+            }
+            if (variants.size() > 0) {
+                gui.add("variants", variants);
             }
             guiLines.add(gui.toString());
         }
