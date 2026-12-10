@@ -112,7 +112,8 @@ public final class RecipeJson {
         // 文字层与图标一样作为独立资产：inline 时带 base64，sidecar 时是独立 PNG 文件
         putRef(o, "textLayer", r.textsLayer, layout, assets);
         if (r.backgroundAnim != null && !r.backgroundAnim.isBlank()) {
-            putRef(o, "backgroundAnim", r.backgroundAnim, layout, assets);
+            // 只写引用：动图体积大，实体在 <ns>_guis.json 里，避免每条记录重复内嵌
+            o.addProperty("backgroundAnim", r.backgroundAnim);
             o.addProperty("backgroundFrames", r.backgroundFrames);
         }
         if (r.raw != null) {
