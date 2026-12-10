@@ -33,6 +33,9 @@ public final class RecipeRecord {
     /** 干净背景（不含物品）的资产键；{@code null} 表示没有画面。 */
     public String background;
 
+    /** 所属 GUI 的语义 id；设置后配方不再重复携带 slots 几何。 */
+    public String gui;
+
     /** 完整配方图（含物品与箭头）的资产键。 */
     public String preview;
 

@@ -53,9 +53,14 @@ public final class RecipeJson {
         r.inputs.forEach(in -> inputs.add(in.toJson(layout, assets)));
         o.add("inputs", inputs);
 
-        JsonArray slots = new JsonArray();
-        r.slots.forEach(slot -> slots.add(slot.toJson()));
-        o.add("slots", slots);
+        if (r.gui != null && !r.gui.isBlank()) {
+            // 几何在 GUI 记录里，配方只引用
+            o.addProperty("gui", r.gui);
+        } else {
+            JsonArray slots = new JsonArray();
+            r.slots.forEach(slot -> slots.add(slot.toJson()));
+            o.add("slots", slots);
+        }
 
         JsonArray texts = new JsonArray();
         r.texts.forEach(text -> texts.add(text.toJson()));
