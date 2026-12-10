@@ -170,13 +170,14 @@ public final class RecipeArchiveWriter {
                 }
             }
             com.google.gson.JsonArray variants = new com.google.gson.JsonArray();
+            boolean animAdded = false;
             try {
                 java.nio.file.Path guiDir = root.resolve(namespace).resolve("guis");
                 java.nio.file.Files.createDirectories(guiDir);
                 for (var v : entry.getValue().entrySet()) {
                     String hash = v.getKey();
                     RecipeRecord rec = v.getValue();
-                    RecipeAsset animAsset = rec.backgroundAnim == null ? null
+                    RecipeAsset animAsset = rec.backgroundAnim == null || animAdded ? null
                             : assets.get(rec.backgroundAnim);
                     RecipeAsset chosen = animAsset != null ? animAsset : assets.get(hash);
                     if (chosen == null || chosen.base64() == null) {
@@ -193,6 +194,7 @@ public final class RecipeArchiveWriter {
                     if (animAsset != null) {
                         vo.addProperty("animated", true);
                         vo.addProperty("frames", rec.backgroundFrames);
+                        animAdded = true;
                     }
                     variants.add(vo);
                 }
