@@ -121,42 +121,28 @@ public final class RecipeArchiveWriter {
             gui.addProperty("type", record.type == null || record.type.isBlank() ? "" : record.type);
             gui.addProperty("width", asset.width());
             gui.addProperty("height", asset.height());
-            // 出图：每张底图写成独立 PNG，JSON 只留相对路径
+            // 每条只留一份：有动图就出 GIF，静态才出 PNG
+            RecipeAsset animAsset = record.backgroundAnim == null ? null
+                    : assets.get(record.backgroundAnim);
+            RecipeAsset chosen = animAsset != null ? animAsset : asset;
+            boolean animated = animAsset != null;
             try {
                 java.nio.file.Path guiDir = root.resolve(namespace).resolve("guis");
                 java.nio.file.Files.createDirectories(guiDir);
-                String fileName = record.background.replaceAll("[^A-Za-z0-9_-]", "_") + ".png";
-                if (asset.base64() != null && !asset.base64().isBlank()) {
+                String stem = record.background.replaceAll("[^A-Za-z0-9_-]", "_");
+                String fileName = stem + (animated ? ".gif" : ".png");
+                if (chosen.base64() != null && !chosen.base64().isBlank()) {
                     java.nio.file.Files.write(guiDir.resolve(fileName),
-                            java.util.Base64.getDecoder().decode(asset.base64()));
+                            java.util.Base64.getDecoder().decode(chosen.base64()));
                     gui.addProperty("file", "guis/" + fileName);
-                    // 同时内嵌 base64：既能当文件用，也能像图标一样单独取用
-                    gui.addProperty("data", asset.base64());
-                }
-            } catch (Throwable ignored) {
-                // 写文件失败时退回内嵌 base64，保证数据不丢
-                gui.addProperty("data", asset.base64() == null ? "" : asset.base64());
-            }
-            // 动图：类别有动画时另存 GIF，并标注帧数
-            if (record.backgroundAnim != null && !record.backgroundAnim.isBlank()) {
-                io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
-                        "动图检查: key={} 资产={}", record.backgroundAnim,
-                        assets.get(record.backgroundAnim) == null ? "null" : "ok");
-                RecipeAsset anim = assets.get(record.backgroundAnim);
-                if (anim != null && anim.base64() != null && !anim.base64().isBlank()) {
-                    try {
-                        java.nio.file.Path guiDir = root.resolve(namespace).resolve("guis");
-                        java.nio.file.Files.createDirectories(guiDir);
-                        String gifName = record.background.replaceAll("[^A-Za-z0-9_-]", "_") + ".gif";
-                        java.nio.file.Files.write(guiDir.resolve(gifName),
-                                java.util.Base64.getDecoder().decode(anim.base64()));
-                        gui.addProperty("anim", "guis/" + gifName);
-                        gui.addProperty("frames", record.backgroundFrames);
-                    } catch (Throwable ignored) {
-                        gui.addProperty("animData", anim.base64());
+                    gui.addProperty("data", chosen.base64());
+                    if (animated) {
+                        gui.addProperty("animated", true);
                         gui.addProperty("frames", record.backgroundFrames);
                     }
                 }
+            } catch (Throwable ignored) {
+                gui.addProperty("data", chosen.base64() == null ? "" : chosen.base64());
             }
             guiLines.add(gui.toString());
         }
@@ -195,6 +181,15 @@ public final class RecipeArchiveWriter {
                 recipeBytes = writeAtomic(recipesFile, recipeLines);
             }
             default -> recipeBytes = writeAtomic(recipesFile, recipeLines);
+        }
+
+        // GUI 导出不产出配方文件：避免留下 0 字节的 recipes.json
+        if (guisOnly) {
+            try {
+                java.nio.file.Files.deleteIfExists(recipesFile);
+            } catch (Throwable ignored) {
+                // 删不掉就算了
+            }
         }
 
         if (!guiLines.isEmpty()) {
