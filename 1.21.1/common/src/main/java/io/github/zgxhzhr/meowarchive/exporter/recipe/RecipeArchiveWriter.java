@@ -219,6 +219,21 @@ public final class RecipeArchiveWriter {
             guiLines.add(gui.toString());
         }
 
+        // 动图报告：便于人工挑选要强制采集的底图
+        List<String> reportLines = new ArrayList<>();
+        reportLines.add("# 底图 id\t类别\t帧数\t是否动图");
+        reportLines.add("# 把想强制按动图采集的 id 或类别复制到 force-animated.txt");
+        for (RecipeRecord record : normalized) {
+            if (record.background == null || record.background.isBlank()) {
+                continue;
+            }
+            boolean animated = record.backgroundAnim != null && !record.backgroundAnim.isBlank();
+            reportLines.add(record.background + "\t"
+                    + (record.type == null ? "" : record.type) + "\t"
+                    + record.backgroundFrames + "\t"
+                    + (animated ? "animated" : "static"));
+        }
+
         List<JsonObject> assetObjects = new ArrayList<>();
         if (layout != Layout.INLINE) {
             for (RecipeAsset asset : assets.sorted()) {
@@ -266,6 +281,11 @@ public final class RecipeArchiveWriter {
 
         if (!guiLines.isEmpty()) {
             writeAtomic(guisFile, guiLines);
+        }
+        try {
+            writeAtomic(dir.resolve(namespace + "_animated-report.txt"), reportLines);
+        } catch (Throwable ignored) {
+            // 报告写失败不影响导出
         }
 
         return new Result(recipesFile, assetsFile, normalized.size(),
