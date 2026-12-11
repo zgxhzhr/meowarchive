@@ -213,11 +213,15 @@ public final class MeowArchiveExporterNeoForge {
         graphics.drawString(font, "喵呜档案 · 配方导出", x, y, 0xFFB8C4D0, false);
         int barY = y + 14;
         graphics.fill(x, barY, x + w, barY + barH, 0xFF1B2129);
-        int filled = (int) ((long) w * done / total);
+        // 用精确进度（含"当前这张动图"的采集比例），否则采集阶段一直是 0%
+        double fraction = io.github.zgxhzhr.meowarchive.exporter.core.ExportService.get()
+                .progressFraction();
+        int filled = (int) Math.round(w * fraction);
         graphics.fill(x, barY, x + filled, barY + barH, 0xFF4CAF50);
-        int pct = (int) (100L * done / total);
-        graphics.drawString(font, done + "/" + total + "  " + pct + "%",
-                x, barY + barH + 2, 0xFFD0D8E0, false);
+        String pct = String.format("%.2f%%", fraction * 100.0);
+        String phase = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.phaseLabel();
+        String text = done + "/" + total + "  " + pct + (phase.isEmpty() ? "" : "  · " + phase);
+        graphics.drawString(font, text, x, barY + barH + 2, 0xFFD0D8E0, false);
     }
 }
 
