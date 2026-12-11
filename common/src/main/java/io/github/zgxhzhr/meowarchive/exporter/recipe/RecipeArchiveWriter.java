@@ -193,17 +193,17 @@ public final class RecipeArchiveWriter {
                             || !animAdded.add(hash + "|" + animKeyForHash)
                             ? null : assets.get(animKeyForHash);
                     RecipeAsset chosen = animAsset != null ? animAsset : assets.get(hash);
-                    if (chosen == null || chosen.base64() == null) {
+                    byte[] payload = bytesOf(chosen);
+                    if (chosen == null || payload == null) {
                         continue;
                     }
                     String stem = hash.replaceAll("[^A-Za-z0-9_-]", "_");
                     String fileName = stem + (animAsset != null ? ".gif" : ".png");
-                    java.nio.file.Files.write(guiDir.resolve(fileName),
-                            java.util.Base64.getDecoder().decode(chosen.base64()));
+                    java.nio.file.Files.write(guiDir.resolve(fileName), payload);
                     com.google.gson.JsonObject vo = new com.google.gson.JsonObject();
                     vo.addProperty("hash", hash);
                     vo.addProperty("file", "guis/" + fileName);
-                    vo.addProperty("data", chosen.base64());
+                    vo.addProperty("data", java.util.Base64.getEncoder().encodeToString(payload));
                     if (animAsset != null) {
                         vo.addProperty("animated", true);
                         vo.addProperty("frames", framesByImage.getOrDefault(hash, 0));
@@ -427,6 +427,32 @@ public final class RecipeArchiveWriter {
                     .append(slot.width()).append('x').append(slot.height()).append(';');
         }
         return sb.toString();
+    }
+
+    /** 资产字节：内存版取 base64，落盘版读文件。 */
+    public static byte[] bytesOf(RecipeAsset asset) {
+        if (asset == null) {
+            return null;
+        }
+        try {
+            if (asset.file() != null && !asset.file().isBlank()) {
+                java.nio.file.Path root = io.github.zgxhzhr.meowarchive.exporter.recipe.api
+                        .RecipeExportApi.outputRoot();
+                if (root != null) {
+                    java.nio.file.Path path = root.resolve(
+                            io.github.zgxhzhr.meowarchive.exporter.recipe.api
+                                    .RecipeExportApi.exportNamespace()).resolve(asset.file());
+                    if (java.nio.file.Files.exists(path)) {
+                        return java.nio.file.Files.readAllBytes(path);
+                    }
+                }
+                return null;
+            }
+            return asset.base64() == null ? null
+                    : java.util.Base64.getDecoder().decode(asset.base64());
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static boolean blank(String value) {

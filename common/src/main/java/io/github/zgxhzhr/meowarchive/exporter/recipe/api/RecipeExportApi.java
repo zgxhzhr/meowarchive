@@ -95,6 +95,27 @@ public final class RecipeExportApi {
         return guisOnly;
     }
 
+    private static volatile java.nio.file.Path outputRoot;
+    private static volatile String exportNamespace;
+
+    /** 当前导出命名空间（提供方落盘时用）。 */
+    public static void setExportNamespace(String ns) {
+        exportNamespace = ns;
+    }
+
+    public static String exportNamespace() {
+        return exportNamespace;
+    }
+
+    /** 导出根目录，提供方需要在采集时把大图直接落盘。 */
+    public static void setOutputRoot(java.nio.file.Path root) {
+        outputRoot = root;
+    }
+
+    public static java.nio.file.Path outputRoot() {
+        return outputRoot;
+    }
+
     private static volatile boolean backgroundPhase;
 
     /** 当前是否处于“只采底图”阶段（阶段 A）。 */

@@ -93,11 +93,11 @@ public final class RecipeBatchExport {
                         + (session.phase == 1 ? session.provider.captureFraction() : 0.0))
                         / (double) session.bgQueue.size());
         if (session.phase == 1) {
-            return 0.10 + 0.30 * cap;
+            return 0.02 + 0.88 * cap;
         }
         double recipe = session.queue.isEmpty() ? 1.0
                 : Math.min(1.0, session.cursor / (double) session.queue.size());
-        return 0.40 + 0.60 * recipe;
+        return 0.90 + 0.10 * recipe;
     }
 
     /** 当前阶段名，用于界面上说明"为什么这么慢"。 */
@@ -134,6 +134,8 @@ public final class RecipeBatchExport {
         if (queue == null || queue.isEmpty()) {
             return false;
         }
+        io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setOutputRoot(root);
+        io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setExportNamespace(namespace);
         session = new Session(provider, queue, namespace, root);
         // 阶段 0：先扫描全部图案（只渲染静态），得到精确的采集数量
         if (provider.supportsFrames()) {
