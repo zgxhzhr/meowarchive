@@ -5,7 +5,13 @@ import com.google.gson.JsonObject;
 /**
  * 资产表里的一行：一张背景图或一张物品图。字段见 docs/recipe-export.md §4.5。
  */
-public record RecipeAsset(String key, String type, int width, int height, String base64) {
+public record RecipeAsset(String key, String type, int width, int height, String base64,
+        String file) {
+
+    /** 内存版本（未落盘）。 */
+    public RecipeAsset(String key, String type, int width, int height, String base64) {
+        this(key, type, width, height, base64, null);
+    }
     public static final String TYPE_BACKGROUND = "background";
     public static final String TYPE_ICON = "icon";
     public static final String FORMAT_PNG = "png";

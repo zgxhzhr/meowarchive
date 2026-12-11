@@ -104,7 +104,7 @@ public final class RecipePreviewWriter {
                 RecipeAsset stageAsset = animAsset != null ? animAsset : background;
                 String stageMime = animAsset != null ? "image/gif" : "image/png";
                 html.append("<img src=\"data:").append(stageMime).append(";base64,")
-                        .append(stageAsset.base64())
+                        .append(b64(stageAsset))
                         .append("\" style=\"width:100%;height:auto;display:block\" alt=\"\">");
                 if (overlay) {
                     // 槽位坐标已改为读 JEI API，位置可信：用逐物品图标（可悬停、带注册名）
@@ -147,7 +147,7 @@ public final class RecipePreviewWriter {
 
             html.append("<details style=\"margin-top:6px\"><summary class=\"reg\">原始背景图（1:1，已去掉物品）</summary>");
             if (background != null) {
-                html.append("<div><img src=\"data:image/png;base64,").append(background.base64())
+                html.append("<div><img src=\"data:image/png;base64,").append(b64(background))
                         .append("\" width=\"").append(background.width()).append("\" height=\"")
                         .append(background.height())
                         .append("\" style=\"image-rendering:pixelated\" alt=\"\"></div>");
@@ -230,7 +230,7 @@ public final class RecipePreviewWriter {
             }
             html.append("<div class=\"layer-item\" title=\"").append(escape(name))
                     .append("\" style=\"").append(pos).append("\"><img src=\"data:image/png;base64,")
-                    .append(icon.base64()).append("\" alt=\"\">").append(countHtml).append("</div>");
+                    .append(b64(icon)).append("\" alt=\"\">").append(countHtml).append("</div>");
         }
     }
 
@@ -304,7 +304,13 @@ public final class RecipePreviewWriter {
         html.append("<img class=\"layer-text\" style=\"position:absolute;left:0;top:0;")
                 .append("width:100%;height:100%;image-rendering:pixelated\" title=\"")
                 .append(escape(textTitle(record))).append("\" src=\"")
-                .append("data:image/png;base64,").append(layer.base64()).append("\" alt=\"\">");
+                .append("data:image/png;base64,").append(b64(layer)).append("\" alt=\"\">");
+    }
+
+    /** 资产转 base64：落盘资产需要从文件读，内存资产直接用。 */
+    private static String b64(RecipeAsset asset) {
+        byte[] bytes = RecipeArchiveWriter.bytesOf(asset);
+        return bytes == null ? "" : java.util.Base64.getEncoder().encodeToString(bytes);
     }
 }
 
