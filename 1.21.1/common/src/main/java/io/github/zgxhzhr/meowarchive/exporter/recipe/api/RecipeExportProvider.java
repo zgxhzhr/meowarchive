@@ -41,6 +41,11 @@ public interface RecipeExportProvider {
         return true;
     }
 
+    /** 只渲染一次静态底图并返回其图案哈希（不产出记录），用于预先盘点图案。 */
+    default String scanPattern(Object entry, io.github.zgxhzhr.meowarchive.exporter.recipe.AssetTable assets) {
+        return null;
+    }
+
     /** 该条目所属类别 id（不创建布局，用于快速统计）；未知返回 null。 */
     default String categoryIdOf(Object entry) {
         return null;
