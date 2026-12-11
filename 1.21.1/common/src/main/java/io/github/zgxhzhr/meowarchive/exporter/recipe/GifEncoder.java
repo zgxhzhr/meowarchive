@@ -28,6 +28,16 @@ public final class GifEncoder {
      * @return GIF 字节；帧不足 2 或编码失败时返回 null
      */
     public static byte[] encode(java.util.List<BufferedImage> frames, int delayMs) {
+        java.util.List<Integer> delays = new java.util.ArrayList<>(frames.size());
+        for (int i = 0; i < frames.size(); i++) {
+            delays.add(delayMs);
+        }
+        return encode(frames, delays);
+    }
+
+    /** 逐帧时长版本：合并相同帧后可以把时长累加到前一帧。 */
+    public static byte[] encode(java.util.List<BufferedImage> frames,
+            java.util.List<Integer> delays) {
         if (frames == null || frames.size() < 2) {
             return null;
         }
@@ -44,11 +54,13 @@ public final class GifEncoder {
             BufferedImage first = frames.get(0);
             // 用图像自身推导类型：直接给 ARGB 的 TypeSpecifier 会让部分 GIF 写出器抛异常
             ImageTypeSpecifier type = ImageTypeSpecifier.createFromRenderedImage(first);
-            IIOMetadata meta = writer.getDefaultImageMetadata(type, null);
-            configure(meta, delayMs, frames.size());
 
-            for (BufferedImage frame : frames) {
-                BufferedImage rgb = toRgb(frame);
+            for (int i = 0; i < frames.size(); i++) {
+                // 逐帧元数据：相同帧合并到前一帧后，时长会不同
+                IIOMetadata meta = writer.getDefaultImageMetadata(type, null);
+                int delay = delays != null && i < delays.size() ? delays.get(i) : 5;
+                configure(meta, delay, frames.size());
+                BufferedImage rgb = toRgb(frames.get(i));
                 writer.writeToSequence(new IIOImage(rgb, null, meta), null);
             }
             writer.endWriteSequence();
