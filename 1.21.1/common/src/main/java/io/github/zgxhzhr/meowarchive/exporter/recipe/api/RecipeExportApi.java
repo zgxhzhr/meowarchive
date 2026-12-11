@@ -106,22 +106,27 @@ public final class RecipeExportApi {
         return backgroundPhase;
     }
 
-    /** (命名空间, 勾选的依赖模组) → 多余模组 id 列表；空列表表示通过。 */
-    private static java.util.function.BiFunction<String, java.util.List<String>, java.util.List<String>>
-            modCheck;
+    /** 模组检查：候选仅限导出界面能列出的模组，避免出现"移除 fabric_api"这类提示。 */
+    public interface ModCheck {
+        java.util.List<String> extra(String namespace, java.util.List<String> linked,
+                java.util.List<String> candidates);
+    }
 
-    public static void setModCheck(
-            java.util.function.BiFunction<String, java.util.List<String>, java.util.List<String>> check) {
+    private static ModCheck modCheck;
+
+    public static void setModCheck(ModCheck check) {
         modCheck = check;
     }
 
-    /** 检查环境里是否有目标/依赖之外的模组。 */
-    public static java.util.List<String> extraMods(String namespace, java.util.List<String> linked) {
+    /** 在候选列表范围内检查是否有目标/依赖之外的模组。 */
+    public static java.util.List<String> extraMods(String namespace, java.util.List<String> linked,
+            java.util.List<String> candidates) {
         if (modCheck == null) {
             return java.util.List.of();
         }
         try {
-            return modCheck.apply(namespace, linked == null ? java.util.List.of() : linked);
+            return modCheck.extra(namespace, linked == null ? java.util.List.of() : linked,
+                    candidates == null ? java.util.List.of() : candidates);
         } catch (Throwable t) {
             return java.util.List.of();
         }

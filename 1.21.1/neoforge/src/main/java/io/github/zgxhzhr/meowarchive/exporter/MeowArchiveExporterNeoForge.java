@@ -56,30 +56,30 @@ public final class MeowArchiveExporterNeoForge {
 
     private static boolean modCheckInstalled;
 
-    /** 只允许「目标模组 + 勾选依赖」；MC / 加载器 / JEI / 本模组属于基础设施，不拦截。 */
+    /** 只检查「导出界面能列出的模组」；目标是这些之外的一律不管。 */
     private static void installModCheckOnce() {
         if (modCheckInstalled) {
             return;
         }
         modCheckInstalled = true;
-        java.util.Set<String> infra = java.util.Set.of(
-                "minecraft", "neoforge", "forge", "fml", "fabricloader", "fabric",
-                "jei", "meowarchive", "java", "mcp");
         io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setModCheck(
-                (namespace, linked) -> {
-                    java.util.Set<String> allowed = new java.util.HashSet<>(infra);
+                (namespace, linked, candidates) -> {
+                    java.util.Set<String> allowed = new java.util.HashSet<>();
                     if (namespace != null) {
                         allowed.add(namespace.toLowerCase(java.util.Locale.ROOT));
                     }
-                    if (linked != null) {
-                        for (String mod : linked) {
-                            allowed.add(mod.toLowerCase(java.util.Locale.ROOT));
-                        }
+                    for (String mod : linked) {
+                        allowed.add(mod.toLowerCase(java.util.Locale.ROOT));
+                    }
+                    java.util.Set<String> loaded = new java.util.HashSet<>();
+                    for (var info : net.neoforged.fml.ModList.get().getMods()) {
+                        loaded.add(info.getModId().toLowerCase(java.util.Locale.ROOT));
                     }
                     java.util.List<String> extra = new java.util.ArrayList<>();
-                    for (var info : net.neoforged.fml.ModList.get().getMods()) {
-                        if (!allowed.contains(info.getModId().toLowerCase(java.util.Locale.ROOT))) {
-                            extra.add(info.getModId());
+                    for (String candidate : candidates) {
+                        String id = candidate.toLowerCase(java.util.Locale.ROOT);
+                        if (loaded.contains(id) && !allowed.contains(id)) {
+                            extra.add(candidate);
                         }
                     }
                     java.util.Collections.sort(extra);
