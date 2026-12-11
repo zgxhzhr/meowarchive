@@ -22,6 +22,9 @@ public final class RecipeOutput {
     public String expandedFromTag = "";
     public String icon32 = "";
 
+    /** 流体变体标识：数据组件 SNBT（药水即 potion_contents）。 */
+    public String variant = "";
+
     public JsonObject toJson(Layout layout, AssetTable assets) {
         JsonObject o = new JsonObject();
         o.addProperty("registerName", registerName);
@@ -45,6 +48,9 @@ public final class RecipeOutput {
             o.addProperty("expandedFromTag", expandedFromTag);
         }
         RecipeJson.putRef(o, "icon32", icon32, layout, assets);
+        if (variant != null && !variant.isBlank()) {
+            o.addProperty("variant", variant);
+        }
         return o;
     }
 }
