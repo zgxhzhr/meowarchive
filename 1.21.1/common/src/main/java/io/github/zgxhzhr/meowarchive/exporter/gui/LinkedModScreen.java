@@ -26,8 +26,13 @@ public class LinkedModScreen extends Screen {
     private final List<String[]> mods;      // {id, 显示名}
     private final Set<String> picked = new LinkedHashSet<>();
 
+    /** 是否导出动图；默认关闭（采集可能极慢）。 */
+    private boolean animatedExport;
+
     /** 校验失败时的提示文本。 */
     private String errorText = "";
+
+
 
     private int panelX;
     private int panelY;
@@ -81,7 +86,7 @@ public class LinkedModScreen extends Screen {
 
         listX = panelX + 12;
         listW = panelW - 24;
-        listY = panelY + 44;   // 勾选行已移除，列表上移补空
+        listY = panelY + 64;   // 上方留出动图开关一行
         int buttonsY = panelY + panelH - 26;
         listH = Math.max(ROW_H, buttonsY - 10 - listY);
         visibleRows = Math.max(1, listH / ROW_H);
@@ -107,6 +112,7 @@ public class LinkedModScreen extends Screen {
             return;
         }
         // 配方导出必然包含 GUI 底图
+        RecipeExportApi.setAnimatedEnabled(animatedExport);
         RecipeExportApi.setExportGuis(true);
         RecipeExportApi.setGuisOnly(false);
         Minecraft minecraft = Minecraft.getInstance();
@@ -126,6 +132,13 @@ public class LinkedModScreen extends Screen {
         graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, MeowArchiveStyle.PANEL_BG);
         MeowArchiveStyle.centered(graphics, font, (guiMode ? "导出 GUI · " : "导出配方 · ") + namespace,
                 panelX + panelW / 2, panelY + 10, MeowArchiveStyle.HEADER_COLOR);
+        // 动图开关 + 警告
+        graphics.drawString(font, animatedExport ? "[x]" : "[ ]", listX, panelY + 40,
+                animatedExport ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.SUBTEXT_COLOR, false);
+        graphics.drawString(font, "导出动图底图（可能耗时极长，默认关闭）", listX + 24, panelY + 40,
+                MeowArchiveStyle.TEXT_COLOR, false);
+        graphics.drawString(font, "建议先导静态，再用 force-animated.txt 指定需要动的底图",
+                listX + 24, panelY + 51, 0xFFFFAA55, false);
         graphics.drawString(font,
                 "这个模组的配方是否必须依赖其它模组的机器 / 合成逻辑？勾选的模组不会被过滤。",
                 listX, panelY + 26, MeowArchiveStyle.SUBTEXT_COLOR, false);
@@ -181,6 +194,10 @@ public class LinkedModScreen extends Screen {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (MeowArchiveStyle.inRect(confirmX, confirmY, confirmW, 20, mouseX, mouseY)) {
             confirm();
+            return true;
+        }
+        if (MeowArchiveStyle.inRect(listX, panelY + 38, listW, 14, mouseX, mouseY)) {
+            animatedExport = !animatedExport;
             return true;
         }
         if (MeowArchiveStyle.inRect(cancelX, confirmY, cancelW, 20, mouseX, mouseY)) {

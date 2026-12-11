@@ -153,6 +153,31 @@ public final class RecipeExportApi {
         }
     }
 
+    /** 是否导出动图底图；默认关闭（动图采集可能极慢）。 */
+    private static volatile boolean animatedEnabled;
+
+    public static void setAnimatedEnabled(boolean enabled) {
+        animatedEnabled = enabled;
+    }
+
+    public static boolean animatedEnabled() {
+        return animatedEnabled;
+    }
+
+    /** 每行一个 id 或类别 id，这些底图强制按动图采集。 */
+    private static volatile java.util.Set<String> forceAnimated = java.util.Set.of();
+
+    public static void setForceAnimated(java.util.Set<String> ids) {
+        forceAnimated = ids == null ? java.util.Set.of() : ids;
+    }
+
+    public static boolean isForceAnimated(String bgId, String categoryId) {
+        if (forceAnimated.isEmpty()) {
+            return false;
+        }
+        return forceAnimated.contains(bgId) || forceAnimated.contains(categoryId);
+    }
+
     /** 当前提供方；未注册时返回 null。 */
     public static RecipeExportProvider provider() {
         return PROVIDER.get();
