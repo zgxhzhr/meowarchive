@@ -35,6 +35,57 @@ public final class GifEncoder {
         return encode(frames, delays);
     }
 
+    /** 直接从 PNG 字节流编码：逐帧解码，避免同时持有几百张 BufferedImage。 */
+    public static byte[] encodeFromPngs(java.util.List<byte[]> pngs,
+            java.util.List<Integer> delays) {
+        if (pngs == null || pngs.size() < 2) {
+            return null;
+        }
+        Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("gif");
+        if (!writers.hasNext()) {
+            return null;
+        }
+        ImageWriter writer = writers.next();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ImageOutputStream out = ImageIO.createImageOutputStream(bytes)) {
+            writer.setOutput(out);
+            writer.prepareWriteSequence(null);
+            boolean metaReady = false;
+            ImageTypeSpecifier type = null;
+            for (int i = 0; i < pngs.size(); i++) {
+                BufferedImage raw = javax.imageio.ImageIO.read(
+                        new java.io.ByteArrayInputStream(pngs.get(i)));
+                if (raw == null) {
+                    continue;
+                }
+                BufferedImage rgb = toRgb(raw);
+                if (!metaReady) {
+                    type = ImageTypeSpecifier.createFromRenderedImage(rgb);
+                    metaReady = true;
+                }
+                IIOMetadata meta = writer.getDefaultImageMetadata(type, null);
+                int delay = delays != null && i < delays.size() ? delays.get(i) : 5;
+                configure(meta, delay, pngs.size());
+                writer.writeToSequence(new IIOImage(rgb, null, meta), null);
+                raw = null;
+                rgb = null;
+            }
+            writer.endWriteSequence();
+            out.flush();
+            return bytes.toByteArray();
+        } catch (Throwable t) {
+            io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.warn(
+                    "GIF 流式编码失败: {}", t.toString());
+            return null;
+        } finally {
+            try {
+                writer.dispose();
+            } catch (Throwable ignored) {
+                // 忽略关闭期异常
+            }
+        }
+    }
+
     /** 逐帧时长版本：合并相同帧后可以把时长累加到前一帧。 */
     public static byte[] encode(java.util.List<BufferedImage> frames,
             java.util.List<Integer> delays) {
