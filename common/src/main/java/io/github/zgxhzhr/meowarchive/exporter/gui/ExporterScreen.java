@@ -572,9 +572,15 @@ public final class ExporterScreen extends Screen {
             graphics.drawString(font, label, contentLeft, statusY, MeowArchiveStyle.ACCENT, false);
             int barW = contentRight - contentLeft;
             graphics.fill(contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = service.total() == 0 ? 0 : (int) (barW * (service.done() / (float) service.total()));
+            int filled = (int) (barW * service.progressFraction());
             graphics.fill(contentLeft, statusY + 11, contentLeft + filled, statusY + 17, 0xFFD0A060);
-            String detail = service.done() + " / " + service.total();
+            String detail = service.done() + " / " + service.total()
+                    + "  " + String.format("%.2f%%", service.progressFraction() * 100.0);
+            String phase = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport
+                    .phaseLabel();
+            if (!phase.isEmpty()) {
+                detail += "  · " + phase;
+            }
             List<String> log = service.recentLog();
             if (!log.isEmpty()) {
                 detail += " · " + log.get(log.size() - 1);

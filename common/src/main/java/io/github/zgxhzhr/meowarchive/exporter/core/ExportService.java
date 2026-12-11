@@ -666,6 +666,14 @@ public final class ExportService {
         return lastResult;
     }
 
+    /** 0..1 总体进度；配方导出期间由配方阶段提供（含动画采集耗时）。 */
+    public double progressFraction() {
+        if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {
+            return io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.progressFraction();
+        }
+        return total() <= 0 ? 0.0 : Math.min(1.0, done() / (double) total());
+    }
+
     public int done() {
         // 配方导出期间用配方阶段自己的计数，否则进度条一直是物品导出的旧值
         if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {

@@ -41,6 +41,11 @@ public interface RecipeExportProvider {
         return true;
     }
 
+    /** 当前正在进行的动画采集进度（0..1）；未在采集返回 0。 */
+    default double captureFraction() {
+        return 0.0;
+    }
+
     /** 该条目所属类别的稳定键（用于按类别去重采底图）；未知返回 null。 */
     default String categoryKeyOf(Object entry) {
         return null;
