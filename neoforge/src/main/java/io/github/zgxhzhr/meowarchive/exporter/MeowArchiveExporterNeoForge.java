@@ -65,6 +65,11 @@ public final class MeowArchiveExporterNeoForge {
         io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setModCheck(
                 (namespace, linked, candidates) -> {
                     java.util.Set<String> allowed = new java.util.HashSet<>();
+                    // 导出器自身与 MC/加载器永远放行，不能被要求移除
+                    allowed.add("meowarchive");
+                    allowed.add("minecraft");
+                    allowed.add("neoforge");
+                    allowed.add("forge");
                     if (namespace != null) {
                         allowed.add(namespace.toLowerCase(java.util.Locale.ROOT));
                     }
