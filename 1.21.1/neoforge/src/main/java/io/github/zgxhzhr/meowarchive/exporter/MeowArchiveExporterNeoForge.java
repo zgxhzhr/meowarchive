@@ -199,6 +199,10 @@ public final class MeowArchiveExporterNeoForge {
 
     /** 停用所有资源包（含模组提供的替换原版纹理的包），只留内置原版。 */
     private static void applyForceVanilla() {
+        // 可用 -Dmeowarchive.forceVanilla=false 关闭，用于排查贴图异常的来源
+        if (!Boolean.parseBoolean(System.getProperty("meowarchive.forceVanilla", "true"))) {
+            return;
+        }
         if (forceVanillaApplied) {
             return;
         }
