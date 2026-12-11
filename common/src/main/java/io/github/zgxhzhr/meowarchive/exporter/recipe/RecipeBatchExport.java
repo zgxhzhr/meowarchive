@@ -56,11 +56,14 @@ public final class RecipeBatchExport {
         if (session == null) {
             return 0;
         }
-        // 扫描阶段没有"完成项"，从 0 起算
+        // 计数跟随当前阶段：扫描看条目、采集看图案、导出看配方
         if (session.phase == 0) {
             return session.scanCursor;
         }
-        return session.bgCursor + session.cursor;
+        if (session.phase == 1) {
+            return Math.min(session.bgCursor, session.bgQueue.size());
+        }
+        return session.cursor;
     }
 
     public static int total() {
@@ -70,7 +73,10 @@ public final class RecipeBatchExport {
         if (session.phase == 0) {
             return session.queue.size();
         }
-        return session.queue.size() + session.patterns.size();
+        if (session.phase == 1) {
+            return Math.max(1, session.bgQueue.size());
+        }
+        return Math.max(1, session.queue.size());
     }
 
     /** 0..1 的总体进度：扫描 0~10%，采集 10~40%，配方 40~100%。 */
