@@ -29,6 +29,8 @@ public final class RecipeBatchExport {
         private boolean backgroundPhase;
         private final List<Object> bgQueue = new ArrayList<>();
         private int bgCursor;
+        /** 计划采集的图案数量（按布局去重），仅用于进度加权。 */
+        private int bgPlanned;
         private final AssetTable assets = new AssetTable();
         private final String namespace;
         private final Path root;
@@ -65,15 +67,38 @@ public final class RecipeBatchExport {
         return session.queue.size() + session.bgQueue.size();
     }
 
+    /** 0..1 的总体进度：把当前这帧动画采集的耗时也算进去，进度条不会卡住。 */
+    public static double progressFraction() {
+        if (session == null) {
+            return 0.0;
+        }
+        int total = total();
+        if (total <= 0) {
+            return 0.0;
+        }
+        // 底图采集慢（每张可达数十秒），配方渲染快：
+        // 按权重给进度，否则采集阶段几乎不动
+        double bgPart = Math.min(1.0,
+                (Math.min(session.bgCursor, session.bgPlanned)
+                        + (session.backgroundPhase ? session.provider.captureFraction() : 0.0))
+                        / (double) session.bgPlanned);
+        double recipePart = session.queue.isEmpty() ? 0.0
+                : Math.min(1.0, session.cursor / (double) session.queue.size());
+        double value = 0.4 * bgPart + 0.6 * recipePart;
+        return Math.min(1.0, value);
+    }
+
     /** 当前阶段名，用于界面上说明"为什么这么慢"。 */
     public static String phaseLabel() {
         if (session == null) {
             return "";
         }
-        return session.backgroundPhase
-                ? "采集底图 " + Math.min(session.bgCursor, session.bgQueue.size())
-                        + "/" + session.bgQueue.size()
-                : "导出配方 " + session.cursor + "/" + session.queue.size();
+        if (session.backgroundPhase) {
+            return String.format("采集底图 %d/%d（本张 %.0f%%）",
+                    Math.min(session.bgCursor, session.bgPlanned), session.bgPlanned,
+                    session.provider.captureFraction() * 100.0);
+        }
+        return "导出配方 " + session.cursor + "/" + session.queue.size();
     }
 
     /** 枚举待处理条目；返回是否成功开始。 */
@@ -99,6 +124,14 @@ public final class RecipeBatchExport {
         // 这里只需一个入口，不再按顺序触发（顺序会导致缺哪张随机）
         if (provider.supportsFrames()) {
             session.bgQueue.addAll(queue);
+            java.util.Set<String> seenLayout = new java.util.LinkedHashSet<>();
+            for (Object entry : queue) {
+                String key = provider.categoryKeyOf(entry);
+                if (key != null) {
+                    seenLayout.add(key);
+                }
+            }
+            session.bgPlanned = Math.max(1, seenLayout.size());
             session.backgroundPhase = !session.bgQueue.isEmpty();
         }
         ExporterLog.LOG.info("配方导出开始：{} 条，{} 个布局（分帧，来源 {}）",
