@@ -34,6 +34,8 @@ public final class RecipeJson {
         o.add("targets", targets);
 
         o.addProperty("recipeId", r.recipeId);
+        // 稳定键：不含注册顺序后缀，跨导出可比对（字段名避开 shaped 的 key 映射）
+        o.addProperty("stableKey", RecipeStableKey.of(r));
         if (r.type != null && !r.type.isBlank()) {
             o.addProperty("type", r.type);
         }

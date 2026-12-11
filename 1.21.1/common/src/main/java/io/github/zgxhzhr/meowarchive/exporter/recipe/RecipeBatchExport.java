@@ -53,10 +53,10 @@ public final class RecipeBatchExport {
         if (session == null) {
             return 0;
         }
-        // 阶段 A（逐布局采底图，可能耗时数十秒一条）也要计入，否则进度条长时间不动
+        // 分母用「计划采集的图案数」，不能用 bgQueue（那是全部条目，会翻倍）
         int bgDone = session.backgroundPhase
-                ? Math.min(session.bgCursor, session.bgQueue.size())
-                : session.bgQueue.size();
+                ? Math.min(session.bgCursor, session.bgPlanned)
+                : session.bgPlanned;
         return bgDone + session.cursor;
     }
 
@@ -64,7 +64,7 @@ public final class RecipeBatchExport {
         if (session == null) {
             return 0;
         }
-        return session.queue.size() + session.bgQueue.size();
+        return session.queue.size() + session.bgPlanned;
     }
 
     /** 0..1 的总体进度：把当前这帧动画采集的耗时也算进去，进度条不会卡住。 */
@@ -124,14 +124,15 @@ public final class RecipeBatchExport {
         // 这里只需一个入口，不再按顺序触发（顺序会导致缺哪张随机）
         if (provider.supportsFrames()) {
             session.bgQueue.addAll(queue);
-            java.util.Set<String> seenLayout = new java.util.LinkedHashSet<>();
+            // 只统计类别数（不建布局），避免大模组下枚举阶段本身变慢
+            java.util.Set<String> seenCat = new java.util.LinkedHashSet<>();
             for (Object entry : queue) {
-                String key = provider.categoryKeyOf(entry);
+                String key = provider.categoryIdOf(entry);
                 if (key != null) {
-                    seenLayout.add(key);
+                    seenCat.add(key);
                 }
             }
-            session.bgPlanned = Math.max(1, seenLayout.size());
+            session.bgPlanned = Math.max(1, seenCat.size());
             session.backgroundPhase = !session.bgQueue.isEmpty();
         }
         ExporterLog.LOG.info("配方导出开始：{} 条，{} 个布局（分帧，来源 {}）",
