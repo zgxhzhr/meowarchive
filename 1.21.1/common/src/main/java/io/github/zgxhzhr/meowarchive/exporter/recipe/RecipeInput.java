@@ -43,6 +43,9 @@ public final class RecipeInput {
 
     public String icon32 = "";
 
+    /** 流体变体标识：数据组件的 SNBT（如药水的 potion_contents）。 */
+    public String variant = "";
+
     public JsonObject toJson(Layout layout, AssetTable assets) {
         JsonObject o = new JsonObject();
         if (slot >= 0) {
@@ -78,6 +81,9 @@ public final class RecipeInput {
             }
         }
         RecipeJson.putRef(o, "icon32", icon32, layout, assets);
+        if (variant != null && !variant.isBlank()) {
+            o.addProperty("variant", variant);
+        }
         return o;
     }
 
