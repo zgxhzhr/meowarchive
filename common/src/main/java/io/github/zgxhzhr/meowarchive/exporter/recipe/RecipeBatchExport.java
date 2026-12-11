@@ -26,7 +26,10 @@ public final class RecipeBatchExport {
         private final List<?> queue;
         private final List<RecipeRecord> records = new ArrayList<>();
         private boolean animBusy;
-        private boolean backgroundPhase;
+        /** 0=扫描图案 1=采集底图 2=渲染配方。 */
+        private int phase;
+        private int scanCursor;
+        private final java.util.Map<String, Object> patterns = new java.util.LinkedHashMap<>();
         private final List<Object> bgQueue = new ArrayList<>();
         private int bgCursor;
         /** 计划采集的图案数量（按布局去重），仅用于进度加权。 */
@@ -53,39 +56,42 @@ public final class RecipeBatchExport {
         if (session == null) {
             return 0;
         }
-        // 分母用「计划采集的图案数」，不能用 bgQueue（那是全部条目，会翻倍）
-        int bgDone = session.backgroundPhase
-                ? Math.min(session.bgCursor, session.bgPlanned)
-                : session.bgPlanned;
-        return bgDone + session.cursor;
+        // 扫描阶段没有"完成项"，从 0 起算
+        if (session.phase == 0) {
+            return session.scanCursor;
+        }
+        return session.bgCursor + session.cursor;
     }
 
     public static int total() {
         if (session == null) {
             return 0;
         }
-        return session.queue.size() + session.bgPlanned;
+        if (session.phase == 0) {
+            return session.queue.size();
+        }
+        return session.queue.size() + session.patterns.size();
     }
 
-    /** 0..1 的总体进度：把当前这帧动画采集的耗时也算进去，进度条不会卡住。 */
+    /** 0..1 的总体进度：扫描 0~10%，采集 10~40%，配方 40~100%。 */
     public static double progressFraction() {
         if (session == null) {
             return 0.0;
         }
-        int total = total();
-        if (total <= 0) {
-            return 0.0;
+        if (session.phase == 0) {
+            return session.queue.isEmpty() ? 0.0
+                    : 0.10 * Math.min(1.0, session.scanCursor / (double) session.queue.size());
         }
-        // 底图采集慢（每张可达数十秒），配方渲染快：
-        // 按权重给进度，否则采集阶段几乎不动
-        double bgPart = Math.min(1.0,
-                (Math.min(session.bgCursor, session.bgPlanned)
-                        + (session.backgroundPhase ? session.provider.captureFraction() : 0.0))
-                        / (double) session.bgPlanned);
-        double recipePart = session.queue.isEmpty() ? 0.0
+        double cap = session.bgQueue.isEmpty() ? 1.0
+                : Math.min(1.0, (session.bgCursor
+                        + (session.phase == 1 ? session.provider.captureFraction() : 0.0))
+                        / (double) session.bgQueue.size());
+        if (session.phase == 1) {
+            return 0.10 + 0.30 * cap;
+        }
+        double recipe = session.queue.isEmpty() ? 1.0
                 : Math.min(1.0, session.cursor / (double) session.queue.size());
-        double value = 0.4 * bgPart + 0.6 * recipePart;
-        return Math.min(1.0, value);
+        return 0.40 + 0.60 * recipe;
     }
 
     /** 当前阶段名，用于界面上说明"为什么这么慢"。 */
@@ -93,9 +99,12 @@ public final class RecipeBatchExport {
         if (session == null) {
             return "";
         }
-        if (session.backgroundPhase) {
+        if (session.phase == 0) {
+            return "扫描图案 " + session.scanCursor + "/" + session.queue.size();
+        }
+        if (session.phase == 1) {
             return String.format("采集底图 %d/%d（本张 %.0f%%）",
-                    Math.min(session.bgCursor, session.bgPlanned), session.bgPlanned,
+                    Math.min(session.bgCursor, session.bgQueue.size()), session.bgQueue.size(),
                     session.provider.captureFraction() * 100.0);
         }
         return "导出配方 " + session.cursor + "/" + session.queue.size();
@@ -120,23 +129,11 @@ public final class RecipeBatchExport {
             return false;
         }
         session = new Session(provider, queue, namespace, root);
-        // 阶段 A：由提供方内部遍历，收集全部「底图图案」并逐个采动画；
-        // 这里只需一个入口，不再按顺序触发（顺序会导致缺哪张随机）
+        // 阶段 0：先扫描全部图案（只渲染静态），得到精确的采集数量
         if (provider.supportsFrames()) {
-            session.bgQueue.addAll(queue);
-            // 只统计类别数（不建布局），避免大模组下枚举阶段本身变慢
-            java.util.Set<String> seenCat = new java.util.LinkedHashSet<>();
-            for (Object entry : queue) {
-                String key = provider.categoryIdOf(entry);
-                if (key != null) {
-                    seenCat.add(key);
-                }
-            }
-            session.bgPlanned = Math.max(1, seenCat.size());
-            session.backgroundPhase = !session.bgQueue.isEmpty();
+            session.phase = 0;
         }
-        ExporterLog.LOG.info("配方导出开始：{} 条，{} 个布局（分帧，来源 {}）",
-                queue.size(), session.bgQueue.size(), provider.id());
+        ExporterLog.LOG.info("配方导出开始：{} 条（分帧，来源 {}）", queue.size(), provider.id());
         return true;
     }
 
@@ -156,8 +153,26 @@ public final class RecipeBatchExport {
                 return session.assets;
             }
         };
-        // 阶段 A：逐类别采底图（含动图），一条一条推进
-        if (session.backgroundPhase) {
+        // 阶段 0：扫描图案（只渲染静态，很快）
+        if (session.phase == 0) {
+            int scanEnd = Math.min(session.queue.size(), session.scanCursor + 64);
+            for (int i = session.scanCursor; i < scanEnd; i++) {
+                Object entry = session.queue.get(i);
+                String key = session.provider.scanPattern(entry, session.assets);
+                if (key != null && !key.isBlank()) {
+                    session.patterns.putIfAbsent(key, entry);
+                }
+            }
+            session.scanCursor = scanEnd;
+            if (session.scanCursor >= session.queue.size()) {
+                session.bgQueue.addAll(session.patterns.values());
+                session.phase = 1;
+            }
+            return false;
+        }
+
+        // 阶段 1：逐个图案采底图（含动图），一条一条推进
+        if (session.phase == 1) {
             io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setBackgroundPhase(true);
             if (session.animBusy) {
                 if (session.provider.nextFrame(collector)) {
@@ -172,7 +187,7 @@ public final class RecipeBatchExport {
                 }
             }
             if (session.bgCursor >= session.bgQueue.size() && !session.animBusy) {
-                session.backgroundPhase = false;
+                session.phase = 2;
                 io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                         .setBackgroundPhase(false);
             }
