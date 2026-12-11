@@ -201,20 +201,6 @@ public final class ExporterScreen extends Screen {
                             new LinkedModScreen(this, ns, mods));
                 }));
                 y += rowH + rowGap;
-                addRenderableWidget(new WoodButton(rightX, y, rightW, rowH,
-                        Component.literal("导出 GUI"), () -> {
-                    String ns = sel.isEmpty() ? null : sel.iterator().next();
-                    if (ns == null) {
-                        return;
-                    }
-                    java.util.List<String[]> mods = new java.util.ArrayList<>();
-                    for (NsEntry entry : filteredNamespaces) {
-                        mods.add(new String[]{entry.id(), entry.name()});
-                    }
-                    Minecraft.getInstance().setScreen(
-                            new LinkedModScreen(this, ns, mods, true));
-                }));
-                y += rowH + rowGap;
             }
 
             int half = (rightW - 8) / 2;
