@@ -98,7 +98,11 @@ public class LinkedModScreen extends Screen {
     private void confirm() {
         // 环境检查：只允许「目标模组 + 勾选的依赖」，以及 MC/加载器本身
         java.util.List<String> linked = new java.util.ArrayList<>(picked);
-        java.util.List<String> extra = RecipeExportApi.extraMods(namespace, linked);
+        java.util.List<String> candidates = new java.util.ArrayList<>();
+        for (String[] mod : mods) {
+            candidates.add(mod[0]);
+        }
+        java.util.List<String> extra = RecipeExportApi.extraMods(namespace, linked, candidates);
         if (!extra.isEmpty()) {
             errorText = "存在多余模组，请先移除后再导出：" + String.join(", ", extra);
             return;
