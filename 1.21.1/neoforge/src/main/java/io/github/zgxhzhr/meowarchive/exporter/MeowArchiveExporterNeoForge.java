@@ -54,7 +54,41 @@ public final class MeowArchiveExporterNeoForge {
         SingleEntityPicker.tick();
     }
 
+    private static boolean modCheckInstalled;
+
+    /** 只允许「目标模组 + 勾选依赖」；MC / 加载器 / JEI / 本模组属于基础设施，不拦截。 */
+    private static void installModCheckOnce() {
+        if (modCheckInstalled) {
+            return;
+        }
+        modCheckInstalled = true;
+        java.util.Set<String> infra = java.util.Set.of(
+                "minecraft", "neoforge", "forge", "fml", "fabricloader", "fabric",
+                "jei", "meowarchive", "java", "mcp");
+        io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setModCheck(
+                (namespace, linked) -> {
+                    java.util.Set<String> allowed = new java.util.HashSet<>(infra);
+                    if (namespace != null) {
+                        allowed.add(namespace.toLowerCase(java.util.Locale.ROOT));
+                    }
+                    if (linked != null) {
+                        for (String mod : linked) {
+                            allowed.add(mod.toLowerCase(java.util.Locale.ROOT));
+                        }
+                    }
+                    java.util.List<String> extra = new java.util.ArrayList<>();
+                    for (var info : net.neoforged.fml.ModList.get().getMods()) {
+                        if (!allowed.contains(info.getModId().toLowerCase(java.util.Locale.ROOT))) {
+                            extra.add(info.getModId());
+                        }
+                    }
+                    java.util.Collections.sort(extra);
+                    return extra;
+                });
+    }
+
     private void clientTick(ClientTickEvent.Post event) {
+        installModCheckOnce();
         io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .installStarter(MeowArchiveExporterNeoForge::requestRecipeExport);
         // 带联动模组的启动：白名单已由 RecipeExportApi 写进提供方，这里只需开始导出
@@ -67,6 +101,13 @@ public final class MeowArchiveExporterNeoForge {
 
     private void renderGui(RenderGuiEvent.Post event) {
         ExportService.get().onHudRender(event.getGuiGraphics());
+        if (pendingExport && forceVanillaDelay > 0) {
+            forceVanillaDelay--;
+            return;
+        }
+        if (!pendingExport && !io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {
+            restorePacks();
+        }
         if (pendingExport) {
             var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
                     .gameDir().resolve(io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputDir);
@@ -129,6 +170,12 @@ public final class MeowArchiveExporterNeoForge {
 
     private static boolean reiTriggerChecked;
     private static boolean pendingExport;
+
+    /** 强制原版纹理：导出期间临时停用所有资源包，结束后恢复。 */
+    private static java.util.List<String> savedPacks;
+    private static java.util.List<String> savedIncompatible;
+    private static int forceVanillaDelay;
+    private static boolean forceVanillaApplied;
     private static int pendingTries;
     private static String pendingNamespace = "create";
     private static int pendingLimit = -1;
@@ -142,6 +189,43 @@ public final class MeowArchiveExporterNeoForge {
         pendingNamespace = namespace;
         pendingLimit = -1;
         pendingExport = true;
+        applyForceVanilla();
+    }
+
+    /** 停用所有资源包（含模组提供的替换原版纹理的包），只留内置原版。 */
+    private static void applyForceVanilla() {
+        if (forceVanillaApplied) {
+            return;
+        }
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        savedPacks = new java.util.ArrayList<>(mc.options.resourcePacks);
+        savedIncompatible = new java.util.ArrayList<>(mc.options.incompatibleResourcePacks);
+        if (savedPacks.isEmpty() && savedIncompatible.isEmpty()) {
+            return;   // 本来就只有原版
+        }
+        mc.options.resourcePacks.clear();
+        mc.options.incompatibleResourcePacks.clear();
+        mc.reloadResourcePacks();
+        forceVanillaApplied = true;
+        forceVanillaDelay = 60;   // 约 3 秒等资源重载完成，再开始导出
+    }
+
+    /** 导出结束后恢复用户原来的资源包选择。 */
+    private static void restorePacks() {
+        if (!forceVanillaApplied) {
+            return;
+        }
+        forceVanillaApplied = false;
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (savedPacks != null) {
+            mc.options.resourcePacks.clear();
+            mc.options.resourcePacks.addAll(savedPacks);
+        }
+        if (savedIncompatible != null) {
+            mc.options.incompatibleResourcePacks.clear();
+            mc.options.incompatibleResourcePacks.addAll(savedIncompatible);
+        }
+        mc.reloadResourcePacks();
     }
 
     private static void triggerReiExportIfRequested() {

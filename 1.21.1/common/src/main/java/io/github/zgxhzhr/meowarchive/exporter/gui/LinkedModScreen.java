@@ -26,6 +26,9 @@ public class LinkedModScreen extends Screen {
     private final List<String[]> mods;      // {id, 显示名}
     private final Set<String> picked = new LinkedHashSet<>();
 
+    /** 校验失败时的提示文本。 */
+    private String errorText = "";
+
     private int panelX;
     private int panelY;
     private int panelW;
@@ -93,8 +96,16 @@ public class LinkedModScreen extends Screen {
     }
 
     private void confirm() {
-        RecipeExportApi.setExportGuis(guiMode || exportGuis);
-        RecipeExportApi.setGuisOnly(guiMode);
+        // 环境检查：只允许「目标模组 + 勾选的依赖」，以及 MC/加载器本身
+        java.util.List<String> linked = new java.util.ArrayList<>(picked);
+        java.util.List<String> extra = RecipeExportApi.extraMods(namespace, linked);
+        if (!extra.isEmpty()) {
+            errorText = "存在多余模组，请先移除后再导出：" + String.join(", ", extra);
+            return;
+        }
+        // 配方导出必然包含 GUI 底图
+        RecipeExportApi.setExportGuis(true);
+        RecipeExportApi.setGuisOnly(false);
         Minecraft minecraft = Minecraft.getInstance();
         if (picked.isEmpty()) {
             RecipeExportApi.start(namespace);
@@ -160,6 +171,12 @@ public class LinkedModScreen extends Screen {
                 guiMode ? "导出 GUI"
                         : (picked.isEmpty() ? "直接导出" : "导出（" + picked.size() + " 个联动）"),
                 confirmX + confirmW / 2, confirmY + 6, MeowArchiveStyle.ACCENT);
+
+        if (!errorText.isEmpty()) {
+            graphics.drawString(this.font,
+                    MeowArchiveStyle.clamp(this.font, errorText, this.width - 24),
+                    12, this.height - 14, 0xFFFF6B6B, false);
+        }
     }
 
     @Override

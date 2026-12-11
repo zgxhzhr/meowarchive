@@ -106,6 +106,27 @@ public final class RecipeExportApi {
         return backgroundPhase;
     }
 
+    /** (命名空间, 勾选的依赖模组) → 多余模组 id 列表；空列表表示通过。 */
+    private static java.util.function.BiFunction<String, java.util.List<String>, java.util.List<String>>
+            modCheck;
+
+    public static void setModCheck(
+            java.util.function.BiFunction<String, java.util.List<String>, java.util.List<String>> check) {
+        modCheck = check;
+    }
+
+    /** 检查环境里是否有目标/依赖之外的模组。 */
+    public static java.util.List<String> extraMods(String namespace, java.util.List<String> linked) {
+        if (modCheck == null) {
+            return java.util.List.of();
+        }
+        try {
+            return modCheck.apply(namespace, linked == null ? java.util.List.of() : linked);
+        } catch (Throwable t) {
+            return java.util.List.of();
+        }
+    }
+
     /** 当前提供方；未注册时返回 null。 */
     public static RecipeExportProvider provider() {
         return PROVIDER.get();
