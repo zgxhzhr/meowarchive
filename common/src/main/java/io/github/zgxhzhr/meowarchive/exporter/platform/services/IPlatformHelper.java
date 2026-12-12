@@ -52,4 +52,13 @@ public interface IPlatformHelper {
     default int fluidTint(Fluid fluid) {
         return -1;
     }
+
+    /**
+     * 流体的变体描述（如药水的各种 potion_contents）。
+     * 每个元素为 {@code Object[]{String variantSnbt, Integer tint, Object fluidStack}}。
+     * 默认无变体；平台实现按需返回。
+     */
+    default java.util.List<Object[]> fluidVariants(Fluid fluid) {
+        return java.util.List.of();
+    }
 }
