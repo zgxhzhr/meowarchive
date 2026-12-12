@@ -168,6 +168,12 @@ public final class RegistryScanner {
                     // 写出的 registerName 与游戏注册表（大小写敏感）不一致
                     t.idKey = key;
                     fillItemNames(t, lang, stack.getUnlocalizedName() + ".name", stack);
+                    if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
+                        // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                        String locKey = stack.getUnlocalizedName();
+                        t.nameZh = locKey;
+                        t.nameEn = locKey;
+                    }
                     t.creativeTab = creativeTab(item);
                     t.tags = oreDictNames(item);
                     out.add(t);
