@@ -28,6 +28,20 @@ repositories {
 
 sourceSets.main.java.srcDir rootProject.file('common/src/main/java')
 sourceSets.main.resources.srcDir rootProject.file('common/src/main/resources')
+// 本版本没有 common 模块：common 的单元测试挂到 neoforge 的 test 源集上跑
+sourceSets.test.java.srcDir rootProject.file('common/src/test/java')
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.9.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.9.2'
+    // 测试源集拿不到 main 的 Minecraft 依赖，gson 与 slf4j 需要显式声明
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'org.slf4j:slf4j-api:2.0.13'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
 
 def expandProps = [
         version                     : version,
