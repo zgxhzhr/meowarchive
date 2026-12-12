@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
@@ -7,12 +8,15 @@ import io.github.zgxhzhr.meowarchive.exporter.gui.ExporterScreen;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiComponent;
+import net.minecraft.network.chat.TextComponent;
 import net.minecraftforge.client.event.ClientChatEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 
 public final class ForgeClientEvents {
@@ -34,13 +38,57 @@ public final class ForgeClientEvents {
         ExporterLog.LOG.info("Meow Archive Exporter ready (Forge)");
     }
 
+    /** 只检查「导出界面能列出的模组」；目标是这些之外的一律不管。 */
+    private static boolean modCheckInstalled;
+
+    private static void installModCheckOnce() {
+        if (modCheckInstalled) {
+            return;
+        }
+        modCheckInstalled = true;
+        io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setModCheck(
+                (namespace, linked, candidates) -> {
+                    java.util.Set<String> allowed = new java.util.HashSet<>();
+                    // 导出器自身与 MC/加载器永远放行，不能被要求移除
+                    allowed.add("meowarchive");
+                    allowed.add("minecraft");
+                    allowed.add("forge");
+                    if (namespace != null) {
+                        allowed.add(namespace.toLowerCase(java.util.Locale.ROOT));
+                    }
+                    for (String mod : linked) {
+                        allowed.add(mod.toLowerCase(java.util.Locale.ROOT));
+                    }
+                    java.util.Set<String> loaded = new java.util.HashSet<>();
+                    for (var info : ModList.get().getMods()) {
+                        loaded.add(info.getModId().toLowerCase(java.util.Locale.ROOT));
+                    }
+                    java.util.List<String> extra = new java.util.ArrayList<>();
+                    for (String candidate : candidates) {
+                        String id = candidate.toLowerCase(java.util.Locale.ROOT);
+                        if (loaded.contains(id) && !allowed.contains(id)) {
+                            extra.add(candidate);
+                        }
+                    }
+                    java.util.Collections.sort(extra);
+                    return extra;
+                });
+    }
+
     private static void clientTick(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.START) {
             // 必须在原版处理选取方块之前跑，才能吞掉中键并打开单实体界面
             SingleEntityPicker.tick();
             return;
         }
+        installModCheckOnce();
+        io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
+                .installStarter(ForgeClientEvents::requestRecipeExport);
+        // 带联动模组的启动：白名单已由 RecipeExportApi 写进提供方，这里只需开始导出
+        io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
+                .installStarterWithMods((ns, mods) -> requestRecipeExport(ns));
         ExportService.get().tick();
+        triggerRecipeExportIfRequested();
         AutoExport.tick();
         VoidEntityCapture.INSTANCE.onClientTick();
     }
@@ -55,11 +103,49 @@ public final class ForgeClientEvents {
     }
 
     private static void renderGui(RenderGameOverlayEvent.Post event) {
-        // 1.18.2 只有 RenderGameOverlayEvent，逐个元素触发；只在 ALL 阶段画一次
+        // 只有 RenderGameOverlayEvent，逐个元素触发；只在 ALL 阶段画一次
         if (event.getType() != RenderGameOverlayEvent.ElementType.ALL) {
             return;
         }
-        ExportService.get().onHudRender(event.getMatrixStack());
+        PoseStack pose = event.getMatrixStack();
+        ExportService.get().onHudRender(pose);
+        if (pendingExport && forceVanillaDelay > 0) {
+            forceVanillaDelay--;
+            return;
+        }
+        if (!pendingExport && !io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {
+            restorePacks();
+        }
+        if (pendingExport) {
+            var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
+                    .gameDir().resolve(ExporterConfig.get().outputDir);
+            if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport
+                    .begin(pendingNamespace, root, pendingLimit)) {
+                pendingExport = false;
+                pendingTries = 0;
+            } else if (++pendingTries > 900) {
+                // 配方提供方的 runtime 一直没就绪：放弃并提示，避免无限重试
+                pendingExport = false;
+                pendingTries = 0;
+                var mc0 = Minecraft.getInstance();
+                if (mc0.player != null) {
+                    mc0.player.displayClientMessage(new TextComponent(
+                            "配方枚举为空（runtime 未就绪或该命名空间无配方）"), false);
+                }
+            }
+        }
+        if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {
+            // 每帧固定条数，界面保持响应
+            boolean done = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.step(3);
+            drawBatchProgress(pose);
+            if (done) {
+                String msg = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.finish();
+                var mc = Minecraft.getInstance();
+                if (mc.player != null) {
+                    mc.player.displayClientMessage(new TextComponent(msg), false);
+                }
+            }
+        }
     }
 
     /**
@@ -73,10 +159,161 @@ public final class ForgeClientEvents {
             SingleEntityPicker.openForCrosshair();
             return;
         }
+        // 1.17.1 没有客户端命令 API：/meowarchive recipes <命名空间>
+        if (message.startsWith("/meowarchive recipes ")) {
+            event.setCanceled(true);
+            String ns = message.substring("/meowarchive recipes ".length()).trim();
+            if (!ns.isEmpty() && io.github.zgxhzhr.meowarchive.exporter.recipe.api
+                    .RecipeExportApi.start(ns)) {
+                var mc = Minecraft.getInstance();
+                if (mc.player != null) {
+                    mc.player.displayClientMessage(new TextComponent("已开始配方导出：" + ns), false);
+                }
+            }
+            return;
+        }
         if (!"/meowarchive".equals(message)) {
             return;
         }
         event.setCanceled(true);
         Minecraft.getInstance().setScreen(new ExporterScreen());
+    }
+
+    private static boolean pendingExport;
+
+    /** 强制原版纹理：导出期间临时停用所有资源包，结束后恢复。 */
+    private static java.util.List<String> savedPacks;
+    private static java.util.List<String> savedIncompatible;
+    private static int forceVanillaDelay;
+    private static boolean forceVanillaApplied;
+    private static int pendingTries;
+    private static String pendingNamespace = "create";
+    private static int pendingLimit = -1;
+
+    /** 供界面调用：对指定命名空间启动配方导出（走同一套分帧流程）。 */
+    public static void requestRecipeExport(String namespace) {
+        pendingNamespace = namespace;
+        pendingLimit = -1;
+        pendingExport = true;
+        applyForceVanilla();
+    }
+
+    /** 停用所有资源包（含模组提供的替换原版纹理的包），只留内置原版。 */
+    private static void applyForceVanilla() {
+        // 可用 -Dmeowarchive.forceVanilla=false 关闭，用于排查贴图异常的来源
+        if (!Boolean.parseBoolean(System.getProperty("meowarchive.forceVanilla", "true"))) {
+            return;
+        }
+        if (forceVanillaApplied) {
+            return;
+        }
+        var mc = Minecraft.getInstance();
+        savedPacks = new java.util.ArrayList<>(mc.options.resourcePacks);
+        savedIncompatible = new java.util.ArrayList<>(mc.options.incompatibleResourcePacks);
+        if (savedPacks.isEmpty() && savedIncompatible.isEmpty()) {
+            return;   // 本来就只有原版
+        }
+        mc.options.resourcePacks.clear();
+        mc.options.incompatibleResourcePacks.clear();
+        mc.reloadResourcePacks();
+        forceVanillaApplied = true;
+        forceVanillaDelay = 60;   // 约 3 秒等资源重载完成，再开始导出
+    }
+
+    /** 导出结束后恢复用户原来的资源包选择。 */
+    private static void restorePacks() {
+        if (!forceVanillaApplied) {
+            return;
+        }
+        forceVanillaApplied = false;
+        var mc = Minecraft.getInstance();
+        if (savedPacks != null) {
+            mc.options.resourcePacks.clear();
+            mc.options.resourcePacks.addAll(savedPacks);
+        }
+        if (savedIncompatible != null) {
+            mc.options.incompatibleResourcePacks.clear();
+            mc.options.incompatibleResourcePacks.addAll(savedIncompatible);
+        }
+        mc.reloadResourcePacks();
+    }
+
+    /**
+     * 无界面触发：游戏目录放 {@code jei_export.txt}（首行命名空间，次行可选条数上限，
+     * 第三行联动模组，第四行写 gui 表示只导底图）。读取后即删除，一次文件只触发一次。
+     */
+    private static void triggerRecipeExportIfRequested() {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return;
+        }
+        java.io.File trigger = new java.io.File(mc.gameDirectory, "jei_export.txt");
+        if (!trigger.isFile()) {
+            return;
+        }
+        String ns = "create";
+        int limit = -1;
+        java.util.Set<String> linked = new java.util.LinkedHashSet<>();
+        try {
+            var lines = java.nio.file.Files.readAllLines(trigger.toPath());
+            if (!lines.isEmpty() && !lines.get(0).isBlank()) {
+                ns = lines.get(0).trim();
+            }
+            if (lines.size() > 1 && !lines.get(1).isBlank()) {
+                limit = Integer.parseInt(lines.get(1).trim());
+            }
+            if (lines.size() > 3 && lines.get(3).trim().equalsIgnoreCase("gui")) {
+                io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setGuisOnly(true);
+            } else {
+                io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.setGuisOnly(false);
+            }
+            if (lines.size() > 2 && !lines.get(2).isBlank()) {
+                for (String part : lines.get(2).split(",")) {
+                    String t = part.trim();
+                    if (!t.isEmpty()) {
+                        linked.add(t);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        trigger.delete();
+        // 图标渲染必须在帧内（RenderGameOverlayEvent），帧外读回的 framebuffer 是空的
+        pendingNamespace = ns;
+        pendingLimit = limit;
+        var provider = io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.provider();
+        if (provider != null) {
+            provider.setAllowedNamespaces(linked);
+        }
+        pendingExport = true;
+    }
+
+    /** 导出进度条：分帧期间每帧绘制。 */
+    private static void drawBatchProgress(PoseStack pose) {
+        int done = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.processed();
+        int total = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.total();
+        if (total <= 0) {
+            return;
+        }
+        var font = Minecraft.getInstance().font;
+        int x = 10;
+        int y = 10;
+        int w = 220;
+        int barH = 10;
+        int panelH = 34;
+        // 固定底板：避免与游戏 HUD 交替绘制导致闪烁
+        GuiComponent.fill(pose, x - 6, y - 6, x + w + 6, y + panelH, 0xE0101418);
+        GuiComponent.fill(pose, x - 6, y - 6, x + w + 6, y - 5, 0xFF3A4450);
+        font.draw(pose, "喵呜档案 · 配方导出", x, y, 0xFFB8C4D0);
+        int barY = y + 14;
+        GuiComponent.fill(pose, x, barY, x + w, barY + barH, 0xFF1B2129);
+        // 用精确进度（含"当前这张动图"的采集比例），否则采集阶段一直是 0%
+        double fraction = ExportService.get().progressFraction();
+        int filled = (int) Math.round(w * fraction);
+        GuiComponent.fill(pose, x, barY, x + filled, barY + barH, 0xFF4CAF50);
+        String pct = String.format("%.2f%%", fraction * 100.0);
+        String phase = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.phaseLabel();
+        String text = done + "/" + total + "  " + pct + (phase.isEmpty() ? "" : "  · " + phase);
+        font.draw(pose, text, x, barY + barH + 2, 0xFFD0D8E0);
     }
 }
