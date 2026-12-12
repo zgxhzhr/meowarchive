@@ -45,3 +45,18 @@ jar {
         ])
     }
 }
+
+// WebP 编码支持（与 fabric/forge 一致）
+configurations { webpEmbed }
+dependencies {
+    webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
+}
+jar {
+    from({ configurations.webpEmbed.collect { zipTree(it) } }) {
+        exclude 'META-INF/MANIFEST.MF'
+        exclude 'META-INF/*.SF'
+        exclude 'META-INF/*.DSA'
+        exclude 'META-INF/*.RSA'
+        exclude 'META-INF/maven/**'
+    }
+}
