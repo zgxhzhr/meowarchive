@@ -8,19 +8,36 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockModelRenderState;
 import net.minecraft.client.renderer.block.BlockModelResolver;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.block.model.BlockDisplayContext;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.AbstractBannerBlock;
+import net.minecraft.world.level.block.AbstractChestBlock;
+import net.minecraft.world.level.block.AbstractSkullBlock;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.BellBlock;
+import net.minecraft.world.level.block.CeilingHangingSignBlock;
+import net.minecraft.world.level.block.ConduitBlock;
+import net.minecraft.world.level.block.DecoratedPotBlock;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.level.block.SignBlock;
+import net.minecraft.world.level.block.WallHangingSignBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -28,6 +45,7 @@ import org.joml.Quaternionf;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -70,13 +88,11 @@ public final class BlockIconRenderer {
             done.accept(null);
             return;
         }
-        if (state.getRenderShape() == RenderShape.INVISIBLE) {
-            done.accept(null);
-            return;
-        }
+        // 告示牌等方块在部分版本是 RenderShape.INVISIBLE，模型完全交给方块实体渲染器，
+        // 不能在这里直接判空，否则会在 createBlockEntity 之前就返回。
         try {
             float pitch = clamp(options.pitch, -90.0F, 90.0F);
-            float yaw = options.yaw;
+            float yaw = options.yaw + frontYaw(state);
             BlockEntity blockEntity = createBlockEntity(state, blockEntityTag);
 
             // 探测：用更大的画布量出模型实际占据的像素范围，避免门、告示牌这类高模型被裁切。
@@ -120,7 +136,10 @@ public final class BlockIconRenderer {
                     pose.mulPose(new Matrix4f().rotationY((float) Math.toRadians(yaw)));
                     pose.mulPose(new Matrix4f().rotationX((float) Math.toRadians(pitch)));
                     pose.translate(-0.5F, -0.5F, -0.5F);
-                    if (state.getRenderShape() == RenderShape.MODEL) {
+                    // 告示牌、箱子、床、旗帜这类方块的完整模型由方块实体渲染器负责；
+                    // BlockModelRenderState 里的特殊模型渲染器会再画一遍，叠在一起就成了两个方块。
+                    if (!berDrawsWholeModel(state, blockEntity, mc)
+                            && state.getRenderShape() == RenderShape.MODEL) {
                         submitBlockModel(state, pos, pose, collector, mc);
                     }
                     submitBlockEntity(blockEntity, pose, collector, mc);
@@ -271,5 +290,82 @@ public final class BlockIconRenderer {
 
     private static float clamp(float value, float min, float max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /** 这些方块的完整模型由方块实体渲染器绘制，方块模型只应作为空占位。 */
+    private static boolean isSpecialFullBlock(BlockState state) {
+        return state.getBlock() instanceof SignBlock
+                || state.getBlock() instanceof CeilingHangingSignBlock
+                || state.getBlock() instanceof WallHangingSignBlock
+                || state.getBlock() instanceof AbstractBannerBlock
+                || state.getBlock() instanceof BedBlock
+                || state.getBlock() instanceof BellBlock
+                || state.getBlock() instanceof AbstractChestBlock<?>
+                || state.getBlock() instanceof ShulkerBoxBlock
+                || state.getBlock() instanceof ConduitBlock
+                || state.getBlock() instanceof DecoratedPotBlock
+                || state.getBlock() instanceof AbstractSkullBlock;
+    }
+
+    /**
+     * 模组方块如果模型为空、又有方块实体渲染器，说明模型只是占位，
+     * 真正的外观由实体渲染器画。此时再提交 BlockModelRenderState 会画重。
+     *
+     * <p>26.x 的特殊模型由 BlockModelRenderState 提交，床、告示牌这类方块在部分版本
+     * 已经没有方块实体渲染器，因此这里的特殊方块判断必须和渲染器存在与否绑定。
+     */
+    private static boolean berDrawsWholeModel(BlockState state, BlockEntity blockEntity, Minecraft mc) {
+        if (blockEntity == null) {
+            return false;
+        }
+        if (mc.getBlockEntityRenderDispatcher().getRenderer(blockEntity) == null) {
+            return false;
+        }
+        if (isSpecialFullBlock(state)) {
+            return true;
+        }
+        BlockStateModel model = mc.getModelManager().getBlockStateModelSet().get(state);
+        List<BlockStateModelPart> parts = new ArrayList<>();
+        model.collectParts(RandomSource.create(42L), parts);
+        for (BlockStateModelPart part : parts) {
+            if (hasQuads(part.getQuads(null))) {
+                return false;
+            }
+            for (Direction direction : Direction.values()) {
+                if (hasQuads(part.getQuads(direction))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasQuads(List<BakedQuad> quads) {
+        return quads != null && !quads.isEmpty();
+    }
+
+    /**
+     * 告示牌、箱子、楼梯这类带朝向的方块，默认把正面转向镜头。
+     * 否则打开界面时可能正对着背面，告示牌的文字会反着、支撑木棍挡在板子前面。
+     */
+    @SuppressWarnings("unchecked")
+    private static float frontYaw(BlockState state) {
+        for (Property<?> property : state.getProperties()) {
+            if (!"facing".equals(property.getName())) {
+                continue;
+            }
+            if (property.getValueClass() != Direction.class) {
+                continue;
+            }
+            Direction facing = (Direction) state.getValue((Property<Direction>) property);
+            if (!facing.getAxis().isHorizontal()) {
+                continue;
+            }
+            if (facing == Direction.SOUTH) return 0.0F;
+            if (facing == Direction.WEST) return 90.0F;
+            if (facing == Direction.NORTH) return 180.0F;
+            if (facing == Direction.EAST) return 270.0F;
+        }
+        return 0.0F;
     }
 }

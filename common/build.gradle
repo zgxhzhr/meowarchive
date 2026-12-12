@@ -21,6 +21,15 @@ dependencies {
     // Fabric and NeoForge both bundle MixinExtras, so it is safe to use it in common
     compileOnly(annotationProcessor('io.github.llamalad7:mixinextras-common:0.5.3'))
 
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.9.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.9.2'
+    // 测试源集拿不到 main 的 Minecraft 依赖，gson 与 slf4j 需要显式声明
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'org.slf4j:slf4j-api:2.0.13'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
 }
 
 configurations {
