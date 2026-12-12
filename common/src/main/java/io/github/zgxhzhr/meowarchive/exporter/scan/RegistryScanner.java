@@ -51,6 +51,12 @@ public final class RegistryScanner {
                 ItemStack stack = new ItemStack(item);
                 Target t = Target.item(id, stack);
                 fillNames(t, lang, item.getDescriptionId(), stack::getHoverName);
+                if (t.nameZh.trim().isEmpty() && t.nameEn.trim().isEmpty()) {
+                    // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                    String locKey = item.getDescriptionId();
+                    t.nameZh = locKey;
+                    t.nameEn = locKey;
+                }
                 t.creativeTab = creativeTab(item, mc);
                 t.tags = itemTags(item);
                 out.add(t);

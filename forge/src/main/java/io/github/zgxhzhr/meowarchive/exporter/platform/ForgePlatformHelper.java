@@ -38,6 +38,23 @@ public class ForgePlatformHelper implements IPlatformHelper {
                 .orElse(modId);
     }
 
+    /** 模组 jar 路径：1.16.5 的 ModList 按 modId 取文件信息，取不到就跳过。 */
+    @Override
+    public java.util.Map<String, java.util.List<Path>> modSourcePaths() {
+        java.util.Map<String, java.util.List<Path>> out = new java.util.LinkedHashMap<>();
+        for (IModInfo info : ModList.get().getMods()) {
+            try {
+                Path path = ModList.get().getModFileById(info.getModId()).getFile().getFilePath();
+                if (path != null) {
+                    out.put(info.getModId(), java.util.Collections.singletonList(path));
+                }
+            } catch (Throwable ignored) {
+                // 个别模组拿不到源文件路径，跳过
+            }
+        }
+        return out;
+    }
+
     @Override
     public boolean isDevelopmentEnvironment() {
         return !FMLLoader.isProduction();
