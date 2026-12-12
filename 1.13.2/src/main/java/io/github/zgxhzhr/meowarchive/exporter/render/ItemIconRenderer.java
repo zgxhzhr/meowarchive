@@ -89,6 +89,14 @@ public final class ItemIconRenderer {
             if (image != null && mode != ItemRenderMode.OFFSCREEN && isGui3d(mc, stack)) {
                 brighten(image, LINE_ONE_BLOCK_GAIN);
             }
+            // 诊断：读回来的像素全透明，记录首个像素与 GL 错误，便于定位
+            if (image != null && ImageUtil.blank(image)) {
+                int first = image.getRGB(0, 0);
+                String dbg = (first >>> 24) + "," + ((first >> 16) & 0xFF) + ","
+                        + ((first >> 8) & 0xFF) + "," + (first & 0xFF) + ",";
+                ExporterLog.LOG.warn("物品图标全透明: {} GLerr={} 首字节={}",
+                        stack.getItem(), GL11.glGetError(), dbg);
+            }
             return image;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);

@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
@@ -372,8 +373,21 @@ public final class ExporterScreen extends Screen {
             return;
         }
         String namespace = selected.iterator().next();
+        // 环境检查（只提示不拦截）：候选取自界面能列出的命名空间，与 1.21.1 的候选口径一致
+        List<String> candidates = new ArrayList<>();
+        for (NsEntry entry : filteredNamespaces) {
+            candidates.add(entry.id);
+        }
+        List<String> extra = RecipeExportApi.extraMods(namespace,
+                java.util.Collections.<String>emptyList(), candidates);
+        if (!extra.isEmpty()) {
+            ExporterLog.LOG.warn("目标 {} 之外还装了模组，建议移除后重导出：{}", namespace, extra);
+        }
         String result = RecipeExportApi.start(namespace);
         message = result == null ? "配方导出不可用：没有可用的提供方" : result;
+        if (!extra.isEmpty()) {
+            message += " · 提示：存在多余模组，建议移除后重导出：" + String.join(", ", extra);
+        }
     }
 
     private static boolean isHiddenNamespace(String id) {
@@ -585,9 +599,11 @@ public final class ExporterScreen extends Screen {
             int maxScroll = contentH - listH;
             int progress = Math.min(trackH - thumbH,
                     (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
-            int barX = listX + listW - 4;
-            MeowArchiveStyle.fill(pose, barX, listY + 2 + progress, barX + 2,
-                    listY + 2 + progress + thumbH, 0x66FFFFFF);
+            int barX = listX + listW - 7;
+            // 轨道 + 加粗滑块（原来 2px 半透明，小窗口下几乎看不见）
+            MeowArchiveStyle.fill(pose, barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            MeowArchiveStyle.fill(pose, barX, listY + 2 + progress, barX + 5,
+                    listY + 2 + progress + thumbH, 0xCCFFFFFF);
         }
     }
 
@@ -600,9 +616,15 @@ public final class ExporterScreen extends Screen {
             font.draw(pose, label, contentLeft, statusY, MeowArchiveStyle.ACCENT);
             int barW = contentRight - contentLeft;
             MeowArchiveStyle.fill(pose, contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = service.total() == 0 ? 0 : (int) (barW * (service.done() / (float) service.total()));
+            double fraction = service.progressFraction();
+            int filled = (int) Math.round(barW * fraction);
             MeowArchiveStyle.fill(pose, contentLeft, statusY + 11, contentLeft + filled, statusY + 17, 0xFFD0A060);
-            String detail = service.done() + " / " + service.total();
+            String detail = service.done() + " / " + service.total()
+                    + "  " + String.format(Locale.ROOT, "%.2f%%", fraction * 100.0);
+            String phase = service.phaseLabel();
+            if (!phase.isEmpty()) {
+                detail += "  · " + phase;
+            }
             List<String> log = service.recentLog();
             if (!log.isEmpty()) {
                 detail += " · " + log.get(log.size() - 1);

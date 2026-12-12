@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientPlatform;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
@@ -337,8 +338,17 @@ public final class ExporterScreen extends GuiScreen {
             return;
         }
         String namespace = selected.iterator().next();
+        // 导出前模组检查：只提示不阻断（本版本没有联动模组选择页，无法要求玩家先移除）
+        List<String> extra = RecipeExportApi.extraMods(namespace,
+                java.util.Collections.<String>emptyList(), ClientPlatform.loadedModIds());
+        if (!extra.isEmpty()) {
+            ExporterLog.LOG.warn("检测到目标之外已安装的模组：{}（配方导出继续）", extra);
+        }
         String result = RecipeExportApi.start(namespace);
         message = result == null ? "配方导出不可用：没有可用的提供方" : result;
+        if (!extra.isEmpty()) {
+            message += "（另有目标之外的模组：" + String.join(", ", extra) + "）";
+        }
     }
 
     private void cancelExport() {
@@ -577,9 +587,11 @@ public final class ExporterScreen extends GuiScreen {
             int maxScroll = contentH - listH;
             int progress = Math.min(trackH - thumbH,
                     (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
-            int barX = listX + listW - 4;
-            MeowArchiveStyle.fill(barX, listY + 2 + progress, barX + 2,
-                    listY + 2 + progress + thumbH, 0x66FFFFFF);
+            int barX = listX + listW - 7;
+            // 轨道 + 加粗滑块（原来 2px 半透明，小窗口下几乎看不见）
+            MeowArchiveStyle.fill(barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            MeowArchiveStyle.fill(barX, listY + 2 + progress, barX + 5,
+                    listY + 2 + progress + thumbH, 0xCCFFFFFF);
         }
     }
 
@@ -591,11 +603,13 @@ public final class ExporterScreen extends GuiScreen {
             fontRenderer.drawString(label, contentLeft, statusY, MeowArchiveStyle.ACCENT);
             int barW = contentRight - contentLeft;
             MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = service.total() == 0 ? 0
-                    : (int) (barW * (service.done() / (float) service.total()));
+            // 用精确浮点比例画进度条，避免只按条目数取整导致长时间停在 0%
+            double fraction = service.progressFraction();
+            int filled = (int) (barW * fraction);
             MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + filled, statusY + 17,
                     0xFFD0A060);
-            String detail = service.done() + " / " + service.total();
+            String detail = service.done() + " / " + service.total()
+                    + "  " + String.format(Locale.ROOT, "%.2f%%", fraction * 100.0);
             List<String> log = service.recentLog();
             if (!log.isEmpty()) {
                 detail += " · " + log.get(log.size() - 1);

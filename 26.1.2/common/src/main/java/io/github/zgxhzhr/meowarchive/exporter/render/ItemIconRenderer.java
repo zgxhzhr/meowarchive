@@ -60,6 +60,14 @@ public final class ItemIconRenderer {
                     (pose, collector) -> state.submit(pose, collector, FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0),
                     image -> {
                         if (image == null || ImageUtil.blank(image)) {
+                            if (image != null) {
+                                // 诊断：读回来的像素全透明；1.21.5 起走 GPU 抽象，取不到 GL 错误码
+                                int first = image.getRGB(0, 0);
+                                String dbg = (first >>> 24) + "," + ((first >> 16) & 0xFF) + ","
+                                        + ((first >> 8) & 0xFF) + "," + (first & 0xFF) + ",";
+                                ExporterLog.LOG.warn("物品图标全透明: {} GLerr={} 首字节={}",
+                                        stack.getItem(), "n/a", dbg);
+                            }
                             done.accept(null);
                         } else {
                             // 原版 3D 物品光照约 0.75 倍，立体方块略暗；只给线路一补 1.15 倍。

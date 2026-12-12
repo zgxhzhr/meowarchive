@@ -147,6 +147,18 @@ public final class ItemIconRenderer {
                     image.setRGB(x, y, (a << 24) | (r << 16) | (g << 8) | b);
                 }
             }
+            if (!any) {
+                // 诊断：读回来的像素全透明，记录首几个像素与 GL 错误，便于定位
+                StringBuilder dbg = new StringBuilder();
+                buffer.position(0);
+                byte[] head = new byte[Math.min(32, size * size * 4)];
+                buffer.get(head);
+                for (int k = 0; k < Math.min(16, head.length); k++) {
+                    dbg.append(head[k] & 0xFF).append(',');
+                }
+                ExporterLog.LOG.warn("物品图标全透明: {} GLerr={} 首字节={}",
+                        stack.getItem(), GL11.glGetError(), dbg);
+            }
             return any ? image : null;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);

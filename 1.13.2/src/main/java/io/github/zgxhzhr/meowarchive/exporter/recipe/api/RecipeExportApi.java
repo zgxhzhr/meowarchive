@@ -182,6 +182,33 @@ public final class RecipeExportApi {
         return backgroundPhase;
     }
 
+    /** 模组检查：候选仅限导出界面能列出的模组，避免出现“移除 forge”这类提示。 */
+    public interface ModCheck {
+        List<String> extra(String namespace, List<String> linked, List<String> candidates);
+    }
+
+    private static ModCheck modCheck;
+
+    public static void setModCheck(ModCheck check) {
+        modCheck = check;
+    }
+
+    /** 在候选列表范围内检查是否有目标/依赖之外的模组。 */
+    public static List<String> extraMods(String namespace, List<String> linked,
+            List<String> candidates) {
+        ModCheck check = modCheck;
+        if (check == null) {
+            return Collections.emptyList();
+        }
+        try {
+            return check.extra(namespace,
+                    linked == null ? Collections.<String>emptyList() : linked,
+                    candidates == null ? Collections.<String>emptyList() : candidates);
+        } catch (Throwable t) {
+            return Collections.emptyList();
+        }
+    }
+
     /** 是否导出动图底图；默认关闭（动图采集可能极慢）。 */
     private static volatile boolean animatedEnabled;
 

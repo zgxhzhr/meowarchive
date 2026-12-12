@@ -22,8 +22,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>助手模组（如 fork 过的 JEI）在初始化时调用 {@link #register}，把自己的实现装进来；
  * 导出机只持有 {@link RecipeExportProvider}，不引用具体模组类型。
  *
- * <p>1.16.5 的界面走同步导出：{@link #start(String)} 直接跑完并把结果文本交给界面，
- * 因此这里不提供 1.18.2 的 installStarter 回调链。
+ * <p>各版本的界面都走同步导出：{@link #start(String)} 默认直接跑完并把结果文本交给界面。
+ * 导出机（Forge 端）可以装上 {@link #installStarter} 先切原版资源包，等资源重载完成
+ * 后再调 {@link #exportNow(String)} 跑同一段同步链路。
  */
 public final class RecipeExportApi {
 
@@ -56,12 +57,33 @@ public final class RecipeExportApi {
         return PROVIDER.get();
     }
 
+    /** 导出机在初始化时安装“启动一次导出”的回调；返回给界面显示的一句话。 */
+    private static volatile java.util.function.Function<String, String> starter;
+
+    public static void installStarter(java.util.function.Function<String, String> launcher) {
+        starter = launcher;
+    }
+
     /**
-     * 启动一次配方导出（同步执行：枚举 → 映射 → 写盘 → 生成预览页）。
+     * 启动一次配方导出：装了启动回调时交给回调（Forge 端会先切原版资源包），
+     * 否则同步执行：枚举 → 映射 → 写盘 → 生成预览页。
      *
      * @return 给界面显示的一句话；不可用时返回 null
      */
     public static String start(String namespace) {
+        java.util.function.Function<String, String> s = starter;
+        if (s != null && available()) {
+            try {
+                return s.apply(namespace);
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("配方导出启动回调失败，退回同步导出：{}", t.toString());
+            }
+        }
+        return exportNow(namespace);
+    }
+
+    /** 直接同步跑一次配方导出（跳过启动回调）。 */
+    public static String exportNow(String namespace) {
         RecipeExportProvider provider = PROVIDER.get();
         if (provider == null) {
             return null;
@@ -180,6 +202,31 @@ public final class RecipeExportApi {
 
     public static boolean backgroundPhase() {
         return backgroundPhase;
+    }
+
+    /** 模组检查：候选仅限导出界面能列出的模组，避免出现“移除 forge”这类提示。 */
+    public interface ModCheck {
+        List<String> extra(String namespace, List<String> linked, List<String> candidates);
+    }
+
+    private static ModCheck modCheck;
+
+    public static void setModCheck(ModCheck check) {
+        modCheck = check;
+    }
+
+    /** 在候选列表范围内检查是否有目标/依赖之外的模组。 */
+    public static List<String> extraMods(String namespace, List<String> linked,
+                                         List<String> candidates) {
+        if (modCheck == null) {
+            return Collections.emptyList();
+        }
+        try {
+            return modCheck.extra(namespace, linked == null ? Collections.<String>emptyList() : linked,
+                    candidates == null ? Collections.<String>emptyList() : candidates);
+        } catch (Throwable t) {
+            return Collections.emptyList();
+        }
     }
 
     /** 是否导出动图底图；默认关闭（动图采集可能极慢）。 */

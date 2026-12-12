@@ -15,6 +15,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
 
 import java.awt.image.BufferedImage;
 
@@ -111,6 +112,14 @@ public final class ItemIconRenderer {
             BufferedImage image = target.read();
             if (image != null) {
                 applyBrightness(image);
+            }
+            // 诊断：读回来的像素全透明，记录首个像素与 GL 错误，便于定位
+            if (image != null && ImageUtil.blank(image)) {
+                int first = image.getRGB(0, 0);
+                String dbg = (first >>> 24) + "," + ((first >> 16) & 0xFF) + ","
+                        + ((first >> 8) & 0xFF) + "," + (first & 0xFF) + ",";
+                ExporterLog.LOG.warn("物品图标全透明: {} GLerr={} 首字节={}",
+                        stack.getItem(), GL11.glGetError(), dbg);
             }
             return image;
         } catch (Throwable t) {

@@ -541,9 +541,11 @@ public final class ExporterScreen extends GuiScreen {
             int maxScroll = contentH - listH;
             int progress = Math.min(trackH - thumbH,
                     (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
-            int barX = listX + listW - 4;
-            MeowArchiveStyle.fill(barX, listY + 2 + progress, barX + 2,
-                    listY + 2 + progress + thumbH, 0x66FFFFFF);
+            int barX = listX + listW - 7;
+            // 轨道 + 加粗滑块（原来 2px 半透明，小窗口下几乎看不见）
+            MeowArchiveStyle.fill(barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            MeowArchiveStyle.fill(barX, listY + 2 + progress, barX + 5,
+                    listY + 2 + progress + thumbH, 0xCCFFFFFF);
         }
     }
 
@@ -555,11 +557,13 @@ public final class ExporterScreen extends GuiScreen {
             fontRenderer.drawString(label, contentLeft, statusY, MeowArchiveStyle.ACCENT, false);
             int barW = contentRight - contentLeft;
             MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = service.total() == 0 ? 0
-                    : (int) (barW * (service.done() / (float) service.total()));
+            // 用精确浮点比例画进度条，避免只按条目数取整导致长时间停在 0%
+            double fraction = service.progressFraction();
+            int filled = (int) (barW * fraction);
             MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + filled, statusY + 17,
                     0xFFD0A060);
-            String detail = service.done() + " / " + service.total();
+            String detail = service.done() + " / " + service.total()
+                    + "  " + String.format(Locale.ROOT, "%.2f%%", fraction * 100.0);
             List<String> log = service.recentLog();
             if (!log.isEmpty()) {
                 detail += " · " + log.get(log.size() - 1);

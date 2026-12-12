@@ -665,6 +665,30 @@ public final class ExportService {
         return targets.size();
     }
 
+    /** 0..1 总体进度（浮点），供界面显示精确百分比。 */
+    public double progressFraction() {
+        return total() <= 0 ? 0.0 : Math.min(1.0, done() / (double) total());
+    }
+
+    /** 当前阶段名：按正在处理的条目类型给出（本版本配方导出是同步链路，没有分帧阶段）。 */
+    public String phaseLabel() {
+        if (!running || index >= targets.size()) {
+            return "";
+        }
+        switch (targets.get(index).kind) {
+            case ITEM:
+                return "物品";
+            case ENTITY:
+                return "实体";
+            case EFFECT:
+                return "效果";
+            case FLUID:
+                return "流体";
+            default:
+                return "";
+        }
+    }
+
     public int failed() {
         return failures.size();
     }
