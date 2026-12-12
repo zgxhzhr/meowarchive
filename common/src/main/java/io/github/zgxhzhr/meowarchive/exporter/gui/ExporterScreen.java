@@ -64,6 +64,9 @@ public final class ExporterScreen extends Screen {
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton animatedButton;
+    private WoodButton webpFormatButton;
+    private WoodButton gifFormatButton;
+    private String animatedFormat = ExporterConfig.FORMAT_WEBP;
     private WoodButton captureButton;
     private WoodButton offscreenButton;
     private WoodButton speedButton;
@@ -109,6 +112,7 @@ public final class ExporterScreen extends Screen {
     protected void init() {
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
+        animatedFormat = ExporterConfig.normalizeAnimatedFormat(ExporterConfig.get().animatedFormat);
         Set<String> contentNamespaces = contentNamespaces();
         List<String> domains = new ArrayList<>(contentNamespaces);
         domains.sort(String::compareTo);
@@ -268,10 +272,18 @@ public final class ExporterScreen extends Screen {
                 new TextComponent("质量优先"), () -> setVoidQuality(true))
                 .withCheckBox(voidQuality));
 
+        // 动图编码格式：WebP 无损保留半透明，GIF 兼容旧输出
+        webpFormatButton = addRenderableWidget(new WoodButton(rightX, hintY + 25, half, 20,
+                new TextComponent("动图：WebP"), () -> setAnimatedFormat(ExporterConfig.FORMAT_WEBP))
+                .withCheckBox(ExporterConfig.FORMAT_WEBP.equals(animatedFormat)));
+        gifFormatButton = addRenderableWidget(new WoodButton(rightX + rightW - half, hintY + 25, half, 20,
+                new TextComponent("动图：GIF"), () -> setAnimatedFormat(ExporterConfig.FORMAT_GIF))
+                .withCheckBox(ExporterConfig.FORMAT_GIF.equals(animatedFormat)));
+
         // 配方导出：依赖 fork 过的助手模组，缺失时不显示；独立一行放在虚空拍照选项下方
         if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.available()) {
             final Set<String> sel = selected;
-            addRenderableWidget(new WoodButton(rightX, hintY + 25, rightW, 20,
+            addRenderableWidget(new WoodButton(rightX, hintY + 50, rightW, 20,
                     new TextComponent("导出配方"), () -> {
                 String ns = sel.isEmpty() ? null : sel.iterator().next();
                 if (ns == null) {
@@ -302,6 +314,18 @@ public final class ExporterScreen extends Screen {
                 new TextComponent("打开目录"), this::openOutput));
         addRenderableWidget(new WoodButton(contentRight - closeW, actionY, closeW, 20,
                 new TextComponent("关闭"), this::onClose));
+    }
+
+    private void setAnimatedFormat(String format) {
+        animatedFormat = ExporterConfig.normalizeAnimatedFormat(format);
+        ExporterConfig.get().animatedFormat = animatedFormat;
+        ExporterConfig.save();
+        if (webpFormatButton != null) {
+            webpFormatButton.setChecked(ExporterConfig.FORMAT_WEBP.equals(animatedFormat));
+        }
+        if (gifFormatButton != null) {
+            gifFormatButton.setChecked(ExporterConfig.FORMAT_GIF.equals(animatedFormat));
+        }
     }
 
     /** 切换物品渲染方式（互斥单选），并立刻写入配置。 */
