@@ -83,6 +83,12 @@ public final class ExporterScreen extends Screen {
     private int contentLeft;
     private int contentRight;
     private int contentTop;
+
+    /** 左侧面板的两个页签：false=命名空间（模组），true=数据包。 */
+    private boolean datapackTab;
+    private final java.util.List<String> dpIds = new java.util.ArrayList<>();
+    private final java.util.List<String> dpLabels = new java.util.ArrayList<>();
+    private final java.util.List<Integer> dpCounts = new java.util.ArrayList<>();
     private int listX;
     private int listY;
     private int listW;
@@ -102,13 +108,6 @@ public final class ExporterScreen extends Screen {
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
         Set<String> contentNamespaces = contentNamespaces();
-        // 数据包（无注册物品/方块）的命名空间也要能选到：从配方里收集
-        try {
-            contentNamespaces.addAll(io.github.zgxhzhr.meowarchive.exporter.core
-                    .DatapackItemExport.namespaces());
-        } catch (Throwable ignored) {
-            // 单人以外没有配方管理器，忽略
-        }
         List<String> domains = new ArrayList<>(contentNamespaces);
         Collections.sort(domains);
         // 一个模组可能注册多个命名空间，甚至在一个 jar 里打包多个模块（每个模块单独注册），
@@ -140,6 +139,7 @@ public final class ExporterScreen extends Screen {
             entry.ids.add(domain);
         }
         namespaces.addAll(groups.values());
+        buildDatapackEntries();
         if (contentNamespaces.contains("minecraft")) {
             NsEntry vanilla = new NsEntry("minecraft", "Minecraft");
             vanilla.ids.add("minecraft");
@@ -333,12 +333,7 @@ public final class ExporterScreen extends Screen {
         int startW = Math.max(90, contentRight - contentLeft - closeW - openW - cancelW - gap * 3);
         startButton = addRenderableWidget(new WoodButton(contentLeft, actionY, startW, 20,
                 Component.literal("开始导出"), this::start));
-        addRenderableWidget(new WoodButton(contentLeft, actionY - 24, startW, 20,
-                Component.literal("数据包导出…"), () -> {
-                    if (minecraft != null) {
-                        minecraft.setScreen(new DatapackScreen(this));
-                    }
-                }));
+
         addRenderableWidget(new WoodButton(contentLeft + startW + gap, actionY, cancelW, 20,
                 Component.literal("中断导出"), this::cancelExport));
         addRenderableWidget(new WoodButton(contentLeft + startW + gap + cancelW + gap, actionY, openW, 20,
@@ -398,6 +393,44 @@ public final class ExporterScreen extends Screen {
     private static boolean isHiddenNamespace(String id) {
         return "minecraft".equals(id) || "java".equals(id) || "forge".equals(id)
                 || "fml".equals(id) || "mcp".equals(id) || id.startsWith("fabric");
+    }
+
+    /** 预先算好数据包页签的内容：命名空间 + 显示名 + 可导出物品数，按数量降序。 */
+    private void buildDatapackEntries() {
+        dpIds.clear();
+        dpLabels.clear();
+        dpCounts.clear();
+        java.util.List<String> all;
+        try {
+            all = new java.util.ArrayList<>(io.github.zgxhzhr.meowarchive.exporter.core
+                    .DatapackItemExport.namespaces());
+        } catch (Throwable t) {
+            return;
+        }
+        java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        for (String ns : all) {
+            int n = 0;
+            try {
+                n = io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport
+                        .collect(ns).size();
+            } catch (Throwable ignored) {
+                // 取不到就是 0
+            }
+            counts.put(ns, n);
+        }
+        all.sort((a, b) -> Integer.compare(counts.get(b), counts.get(a)));
+        for (String ns : all) {
+            dpIds.add(ns);
+            dpCounts.add(counts.get(ns));
+            String name;
+            try {
+                name = NamespaceIndex.displayName(ns);
+            } catch (Throwable t) {
+                name = ns;
+            }
+            dpLabels.add(name == null || name.isBlank() || name.equals(ns)
+                    ? ns : name + " (" + ns + ")");
+        }
     }
 
     private void start() {
@@ -526,12 +559,29 @@ public final class ExporterScreen extends Screen {
         MeowArchiveStyle.centered(graphics, font, title.getString(), width / 2, panelY + 9, MeowArchiveStyle.HEADER_COLOR);
         MeowArchiveStyle.separator(graphics, panelX + 10, panelX + panelW - 10, panelY + 25);
 
-        // 分区标题
-        graphics.text(font, "命名空间", listX, contentTop, MeowArchiveStyle.HEADER_COLOR, false);
-        String count = "已选 " + selected.size() + " · " + rows.size() + " 行 / "
-                + namespaces.size() + " 组";
-        graphics.text(font, count, listX + listW - font.width(count), contentTop,
-                MeowArchiveStyle.SUBTEXT_COLOR, false);
+        // 分区标题：两个页签，切换下方列表内容
+        String tabNs = "命名空间";
+        String tabDp = "数据包";
+        int tabDpX = listX + font.width(tabNs) + 16;
+        graphics.text(font, tabNs, listX, contentTop,
+                datapackTab ? MeowArchiveStyle.SUBTEXT_COLOR : MeowArchiveStyle.HEADER_COLOR, false);
+        graphics.text(font, tabDp, tabDpX, contentTop,
+                datapackTab ? MeowArchiveStyle.HEADER_COLOR : MeowArchiveStyle.SUBTEXT_COLOR, false);
+        // 选中页签下加一条高亮线
+        int lineX = datapackTab ? tabDpX : listX;
+        int lineW = font.width(datapackTab ? tabDp : tabNs);
+        graphics.fill(lineX, contentTop + 10, lineX + lineW, contentTop + 11,
+                MeowArchiveStyle.HEADER_COLOR);
+        if (!datapackTab) {
+            String count = "已选 " + selected.size() + " · " + rows.size() + " 行 / "
+                    + namespaces.size() + " 组";
+            graphics.text(font, count, listX + listW - font.width(count), contentTop,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+        } else {
+            String hint = dpIds.size() + " 个数据包";
+            graphics.text(font, hint, listX + listW - font.width(hint), contentTop,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+        }
         graphics.text(font, "导出选项", rightX, contentTop, MeowArchiveStyle.HEADER_COLOR, false);
 
         renderList(graphics, mouseX, mouseY);
@@ -553,6 +603,10 @@ public final class ExporterScreen extends Screen {
 
     private void renderList(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         Font font = this.font;
+        if (datapackTab) {
+            renderDatapackList(graphics, mouseX, mouseY);
+            return;
+        }
         graphics.fill(listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
         graphics.outline(listX, listY, listW, listH, 0x558B5A2B);
 
@@ -614,6 +668,33 @@ public final class ExporterScreen extends Screen {
         }
     }
 
+    /** 数据包页签：一行一个数据包，右侧显示可导出物品数。 */
+    private void renderDatapackList(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        Font font = this.font;
+        graphics.fill(listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
+        graphics.outline(listX, listY, listW, listH, 0x558B5A2B);
+        if (dpIds.isEmpty()) {
+            graphics.text(font, "没有发现数据包", listX + 8, listY + 8,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+            return;
+        }
+        graphics.enableScissor(listX, listY, listX + listW, listY + listH);
+        int shown = Math.min(dpIds.size(), listH / ROW_H);
+        for (int row = 0; row < shown; row++) {
+            int rowY = listY + row * ROW_H;
+            if (MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY)) {
+                graphics.fill(listX, rowY, listX + listW, rowY + ROW_H - 1,
+                        MeowArchiveStyle.ROW_HOVER);
+            }
+            graphics.text(font, dpLabels.get(row), listX + 8, rowY + 5,
+                    MeowArchiveStyle.TEXT_COLOR, false);
+            String n = dpCounts.get(row) + " 个物品";
+            graphics.text(font, n, listX + listW - font.width(n) - 8, rowY + 5,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+        }
+        graphics.disableScissor();
+    }
+
     private void renderStatus(GuiGraphicsExtractor graphics) {
         Font font = this.font;
         ExportService service = ExportService.get();
@@ -667,6 +748,39 @@ public final class ExporterScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mouseX = event.x();
         double mouseY = event.y();
+        // 页签点击（在列表标题行）
+        Font tabFont = this.font;
+        String tabNs = "命名空间";
+        int tabDpX = listX + tabFont.width(tabNs) + 16;
+        if (mouseY >= contentTop - 3 && mouseY <= contentTop + 13) {
+            if (mouseX >= listX && mouseX <= listX + tabFont.width(tabNs) + 6) {
+                datapackTab = false;
+                return true;
+            }
+            if (mouseX >= tabDpX - 6 && mouseX <= tabDpX + tabFont.width("数据包") + 6) {
+                if (!datapackTab) {
+                    buildDatapackEntries();
+                }
+                datapackTab = true;
+                return true;
+            }
+        }
+        // 数据包页签：点一行即开始导出
+        if (datapackTab && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
+            int row = (int) ((mouseY - listY) / ROW_H);
+            if (row >= 0 && row < dpIds.size() && row < listH / ROW_H) {
+                if (ExportService.get().isRunning()) {
+                    message = "已有任务在运行";
+                } else {
+                    ExporterConfig.save();
+                    String err = io.github.zgxhzhr.meowarchive.exporter.core
+                            .DatapackItemExport.start(dpIds.get(row));
+                    message = err == null ? ("数据包导出已开始：" + dpIds.get(row)) : err;
+                }
+                return true;
+            }
+            return true;
+        }
         if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             int row = (int) ((mouseY - listY) / ROW_H);
             int idx = scroll + row;
