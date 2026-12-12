@@ -56,6 +56,10 @@ public final class Target {
     public ResourceLocation stillTexture;
     /** 流体：着色（ARGB），-1 表示未知。 */
     public int fluidColor = -1;
+    /** 流体变体标识（数据组件 NBT/SNBT），只对流体的变体条目有值。 */
+    public String fluidVariant = "";
+    /** 该变体的 tint 色；-1 表示沿用流体默认色。 */
+    public int fluidTint = -1;
     /** 流体：实际使用的图标来源（cube / texture / bucket / 空）。 */
     public String fluidIconSource = "";
     /** 流体：流动贴图（立方体侧面），取不到时为 null。 */
