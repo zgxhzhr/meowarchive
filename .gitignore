@@ -21,3 +21,6 @@ build
 # other
 eclipse
 run
+
+# 离线构建用的本地依赖（体积大，不进版本库）
+libs/*.jar
