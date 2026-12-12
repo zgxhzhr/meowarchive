@@ -41,6 +41,25 @@ neoForge {
 
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
+configurations {
+    // 无损 WebP 编解码库：运行时平铺进模组 jar，编译期不依赖
+    webpEmbed
+}
+
+dependencies {
+    webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
+}
+
+jar {
+    from({ configurations.webpEmbed.collect { zipTree(it) } }) {
+        exclude 'META-INF/MANIFEST.MF'
+        exclude 'META-INF/*.SF'
+        exclude 'META-INF/*.DSA'
+        exclude 'META-INF/*.RSA'
+        exclude 'META-INF/maven/**'
+    }
+}
+
 // Implement mcgradleconventions loader attribute
 def loaderAttribute = Attribute.of('io.github.mcgradleconventions.loader', String)
 ['apiElements', 'runtimeElements', 'sourcesElements', 'javadocElements'].each { variant ->

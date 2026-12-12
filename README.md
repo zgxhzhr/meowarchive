@@ -2,7 +2,7 @@
 
 Minecraft **26.4 / Fabric 与 NeoForge** 模组：在游戏内导出物品、方块、实体、BUFF/DEBUFF、流体的图标与数据，JSON 字段按模组资料页展示需要导出。导出功能只在客户端运行；因为模组注册了物品「喵呜机」，它不是纯客户端模组。
 
-MIT License。
+Mozilla Public License 2.0（MPL-2.0）。
 
 ## 功能
 
@@ -170,6 +170,6 @@ docs/         JSON 字段说明与架构设计
 
 ## 许可
 
-- 本仓库代码：MIT，见 [LICENSE](LICENSE)。
-- 物品贴图 `assets/meowarchive/textures/item/miao_wu_ji.png` 为项目作者自制素材，随本仓库以 MIT 授权。
+- 本仓库代码：MPL-2.0，见 [LICENSE](LICENSE)。
+- 物品贴图 `assets/meowarchive/textures/item/miao_wu_ji.png` 为项目作者自制素材，随本仓库以 MPL-2.0 授权。
 - Fabric API 为运行时依赖，不打包。
