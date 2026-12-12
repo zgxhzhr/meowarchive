@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.AnimatedIconRenderer;
+import io.github.zgxhzhr.meowarchive.exporter.render.ItemAnimationRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
@@ -199,10 +200,12 @@ public final class ExportService {
         }
         if (capturing) {
             // 回读回调依赖后续帧提交命令；窗口最小化等情况下可能永远等不到，超时后放弃该尺寸
-            if (++captureFrames > 600) {
+            int limit = ItemAnimationRenderer.isRunning() ? 2400 : 600;
+            if (++captureFrames > limit) {
                 ExporterLog.LOG.warn("捕获超时，放弃 {} size={}", currentLabel, captureSize);
                 captureGen++;
                 capturing = false;
+                ItemAnimationRenderer.cancel();
                 advanceSafely(targets.get(index));
             }
             return;
@@ -255,20 +258,27 @@ public final class ExportService {
                 if (gen != captureGen) {
                     return;
                 }
-                capturing = false;
                 if (image != null && !ImageUtil.blank(image)) {
                     target.icons.put(size, image);
                     writePng(target, size, image, "");
                 } else {
                     skippedSizes.add(target.id + "#" + size);
                 }
-                if (target.kind == Target.Kind.ITEM) {
-                    // 平面动画物品额外导出 GIF，静态 PNG 仍保留作兜底
-                    exportAnimated(target, size);
+                if (target.kind == Target.Kind.ITEM && ExporterConfig.get().animatedIcons
+                        && !target.animatedGifs.containsKey(size)) {
+                    // 平面动画物品额外导出动图，静态 PNG 仍保留作兜底；
+                    // 逐帧渲染是异步回调链，结束后才释放 capturing
+                    startItemAnimation(target, size, gen);
+                } else {
+                    if (target.kind == Target.Kind.ITEM) {
+                        animReport.add(target.id + " @" + size + " -> 动图开关关闭");
+                    }
+                    capturing = false;
                 }
             } catch (Throwable t) {
                 captureGen++;
                 capturing = false;
+                ItemAnimationRenderer.cancel();
                 recordTargetError(target, "capture", t);
                 finalizeTarget(target);
             }
@@ -533,32 +543,31 @@ public final class ExportService {
         }
     }
 
-    /** 平面动画物品：合成 GIF 落盘并缓存字节，供 JSON / 预览页直接内嵌。 */
-    private void exportAnimated(Target target, int size) {
-        if (!ExporterConfig.get().animatedIcons) {
-            animReport.add(target.id + " @" + size + " -> 动图开关关闭");
-            return;
-        }
-        if (target.animatedGifs.containsKey(size)) {
-            return;
-        }
+    /** 平面动画物品：逐帧走原版渲染路径采集，完成后写动图并缓存字节。 */
+    private void startItemAnimation(Target target, int size, long gen) {
         StringBuilder reason = new StringBuilder();
-        try {
-            AnimatedIconRenderer.AnimatedIcon icon = AnimatedIconRenderer.render(target.stack, size, reason);
-            animReport.add(target.id + " @" + size + " -> " + reason);
-            if (icon == null) {
-                return;
-            }
-            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
-            if (writeGif(target, size, gif)) {
-                target.animatedGifs.put(size, gif);
-                log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
-            }
-        } catch (Throwable t) {
-            animReport.add(target.id + " @" + size + " -> 异常：" + t);
-            recordTargetError(target, "animated", t);
-            ExporterLog.LOG.warn("GIF 导出失败: {}", target.id, t);
-        }
+        ItemAnimationRenderer.renderAsync(target.stack, size, request.itemRenderMode, reason,
+                icon -> {
+                    try {
+                        if (gen != captureGen) {
+                            capturing = false;
+                            return;
+                        }
+                        animReport.add(target.id + " @" + size + " -> " + reason);
+                        if (icon != null) {
+                            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
+                            if (writeGif(target, size, gif)) {
+                                target.animatedGifs.put(size, gif);
+                                log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
+                            }
+                        }
+                    } catch (Throwable t) {
+                        animReport.add(target.id + " @" + size + " -> 异常：" + t);
+                        recordTargetError(target, "animated", t);
+                        ExporterLog.LOG.warn("GIF 导出失败: {}", target.id, t);
+                    }
+                    capturing = false;
+                });
     }
 
     /** 动画流体：逐帧合成 still + flowing 的立体图标并写 GIF。 */
@@ -655,6 +664,7 @@ public final class ExportService {
             return;
         }
         resetCaptureBackend();
+        ItemAnimationRenderer.cancel();
         running = false;
         request = null;
     }
@@ -676,6 +686,7 @@ public final class ExportService {
         }
         log.add("失败：" + message);
         resetCaptureBackend();
+        ItemAnimationRenderer.cancel();
         running = false;
         request = null;
     }
