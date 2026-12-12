@@ -8,6 +8,7 @@ import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -70,9 +71,10 @@ public final class ExporterScreen extends Screen {
     private WoodButton vanillaItemButton;
     private WoodButton offscreenItemButton;
     private WoodButton startButton;
-    private int hintY;
     private int itemModeLabelY;
     private int entityModeLabelY;
+    /** 右侧选项纵向空间不足时置 true：不建控件，只画提示。 */
+    private boolean tooSmall;
 
     private int panelX;
     private int panelY;
@@ -129,8 +131,10 @@ public final class ExporterScreen extends Screen {
             selected.add(namespaces.get(0).id);
         }
 
-        panelW = Math.min(560, width - 32);
-        panelH = height - 32;
+        // 自适应：屏幕 92% 宽 / 94% 高，并保证最小可用尺寸。
+        // GUI 缩放 4 时可用宽度只有 ~317 单位，固定 560 会被裁掉。
+        panelW = Math.min(width - 20, Math.max(280, (int) Math.round(width * 0.92)));
+        panelH = Math.min(height - 20, Math.max(150, (int) Math.round(height * 0.94)));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
         contentLeft = panelX + PAD;
@@ -156,99 +160,130 @@ public final class ExporterScreen extends Screen {
         });
         refreshNamespaces();
 
-        int y = contentTop + 13;
-        modeButton = addButton(new WoodButton(rightX, y, rightW, 20, modeLabel(), () -> {
-            switch (mode) {
-                case FULL:
-                    mode = ExportMode.JSON_ONLY;
-                    break;
-                case JSON_ONLY:
-                    mode = ExportMode.ICONS_ONLY;
-                    break;
-                default:
-                    mode = ExportMode.FULL;
-                    break;
-            }
-            modeButton.setMessage(modeLabel());
-        }));
-
-        int half = (rightW - 8) / 2;
-        itemsButton = addButton(new WoodButton(rightX, y + 25, half, 20, "物品 / 方块", () -> {
-            items = !items;
-            itemsButton.setChecked(items);
-        }).withCheckBox(items));
-        entitiesButton = addButton(new WoodButton(rightX + rightW - half, y + 25, half, 20, "实体", () -> {
-            entities = !entities;
-            entitiesButton.setChecked(entities);
-        }).withCheckBox(entities));
-        effectsButton = addButton(new WoodButton(rightX, y + 50, half, 20, "效果", () -> {
-            effects = !effects;
-            effectsButton.setChecked(effects);
-        }).withCheckBox(effects));
-        fluidsButton = addButton(new WoodButton(rightX + rightW - half, y + 50, half, 20, "流体", () -> {
-            fluids = !fluids;
-            fluidsButton.setChecked(fluids);
-        }).withCheckBox(fluids));
-
-        size32Button = addButton(new WoodButton(rightX, y + 75, half, 20, "32×32", () -> {
-            size32 = !size32;
-            size32Button.setChecked(size32);
-        }).withCheckBox(size32));
-        size128Button = addButton(new WoodButton(rightX + rightW - half, y + 75, half, 20, "128×128", () -> {
-            size128 = !size128;
-            size128Button.setChecked(size128);
-        }).withCheckBox(size128));
-
-        addButton(new WoodButton(rightX, y + 100, half, 20, "单个图标…", () ->
-                Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
-        animatedButton = addButton(new WoodButton(rightX + rightW - half, y + 100, half, 20, "动图导出", () -> {
-            animated = !animated;
-            ExporterConfig.get().animatedIcons = animated;
-            ExporterConfig.save();
-            animatedButton.setChecked(animated);
-        }).withCheckBox(animated));
-
-        int resetW = 40;
-        brightX = rightX;
-        brightY = y + 125;
-        brightW = rightW - resetW - 4;
-        addButton(new WoodButton(rightX + rightW - resetW, y + 125, resetW, 20, "默认", () -> {
-            ExporterConfig.get().iconBrightness = DEFAULT_BRIGHTNESS;
-            ExporterConfig.save();
-        }));
-
-        // 物品渲染方式：二选一（单选），组标题画在按钮上方
+        // 右侧选项按可用高度压缩：大 GUI 缩放下固定 20px 行高会和底部状态/操作区重叠。
+        // 亮度滑条固定 22px、两条分组标题各 10px，其余 8 行（有配方导出时多一行）按剩余空间取 10~20px。
         itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
-        itemModeLabelY = y + 149;
-        int itemModeY = y + 159;
-        vanillaItemButton = addButton(new WoodButton(rightX, itemModeY, half, 20,
-                ItemRenderMode.VANILLA.label,
-                () -> setItemRenderMode(ItemRenderMode.VANILLA))
-                .withCheckBox(itemRenderMode == ItemRenderMode.VANILLA));
-        offscreenItemButton = addButton(new WoodButton(rightX + rightW - half, itemModeY, half, 20,
-                ItemRenderMode.OFFSCREEN.label,
-                () -> setItemRenderMode(ItemRenderMode.OFFSCREEN))
-                .withCheckBox(itemRenderMode == ItemRenderMode.OFFSCREEN));
-
-        // 实体渲染方式：二选一（单选），组标题画在按钮上方
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
-        entityModeLabelY = y + 183;
-        int modeY = y + 193;
-        captureButton = addButton(new WoodButton(rightX, modeY, half, 20, EntityRenderMode.VOID.label,
-                () -> setEntityRenderMode(EntityRenderMode.VOID))
-                .withCheckBox(entityRenderMode == EntityRenderMode.VOID));
-        offscreenButton = addButton(new WoodButton(rightX + rightW - half, modeY, half, 20,
-                EntityRenderMode.OFFSCREEN.label,
-                () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
-                .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN));
-        hintY = modeY + 23;
         voidQuality = ExporterConfig.get().voidCaptureQuality;
-        speedButton = addButton(new WoodButton(rightX, hintY, half, 20, "速度优先",
-                () -> setVoidQuality(false))
-                .withCheckBox(!voidQuality));
-        qualityButton = addButton(new WoodButton(rightX + rightW - half, hintY, half, 20, "质量优先",
-                () -> setVoidQuality(true))
-                .withCheckBox(voidQuality));
+        int recipeRow = RecipeExportApi.available() ? 1 : 0;
+        int rows = 8 + recipeRow;
+        int labels = 2;
+        int rowGap = height >= 340 ? 5 : 2;
+        int sliderH = 22;
+        int labelH = 10;
+        int rowTop = contentTop + 13;
+        int rowAvail = statusY - 6 - rowTop;
+        int fixed = sliderH + labels * labelH + (rows + labels) * rowGap;
+        int rowH = Math.max(10, Math.min(20, (rowAvail - fixed) / rows));
+        tooSmall = rowAvail < rows * 10 + fixed;
+        int half = (rightW - 8) / 2;
+        if (!tooSmall) {
+            int y = rowTop;
+            modeButton = addButton(new WoodButton(rightX, y, rightW, rowH, modeLabel(), () -> {
+                switch (mode) {
+                    case FULL:
+                        mode = ExportMode.JSON_ONLY;
+                        break;
+                    case JSON_ONLY:
+                        mode = ExportMode.ICONS_ONLY;
+                        break;
+                    default:
+                        mode = ExportMode.FULL;
+                        break;
+                }
+                modeButton.setMessage(modeLabel());
+            }));
+            y += rowH + rowGap;
+
+            // 配方导出：提供方未注册（Fabric 端或未进世界）时不显示入口
+            if (recipeRow == 1) {
+                addButton(new WoodButton(rightX, y, rightW, rowH, "导出配方", this::exportRecipes));
+                y += rowH + rowGap;
+            }
+
+            itemsButton = addButton(new WoodButton(rightX, y, half, rowH, "物品 / 方块", () -> {
+                items = !items;
+                itemsButton.setChecked(items);
+            }).withCheckBox(items));
+            entitiesButton = addButton(new WoodButton(rightX + rightW - half, y, half, rowH, "实体", () -> {
+                entities = !entities;
+                entitiesButton.setChecked(entities);
+            }).withCheckBox(entities));
+            y += rowH + rowGap;
+
+            effectsButton = addButton(new WoodButton(rightX, y, half, rowH, "效果", () -> {
+                effects = !effects;
+                effectsButton.setChecked(effects);
+            }).withCheckBox(effects));
+            fluidsButton = addButton(new WoodButton(rightX + rightW - half, y, half, rowH, "流体", () -> {
+                fluids = !fluids;
+                fluidsButton.setChecked(fluids);
+            }).withCheckBox(fluids));
+            y += rowH + rowGap;
+
+            size32Button = addButton(new WoodButton(rightX, y, half, rowH, "32×32", () -> {
+                size32 = !size32;
+                size32Button.setChecked(size32);
+            }).withCheckBox(size32));
+            size128Button = addButton(new WoodButton(rightX + rightW - half, y, half, rowH, "128×128", () -> {
+                size128 = !size128;
+                size128Button.setChecked(size128);
+            }).withCheckBox(size128));
+            y += rowH + rowGap;
+
+            addButton(new WoodButton(rightX, y, half, rowH, "单个图标…", () ->
+                    Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
+            animatedButton = addButton(new WoodButton(rightX + rightW - half, y, half, rowH, "动图导出", () -> {
+                animated = !animated;
+                ExporterConfig.get().animatedIcons = animated;
+                ExporterConfig.save();
+                animatedButton.setChecked(animated);
+            }).withCheckBox(animated));
+            y += rowH + rowGap;
+
+            int resetW = 40;
+            brightX = rightX;
+            brightY = y;
+            brightW = rightW - resetW - 4;
+            addButton(new WoodButton(rightX + rightW - resetW, y + (sliderH - rowH) / 2, resetW, rowH, "默认", () -> {
+                ExporterConfig.get().iconBrightness = DEFAULT_BRIGHTNESS;
+                ExporterConfig.save();
+            }));
+            y += sliderH + rowGap;
+
+            // 物品渲染方式：二选一（单选），组标题画在按钮上方
+            itemModeLabelY = y;
+            y += labelH;
+            vanillaItemButton = addButton(new WoodButton(rightX, y, half, rowH,
+                    ItemRenderMode.VANILLA.label,
+                    () -> setItemRenderMode(ItemRenderMode.VANILLA))
+                    .withCheckBox(itemRenderMode == ItemRenderMode.VANILLA));
+            offscreenItemButton = addButton(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    ItemRenderMode.OFFSCREEN.label,
+                    () -> setItemRenderMode(ItemRenderMode.OFFSCREEN))
+                    .withCheckBox(itemRenderMode == ItemRenderMode.OFFSCREEN));
+            y += rowH + rowGap;
+
+            // 实体渲染方式：二选一（单选），组标题画在按钮上方
+            entityModeLabelY = y;
+            y += labelH;
+            captureButton = addButton(new WoodButton(rightX, y, half, rowH, EntityRenderMode.VOID.label,
+                    () -> setEntityRenderMode(EntityRenderMode.VOID))
+                    .withCheckBox(entityRenderMode == EntityRenderMode.VOID));
+            offscreenButton = addButton(new WoodButton(rightX + rightW - half, y, half, rowH,
+                    EntityRenderMode.OFFSCREEN.label,
+                    () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
+                    .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN));
+            y += rowH + rowGap;
+
+            // 虚空拍照位置：速度优先=固定位置（原行为），质量优先=每次换槽位
+            speedButton = addButton(new WoodButton(rightX, y, half, rowH, "速度优先",
+                    () -> setVoidQuality(false))
+                    .withCheckBox(!voidQuality));
+            qualityButton = addButton(new WoodButton(rightX + rightW - half, y, half, rowH, "质量优先",
+                    () -> setVoidQuality(true))
+                    .withCheckBox(voidQuality));
+        }
 
         int gap = 8;
         int closeW = 72;
@@ -298,6 +333,20 @@ public final class ExporterScreen extends Screen {
         if (qualityButton != null) {
             qualityButton.setChecked(quality);
         }
+    }
+
+    /**
+     * 导出配方：只针对当前选中的第一个命名空间，且要求已进入世界。
+     * 本版本没有槽位几何与 GUI 底图，产物只有 {@code <ns>_recipes.json}。
+     */
+    private void exportRecipes() {
+        if (selected.isEmpty()) {
+            message = "至少选择一个命名空间";
+            return;
+        }
+        String namespace = selected.iterator().next();
+        String result = RecipeExportApi.start(namespace);
+        message = result == null ? "配方导出不可用：没有可用的提供方" : result;
     }
 
     private void cancelExport() {
@@ -435,12 +484,18 @@ public final class ExporterScreen extends Screen {
 
         renderList(mouseX, mouseY);
         renderStatus();
-        renderBrightnessSlider(mouseX, mouseY);
-        // 渲染方式的分组标题：物品、实体各自一组，效果不理想时可以切换
-        font.draw(MeowArchiveStyle.clamp(font, "物品", rightW), rightX, itemModeLabelY,
-                MeowArchiveStyle.SUBTEXT_COLOR);
-        font.draw(MeowArchiveStyle.clamp(font, "实体", rightW), rightX, entityModeLabelY,
-                MeowArchiveStyle.SUBTEXT_COLOR);
+
+        if (tooSmall) {
+            font.draw(MeowArchiveStyle.clamp(font, "界面高度不足，请降低 GUI 缩放", rightW),
+                    rightX, contentTop + 13, MeowArchiveStyle.DANGER);
+        } else {
+            renderBrightnessSlider(mouseX, mouseY);
+            // 渲染方式的分组标题：物品、实体各自一组，效果不理想时可以切换
+            font.draw(MeowArchiveStyle.clamp(font, "物品", rightW), rightX, itemModeLabelY,
+                    MeowArchiveStyle.SUBTEXT_COLOR);
+            font.draw(MeowArchiveStyle.clamp(font, "实体", rightW), rightX, entityModeLabelY,
+                    MeowArchiveStyle.SUBTEXT_COLOR);
+        }
 
         super.render(mouseX, mouseY, partialTick);
     }
@@ -566,7 +621,8 @@ public final class ExporterScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button == 0 && MeowArchiveStyle.inRect(brightX, brightY, brightW, 22, mouseX, mouseY)) {
+        if (!tooSmall && button == 0
+                && MeowArchiveStyle.inRect(brightX, brightY, brightW, 22, mouseX, mouseY)) {
             brightnessDragging = true;
             applyBrightnessMouse(mouseX);
             return true;

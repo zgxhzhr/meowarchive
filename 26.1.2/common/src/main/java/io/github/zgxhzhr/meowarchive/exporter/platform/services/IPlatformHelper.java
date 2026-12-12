@@ -56,6 +56,15 @@ public interface IPlatformHelper {
         return fluidSprite(fluid, false);
     }
 
+    /**
+     * 流体的变体描述（如药水的各种 potion_contents）。
+     * 每个元素为 {@code Object[]{String variantSnbt, Integer tint, Object fluidStack}}。
+     * 默认无变体；平台实现按需返回。
+     */
+    default java.util.List<Object[]> fluidVariants(Fluid fluid) {
+        return java.util.List.of();
+    }
+
     /** 流体输出着色（ARGB）；未知返回 -1。 */
     default int fluidTint(Fluid fluid) {
         try {

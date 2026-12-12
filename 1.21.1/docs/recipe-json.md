@@ -6,17 +6,20 @@
 
 ```
 <outputDir>/<命名空间>/<命名空间>_recipes.json
-<outputDir>/<命名空间>/<命名空间>_recipes_preview.html   （人工检查用，不是数据源）
+<outputDir>/<命名空间>/<命名空间>_guis.json             （GUI 底图与画面变体）
+<outputDir>/<命名空间>/guis/<hash>.png|gif              （底图文件，由 guis.json 引用）
+<outputDir>/<命名空间>/<命名空间>_animated-report.txt   （底图动图判定明细）
+<outputDir>/<命名空间>/<命名空间>_recipes_preview.html  （人工检查用，不是数据源）
 ```
 
-`outputDir` 默认 `meowarchive-export`，可在 `config/meowarchive.json` 修改。
+`outputDir` 默认 `meowarchive-export`，可在 `config/meowarchive.json` 修改。配方导出的 JSON 使用 `INLINE` 布局：配方行只保留资产键，底图本体放在 `guis.json` 与 `guis/` 目录。
 
 ## 格式
 
 **JSONL**：一行一个 JSON 对象，一行就是一条配方。不是 JSON 数组，逐行解析即可。
 
 - 行内键顺序固定，便于 diff 与人工抽查
-- 空值和"不适用"字段**整个省略**，不写 `null`、不写空串（例外见各字段说明）
+- "不适用"的可选字段（如 `shapeless`、`variant`、`backgroundAnim`）整个省略，不写 `null`；`name`、`englishName`、`machine` 这类结构字段即使为空也保留
 - 编码 UTF-8
 
 ## 顶层字段
@@ -25,17 +28,21 @@
 |---|---|---|
 | `kind` | string | 恒为 `"recipe"`，与物品/实体文件区分 |
 | `targets` | string[] | 本条配方命中了目标命名空间的哪些物品（排序去重），供站点按物品归档 |
-| `recipeId` | string | 稳定 id，格式 `类别uid#内容签名前8位`，见下 |
+| `recipeId` | string | 助手模组给出的配方 id，格式 `类别uid#内容签名前8位`，见下 |
+| `stableKey` | string | 与注册顺序无关的稳定键，`rk:` + 12 位哈希，见下 |
+| `type` | string | 配方类型 id（如 `minecraft:crafting_shaped`），缺失时不写 |
 | `shapeless` | boolean | 有序/无序，`null` 时不写 |
 | `machine` | object | 合成机器，见下 |
 | `outputs` | object[] | 产出，见下 |
 | `inputs` | object[] | 输入，见下 |
-| `slots` | object[] | 画面上的槽位几何 + 该槽里的物品，见下 |
+| `slots` | object[] | 画面上的槽位几何 + 该槽里的物品；出现 `gui` 时省略，见下 |
 | `texts` | object[] | 类别自己画上去的文字（如"20%"、"EU/t"） |
 | `background` | string | 干净底图（不含物品）的资产键 |
-| `backgroundData` | string | `inline` 布局下的底图 base64（PNG） |
-| `preview` | string | 物品图层的资产键（完整图 − 底图） |
-| `previewData` | string | `inline` 布局下的物品图层 base64 |
+| `backgroundAnim` | string | 底图动图（GIF）的资产键，仅动画底图才有 |
+| `backgroundFrames` | int | 动图帧数，与 `backgroundAnim` 同时出现 |
+| `gui` | string | 所属 GUI 的语义 id；出现时不再写 `slots`，几何到 `guis.json` 里按 id 查 |
+| `textLayer` | string | 文字层资产键（透明底，只含文字像素） |
+| `textLayerData` | string | `inline` 布局下的文字层 base64 |
 | `processingTime` | int | 加工时间（ticks），仅在 >0 且来自 `raw` |
 | `cookingTime` | int | 烹饪时间（ticks），同上 |
 | `experience` | float | 经验值，同上 |
@@ -62,8 +69,12 @@ create:mixing#1a2b3c4d
 ```
 
 - 前缀是**配方类别**（哪个机器/合成逻辑），不是产物命名空间
-- 后缀由输入输出内容哈希而来，**同一配方跨运行稳定**，可用于增量对比
+- 后缀由助手模组生成，可能包含注册顺序信息；**跨运行比对请用 `stableKey`**
 - 不保证全局唯一：两条内容完全相同的配方会得到同一个 id（这通常也正是"同一个配方"）
+
+### `stableKey`
+
+`rk:` 加 12 位十六进制哈希，由「配方类型 + 排序后的输入/产出 + 规范化后的 `raw`」派生，与注册顺序无关，跨导出稳定。用途是增量比对与站点侧匹配；`recipeId` 仍保留，便于追溯助手模组内部的原始身份。
 
 ## `machine`
 
@@ -90,6 +101,7 @@ create:mixing#1a2b3c4d
 | `count` | int | 数量 |
 | `fluid` | string | 流体 id（如 `create:potion`），仅流体产出 |
 | `amount` | int | 流体数量（mB），仅流体产出 |
+| `variant` | string | 流体变体标识（数据组件 SNBT），仅带变体的流体产出 |
 | `chance` | double | 产出概率 0–1；**等于 1 时省略**，出现即表示可能失败 |
 | `weight` | double | 权重，仅 >0 时写出 |
 | `chanceText` | string | 概率的原始展示文本（如 `20%`），来自类别绘制 |
@@ -109,14 +121,16 @@ create:mixing#1a2b3c4d
 | `item` | `registerName`、`name`、`englishName`、`count`、`itemTags` | 具体物品 |
 | `tag` | `tag`、`count`、`candidates` | 矿物词典/标签，`candidates` 是展开后的全部候选物品 id |
 | `any` | `count`、`candidates` | 多选一但无标签，候选来自 `candidates` |
-| `fluid` | `fluid`、`amount` | 流体输入 |
+| `fluid` | `fluid`、`amount`、`variant` | 流体输入；`variant` 为数据组件 SNBT，无变体时不写 |
 | `energy` | `amount`、`unit` | 能量输入（如 `EU`） |
 
 `tag` / `any` 型**不写** `registerName`/`name`/`englishName`——它代表一组可能，写单个物品名会误导。
 
 ## `slots[]`
 
-槽位是独立单元，自带"这个格子里是什么"；图标见 `inputs`/`outputs` 的 `icon32`：
+槽位几何按布局归并到 `<命名空间>_guis.json`，配方行出现 `gui` 时**不再写 `slots`**；只有拿不到底图、没有 GUI 记录的配方才在行内保留 `slots`。
+
+`guis.json` 的 `slots[]` 只含几何（`role`/`index`/`x`/`y`/`w`/`h`），物品信息看 `inputs`/`outputs` 与 `gui` 里的 `items`（机器催化剂）。行内兜底的 `slots[]` 会额外带物品，字段如下：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -146,12 +160,25 @@ create:mixing#1a2b3c4d
 
 ## 图片字段
 
-- `background`：**干净底图**，只有底板/箭头/格子框，没有物品
-- `preview`：**物品图层**，等于"完整图 − 底图"，四周透明
+配方行只保留引用，图片本体在 `guis.json` 与 `guis/`：
 
-把两者按左上角对齐叠加，得到的画面就是游戏内该配方原位渲染的结果。这也是本格式解决"物品与格子错位"的方式：不依赖坐标摆放，靠像素差合成。
+- `background`：**干净底图**的资产键（只有底板/箭头/格子框，没有物品），同时是 `guis.json` 里 `variants[].hash` 的取值
+- `backgroundAnim` / `backgroundFrames`：该底图存在动画时，指向 GIF 资产并给出帧数
+- `textLayer` / `textLayerData`：文字图层，透明底、只含游戏字体渲染出的文字像素，供预览页叠加
 
-`inline` 布局把图片 base64 直接写进每一行（字段名加 `Data` 后缀），文件较大但自包含；`sidecar` 布局把图片放进单独的资产文件，行内只留资产键。
+`<命名空间>_guis.json` 每行一个布局：
+
+| 字段 | 说明 |
+|---|---|
+| `kind` | 恒为 `"gui"` |
+| `id` | 语义 id，`gui:<type>:<宽>x<高>:<布局哈希>`，跨导出稳定 |
+| `type` | 配方类型 id |
+| `width` / `height` | 底图像素尺寸 |
+| `slots` | 槽位几何（`index`/`role`/`x`/`y`/`w`/`h`），不含物品 |
+| `name` / `items` | 机器显示名与该类别的催化剂物品 id（无催化剂时省略） |
+| `variants` | 画面变体数组：`hash`（内容哈希，等于配方行的 `background`）、`file`（`guis/<hash>.png` 或 `.gif`）、`data`（base64）、动图另有 `animated` 与 `frames` |
+
+同一布局的不同画面归到同一条 GUI 记录下，配方行通过 `gui` 找到布局、通过 `background` 命中具体变体。`guis/` 目录是可直接取用的 PNG/GIF，`data` 便于下游一次性读取。
 
 ## `raw`
 
@@ -204,9 +231,9 @@ create:mixing#1a2b3c4d
 | `outputs[].icon32` | Goety 1895 / 1895 |
 | `outputs[].chance` | 仅含概率的配方（Create 全量 104 条） |
 | `texts` | Goety 720 条记录（如 `总灵魂消耗: 2000`、`仪式时间: 10 sec`） |
-| `slots[].item` | 有物品的槽位才写（空槽不写） |
+| `gui` | 有底图的记录全部填充；槽位几何随之移入 `<ns>_guis.json` |
+| `backgroundAnim` / `backgroundFrames` | 仅类别本身有动画的底图 |
 | `machine.catalysts` | 注册了催化物的类别全部填充 |
-| `preview` / `previewData` | 全部记录（物品图层，保留） |
 ## 预览页里的 JSON
 
 预览页每张卡片的"原始 JSON"与 `<ns>_recipes.json` 的行**字段完全一致**，
@@ -220,9 +247,13 @@ create:mixing#1a2b3c4d
   "kind": "recipe",
   "targets": [],
   "recipeId": "minecraft:crafting#83cb10b3",
+  "stableKey": "rk:5c1e0d7a9b24",
+  "type": "minecraft:crafting_shapeless",
+  "shapeless": true,
   "machine": {
     "categoryId": "minecraft:crafting",
     "name": "合成",
+    "englishName": "",
     "namespace": "minecraft",
     "modName": "Minecraft",
     "source": "vanilla",
@@ -235,15 +266,9 @@ create:mixing#1a2b3c4d
     {"slot": 4, "kind": "tag", "tag": "minecraft:wool", "count": 1,
      "candidates": ["minecraft:white_wool", "minecraft:orange_wool", "..."]}
   ],
-  "slots": [
-    {"role": "INPUT", "index": 4, "x": 21, "y": 48, "w": 48, "h": 48,
-     "item": "minecraft:white_wool", "name": "白色羊毛", "count": 1}
-  ],
+  "gui": "gui:minecraft:crafting_shapeless:176x166:1a2b3c4d",
   "texts": [],
   "background": "bg:6aa0172664f30558",
-  "backgroundData": "<base64>",
-  "preview": "bg:8e3657f889c6e03c",
-  "previewData": "<base64>",
   "category": "misc",
   "raw": {"type": "minecraft:crafting_shapeless", "category": "misc", "...": "..."},
   "hidden": false,
@@ -267,10 +292,8 @@ create:mixing#1a2b3c4d
 | `textLayerData` | string | `inline` 布局下的文字层 base64 |
 
 文字层等于"保留文字、抑制物品的渲染 − 底图"，只含文字像素（游戏字体、颜色、描边）。
-它与图标一样是独立资产：
-
-- `inline` 布局：内嵌 `textLayerData`
-- `sidecar` 布局：独立的 PNG 文件，行内只留 `textLayer` 键
+当前实装固定使用 `INLINE` 布局，文字层 base64 直接写在 `textLayerData`；
+`textLayer` 保留资产键，便于将来切换侧车布局。
 
 `texts[]` 与本字段并存：要**可编辑的文字**用 `texts[]`（内容 + 坐标），
 要**像素级外观**用文字层图。两者由同一遍渲染产生，位置一致。

@@ -125,6 +125,8 @@ public final class RegistryScanner {
                     t.bucket = new ItemStack(bucket);
                 }
                 fillFluidNames(t, lang, id);
+                // 流体变体（如药水的各个药水类型）：同一流体按变体再展开若干条
+                java.util.List<Object[]> variants = Services.PLATFORM.fluidVariants(fluid);
                 t.stillTexture = Services.PLATFORM.fluidStillTexture(fluid);
                 if (t.stillTexture == null) {
                     t.stillTexture = guessStillTexture(fluid);
@@ -136,9 +138,59 @@ public final class RegistryScanner {
                     t.fluidColor = 0xFF3F76E4;
                 }
                 out.add(t);
+                // 变体条目：同 id，但带变体标识与各自 tint
+                for (Object[] v : variants) {
+                    Target vt = Target.fluid(id, fluid);
+                    vt.bucket = t.bucket;
+                    vt.nameZh = t.nameZh;
+                    vt.nameEn = t.nameEn;
+                    vt.stillTexture = t.stillTexture;
+                    vt.flowingTexture = t.flowingTexture;
+                    vt.fluidColor = t.fluidColor;
+                    vt.fluidVariant = v.length > 0 && v[0] != null ? v[0].toString() : "";
+                    // 变体名字：基础流体名 + 药水名，避免全部显示为"药水"
+                    String potionKey = potionNameKey(vt.fluidVariant);
+                    if (potionKey != null) {
+                        String zh = resolve(lang.zh, potionKey);
+                        String en = resolve(lang.en, potionKey);
+                        if (!zh.isBlank()) {
+                            vt.nameZh = t.nameZh + "（" + zh + "）";
+                        }
+                        if (!en.isBlank()) {
+                            vt.nameEn = t.nameEn + " (" + en + ")";
+                        }
+                    }
+                    if (v.length > 1 && v[1] instanceof Integer tint) {
+                        vt.fluidTint = tint;
+                        // 变体自带颜色：图标与 color 字段都用它
+                        vt.fluidColor = tint;
+                    }
+                    out.add(vt);
+                }
             }
         }
         return out;
+    }
+
+    /** 从变体标识里取出药水 id，转成原版的药水名翻译键；不是药水变体时返回 null。 */
+    private static String potionNameKey(String variant) {
+        if (variant == null || variant.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("potion[\\\"']?\\s*[:=]\\s*[\\\"']?([a-z0-9_.-]+:[a-z0-9_./-]+)")
+                .matcher(variant);
+        String full;
+        if (m.find()) {
+            full = m.group(1);
+        } else if (variant.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) {
+            // 旧版本没有数据组件，变体标识直接就是药水注册名
+            full = variant;
+        } else {
+            return null;
+        }
+        String path = full.contains(":") ? full.substring(full.indexOf(':') + 1) : full;
+        return "item.minecraft.potion.effect." + path;
     }
 
     /** 流体没有统一的 descriptionId：依次试 fluid / block / 桶物品，最后用注册名转写。 */

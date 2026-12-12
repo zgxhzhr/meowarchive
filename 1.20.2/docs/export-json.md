@@ -1,0 +1,103 @@
+# 导出 JSON
+
+物品、实体、流体文件为 JSON Lines（每行一个对象，UTF-8）；效果文件是一个缩进良好的 JSON 数组。
+
+
+## Items — `<namespace>/<namespace>_items.json`
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string | `zh_cn`，缺失时回退 `en_us`；英文名在 `englishName` |
+| `englishName` | string | `en_us` |
+| `registerName` | string | `namespace:path` |
+| `type` | string | `Block` or `Item` |
+| `maxStacksSize` | int | default stack size |
+| `maxDurability` | int | 0 if not damageable |
+| `CreativeTabName` | string | display name, `未知` if unknown |
+| `OredictList` | string | `[tag1,tag2]` string form |
+| `smallIcon` | string | base64 PNG 32×32; empty in JSON-only mode |
+| `largeIcon` | string | base64 PNG 128×128; empty in JSON-only mode |
+
+## Entities — `<namespace>/<namespace>_entities.json`
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string | `zh_cn`，缺失时回退 `en_us` |
+| `Englishname` | string | capital `E` |
+| `mod` | string | namespace |
+| `registerName` | string | `namespace:path` |
+| `Icon` | string | base64 PNG 128×128 |
+| `IconSmall` | string | base64 PNG 32×32 |
+| `iconSource` | string | `render` / empty |
+| `noVisual` | bool | true when nothing rendered |
+| `suspect` | bool | true when quality check failed |
+| `suspectReason` | string | only when `suspect` |
+| `renderer` | string | renderer class, when known |
+
+## Effects — `<namespace>/<namespace>_effects.json` (JSON array)
+
+该文件是一个完整的 JSON 数组，而不是每行一条。
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string | `zh_cn`，缺失时回退 `en_us`；都没有写空串 |
+| `Englishname` | string | `en_us` |
+| `mod` | string | namespace |
+| `registerName` | string | `namespace:path` |
+| `category` | string | site-facing `BUFF` / `DEBUFF` |
+| `effectCategory` | string | registry `BENEFICIAL` / `HARMFUL` / `NEUTRAL` |
+| `color` | int | effect color |
+| `instant` | bool | instant effect |
+| `Icon` | string | base64 PNG 128×128 |
+| `IconSmall` | string | base64 PNG 32×32 |
+| `iconSource` | string | always `sprite` |
+| `iconMode` | string | always `nearest` |
+| `iconColorCount` | int | actual colors in 128 icon |
+| `iconExpectedColorCount` | int | colors in source texture |
+| `nameSource` | string | `zh_cn` / `en_us` / `none` |
+| `warnings` | array | currently empty |
+
+Mapping to site import:
+
+```text
+name         → name
+Englishname  → ename
+registerName → regname
+category     → category
+(static)     → type: "BUFF/DEBUFF"
+IconSmall    → icon32
+Icon         → icon128
+```
+
+## Fluids — `<namespace>/<namespace>_fluids.json` (this project's extension)
+
+只导出 source 流体（`fluid.isSource(defaultFluidState())` 为真的条目）。
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string | `zh_cn`，缺失时回退 `en_us`，再退回注册名转写 |
+| `Englishname` | string | `en_us`，缺失时按注册名转写 |
+| `mod` | string | namespace |
+| `registerName` | string | `namespace:path` |
+| `color` | int | 平台给出的 ARGB 着色，`-1` 表示未知；变体条目优先取变体自身 tint |
+| `variant` | string | 变体标识（NBT SNBT，药水即 `{Potion:"…"}`）；无变体时整个字段省略 |
+| `bucket` | string | 对应桶物品 id，无桶为空串 |
+| `stillTexture` | string | 静止纹理 id（如 `block/water_still`），无则空串 |
+| `flowingTexture` | string | 流动纹理 id（立方体侧面），无则空串 |
+| `Icon` | string | base64 PNG 128×128，立体方块（顶面静止贴图 + 侧面流动贴图） |
+| `IconSmall` | string | base64 PNG 32×32 |
+| `iconSource` | string | `cube`（立体方块）/ `texture` / `bucket` / 空；立体渲染失败时退回平面图 |
+| `iconMode` | string | always `nearest` |
+| `IconStill` | string | base64 PNG 128×128，保留的平面图（静止贴图优先，无贴图退回桶） |
+| `IconStillSmall` | string | base64 PNG 32×32 |
+| `stillIconSource` | string | 平面图来源：`texture` / `bucket` / 空 |
+
+带 NBT 的流体（1.20.2 典型是药水）按变体各出一行：注册名相同，`name` 在原名后附加变体名（如「药水（治疗）」），`variant` 记录 NBT SNBT，`color` 取变体自身的 tint。没有变体的流体不写 `variant`。
+
+## 配方 — `<namespace>/<namespace>_recipes.json`
+
+配方为 JSONL，字段、GUI 引用的解析方式与底图资产说明见 [recipe-json.md](recipe-json.md)。
+
+## 物品的组件变体
+
+外观由数据组件决定的物品会展开为多行，行间以 `registerName` 的后缀区分（`<path>_<变体名>`），JSON 不额外写组件字段；无法枚举组件值时不展开。

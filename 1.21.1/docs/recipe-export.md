@@ -1,7 +1,7 @@
 # 配方导出设计稿
 
 > 目标版本：Minecraft 1.21.1 / NeoForge 优先，Fabric 紧随
-> 状态：设计稿，先不写代码
+> 状态：设计稿；实装与本文的差异见 §10，产物字段以 `recipe-json.md` 为准
 > 上位文档：`architecture.md`（本稿是它的 v1.1 章节展开）
 
 ---
@@ -242,6 +242,8 @@
 
 #### 落地形态：默认单文件双段
 
+> 实装已偏离本节：当前固定 `INLINE`，且底图按布局归并进 `<ns>_guis.json`，不使用 `kind:"asset"` 行。以 §10 与 `recipe-json.md` 为准。
+
 | 形态 | 结构 | 启用条件 |
 |---|---|---|
 | **A 单文件双段（默认）** | 同一个 JSONL：前 N 行 `"kind":"asset"`，其余 `"kind":"recipe"` | 保住了「一个文件搞定」的初衷，站点只需能读一个文件；仍可流式 |
@@ -419,17 +421,21 @@
 - `IRecipeSlotDrawable.getRect()` 只有在**画过一次之后**才有效，提前读会拿到空值或重复值
 - `layout.setPosition(-2000)` 会把整张图画到画布外，不能用来规避悬停判定
 
-### schema 的实际形态
+### schema 的实际形态（2026-12-12 更新）
 
-- 新增 `preview`（含物品的完整配方图）与 `background`（干净底板）两个字段，键分别是 `preview:<hash16>` / `bg:<hash16>`
-- 默认落地形态为 `INLINE`：每行自带 base64，不产出 `kind:"asset"` 行
-- `slots[].x/y` 是**预览图像素坐标**，即 `scale·gui + PADDING`
+- 底图不再内嵌在配方行：配方行只写 `gui` 引用与 `background` 键，底图本体在 `<ns>_guis.json` 与 `guis/` 目录
+- GUI 采用「稳定语义 id + 画面变体」结构：同一布局一条 GUI 记录，不同画面放进 `variants`
+- 默认落地形态为 `INLINE`，但内嵌的是文字层与 `guis.json` 里的 `data`，不再产出 `kind:"asset"` 行
+- 新增 `stableKey`（`rk:` + 哈希），与注册顺序无关，用于跨导出比对
+- 配方行可只写 `gui` 而不写 `slots`；槽位几何统一在 GUI 记录里
+- 底图动图默认关闭：确认页开关或 `force-animated.txt` 强制指定，产出 `<ns>_animated-report.txt`
+- 导出前默认临时停用全部资源包（`-Dmeowarchive.forceVanilla=false` 可关闭），避免第三方材质影响底图
 - 产出物必须命中"本次导出的物品集合"才导出；JEI 自造示例配方（id 形如 `minecraft:/…`）与 `minecraft:anvil` 类别整体跳过
 
 ### 未完成
 
 - REI 适配器
-- `englishName` 与 `machine.englishName`（需接语言索引）
-- `hidden` 可见性判定
-- 接 `targets`/job/事件流/`status.json`
+- `machine.englishName` 通常为空（类别标题只有一份本地化）
+- `hidden` 可见性判定（当前恒为 `false`）
+- 配方导出未接入 job / `events.jsonl` / `status.json`，只能界面或 `jei_export.txt` 触发
 - Fabric 平台

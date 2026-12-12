@@ -1,6 +1,6 @@
 # Meow Archive Exporter
 
-Minecraft **26.2 / Fabric 与 NeoForge** 模组：在游戏内导出物品、方块、实体、BUFF/DEBUFF 的图标与数据，JSON 字段按模组资料页展示需要导出。导出功能只在客户端运行；因为模组注册了物品「喵呜机」，它不是纯客户端模组。
+Minecraft **26.2 / Fabric 与 NeoForge** 模组：在游戏内导出物品、方块、实体、BUFF/DEBUFF、流体的图标与数据，JSON 字段按模组资料页展示需要导出。导出功能只在客户端运行；因为模组注册了物品「喵呜机」，它不是纯客户端模组。
 
 MIT License。
 
@@ -11,8 +11,10 @@ MIT License。
 - 技术性实体（中英文名都缺失，如内部辅助实体）直接跳过，不写入 JSON
 - BUFF / DEBUFF 图标：直接读取 `textures/mob_effect/<id>.png` 原图，NEAREST 放大，并校验颜色数
 - 物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 为每行一条的 JSON
-- 效果 `<ns>/<ns>_effects.json` 为缩进的 JSON 数组，字段见源码注释
-- 预览页 `<ns>/preview.html`：单文件、图标内嵌，可筛选/搜索，点卡片复制注册名
+- 效果 `<ns>/<ns>_effects.json` 为缩进的 JSON 数组，字段见 `docs/export-json.md`
+- 流体 `<ns>/<ns>_fluids.json` 为本仓库扩展：只导 source 流体；主图标是立体方块（顶面静止贴图 + 侧面流动贴图，自动取动画首帧），无静止贴图时退回桶物品；平面图标另存 `IconStill`；药水等带数据组件的流体按变体各出一行，`variant` 记录组件 SNBT
+- 配方 `<ns>/<ns>_recipes.json`（JSONL）与 `<ns>/<ns>_guis.json`（GUI 底图与变体）：仅在 NeoForge 端、且安装了配套的 JEI 时可用，详见「配方导出」
+- 预览页 `<ns>/preview.html`：单文件、图标内嵌，可筛选/搜索，点卡片复制注册名；配方另有 `<ns>_recipes_preview.html`
 - 失败、无可见模型与可疑条目写入 `failures.txt`，`status.json` 同步列出注册名与原因
 - 进度、日志、错误都在界面内显示
 
@@ -31,7 +33,7 @@ MIT License。
 | 完整导出（JSON + 图标） | 渲染图标、写 `<namespace>/icons` PNG，并写出 JSON |
 | 只导出 JSON | 不写 PNG/GIF 文件；图标仍会按 32/128 渲染，并以 base64 内嵌到 JSON 的图标字段，同时生成预览页 |
 | 只导出图标 | 只写 `<namespace>/icons` PNG，不写 JSON |
-| 导出单个图标 | 打开条目搜索列表，选一个物品/实体/效果，只导它的图 |
+| 导出单个图标 | 打开条目搜索列表，选一个物品/实体/效果/流体，只导它的图 |
 
 ### 输出
 
@@ -45,10 +47,15 @@ meowarchive-export/
    ├─ <namespace>_items.json     物品，每行一条 JSON
    ├─ <namespace>_entities.json  实体，每行一条 JSON
    ├─ <namespace>_effects.json   效果，JSON 数组
-   ├─ <namespace>_fluids.json    流体，每行一条 JSON
+   ├─ <namespace>_fluids.json    流体，每行一条 JSON（含变体）
+   ├─ <namespace>_recipes.json   配方，每行一条 JSON（仅在配方导出时生成）
+   ├─ <namespace>_guis.json      GUI 底图与画面变体（仅在配方导出时生成）
+   ├─ <namespace>_animated-report.txt  配方底图动图判定明细
    ├─ preview.html               单文件预览页，图标内嵌
-   └─ icons/<path>_32.png
-      icons/<path>_128.png
+   ├─ <namespace>_recipes_preview.html  配方预览页
+   ├─ icons/<path>_32.png
+   ├─ icons/<path>_128.png
+   └─ guis/<hash>.png|gif        配方底图与动图（由 guis.json 引用）
 ```
 
 ### 自动导出
@@ -89,6 +96,39 @@ meowarchive-export/
 
 自动配置只覆盖本次运行的内存值，不会写回 `config/meowarchive.json`。
 
+## 配方导出
+
+配方导出把「这个物品是怎么来的」导成数据：每条配方一行 JSON，附带干净的 GUI 底图与画面变体。它需要读取助手模组的配方枚举与界面绘制，因此有额外前提：
+
+- **仅 NeoForge 端实现**；Fabric 端没有配方导出。
+- 需要安装**配套的 JEI 构建**（本仓库不打包、不作为编译依赖）。未安装时界面不显示「导出配方」按钮，自动化侧按「没有可用的配方导出提供方」处理。
+- 必须在已进入世界的客户端里运行；配方与图标一样依赖运行时注册表。
+
+### 入口
+
+1. `/meowarchive` 打开导出界面，左侧选中要导出的命名空间；
+2. 点「导出配方」进入确认页；若该模组的配方依赖别家模组的机器或合成逻辑，在列表中勾选那些模组，它们不会被命名空间过滤掉；
+3. 确认页顶部是「导出动图底图」开关，**默认关闭**（动画底图采集可能极慢）；点确认后开始。
+4. 导出分三阶段推进：扫描图案 → 采集底图 → 渲染配方，进度与当前条目显示在界面上，完成后聊天栏给出条数、跳过数、失败数与预览页文件名。
+
+无界面触发：在游戏目录放 `jei_export.txt`，首行为命名空间，第二行为可选条数上限，第三行为可选的联动模组（逗号分隔），第四行写 `gui` 表示只导底图。触发文件读取后即删除。也可以用 `/meowarchive rei <namespace>` 直接开始。
+
+### 产物
+
+```text
+<namespace>_recipes.json        每条配方一行，字段见 docs/recipe-json.md
+<namespace>_guis.json           每个布局一行：槽位几何、机器、底图变体（PNG/GIF 的 base64）
+guis/<hash>.png|gif             底图文件，由 guis.json 的 file 字段引用
+<namespace>_animated-report.txt 底图动图判定明细
+<namespace>_recipes_preview.html 配方预览页
+```
+
+配方行不再内嵌整张底图，只保留 `gui` 与 `background` 引用；底图按布局归并，同一布局的不同画面作为 `variants` 挂在同一条 GUI 记录下。
+
+### 动图
+
+动画底图默认不采集。先跑一次静态导出，查看 `<namespace>_animated-report.txt`（制表符分隔：`底图 id / 类别 / 帧数 / static|animated`），把需要动的底图 id 或整个类别写进同目录的 `force-animated.txt`（UTF-8，每行一条，`#` 开头为注释），再导一次即可；未被指定的底图仍走静态快速路径。
+
 ## 构建
 
 需要 JDK 25。仓库采用 MultiLoader 结构，已实现 Fabric 与 NeoForge 客户端。
@@ -114,6 +154,7 @@ build-logic/  构建约定插件
 common/       与加载器无关的导出逻辑（扫描、离屏渲染、JSON 写出、界面）
 fabric/       Fabric 入口、命令、平台服务实现
 neoforge/     NeoForge 入口、命令、平台服务实现
+docs/         JSON 字段说明与架构设计
 ```
 
 图标渲染基于当前版本的提交节点管线：新建 RGBA 纹理、以正交投影提交物品/实体模型、GPU 异步回读后转 PNG；
@@ -125,7 +166,7 @@ neoforge/     NeoForge 入口、命令、平台服务实现
 - 实体渲染器如果依赖乘客、坐骑、特殊 AI 状态，可能渲染不出来，会在数据里标记。
 - 末影龙这类翼展远大于身高的实体按最长边适配，图中会偏扁。
 - 物品图标取默认 ItemStack，不导出 NBT / 组件变体。
-- 配方、附魔暂不导出。
+- 配方导出仅在 NeoForge 端、且安装配套 JEI 时可用；它不参与 job 文件与自动导出，只能从界面、`/meowarchive rei` 或 `jei_export.txt` 触发。附魔暂不导出。
 
 ## 许可
 

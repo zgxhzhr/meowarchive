@@ -46,6 +46,7 @@ meowarchive-export/
    ├─ <namespace>_entities.json  实体，每行一条 JSON
    ├─ <namespace>_effects.json   效果，JSON 数组
    ├─ <namespace>_fluids.json    流体，每行一条 JSON
+   ├─ <namespace>_recipes.json   配方，每行一条 JSON（点「导出配方」才产出）
    ├─ preview.html               单文件预览页，图标内嵌
    └─ icons/<path>_32.png
       icons/<path>_128.png
@@ -158,7 +159,12 @@ src/main/resources/  META-INF/mods.toml、语言文件（JSON）、模型与贴�
 - 实体渲染器如果依赖乘客、坐骑、特殊 AI 状态，可能渲染不出来，会在数据里标记。
 - 1.13 取消了物品元数据，同一注册名的变体（药水、附魔书等）按 NBT 区分为独立条目，`metadata` 字段固定写损伤值（通常为 0）。
 - 1.13 移除了矿物词典，`OredictList` 固定输出 `[]`。
-- 配方、附魔暂不导出。
+- 配方只在 Forge 客户端导出，产物是 `<ns>/<ns>_recipes.json`（JSONL）。
+- 配方导出只含配方本身（类型、机器类别、产出、输入），且需要先进入世界，因为数据来自客户端的配方管理器。
+- 配方缺槽位几何、GUI 底图、文字层与预览页：这几项依赖助手模组（fork 过的 JEI）按类别绘制布局，1.13.2 没有这条链路，属已知缺口。
+- 1.13.2 的 `ForgeRegistries` 没有配方序列化器注册表，配方类型 id 取序列化器自带的注册名，个别模组返回 `unknown`。
+- 流体变体不导出：1.13~1.16 没有数据组件，流体也没有"变体"概念（药水不是流体），`color` 仍取流体自身的 tint。
+- 附魔暂不导出。
 
 ## 许可
 
