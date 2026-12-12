@@ -64,6 +64,12 @@ public final class RegistryScanner {
                                     id.getPath() + "_" + variant.label());
                     Target t = Target.item(variantId, variantStack);
                     fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
+                    if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
+                        // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                        String locKey = item.getDescriptionId();
+                        t.nameZh = locKey;
+                        t.nameEn = locKey;
+                    }
                     t.creativeTab = creativeTab(item, mc);
                     t.tags = variantStack.getTags()
                             .map(TagKey::location)

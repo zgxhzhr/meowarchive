@@ -4,7 +4,7 @@ import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
-import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import io.github.zgxhzhr.meowarchive.exporter.scan.NamespaceIndex;
 import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -27,9 +27,8 @@ import java.util.TreeSet;
 /**
  * 单条图标导出：图标网格 + 搜索 + 类型选择 + 命名空间选择。
  *
- * <p>物品直接渲染物品图标（与原版物品栏一致），流体显示桶、效果显示颜色块，
- * 实体优先显示刷怪蛋。命名空间不是浮层下拉，而是在网格区域就地展开列表，
- * 避免物品图标渲染批次盖住浮层。
+ * <p>物品直接渲染物品图标（与原版物品栏一致），效果显示颜色块，实体优先显示刷怪蛋。
+ * 命名空间不是浮层下拉，而是在网格区域就地展开列表，避免物品图标渲染批次盖住浮层。
  */
 public final class TargetPickerScreen extends Screen {
     private static final int CELL = 20;
@@ -68,9 +67,6 @@ public final class TargetPickerScreen extends Screen {
     private int cols;
     private int rows;
     private int actionY;
-    private int nsX;
-    private int nsY;
-    private int nsW;
 
     public TargetPickerScreen(Screen parent, ExportRequest template) {
         super(Component.literal("选择要导出的条目"));
@@ -96,33 +92,24 @@ public final class TargetPickerScreen extends Screen {
         int contentW = contentRight - contentLeft;
 
         namespaceNames.clear();
-        Map<String, String> modIdByLower = new HashMap<>();
-        for (String id : Services.PLATFORM.loadedModIds()) {
-            modIdByLower.put(id.toLowerCase(Locale.ROOT), id);
-        }
         for (Target target : all) {
             String ns = target.namespace();
             if (namespaceNames.containsKey(ns)) {
                 continue;
             }
-            String modId = modIdByLower.get(ns.toLowerCase(Locale.ROOT));
-            namespaceNames.put(ns, modId == null ? ns : Services.PLATFORM.modName(modId));
+            namespaceNames.put(ns, NamespaceIndex.displayName(ns));
         }
         rebuildNamespaces();
 
         search = addRenderableWidget(new EditBox(font, contentLeft, panelY + 33,
                 contentW, 16, Component.literal("搜索")));
-        search.setHint(Component.literal("搜索中文名、英文名或注册名…"));
         search.setMaxLength(128);
         search.setResponder(text -> {
             scroll = 0;
             refresh();
         });
 
-        nsX = contentLeft;
-        nsY = panelY + 53;
-        nsW = contentW;
-        nsButton = addRenderableWidget(new WoodButton(nsX, nsY, nsW, 20, nsLabel(), () -> {
+        nsButton = addRenderableWidget(new WoodButton(contentLeft, panelY + 53, contentW, 20, nsLabel(), () -> {
             nsOpen = !nsOpen;
             nsScroll = 0;
         }));
@@ -365,10 +352,7 @@ public final class TargetPickerScreen extends Screen {
 
     private void renderIcon(GuiGraphics graphics, Target target, int x, int y) {
         switch (target.kind) {
-            case ITEM -> {
-                graphics.renderItem(target.stack, x, y);
-                graphics.renderItemDecorations(font, target.stack, x, y);
-            }
+            case ITEM -> graphics.renderItem(target.stack, x, y);
             case FLUID -> {
                 if (target.bucket != null && !target.bucket.isEmpty()) {
                     graphics.renderItem(target.bucket, x, y);
