@@ -144,6 +144,8 @@ public final class RegistryScanner {
                     t.bucket = new ItemStack(bucket);
                 }
                 fillFluidNames(t, lang, id);
+                // 流体变体（如药水的各个 potion_contents）：同一流体按组件再展开若干条
+                java.util.List<Object[]> variants = Services.PLATFORM.fluidVariants(fluid);
                 t.stillTexture = Services.PLATFORM.fluidStillTexture(fluid);
                 if (t.stillTexture == null) {
                     t.stillTexture = guessStillTexture(fluid);
@@ -155,6 +157,21 @@ public final class RegistryScanner {
                     t.fluidColor = 0xFF3F76E4;
                 }
                 out.add(t);
+                // 变体条目：同 id，但带组件标识与各自 tint
+                for (Object[] v : Services.PLATFORM.fluidVariants(fluid)) {
+                    Target vt = Target.fluid(id, fluid);
+                    vt.bucket = t.bucket;
+                    vt.nameZh = t.nameZh;
+                    vt.nameEn = t.nameEn;
+                    vt.stillTexture = t.stillTexture;
+                    vt.flowingTexture = t.flowingTexture;
+                    vt.fluidColor = t.fluidColor;
+                    vt.fluidVariant = v.length > 0 && v[0] != null ? v[0].toString() : "";
+                    if (v.length > 1 && v[1] instanceof Integer tint) {
+                        vt.fluidTint = tint;
+                    }
+                    out.add(vt);
+                }
             }
         }
         return out;

@@ -84,4 +84,50 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
             return -1;
         }
     }
+
+    /**
+     * 流体变体：药水这类"同一流体 + 不同数据组件"的流体，按注册表里的药水各展开一条。
+     * 通过反射调用模组的静态工厂，编译期不依赖 Create；探测失败返回空列表。
+     */
+    @Override
+    public java.util.List<Object[]> fluidVariants(net.minecraft.world.level.material.Fluid fluid) {
+        try {
+            var id = net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fluid);
+            if (!"potion".equals(id.getPath())) {
+                return java.util.List.of();
+            }
+            Class<?> handler = Class.forName(
+                    "com.simibubi.create.content.fluids.potion.PotionFluidHandler");
+            Class<?> contentsType = net.minecraft.world.item.alchemy.PotionContents.class;
+            Class<?> bottleType = Class.forName(
+                    "com.simibubi.create.content.fluids.potion.PotionFluid");
+            Object regular = null;
+            for (Object constant : bottleType.getEnumConstants()) {
+                if (String.valueOf(constant).equalsIgnoreCase("REGULAR")) {
+                    regular = constant;
+                    break;
+                }
+            }
+            if (regular == null) {
+                return java.util.List.of();
+            }
+            var method = handler.getMethod("getFluidFromPotion", contentsType, bottleType, int.class);
+            java.util.List<Object[]> out = new java.util.ArrayList<>();
+            for (var potion : net.minecraft.core.registries.BuiltInRegistries.POTION.asHolderIdMap()) {
+                net.minecraft.world.item.alchemy.PotionContents contents =
+                        new net.minecraft.world.item.alchemy.PotionContents(potion);
+                Object stack = method.invoke(null, contents, regular, 1000);
+                if (stack == null) {
+                    continue;
+                }
+                String variant = "{minecraft:potion_contents:{potion:\""
+                        + potion.unwrapKey().map(k -> k.location().toString()).orElse("")
+                        + "\"}}";
+                out.add(new Object[]{variant, contents.getColor(), stack});
+            }
+            return out;
+        } catch (Throwable t) {
+            return java.util.List.of();
+        }
+    }
 }
