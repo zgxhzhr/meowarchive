@@ -102,6 +102,13 @@ public final class ExporterScreen extends Screen {
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
         Set<String> contentNamespaces = contentNamespaces();
+        // 数据包（无注册物品/方块）的命名空间也要能选到：从配方里收集
+        try {
+            contentNamespaces.addAll(io.github.zgxhzhr.meowarchive.exporter.core
+                    .DatapackItemExport.namespaces());
+        } catch (Throwable ignored) {
+            // 单人以外没有配方管理器，忽略
+        }
         List<String> domains = new ArrayList<>(contentNamespaces);
         Collections.sort(domains);
         // 一个模组可能注册多个命名空间，甚至在一个 jar 里打包多个模块（每个模块单独注册），
@@ -115,7 +122,19 @@ public final class ExporterScreen extends Screen {
             String key = owner == null ? "ns:" + domain : "owner:" + owner.key;
             NsEntry entry = groups.get(key);
             if (entry == null) {
-                entry = new NsEntry(key, owner == null ? domain : owner.name);
+                String label = owner == null ? domain : owner.name;
+                if (owner == null) {
+                    try {
+                        String modName = io.github.zgxhzhr.meowarchive.exporter.platform
+                                .Services.PLATFORM.modName(domain);
+                        if (modName != null && !modName.isBlank()) {
+                            label = modName;
+                        }
+                    } catch (Throwable ignored) {
+                        // 取不到就用命名空间
+                    }
+                }
+                entry = new NsEntry(key, label);
                 groups.put(key, entry);
             }
             entry.ids.add(domain);
@@ -314,6 +333,12 @@ public final class ExporterScreen extends Screen {
         int startW = Math.max(90, contentRight - contentLeft - closeW - openW - cancelW - gap * 3);
         startButton = addRenderableWidget(new WoodButton(contentLeft, actionY, startW, 20,
                 Component.literal("开始导出"), this::start));
+        addRenderableWidget(new WoodButton(contentLeft, actionY - 24, startW, 20,
+                Component.literal("数据包导出…"), () -> {
+                    if (minecraft != null) {
+                        minecraft.setScreen(new DatapackScreen(this));
+                    }
+                }));
         addRenderableWidget(new WoodButton(contentLeft + startW + gap, actionY, cancelW, 20,
                 Component.literal("中断导出"), this::cancelExport));
         addRenderableWidget(new WoodButton(contentLeft + startW + gap + cancelW + gap, actionY, openW, 20,
@@ -394,6 +419,23 @@ public final class ExporterScreen extends Screen {
         if (err != null) {
             message = err;
         }
+    }
+
+    /** 数据包导出：只导出该命名空间配方里出现的“物品 + 组件”，不写配方。 */
+    private void datapackExport() {
+        if (ExportService.get().isRunning()) {
+            message = "已有任务在运行";
+            return;
+        }
+        if (selected.isEmpty()) {
+            message = "先选择一个命名空间";
+            return;
+        }
+        String ns = selected.iterator().next();
+        ExporterConfig.save();
+        String err = io.github.zgxhzhr.meowarchive.exporter.core
+                .DatapackItemExport.start(ns);
+        message = err == null ? ("数据包导出已开始：" + ns) : err;
     }
 
     private ExportRequest baseRequest(ExportMode exportMode) {
