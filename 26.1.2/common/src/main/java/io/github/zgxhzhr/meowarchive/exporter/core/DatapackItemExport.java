@@ -160,7 +160,14 @@ public final class DatapackItemExport {
         for (ItemStack stack : stacks) {
             // 用序号做 path，保证输出文件名唯一；registerName 仍然写完整 /give 写法
             Identifier id = Identifier.fromNamespaceAndPath(namespace, "dp" + (++i));
-            targets.add(Target.item(id, stack));
+            Target target = Target.item(id, stack);
+            // 名字取物品自身的显示名（数据包通常用 item_name 组件指定）
+            String display = stack.getHoverName().getString();
+            if (display != null && !display.isBlank()) {
+                target.nameZh = display;
+                target.nameEn = display;
+            }
+            targets.add(target);
         }
         return ExportService.get().startWithTargets(targets, namespace);
     }

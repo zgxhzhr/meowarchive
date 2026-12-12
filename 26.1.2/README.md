@@ -173,3 +173,53 @@ docs/         JSON 字段说明与架构设计
 - 本仓库代码：MIT，见 [LICENSE](LICENSE)。
 - 物品贴图 `assets/meowarchive/textures/item/miao_wu_ji.png` 为项目作者自制素材，随本仓库以 MIT 授权。
 - Fabric API 为运行时依赖，不打包。
+
+## 数据包物品导出
+
+有些项目是**纯数据包**（不注册任何物品/方块），机器由"原版物品 + 数据模型组件"实现，例如 Factory Mechanics：机械钻头其实是 `minecraft:item_frame`，靠 `item_model` 组件显示成机器外观。这类内容不会被常规的物品/方块扫描发现。
+
+为此提供独立的**数据包导出**：
+
+1. 打开导出界面 → 点底部「**数据包导出…**」
+2. 界面列出从配方里发现的命名空间，按可导出物品数排序，显示为 `模组名 (命名空间)`，例如 `Factory Mechanics (fm)`
+3. 点某个条目即开始导出
+
+### 产出
+
+```
+<输出目录>/<命名空间>/<命名空间>_items.json
+<输出目录>/<命名空间>/icons/<序号>_32.png
+<输出目录>/<命名空间>/icons/<序号>_128.png
+<输出目录>/<命名空间>/preview.html
+```
+
+每条物品的关键字段：
+
+```json
+{
+  "name": "Chute",
+  "englishName": "Chute",
+  "type": "Item",
+  "registerName": "minecraft:item_frame[minecraft:entity_data={...},minecraft:item_name=\"Chute\",...]",
+  "smallIcon": "...",
+  "largeIcon": "..."
+}
+```
+
+- `registerName` 是**完整的 `/give` 写法**（含数据组件），可直接复制到游戏里复现
+- 图标按带组件的那份 ItemStack 渲染，所以显示的是机器外观而不是展示框
+
+### 实现要点
+
+- 数据来源：`RecipeManager` 里该命名空间的配方 → `recipe.display()` → `SlotDisplay.ItemStackSlotDisplay` → `stack().create()`
+- 只保留**带组件**的产出（纯原版物品不属于该数据包）
+- 按 `/give` 写法去重，一个物品只导一次
+- 方块：这类数据包本身没有注册方块，不会产出方块条目
+
+### 命令行触发（无人值守）
+
+`config/meowarchive-auto.json` 里加 `datapack` 字段即可：
+
+```json
+{ "datapack": "fm", "world": "新的世界", "exitWhenDone": true }
+```
