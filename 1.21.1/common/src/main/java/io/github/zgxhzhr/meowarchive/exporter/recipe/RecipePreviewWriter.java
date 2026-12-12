@@ -202,14 +202,14 @@ public final class RecipePreviewWriter {
             // 槽位是独立单元：名称优先用槽位自带，图标取自 inputs/outputs 的 icon32
             String name = slot.name() != null && !slot.name().isBlank()
                     ? slot.name() : names.get(slot.index());
-            if (name == null || slot.x() < 0 || slot.y() < 0
-                    || slot.x() >= background.width() || slot.y() >= background.height()) {
-                continue;
-            }
-            // 产出槽可能没有名字：退回首个产出的名字，否则整格会被跳过
+            // 产出槽可能没有名字：先退回首个产出的名字，否则会整格跳过
             if ((name == null || name.isBlank()) && RecipeSlot.ROLE_OUTPUT.equals(slot.role())
                     && firstOutputName != null) {
                 name = firstOutputName;
+            }
+            if (name == null || slot.x() < 0 || slot.y() < 0
+                    || slot.x() >= background.width() || slot.y() >= background.height()) {
+                continue;
             }
             String iconKey = icons.get(slot.index());
             int count = slot.count() > 1 ? slot.count() : counts.getOrDefault(slot.index(), 1);
