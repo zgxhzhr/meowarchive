@@ -258,14 +258,14 @@ public final class ArchiveWriter {
         return t.nameZh.isEmpty() ? t.nameEn : t.nameZh;
     }
 
-    /** 物品图标：动画物品优先输出 GIF 裸 base64，其余维持 PNG。 */
+    /** 物品图标：动画物品优先输出动图裸 base64，其余维持 PNG。 */
     private static String itemIcon(Target t, int size, boolean includeIcons) {
         if (!includeIcons) {
             return "";
         }
-        byte[] gif = t.animatedGifs.get(size);
-        if (gif != null) {
-            return ImageUtil.base64Gif(gif);
+        byte[] animated = t.animatedGifs.get(size);
+        if (animated != null) {
+            return ImageUtil.base64Animated(animated);
         }
         return base64(t, size, true);
     }
@@ -278,7 +278,7 @@ public final class ArchiveWriter {
         return image == null ? "" : ImageUtil.base64(image);
     }
 
-    /** 流体主图标：动画流体的 GIF 优先，其余维持 PNG。 */
+    /** 流体主图标：动画流体的动图优先，其余维持 PNG。 */
     private static String cubeIcon(Target t, int size, boolean includeIcons) {
         return itemIcon(t, size, includeIcons);
     }
@@ -287,15 +287,15 @@ public final class ArchiveWriter {
         if (!includeIcons) {
             return "";
         }
-        byte[] gif = t.stillAnimatedGifs.get(size);
-        if (gif != null) {
-            return ImageUtil.base64Gif(gif);
+        byte[] animated = t.stillAnimatedGifs.get(size);
+        if (animated != null) {
+            return ImageUtil.base64Animated(animated);
         }
         java.awt.image.BufferedImage image = t.stillIcons.get(size);
         return image == null ? "" : ImageUtil.base64(image);
     }
 
-    /** 流体小图标：动画静止贴图优先输出 GIF，其次平面 PNG，最后退回立体图。 */
+    /** 流体小图标：动画静止贴图优先输出动图，其次平面 PNG，最后退回立体图。 */
     private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
         String still = stillBase64(t, size, includeIcons);
         return still.isEmpty() ? cubeIcon(t, size, includeIcons) : still;
