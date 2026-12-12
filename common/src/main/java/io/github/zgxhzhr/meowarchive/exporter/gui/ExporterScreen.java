@@ -132,8 +132,10 @@ public final class ExporterScreen extends Screen {
             selected.add(namespaces.get(0).id);
         }
 
-        panelW = Math.min(560, width - 32);
-        panelH = height - 32;
+        // 自适应：不能超过屏幕可用区域（GUI 缩放 4 时可用宽度只有 ~317 单位），
+        // 做法是在屏幕范围内取 92% 宽 / 94% 高，再按需要保留边距
+        panelW = Math.min(width - 20, Math.max(280, (int) Math.round(width * 0.92)));
+        panelH = Math.min(height - 20, Math.max(150, (int) Math.round(height * 0.94)));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
         contentLeft = panelX + PAD;
@@ -165,15 +167,15 @@ public final class ExporterScreen extends Screen {
         voidQuality = ExporterConfig.get().voidCaptureQuality;
 
         // 右侧选项按可用高度压缩：大 GUI 缩放下固定 20px 行高会和底部状态/操作区重叠。
-        // 亮度滑条固定 22px，其余 8 行按剩余空间取 12~20px。
+        // 亮度滑条固定 22px，其余 8 行按剩余空间取 10~20px（其中一行留给配方导出）。
         int rowGap = height >= 340 ? 5 : 2;
         int sliderH = 22;
         int labelH = 10;
         int rowTop = contentTop + 13;
         int rowAvail = statusY - 6 - rowTop;
-        int rowH = Math.max(12, Math.min(20,
-                (rowAvail - sliderH - labelH - 8 * rowGap) / 8));
-        tooSmall = rowAvail < 8 * 12 + 8 * 2 + sliderH + labelH;
+        int rowH = Math.max(10, Math.min(20,
+                (rowAvail - sliderH - labelH - 9 * rowGap) / 8));
+        tooSmall = rowAvail < 9 * 10 + 9 * 2 + sliderH + labelH;
         if (!tooSmall) {
             int y = rowTop;
             modeButton = addRenderableWidget(new WoodButton(rightX, y, rightW, rowH, modeLabel(), () -> {
@@ -185,6 +187,26 @@ public final class ExporterScreen extends Screen {
                 modeButton.setMessage(modeLabel());
             }));
             y += rowH + rowGap;
+
+            // 配方导出：依赖 fork 过的助手模组，缺失时不显示
+            if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.available()) {
+                final Set<String> sel = selected;
+                addRenderableWidget(new WoodButton(rightX, y, rightW, rowH,
+                        Component.literal("导出配方"), () -> {
+                    String ns = sel.isEmpty() ? null : sel.iterator().next();
+                    if (ns == null) {
+                        return;
+                    }
+                    // 先问一句"是否依赖其它模组"，勾选的模组会放行命名空间过滤
+                    java.util.List<String[]> mods = new java.util.ArrayList<>();
+                    for (NsEntry entry : filteredNamespaces) {
+                        mods.add(new String[]{entry.id(), entry.name()});
+                    }
+                    Minecraft.getInstance().setScreen(
+                            new LinkedModScreen(this, ns, mods));
+                }));
+                y += rowH + rowGap;
+            }
 
             int half = (rightW - 8) / 2;
             itemsButton = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
@@ -550,9 +572,11 @@ public final class ExporterScreen extends Screen {
             int maxScroll = contentH - listH;
             int progress = Math.min(trackH - thumbH,
                     (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
-            int barX = listX + listW - 4;
-            MeowArchiveStyle.fill(pose, barX, listY + 2 + progress, barX + 2,
-                    listY + 2 + progress + thumbH, 0x66FFFFFF);
+            int barX = listX + listW - 7;
+            // 轨道 + 加粗滑块（原来 2px 半透明，小窗口下几乎看不见）
+            MeowArchiveStyle.fill(pose, barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            MeowArchiveStyle.fill(pose, barX, listY + 2 + progress, barX + 5,
+                    listY + 2 + progress + thumbH, 0xCCFFFFFF);
         }
     }
 
@@ -565,9 +589,15 @@ public final class ExporterScreen extends Screen {
             font.draw(pose, label, contentLeft, statusY, MeowArchiveStyle.ACCENT);
             int barW = contentRight - contentLeft;
             MeowArchiveStyle.fill(pose, contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = service.total() == 0 ? 0 : (int) (barW * (service.done() / (float) service.total()));
+            int filled = (int) (barW * service.progressFraction());
             MeowArchiveStyle.fill(pose, contentLeft, statusY + 11, contentLeft + filled, statusY + 17, 0xFFD0A060);
-            String detail = service.done() + " / " + service.total();
+            String detail = service.done() + " / " + service.total()
+                    + "  " + String.format("%.2f%%", service.progressFraction() * 100.0);
+            String phase = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport
+                    .phaseLabel();
+            if (!phase.isEmpty()) {
+                detail += "  · " + phase;
+            }
             List<String> log = service.recentLog();
             if (!log.isEmpty()) {
                 detail += " · " + log.get(log.size() - 1);
