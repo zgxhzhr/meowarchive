@@ -158,7 +158,7 @@ public final class RegistryScanner {
                 }
                 out.add(t);
                 // 变体条目：同 id，但带组件标识与各自 tint
-                for (Object[] v : Services.PLATFORM.fluidVariants(fluid)) {
+                for (Object[] v : variants) {
                     Target vt = Target.fluid(id, fluid);
                     vt.bucket = t.bucket;
                     vt.nameZh = t.nameZh;

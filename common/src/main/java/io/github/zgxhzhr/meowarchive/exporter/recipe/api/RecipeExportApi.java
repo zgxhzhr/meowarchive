@@ -75,7 +75,7 @@ public final class RecipeExportApi {
 
     private static volatile boolean exportGuis = true;
 
-    /** 是否同时导出 GUI 底图（<ns>_guis.json）。由导出确认页设置。 */
+    /** 是否同时导出 GUI 底图（{@code <ns>_guis.json}）。由导出确认页设置。 */
     public static void setExportGuis(boolean value) {
         exportGuis = value;
     }

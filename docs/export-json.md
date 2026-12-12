@@ -79,7 +79,8 @@ Icon         → icon128
 | `Englishname` | string | `en_us`，缺失时按注册名转写 |
 | `mod` | string | namespace |
 | `registerName` | string | `namespace:path` |
-| `color` | int | 平台给出的 ARGB 着色，`-1` 表示未知 |
+| `color` | int | 平台给出的 ARGB 着色，`-1` 表示未知；变体条目优先取变体自身 tint |
+| `variant` | string | 变体标识（数据组件 SNBT，药水即 `potion_contents`）；无变体时整个字段省略 |
 | `bucket` | string | 对应桶物品 id，无桶为空串 |
 | `stillTexture` | string | 静止纹理 id（如 `block/water_still`），无则空串 |
 | `flowingTexture` | string | 流动纹理 id（立方体侧面），无则空串 |
@@ -90,3 +91,13 @@ Icon         → icon128
 | `IconStill` | string | base64 PNG 128×128，保留的平面图（静止贴图优先，无贴图退回桶） |
 | `IconStillSmall` | string | base64 PNG 32×32 |
 | `stillIconSource` | string | 平面图来源：`texture` / `bucket` / 空 |
+
+带数据组件的流体（典型是药水）按变体各出一行：注册名相同，`name` 在原名后附加变体名（如「药水（治疗）」），`variant` 记录组件 SNBT，`color` 取变体自身的 tint。没有变体的流体不写 `variant`。
+
+## 配方 — `<namespace>/<namespace>_recipes.json`
+
+配方为 JSONL，字段、GUI 引用的解析方式与底图资产说明见 [recipe-json.md](recipe-json.md)。
+
+## 物品的组件变体
+
+外观由数据组件决定的物品会展开为多行，行间以 `registerName` 的后缀区分（`<path>_<变体名>`），JSON 不额外写组件字段；无法枚举组件值时不展开。

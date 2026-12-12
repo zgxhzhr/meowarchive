@@ -67,7 +67,7 @@ public interface RecipeCollector {
      * 槽位矩形来源：必须在配方**画过一次之后**才取值——布局那时才真正排好，
      * 提前读会拿到空值或重复值（实测）。
      *
-     * @return 每项 {slotIndex, x, y, width, height}，坐标为画布局部坐标
+     * <p>返回的每项依次为 slotIndex、x、y、width、height，坐标为画布局部坐标。
      */
     @FunctionalInterface
     interface SlotRects {
