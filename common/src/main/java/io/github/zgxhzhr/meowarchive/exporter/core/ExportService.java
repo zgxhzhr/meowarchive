@@ -13,6 +13,7 @@ import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidCubeAnimator;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
+import io.github.zgxhzhr.meowarchive.exporter.render.ItemAnimationRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ItemIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -483,7 +484,9 @@ public final class ExportService {
             if (model.isGui3d()) {
                 return;
             }
-            AnimatedIconRenderer.AnimatedIcon icon = AnimatedIconRenderer.render(target.stack, size);
+            StringBuilder reason = new StringBuilder();
+            AnimatedIconRenderer.AnimatedIcon icon = ItemAnimationRenderer.render(
+                    target.stack, size, request.itemRenderMode, reason);
             if (icon == null) {
                 return;
             }
