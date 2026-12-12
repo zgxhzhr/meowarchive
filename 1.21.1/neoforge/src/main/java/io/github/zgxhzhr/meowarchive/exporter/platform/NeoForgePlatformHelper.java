@@ -96,6 +96,8 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
             if (!"potion".equals(id.getPath())) {
                 return java.util.List.of();
             }
+            io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
+                    "FVARIANT|start|{}", id);
             Class<?> handler = Class.forName(
                     "com.simibubi.create.content.fluids.potion.PotionFluidHandler");
             Class<?> contentsType = net.minecraft.world.item.alchemy.PotionContents.class;
@@ -127,6 +129,8 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
             }
             return out;
         } catch (Throwable t) {
+            io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.warn(
+                    "FVARIANT|失败|{}", t.toString());
             return java.util.List.of();
         }
     }
