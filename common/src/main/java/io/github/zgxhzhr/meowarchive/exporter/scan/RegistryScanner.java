@@ -167,6 +167,18 @@ public final class RegistryScanner {
                     vt.flowingTexture = t.flowingTexture;
                     vt.fluidColor = t.fluidColor;
                     vt.fluidVariant = v.length > 0 && v[0] != null ? v[0].toString() : "";
+                    // 变体名字：基础流体名 + 药水名，避免全部显示为"药水"
+                    String potionKey = potionNameKey(vt.fluidVariant);
+                    if (potionKey != null) {
+                        String zh = resolve(lang.zh, potionKey);
+                        String en = resolve(lang.en, potionKey);
+                        if (!zh.isBlank()) {
+                            vt.nameZh = t.nameZh + "（" + zh + "）";
+                        }
+                        if (!en.isBlank()) {
+                            vt.nameEn = t.nameEn + " (" + en + ")";
+                        }
+                    }
                     if (v.length > 1 && v[1] instanceof Integer tint) {
                         vt.fluidTint = tint;
                         // 变体自带颜色：图标与 color 字段都用它
@@ -177,6 +189,22 @@ public final class RegistryScanner {
             }
         }
         return out;
+    }
+
+    /** 从变体 SNBT 里取药水 id 并转成本地化键；非药水变体返回 null。 */
+    private static String potionNameKey(String variant) {
+        if (variant == null || variant.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("potion[\\\"']?\\s*[:=]\\s*[\\\"']?([a-z0-9_.-]+:[a-z0-9_./-]+)")
+                .matcher(variant);
+        if (!m.find()) {
+            return null;
+        }
+        String full = m.group(1);
+        String path = full.contains(":") ? full.substring(full.indexOf(':') + 1) : full;
+        return "item.minecraft.potion.effect." + path;
     }
 
     /** 流体没有统一的 descriptionId：先用桶物品名，再依次试 fluid_type / fluid / block / 桶物品键。 */
