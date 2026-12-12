@@ -27,6 +27,14 @@ public interface IPlatformHelper {
     /** 模组显示名；取不到时返回 id。 */
     String modName(String modId);
 
+    /**
+     * 已加载模组的源文件（modId → jar 或目录根路径），用于按
+     * assets/&lt;ns&gt;、data/&lt;ns&gt; 反查命名空间归属；实现方拿不到时返回空表。
+     */
+    default java.util.Map<String, java.util.List<Path>> modSourcePaths() {
+        return java.util.Map.of();
+    }
+
     /** 是否开发环境。 */
     default boolean isDevelopmentEnvironment() {
         return false;
