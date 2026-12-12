@@ -8,6 +8,7 @@ import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import io.github.zgxhzhr.meowarchive.exporter.scan.NamespaceIndex;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -21,7 +22,6 @@ import net.minecraft.network.chat.Component;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -38,7 +38,10 @@ public final class ExporterScreen extends Screen {
     private static final int PAD = 14;
 
     private final List<NsEntry> namespaces = new ArrayList<>();
-    private final List<NsEntry> filteredNamespaces = new ArrayList<>();
+    /** 当前显示的行：模组行 + 展开后的命名空间子行。 */
+    private final List<Row> rows = new ArrayList<>();
+    /** 已展开的模组行（按归属方 key）。 */
+    private final Set<String> expanded = new HashSet<>();
     private final Set<String> selected = new HashSet<>();
     private EditBox nsSearch;
     private ExportMode mode = ExportMode.FULL;
@@ -91,6 +94,13 @@ public final class ExporterScreen extends Screen {
     private int statusY;
     private int actionY;
 
+    /** 左侧面板的两个页签：false=命名空间（模组），true=数据包。 */
+    private boolean datapackTab;
+    private final List<String> dpIds = new ArrayList<>();
+    private final List<String> dpLabels = new ArrayList<>();
+    private final List<Integer> dpCounts = new ArrayList<>();
+    private int dpScroll;
+
     public ExporterScreen() {
         super(Component.translatable("screen.meowarchive.exporter"));
     }
@@ -100,29 +110,44 @@ public final class ExporterScreen extends Screen {
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
         Set<String> contentNamespaces = contentNamespaces();
-        Map<String, String> modIdByLower = new HashMap<>();
-        for (String id : Services.PLATFORM.loadedModIds()) {
-            if (isHiddenNamespace(id)) {
-                continue;
-            }
-            modIdByLower.put(id.toLowerCase(Locale.ROOT), id);
-        }
         List<String> domains = new ArrayList<>(contentNamespaces);
         Collections.sort(domains);
+        // 一个模组可能注册多个命名空间，甚至在一个 jar 里打包多个模块（每个模块单独注册），
+        // 按归属的模组源文件归并成一行，行内再列出具体命名空间。
+        Map<String, NsEntry> groups = new java.util.LinkedHashMap<>();
         for (String domain : domains) {
             if (isHiddenNamespace(domain)) {
                 continue;
             }
-            // 注册域被 ResourceLocation 强制小写，modId 却可能是 "Jaffas" 这类带大写的名字；
-            // 按小写匹配回原始 modId 取显示名，匹配不到就直接用域名，避免整块内容被漏掉。
-            String modId = modIdByLower.get(domain.toLowerCase(Locale.ROOT));
-            namespaces.add(new NsEntry(domain, modId == null ? domain : Services.PLATFORM.modName(modId)));
+            NamespaceIndex.Owner owner = NamespaceIndex.owner(domain);
+            String key = owner == null ? "ns:" + domain : "owner:" + owner.key;
+            NsEntry entry = groups.get(key);
+            if (entry == null) {
+                String label = owner == null ? domain : owner.name;
+                if (owner == null) {
+                    try {
+                        String modName = Services.PLATFORM.modName(domain);
+                        if (modName != null && !modName.isBlank()) {
+                            label = modName;
+                        }
+                    } catch (Throwable ignored) {
+                        // 取不到就用命名空间
+                    }
+                }
+                entry = new NsEntry(key, label);
+                groups.put(key, entry);
+            }
+            entry.ids.add(domain);
         }
+        namespaces.addAll(groups.values());
+        // 数据包页签的内容延迟到真正切过去时再算，避免每次开界面都扫一遍配方
         if (contentNamespaces.contains("minecraft")) {
-            namespaces.add(0, new NsEntry("minecraft", "Minecraft"));
+            NsEntry vanilla = new NsEntry("minecraft", "Minecraft");
+            vanilla.ids.add("minecraft");
+            namespaces.add(0, vanilla);
         }
         if (selected.isEmpty() && !namespaces.isEmpty()) {
-            selected.add(namespaces.get(0).id);
+            selected.addAll(namespaces.get(0).ids);
         }
 
         // 自适应：屏幕 70% 宽 / 80% 高，并保证最小可用尺寸
@@ -149,6 +174,7 @@ public final class ExporterScreen extends Screen {
 
         nsSearch = addRenderableWidget(new EditBox(font, listX, contentTop + 13, listW, 16,
                 Component.literal("搜索命名空间")));
+        nsSearch.setHint(Component.literal("搜索命名空间名或 id"));
         nsSearch.setMaxLength(64);
         nsSearch.setResponder(text -> {
             scroll = 0;
@@ -193,8 +219,11 @@ public final class ExporterScreen extends Screen {
                     }
                     // 先问一句"是否依赖其它模组"，勾选的模组会放行命名空间过滤
                     java.util.List<String[]> mods = new java.util.ArrayList<>();
-                    for (NsEntry entry : filteredNamespaces) {
-                        mods.add(new String[]{entry.id(), entry.name()});
+                    for (NsEntry entry : namespaces) {
+                        // 归并行里可能挂着多个命名空间，这里的候选仍按命名空间逐条给
+                        for (String nsId : entry.ids) {
+                            mods.add(new String[]{nsId, entry.name()});
+                        }
                     }
                     Minecraft.getInstance().setScreen(
                             new LinkedModScreen(this, ns, mods));
@@ -363,6 +392,32 @@ public final class ExporterScreen extends Screen {
         message = "正在中断导出…";
     }
 
+    /** 预先算好数据包页签的内容：命名空间 + 显示名 + 可导出物品数，按数量降序。 */
+    private void buildDatapackEntries() {
+        dpIds.clear();
+        dpLabels.clear();
+        dpCounts.clear();
+        dpScroll = 0;
+        io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport.Snapshot snapshot;
+        try {
+            snapshot = io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport.snapshot();
+        } catch (Throwable t) {
+            return;
+        }
+        for (String ns : snapshot.namespaces) {
+            dpIds.add(ns);
+            dpCounts.add(snapshot.count(ns));
+            String name;
+            try {
+                name = NamespaceIndex.displayName(ns);
+            } catch (Throwable t) {
+                name = ns;
+            }
+            dpLabels.add(name == null || name.isBlank() || name.equals(ns)
+                    ? ns : name + " (" + ns + ")");
+        }
+    }
+
     private void start() {
         if (ExportService.get().isRunning()) {
             message = "已有任务在运行";
@@ -419,7 +474,7 @@ public final class ExporterScreen extends Screen {
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
         for (NsEntry entry : namespaces) {
-            request.namespaces.add(entry.id);
+            request.namespaces.addAll(entry.ids);
         }
         request.kinds.add(Target.Kind.ITEM);
         request.kinds.add(Target.Kind.ENTITY);
@@ -453,6 +508,8 @@ public final class ExporterScreen extends Screen {
         BuiltInRegistries.MOB_EFFECT.keySet().forEach(id -> out.add(id.getNamespace()));
         BuiltInRegistries.ENTITY_TYPE.keySet().forEach(id -> out.add(id.getNamespace()));
         BuiltInRegistries.FLUID.keySet().forEach(id -> out.add(id.getNamespace()));
+        // 纯数据包型模组（配方/标签在 data/ 里）没有注册表内容，只靠上面的注册表扫不出来
+        out.addAll(NamespaceIndex.knownNamespaces());
         return out;
     }
 
@@ -475,11 +532,29 @@ public final class ExporterScreen extends Screen {
         MeowArchiveStyle.centered(graphics, font, title.getString(), width / 2, panelY + 9, MeowArchiveStyle.HEADER_COLOR);
         MeowArchiveStyle.separator(graphics, panelX + 10, panelX + panelW - 10, panelY + 25);
 
-        // 分区标题
-        graphics.drawString(font, "命名空间", listX, contentTop, MeowArchiveStyle.HEADER_COLOR, false);
-        String count = "已选 " + selected.size() + " · 显示 " + filteredNamespaces.size() + "/" + namespaces.size();
-        graphics.drawString(font, count, listX + listW - font.width(count), contentTop,
-                MeowArchiveStyle.SUBTEXT_COLOR, false);
+        // 分区标题：两个页签，切换下方列表内容
+        String tabNs = "命名空间";
+        String tabDp = "数据包";
+        int tabDpX = listX + font.width(tabNs) + 16;
+        graphics.drawString(font, tabNs, listX, contentTop,
+                datapackTab ? MeowArchiveStyle.SUBTEXT_COLOR : MeowArchiveStyle.HEADER_COLOR, false);
+        graphics.drawString(font, tabDp, tabDpX, contentTop,
+                datapackTab ? MeowArchiveStyle.HEADER_COLOR : MeowArchiveStyle.SUBTEXT_COLOR, false);
+        // 选中页签下加一条高亮线
+        int lineX = datapackTab ? tabDpX : listX;
+        int lineW = font.width(datapackTab ? tabDp : tabNs);
+        graphics.fill(lineX, contentTop + 10, lineX + lineW, contentTop + 11,
+                MeowArchiveStyle.HEADER_COLOR);
+        if (!datapackTab) {
+            String count = "已选 " + selected.size() + " · " + rows.size() + " 行 / "
+                    + namespaces.size() + " 组";
+            graphics.drawString(font, count, listX + listW - font.width(count), contentTop,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+        } else {
+            String hint = dpIds.size() + " 个数据包";
+            graphics.drawString(font, hint, listX + listW - font.width(hint), contentTop,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+        }
         graphics.drawString(font, "导出选项", rightX, contentTop, MeowArchiveStyle.HEADER_COLOR, false);
 
         renderList(graphics, mouseX, mouseY);
@@ -500,10 +575,14 @@ public final class ExporterScreen extends Screen {
 
     private void renderList(GuiGraphics graphics, int mouseX, int mouseY) {
         Font font = this.font;
+        if (datapackTab) {
+            renderDatapackList(graphics, mouseX, mouseY);
+            return;
+        }
         graphics.fill(listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
         graphics.renderOutline(listX, listY, listW, listH, 0x558B5A2B);
 
-        if (filteredNamespaces.isEmpty()) {
+        if (rows.isEmpty()) {
             graphics.drawString(font, namespaces.isEmpty() ? "没有可导出的命名空间" : "没有匹配的命名空间",
                     listX + 8, listY + 8, MeowArchiveStyle.SUBTEXT_COLOR, false);
             return;
@@ -512,12 +591,15 @@ public final class ExporterScreen extends Screen {
         graphics.enableScissor(listX, listY, listX + listW, listY + listH);
         for (int row = 0; row < visibleRows; row++) {
             int idx = scroll + row;
-            if (idx >= filteredNamespaces.size()) {
+            if (idx >= rows.size()) {
                 break;
             }
-            NsEntry entry = filteredNamespaces.get(idx);
+            Row item = rows.get(idx);
+            NsEntry entry = item.group;
             int rowY = listY + row * ROW_H;
-            boolean on = selected.contains(entry.id);
+            boolean on = item.child == null
+                    ? !entry.ids.isEmpty() && selected.containsAll(entry.ids)
+                    : selected.contains(item.child);
             boolean hover = MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY);
             if (on) {
                 graphics.fill(listX, rowY, listX + listW, rowY + ROW_H - 1, MeowArchiveStyle.ROW_SELECTED);
@@ -525,16 +607,26 @@ public final class ExporterScreen extends Screen {
                 graphics.fill(listX, rowY, listX + listW, rowY + ROW_H - 1, MeowArchiveStyle.ROW_HOVER);
             }
             MeowArchiveStyle.checkBox(graphics, listX + 6, rowY + 7, on);
-            int textLeft = listX + 6 + MeowArchiveStyle.checkSize() + 6;
-            int textW = listX + listW - 6 - textLeft;
-            graphics.drawString(font, MeowArchiveStyle.clamp(font, entry.name, textW), textLeft, rowY + 3,
-                    on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
-            graphics.drawString(font, MeowArchiveStyle.clamp(font, entry.id, textW), textLeft, rowY + 13,
-                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+            boolean arrow = item.child == null && entry.ids.size() > 1;
+            int indent = item.child == null ? 0 : 12;
+            int textLeft = listX + 6 + MeowArchiveStyle.checkSize() + 6 + indent;
+            int textW = listX + listW - 6 - textLeft - (arrow ? 14 : 0);
+            if (item.child == null) {
+                graphics.drawString(font, MeowArchiveStyle.clamp(font, entry.title(), textW), textLeft, rowY + 3,
+                        on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
+                graphics.drawString(font, MeowArchiveStyle.clamp(font, entry.subtitle(), textW), textLeft, rowY + 13,
+                        MeowArchiveStyle.SUBTEXT_COLOR, false);
+                if (arrow) {
+                    drawArrow(graphics, listX + listW - 15, rowY + 9, expanded.contains(entry.key));
+                }
+            } else {
+                graphics.drawString(font, MeowArchiveStyle.clamp(font, item.child, textW), textLeft, rowY + 7,
+                        on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
+            }
         }
         graphics.disableScissor();
 
-        int contentH = filteredNamespaces.size() * ROW_H;
+        int contentH = rows.size() * ROW_H;
         if (contentH > listH) {
             int trackH = listH - 4;
             int thumbH = Math.max(16, trackH * listH / contentH);
@@ -543,6 +635,50 @@ public final class ExporterScreen extends Screen {
                     (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
             int barX = listX + listW - 7;
             // 轨道 + 加粗滑块（原来 2px 半透明，小窗口下几乎看不见）
+            graphics.fill(barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            graphics.fill(barX, listY + 2 + progress, barX + 5, listY + 2 + progress + thumbH, 0xCCFFFFFF);
+        }
+    }
+
+    /** 数据包页签：一行一个数据包，右侧显示可导出物品数。 */
+    private void renderDatapackList(GuiGraphics graphics, int mouseX, int mouseY) {
+        Font font = this.font;
+        graphics.fill(listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
+        graphics.renderOutline(listX, listY, listW, listH, 0x558B5A2B);
+        if (dpIds.isEmpty()) {
+            graphics.drawString(font, "没有发现数据包", listX + 8, listY + 8,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+            return;
+        }
+        graphics.enableScissor(listX, listY, listX + listW, listY + listH);
+        int shown = Math.max(1, listH / ROW_H);
+        dpScroll = Math.max(0, Math.min(dpScroll, Math.max(0, dpIds.size() - shown)));
+        for (int row = 0; row < shown; row++) {
+            int idx = dpScroll + row;
+            if (idx >= dpIds.size()) {
+                break;
+            }
+            int rowY = listY + row * ROW_H;
+            if (MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY)) {
+                graphics.fill(listX, rowY, listX + listW, rowY + ROW_H - 1,
+                        MeowArchiveStyle.ROW_HOVER);
+            }
+            graphics.drawString(font, MeowArchiveStyle.clamp(font, dpLabels.get(idx), listW - 90),
+                    listX + 8, rowY + 5, MeowArchiveStyle.TEXT_COLOR, false);
+            String n = dpCounts.get(idx) + " 个物品";
+            graphics.drawString(font, n, listX + listW - font.width(n) - 14, rowY + 5,
+                    MeowArchiveStyle.SUBTEXT_COLOR, false);
+        }
+        graphics.disableScissor();
+
+        int contentH = dpIds.size() * ROW_H;
+        if (contentH > listH) {
+            int trackH = listH - 4;
+            int thumbH = Math.max(16, trackH * listH / contentH);
+            int maxScroll = contentH - listH;
+            int progress = Math.min(trackH - thumbH,
+                    (int) ((long) dpScroll * (trackH - thumbH) / Math.max(1, maxScroll)));
+            int barX = listX + listW - 7;
             graphics.fill(barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
             graphics.fill(barX, listY + 2 + progress, barX + 5, listY + 2 + progress + thumbH, 0xCCFFFFFF);
         }
@@ -599,13 +735,61 @@ public final class ExporterScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        // 页签点击（在列表标题行）
+        String tabNs = "命名空间";
+        int tabDpX = listX + font.width(tabNs) + 16;
+        if (mouseY >= contentTop - 3 && mouseY <= contentTop + 13) {
+            if (mouseX >= listX && mouseX <= listX + font.width(tabNs) + 6) {
+                datapackTab = false;
+                return true;
+            }
+            if (mouseX >= tabDpX - 6 && mouseX <= tabDpX + font.width("数据包") + 6) {
+                if (!datapackTab) {
+                    buildDatapackEntries();
+                }
+                datapackTab = true;
+                return true;
+            }
+        }
+        // 数据包页签：点一行即开始导出
+        if (datapackTab && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
+            int idx = dpScroll + (int) ((mouseY - listY) / ROW_H);
+            if (idx >= 0 && idx < dpIds.size()) {
+                if (ExportService.get().isRunning()) {
+                    message = "已有任务在运行";
+                } else {
+                    ExporterConfig.save();
+                    String err = io.github.zgxhzhr.meowarchive.exporter.core
+                            .DatapackItemExport.start(dpIds.get(idx));
+                    message = err == null ? ("数据包导出已开始：" + dpIds.get(idx)) : err;
+                }
+            }
+            return true;
+        }
         if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             int row = (int) ((mouseY - listY) / ROW_H);
             int idx = scroll + row;
-            if (idx < filteredNamespaces.size()) {
-                String id = filteredNamespaces.get(idx).id;
-                if (!selected.remove(id)) {
-                    selected.add(id);
+            if (idx < rows.size()) {
+                Row item = rows.get(idx);
+                NsEntry entry = item.group;
+                // 复选框只负责勾选；模组行点其它地方展开 / 收起
+                boolean onBox = mouseX < listX + 8 + MeowArchiveStyle.checkSize();
+                if (!onBox && item.child == null && entry.ids.size() > 1) {
+                    if (!expanded.remove(entry.key)) {
+                        expanded.add(entry.key);
+                    }
+                    refreshNamespaces();
+                    return true;
+                }
+                if (item.child == null) {
+                    // 整组一起勾选/取消，避免同一模组的命名空间被拆散
+                    if (selected.containsAll(entry.ids)) {
+                        selected.removeAll(entry.ids);
+                    } else {
+                        selected.addAll(entry.ids);
+                    }
+                } else if (!selected.remove(item.child)) {
+                    selected.add(item.child);
                 }
                 return true;
             }
@@ -615,9 +799,19 @@ public final class ExporterScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (filteredNamespaces.size() > visibleRows
+        if (datapackTab) {
+            int shown = Math.max(1, listH / ROW_H);
+            if (dpIds.size() > shown
+                    && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
+                dpScroll = Math.max(0, Math.min(dpIds.size() - shown,
+                        dpScroll - (int) Math.signum(scrollY)));
+                return true;
+            }
+            return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+        }
+        if (rows.size() > visibleRows
                 && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
-            scroll = Math.max(0, Math.min(filteredNamespaces.size() - visibleRows,
+            scroll = Math.max(0, Math.min(rows.size() - visibleRows,
                     scroll - (int) Math.signum(scrollY)));
             return true;
         }
@@ -638,16 +832,76 @@ public final class ExporterScreen extends Screen {
 
     private void refreshNamespaces() {
         String query = nsSearch == null ? "" : nsSearch.getValue().trim().toLowerCase(Locale.ROOT);
-        filteredNamespaces.clear();
+        rows.clear();
         for (NsEntry entry : namespaces) {
-            if (query.isEmpty()
-                    || entry.id.toLowerCase(Locale.ROOT).contains(query)
-                    || entry.name.toLowerCase(Locale.ROOT).contains(query)) {
-                filteredNamespaces.add(entry);
+            boolean nameHit = entry.name.toLowerCase(Locale.ROOT).contains(query);
+            List<String> hits = new ArrayList<>();
+            for (String id : entry.ids) {
+                if (query.isEmpty() || nameHit || id.toLowerCase(Locale.ROOT).contains(query)) {
+                    hits.add(id);
+                }
+            }
+            if (hits.isEmpty()) {
+                continue;
+            }
+            rows.add(new Row(entry, null));
+            // 搜索时自动展开命中的子项，方便直接勾选单个命名空间
+            boolean open = (!query.isEmpty() || expanded.contains(entry.key))
+                    && entry.ids.size() > 1;
+            if (open) {
+                for (String id : hits) {
+                    rows.add(new Row(entry, id));
+                }
+            }
+        }
+        int maxScroll = Math.max(0, rows.size() - visibleRows);
+        scroll = Math.min(scroll, maxScroll);
+    }
+
+    /** 展开箭头：展开时朝下，收起时朝右。 */
+    private void drawArrow(GuiGraphics graphics, int x, int y, boolean open) {
+        int color = MeowArchiveStyle.SUBTEXT_COLOR;
+        for (int i = 0; i < 3; i++) {
+            if (open) {
+                graphics.fill(x + i, y + i, x + 7 - i, y + i + 1, color);
+            } else {
+                graphics.fill(x + i, y + i, x + i + 1, y + 7 - i, color);
             }
         }
     }
 
-    private record NsEntry(String id, String name) {
+    /** 列表中的一行：child 为 null 是模组行，否则是展开出来的命名空间子行。 */
+    private static final class Row {
+        final NsEntry group;
+        final String child;
+
+        Row(NsEntry group, String child) {
+            this.group = group;
+            this.child = child;
+        }
+    }
+
+    /** 一个归属方（模组 jar / 数据包）下的命名空间；第二行列出全部命名空间。 */
+    private static final class NsEntry {
+        private final String key;
+        private final String name;
+        private final List<String> ids = new ArrayList<>();
+
+        NsEntry(String key, String name) {
+            this.key = key;
+            this.name = name;
+        }
+
+        String name() {
+            return name;
+        }
+
+        String title() {
+            return ids.size() > 1 ? name + " · " + ids.size() + " 个命名空间" : name;
+        }
+
+        String subtitle() {
+            return String.join(", ", ids);
+        }
     }
 }
