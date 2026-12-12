@@ -580,6 +580,9 @@ public final class AutoExport {
         if (json.has("animatedIcons")) {
             config.animatedIcons = json.get("animatedIcons").getAsBoolean();
         }
+        if (json.has("animatedFormat")) {
+            config.animatedFormat = ExporterConfig.normalizeAnimatedFormat(json.get("animatedFormat").getAsString());
+        }
         if (json.has("iconBrightness")) {
             double value = json.get("iconBrightness").getAsDouble();
             config.iconBrightness = (float) Math.max(0.5D, Math.min(3.0D, value));

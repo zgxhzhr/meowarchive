@@ -51,100 +51,37 @@ public final class EntityIconRenderer {
 
             float bbH = Math.max(entity.height, 0.2F);
             float bbW = Math.max(entity.width, 0.2F);
-            float fit = size * 0.86F;
-            float scale = Math.min(fit / bbH, fit / (bbW * 2.2F));
-            float maxScale = size * 1.2F;
-            scale = Math.min(scale, maxScale);
-
-            float tx = size / 2.0F;
-            float ty = size * 0.94F;
-            if (isGeckoLib(entity)) {
-                // GeckoLib 渲染器有状态：每绘制一次都会推进动画/姿态，第二次绘制得到的几何
-                // 会与探针不一致（表现为最终图里模型被压扁或只剩一条）。因此只保留探针这一次
-                // 真实绘制，再用 Java2D 裁剪等比合成到目标画布，不再做第二次 GL 绘制。
-                int probeSize = Math.max(size * 2, 256);
-                float probeScale = probeSize * 0.7F / Math.max(Math.max(bbH, bbW), 0.2F);
-                BufferedImage probeShot = null;
-                int[] probeBox = null;
-                // 持续缩小 probe 比例，直到模型完整落进画布。probe 为空不等于没有模型：
-                // 碰撞箱远小于实际模型的实体在初始比例下可能整块落在画布外。
-                for (int attempt = 0; attempt < 18; attempt++) {
-                    BufferedImage probe = draw(entity, probeSize, yaw,
-                            probeSize / 2.0F, probeSize / 2.0F, probeScale);
-                    int[] candidate = probe == null ? null : bounds(probe);
-                    if (candidate == null) {
-                        probeScale *= 0.5F;
-                        continue;
-                    }
-                    probeShot = probe;
-                    probeBox = candidate;
-                    boolean clipped = candidate[0] <= 0 || candidate[1] <= 0
-                            || candidate[2] >= probeSize - 1 || candidate[3] >= probeSize - 1;
-                    if (!clipped) {
-                        break;
-                    }
+            // 只做一次真实 GL 绘制：在放大的画布上渲染，按内容包围盒判断是否触边，
+            // 触边就整体缩小重试，最后交给 Java2D 裁剪等比合成到目标画布。
+            // 不能沿用「按目标尺寸反复重绘」的老办法：那种做法只检测左/上/右触边，
+            // 底边溢出时永远不会收敛，模型下半身会被裁掉，看起来像被压扁。
+            int probeSize = Math.max(size * 2, 256);
+            float probeScale = probeSize * 0.7F / Math.max(bbH, bbW);
+            BufferedImage probeShot = null;
+            int[] probeBox = null;
+            for (int attempt = 0; attempt < 24; attempt++) {
+                BufferedImage probe = draw(entity, probeSize, yaw,
+                        probeSize / 2.0F, probeSize / 2.0F, probeScale);
+                int[] candidate = probe == null ? null : bounds(probe);
+                if (candidate == null) {
                     probeScale *= 0.5F;
+                    continue;
                 }
-                if (probeBox == null) {
-                    return null;
-                }
-                return composeShot(probeShot, probeBox, size, maxScale / probeScale);
-            }
-            BufferedImage image = draw(entity, size, yaw, tx, ty, scale);
-            // 碰撞箱远小于实际模型的实体（泰坦类）在初始比例下可能整块落在画布外，
-            // draw 返回空不代表没有模型，继续缩小重试。
-            for (int guard = 0; guard < 18 && image == null; guard++) {
-                scale *= 0.5F;
-                image = draw(entity, size, yaw, tx, ty, scale);
-            }
-            if (image == null) {
-                return null;
-            }
-            // 迭代校正：内容触边说明已溢出，先缩小；不再触边后按实际像素范围缩放并居中
-            float target = size * 0.88F;
-            for (int i = 0; i < 6; i++) {
-                int[] box = bounds(image);
-                if (box == null) {
-                    return null;
-                }
-                boolean clipped = box[0] <= 0 || box[1] <= 0 || box[2] >= size - 1;
-                float contentW = box[2] - box[0] + 1;
-                float contentH = box[3] - box[1] + 1;
-                float newScale;
-                if (clipped) {
-                    newScale = scale * 0.6F;
-                } else {
-                    float k = Math.min(target / contentW, target / contentH);
-                    newScale = Math.min(scale * k, maxScale);
-                    if (Math.abs(newScale / scale - 1.0F) < 0.03F) {
-                        break;
-                    }
-                }
-                float k = newScale / scale;
-                float centerX = (box[0] + box[2]) / 2.0F;
-                tx = size / 2.0F - k * (centerX - tx);
-                ty = ty + k * (ty - box[3]);
-                scale = newScale;
-                BufferedImage next = draw(entity, size, yaw, tx, ty, scale);
-                if (next == null) {
+                probeShot = probe;
+                probeBox = candidate;
+                // 四条边都要检查：底边触边说明模型下半部分被裁掉，同样要缩小
+                boolean clipped = candidate[0] <= 0 || candidate[1] <= 0
+                        || candidate[2] >= probeSize - 1 || candidate[3] >= probeSize - 1;
+                if (!clipped) {
                     break;
                 }
-                image = next;
+                probeScale *= 0.6F;
             }
-            // 收尾对齐：把内容底边落到基线、水平居中，避免最后一像素贴边
-            int[] finalBox = bounds(image);
-            if (finalBox != null) {
-                float centerX = (finalBox[0] + finalBox[2]) / 2.0F;
-                float alignTx = size / 2.0F - (centerX - tx);
-                float alignTy = ty + (ty - finalBox[3]);
-                if (Math.abs(alignTx - tx) > 0.5F || Math.abs(alignTy - ty) > 0.5F) {
-                    BufferedImage aligned = draw(entity, size, yaw, alignTx, alignTy, scale);
-                    if (aligned != null) {
-                        image = aligned;
-                    }
-                }
+            if (probeBox == null) {
+                return null;
             }
-            return image;
+            // 合成时限制最大放大倍率，避免碰撞箱极小的实体被糊成马赛克
+            return composeShot(probeShot, probeBox, size, size * 1.2F / probeScale);
         } catch (Throwable t) {
             resetTessellator();
             ExporterLog.LOG.debug("实体渲染异常 {}: {}", entityClass.getName(), t.toString());

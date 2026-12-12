@@ -279,11 +279,12 @@ public final class PreviewWriter {
         return "<base64 " + ImageUtil.base64(image).length() + " chars>";
     }
 
-    /** 物品图标字段：有 GIF 时标注 gif 长度，否则沿用 PNG 折叠说明。 */
+    /** 物品图标字段：有动图时标注实际格式与长度，否则沿用 PNG 折叠说明。 */
     private static String foldedItemIcon(Target t, int size) {
-        byte[] gif = t.animatedGifs.get(size);
-        if (gif != null) {
-            return "<gif " + (4 * ((gif.length + 2) / 3)) + " chars>";
+        byte[] animated = t.animatedGifs.get(size);
+        if (animated != null) {
+            return "<" + ImageUtil.animatedFormatName(animated)
+                    + " " + (4 * ((animated.length + 2) / 3)) + " chars>";
         }
         return folded(t, size);
     }
@@ -296,11 +297,12 @@ public final class PreviewWriter {
         return "<base64 " + ImageUtil.base64(image).length() + " chars>";
     }
 
-    /** 流体单面静止图标：有 GIF 时标注 gif 长度，否则沿用 PNG 折叠说明。 */
+    /** 流体单面静止图标：有动图时标注实际格式与长度，否则沿用 PNG 折叠说明。 */
     private static String foldedStillIcon(Target t, int size) {
-        byte[] gif = t.stillAnimatedGifs.get(size);
-        if (gif != null) {
-            return "<gif " + (4 * ((gif.length + 2) / 3)) + " chars>";
+        byte[] animated = t.stillAnimatedGifs.get(size);
+        if (animated != null) {
+            return "<" + ImageUtil.animatedFormatName(animated)
+                    + " " + (4 * ((animated.length + 2) / 3)) + " chars>";
         }
         return foldedStill(t, size);
     }
@@ -321,14 +323,14 @@ public final class PreviewWriter {
         return t.nameEn.isEmpty() ? t.id.toString() : t.nameEn;
     }
 
-    /** 图标：GIF 优先（128 → 32），否则回退 PNG。 */
+    /** 图标：动图优先（128 → 32），否则回退 PNG。 */
     private static Icon icon(Target t) {
-        byte[] gif = t.animatedGifs.get(128);
-        if (gif == null) {
-            gif = t.animatedGifs.get(32);
+        byte[] animated = t.animatedGifs.get(128);
+        if (animated == null) {
+            animated = t.animatedGifs.get(32);
         }
-        if (gif != null) {
-            return new Icon("gif", ImageUtil.base64Gif(gif));
+        if (animated != null) {
+            return new Icon(ImageUtil.animatedFormatName(animated), ImageUtil.base64Animated(animated));
         }
         java.awt.image.BufferedImage image = t.icons.get(128);
         if (image == null) {
@@ -337,22 +339,22 @@ public final class PreviewWriter {
         return image == null ? null : new Icon("png", ImageUtil.base64(image));
     }
 
-    /** GIF / PNG 内嵌信息（Java 8 无 record，用普通静态类）。 */
-    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 小立方体），其余用 32px 主图标。 */
+    /** 动图 / PNG 内嵌信息（Java 8 无 record，用普通静态类）。 */
+    /** 小图标：流体用单面静止动图（退回平面 PNG / 小立方体），其余用 32px 主图标。 */
     private static Icon smallIcon(Target t) {
         if (t.kind == Target.Kind.FLUID) {
-            byte[] gif = t.stillAnimatedGifs.get(32);
-            if (gif != null) {
-                return new Icon("gif", ImageUtil.base64Gif(gif));
+            byte[] animated = t.stillAnimatedGifs.get(32);
+            if (animated != null) {
+                return new Icon(ImageUtil.animatedFormatName(animated), ImageUtil.base64Animated(animated));
             }
             java.awt.image.BufferedImage image = t.stillIcons.get(32);
             if (image != null) {
                 return new Icon("png", ImageUtil.base64(image));
             }
         }
-        byte[] gif = t.animatedGifs.get(32);
-        if (gif != null) {
-            return new Icon("gif", ImageUtil.base64Gif(gif));
+        byte[] animated = t.animatedGifs.get(32);
+        if (animated != null) {
+            return new Icon(ImageUtil.animatedFormatName(animated), ImageUtil.base64Animated(animated));
         }
         java.awt.image.BufferedImage image = t.icons.get(32);
         return image == null ? null : new Icon("png", ImageUtil.base64(image));
