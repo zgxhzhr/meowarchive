@@ -1,11 +1,13 @@
 package io.github.zgxhzhr.meowarchive.exporter.core;
 
 import net.minecraft.client.Minecraft;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.display.RecipeDisplay;
+import net.minecraft.world.item.crafting.display.SlotDisplay;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -38,14 +40,79 @@ public final class DatapackItemExport {
     }
 
     /** 候选命名空间：配方实际出现过的命名空间，按出现次数降序。 */
+    /**
+     * 兜底来源：直接看资源管理器里 {@code data/<ns>/recipe/*.json} 的命名空间。
+     * 即使配方还没同步到客户端（例如刚进世界），也能把数据包列出来。
+     */
+    private static java.util.Set<String> namespacesFromResources() {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        try {
+            var rm = Minecraft.getInstance().getResourceManager();
+            var map = rm.listResources("data", id -> id.getPath().endsWith(".json"));
+            for (var id : map.keySet()) {
+                String path = id.getPath();
+                int slash = path.indexOf('/');
+                if (slash > 0 && path.contains("/recipe/")) {
+                    out.add(path.substring(0, slash));
+                }
+            }
+        } catch (Throwable t) {
+            // 资源管理器不可用就忽略
+        }
+        return out;
+    }
+
     public static List<String> namespaces() {
+        // 诊断：把扫到的命名空间与配方数打出来
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (RecipeHolder<?> holder : allRecipes()) {
             counts.merge(holder.id().identifier().getNamespace(), 1, Integer::sum);
         }
+        for (String ns : namespacesFromResources()) {
+            if (!counts.containsKey(ns)) {
+                try {
+                    counts.put(ns, countRecipes(ns));
+                } catch (Throwable ignored) {
+                    // 忽略
+                }
+            }
+        }
         List<String> out = new ArrayList<>(counts.keySet());
         out.sort((a, b) -> Integer.compare(counts.get(b), counts.get(a)));
+        io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
+                "DPEXPORT|namespaces={}|{}", out.size(), counts);
         return out;
+    }
+
+    /**
+     * 把显示结果解析成 ItemStack。
+     *
+     * <p>26.x 的 {@code resolveForStacks} 需要 ContextMap，而 ContextMap 只能由私有的
+     * ContextKeySet 构造，所以这里直接处理最常见两种显示类型：单个物品、组合。
+     */
+    private static List<ItemStack> stacksOf(SlotDisplay display) {
+        if (display instanceof SlotDisplay.ItemStackSlotDisplay single) {
+            ItemStack stack = single.stack().create();
+            return stack.isEmpty() ? List.of() : List.of(stack);
+        }
+        if (display instanceof SlotDisplay.Composite composite) {
+            List<ItemStack> out = new ArrayList<>();
+            for (SlotDisplay child : composite.contents()) {
+                out.addAll(stacksOf(child));
+            }
+            return out;
+        }
+        return List.of();
+    }
+
+    private static int countRecipes(String namespace) {
+        int n = 0;
+        for (RecipeHolder<?> holder : allRecipes()) {
+            if (holder.id().identifier().getNamespace().equals(namespace)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /** 收集该命名空间下所有带组件的产出入 ItemStack（按 /give 写法去重）。 */
@@ -56,13 +123,7 @@ public final class DatapackItemExport {
                 continue;
             }
             for (RecipeDisplay display : holder.value().display()) {
-                List<ItemStack> stacks;
-                try {
-                    stacks = display.result().resolveForStacks(null);
-                } catch (Throwable t) {
-                    // 需要上下文的显示类型（如标签）解析不了就跳过
-                    continue;
-                }
+                List<ItemStack> stacks = stacksOf(display.result());
                 for (ItemStack stack : stacks) {
                     if (stack.isEmpty()) {
                         continue;
@@ -76,6 +137,8 @@ public final class DatapackItemExport {
                 }
             }
         }
+        io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
+                "DPEXPORT|collect|ns={}|items={}", namespace, byGive.size());
         return new ArrayList<>(byGive.values());
     }
 
