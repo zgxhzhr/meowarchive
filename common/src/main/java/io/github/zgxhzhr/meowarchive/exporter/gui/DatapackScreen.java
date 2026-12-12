@@ -29,7 +29,13 @@ public final class DatapackScreen extends Screen {
 
     @Override
     protected void init() {
-        List<String> namespaces = DatapackItemExport.namespaces();
+        // 按可导出物品数排序：数量多的数据包排前面，最可能被点的优先出现
+        List<String> namespaces = new java.util.ArrayList<>(DatapackItemExport.namespaces());
+        java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        for (String ns : namespaces) {
+            counts.put(ns, DatapackItemExport.collect(ns).size());
+        }
+        namespaces.sort((a, b) -> Integer.compare(counts.get(b), counts.get(a)));
         int panelW = Math.min(width - 40, 380);
         int x = (width - panelW) / 2;
         int y = 56;
@@ -39,7 +45,7 @@ public final class DatapackScreen extends Screen {
                 break;
             }
             String label = label(ns);
-            int count = DatapackItemExport.collect(ns).size();
+            int count = counts.getOrDefault(ns, 0);
             String text = count > 0 ? label + "  (" + count + " 个物品)" : label;
             addRenderableWidget(new WoodButton(x, y, panelW, 20,
                     Component.literal(text), () -> start(ns)));
