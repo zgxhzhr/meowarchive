@@ -84,4 +84,48 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
             return -1;
         }
     }
+
+    /**
+     * 流体变体：药水这类"同一流体 + 不同 NBT"的流体，按注册表里的药水各展开一条。
+     * 通过反射调用模组的静态工厂，编译期不依赖 Create；探测失败返回空列表。
+     */
+    @Override
+    public java.util.List<Object[]> fluidVariants(Fluid fluid) {
+        try {
+            var id = net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fluid);
+            if (!"potion".equals(id.getPath())) {
+                return java.util.List.of();
+            }
+            io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
+                    "FVARIANT|start|{}", id);
+            Class<?> handler = Class.forName(
+                    "com.simibubi.create.content.fluids.potion.PotionFluidHandler");
+            var method = handler.getMethod("getFluidFromPotionItem",
+                    net.minecraft.world.item.ItemStack.class);
+            java.util.List<Object[]> out = new java.util.ArrayList<>();
+            for (net.minecraft.world.item.alchemy.Potion potion
+                    : net.minecraft.core.registries.BuiltInRegistries.POTION) {
+                var potionId = net.minecraft.core.registries.BuiltInRegistries.POTION.getKey(potion);
+                if (potionId == null) {
+                    continue;
+                }
+                var stack = net.minecraft.world.item.alchemy.PotionUtils.setPotion(
+                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.POTION),
+                        potion);
+                Object fluidStack = method.invoke(null, stack);
+                if (fluidStack == null) {
+                    continue;
+                }
+                // 1.20.x 没有数据组件，变体就是药水 NBT
+                String variant = "{Potion:\"" + potionId + "\"}";
+                out.add(new Object[]{variant,
+                        net.minecraft.world.item.alchemy.PotionUtils.getColor(potion), fluidStack});
+            }
+            return out;
+        } catch (Throwable t) {
+            io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.warn(
+                    "FVARIANT|失败|{}", t.toString());
+            return java.util.List.of();
+        }
+    }
 }
