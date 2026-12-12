@@ -124,6 +124,52 @@ public final class ExportService {
         return null;
     }
 
+    /**
+     * 用调用方给出的 Target 列表直接开始导出（数据包物品等无法通过注册表扫描得到的条目）。
+     *
+     * @param explicit 已经构建好的条目
+     * @param namespace 输出目录使用的命名空间
+     */
+    public synchronized String startWithTargets(List<Target> explicit, String namespace) {
+        if (running) {
+            return "已有导出任务在运行";
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) {
+            return "请先进入一个世界";
+        }
+        targets = explicit;
+        if (targets.isEmpty()) {
+            return "所选命名空间没有可导出的内容";
+        }
+        ExportRequest req = new ExportRequest(ExportMode.FULL);
+        req.namespaces.add(namespace);
+        req.kinds.add(Target.Kind.ITEM);
+        req.sizes.add(32);
+        req.sizes.add(128);
+        request = req;
+        running = true;
+        cancelRequested = false;
+        index = 0;
+        failures.clear();
+        noVisualTargets.clear();
+        suspectTargets.clear();
+        error = "";
+        lastResult = "";
+        startedAt = System.currentTimeMillis();
+        output = ExporterConfig.get().outputPath();
+        log.clear();
+        animReport.clear();
+        try {
+            Files.createDirectories(output);
+        } catch (IOException e) {
+            running = false;
+            return "无法创建输出目录：" + e.getMessage();
+        }
+        log.add("数据包导出 " + targets.size() + " 条 → " + output);
+        return null;
+    }
+
     public void tick() {
     }
 
