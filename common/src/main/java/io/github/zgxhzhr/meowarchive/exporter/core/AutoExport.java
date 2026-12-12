@@ -49,6 +49,9 @@ public final class AutoExport {
     private static int[] autoSizes = {32, 128};
 
     private static String namespace = "";
+
+    /** job 里的 {@code datapack} 字段：非空时走数据包导出。 */
+    private static String datapack = "";
     private static String world = "";
     private static boolean exitWhenDone;
     /** 预检可选的硬性要求；requiredMods 为空、loader 为空、minMemoryMb 为 0 时跳过对应检查。 */
@@ -137,7 +140,13 @@ public final class AutoExport {
             }
             request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
             request.itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
-            String error = ExportService.get().start(request);
+            String error;
+            if (datapack != null && !datapack.isBlank()) {
+                // 数据包导出：按命名空间从配方里提取"物品 + 组件"虚拟物品
+                error = DatapackItemExport.start(datapack);
+            } else {
+                error = ExportService.get().start(request);
+            }
             if (error != null) {
                 ExporterLog.LOG.error("自动导出启动失败: {}", error);
                 JsonObject detail = new JsonObject();
@@ -476,6 +485,7 @@ public final class AutoExport {
     /** 把 auto/job JSON 的字段应用到本次运行；job 模式下 exitWhenDone 默认 true。 */
     private static void applyConfig(JsonObject json, boolean jobMode) {
         namespace = json.has("namespace") ? json.get("namespace").getAsString() : "";
+        datapack = json.has("datapack") ? json.get("datapack").getAsString() : "";
         autoConfirm = !json.has("autoConfirm") || json.get("autoConfirm").getAsBoolean();
         world = json.has("world") ? json.get("world").getAsString() : "";
         autoTargets = targetsFrom(json);
