@@ -89,6 +89,7 @@ public final class ExporterScreen extends Screen {
     private final java.util.List<String> dpIds = new java.util.ArrayList<>();
     private final java.util.List<String> dpLabels = new java.util.ArrayList<>();
     private final java.util.List<Integer> dpCounts = new java.util.ArrayList<>();
+    private int dpScroll;
     private int listX;
     private int listY;
     private int listW;
@@ -139,7 +140,7 @@ public final class ExporterScreen extends Screen {
             entry.ids.add(domain);
         }
         namespaces.addAll(groups.values());
-        buildDatapackEntries();
+        // 数据包页签的内容延迟到真正切过去时再算，避免每次开界面都扫一遍配方
         if (contentNamespaces.contains("minecraft")) {
             NsEntry vanilla = new NsEntry("minecraft", "Minecraft");
             vanilla.ids.add("minecraft");
@@ -400,28 +401,16 @@ public final class ExporterScreen extends Screen {
         dpIds.clear();
         dpLabels.clear();
         dpCounts.clear();
-        java.util.List<String> all;
+        dpScroll = 0;
+        io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport.Snapshot snapshot;
         try {
-            all = new java.util.ArrayList<>(io.github.zgxhzhr.meowarchive.exporter.core
-                    .DatapackItemExport.namespaces());
+            snapshot = io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport.snapshot();
         } catch (Throwable t) {
             return;
         }
-        java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<>();
-        for (String ns : all) {
-            int n = 0;
-            try {
-                n = io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport
-                        .collect(ns).size();
-            } catch (Throwable ignored) {
-                // 取不到就是 0
-            }
-            counts.put(ns, n);
-        }
-        all.sort((a, b) -> Integer.compare(counts.get(b), counts.get(a)));
-        for (String ns : all) {
+        for (String ns : snapshot.namespaces) {
             dpIds.add(ns);
-            dpCounts.add(counts.get(ns));
+            dpCounts.add(snapshot.count(ns));
             String name;
             try {
                 name = NamespaceIndex.displayName(ns);
@@ -679,20 +668,37 @@ public final class ExporterScreen extends Screen {
             return;
         }
         graphics.enableScissor(listX, listY, listX + listW, listY + listH);
-        int shown = Math.min(dpIds.size(), listH / ROW_H);
+        int shown = Math.max(1, listH / ROW_H);
+        dpScroll = Math.max(0, Math.min(dpScroll, Math.max(0, dpIds.size() - shown)));
         for (int row = 0; row < shown; row++) {
+            int idx = dpScroll + row;
+            if (idx >= dpIds.size()) {
+                break;
+            }
             int rowY = listY + row * ROW_H;
             if (MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY)) {
                 graphics.fill(listX, rowY, listX + listW, rowY + ROW_H - 1,
                         MeowArchiveStyle.ROW_HOVER);
             }
-            graphics.text(font, dpLabels.get(row), listX + 8, rowY + 5,
-                    MeowArchiveStyle.TEXT_COLOR, false);
-            String n = dpCounts.get(row) + " 个物品";
-            graphics.text(font, n, listX + listW - font.width(n) - 8, rowY + 5,
+            graphics.text(font, MeowArchiveStyle.clamp(font, dpLabels.get(idx), listW - 90),
+                    listX + 8, rowY + 5, MeowArchiveStyle.TEXT_COLOR, false);
+            String n = dpCounts.get(idx) + " 个物品";
+            graphics.text(font, n, listX + listW - font.width(n) - 14, rowY + 5,
                     MeowArchiveStyle.SUBTEXT_COLOR, false);
         }
         graphics.disableScissor();
+
+        int contentH = dpIds.size() * ROW_H;
+        if (contentH > listH) {
+            int trackH = listH - 4;
+            int thumbH = Math.max(16, trackH * listH / contentH);
+            int maxScroll = contentH - listH;
+            int progress = Math.min(trackH - thumbH,
+                    (int) ((long) dpScroll * (trackH - thumbH) / Math.max(1, maxScroll)));
+            int barX = listX + listW - 7;
+            graphics.fill(barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            graphics.fill(barX, listY + 2 + progress, barX + 5, listY + 2 + progress + thumbH, 0xCCFFFFFF);
+        }
     }
 
     private void renderStatus(GuiGraphicsExtractor graphics) {
@@ -767,15 +773,15 @@ public final class ExporterScreen extends Screen {
         }
         // 数据包页签：点一行即开始导出
         if (datapackTab && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
-            int row = (int) ((mouseY - listY) / ROW_H);
-            if (row >= 0 && row < dpIds.size() && row < listH / ROW_H) {
+            int idx = dpScroll + (int) ((mouseY - listY) / ROW_H);
+            if (idx >= 0 && idx < dpIds.size()) {
                 if (ExportService.get().isRunning()) {
                     message = "已有任务在运行";
                 } else {
                     ExporterConfig.save();
                     String err = io.github.zgxhzhr.meowarchive.exporter.core
-                            .DatapackItemExport.start(dpIds.get(row));
-                    message = err == null ? ("数据包导出已开始：" + dpIds.get(row)) : err;
+                            .DatapackItemExport.start(dpIds.get(idx));
+                    message = err == null ? ("数据包导出已开始：" + dpIds.get(idx)) : err;
                 }
                 return true;
             }
@@ -814,6 +820,16 @@ public final class ExporterScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (datapackTab) {
+            int shown = Math.max(1, listH / ROW_H);
+            if (dpIds.size() > shown
+                    && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
+                dpScroll = Math.max(0, Math.min(dpIds.size() - shown,
+                        dpScroll - (int) Math.signum(scrollY)));
+                return true;
+            }
+            return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+        }
         if (rows.size() > visibleRows
                 && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             scroll = Math.max(0, Math.min(rows.size() - visibleRows,
