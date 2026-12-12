@@ -275,11 +275,11 @@ public final class PreviewWriter {
         return "<base64 " + ImageUtil.base64(image).length() + " chars>";
     }
 
-    /** 物品图标字段：有 GIF 时标注 gif 长度，否则沿用 PNG 折叠说明。 */
+    /** 物品图标字段：有动图时标注实际格式与长度，否则沿用 PNG 折叠说明。 */
     private static String foldedItemIcon(Target t, int size) {
         byte[] gif = t.animatedGifs.get(size);
         if (gif != null) {
-            return "<gif " + (4 * ((gif.length + 2) / 3)) + " chars>";
+            return "<" + ImageUtil.animatedFormatName(gif) + " " + (4 * ((gif.length + 2) / 3)) + " chars>";
         }
         return folded(t, size);
     }
@@ -292,11 +292,11 @@ public final class PreviewWriter {
         return "<base64 " + ImageUtil.base64(image).length() + " chars>";
     }
 
-    /** 流体单面静止图标：有 GIF 时标注 gif 长度，否则沿用 PNG 折叠说明。 */
+    /** 流体单面静止图标：有动图时标注实际格式与长度，否则沿用 PNG 折叠说明。 */
     private static String foldedStillIcon(Target t, int size) {
         byte[] gif = t.stillAnimatedGifs.get(size);
         if (gif != null) {
-            return "<gif " + (4 * ((gif.length + 2) / 3)) + " chars>";
+            return "<" + ImageUtil.animatedFormatName(gif) + " " + (4 * ((gif.length + 2) / 3)) + " chars>";
         }
         return foldedStill(t, size);
     }
@@ -315,7 +315,7 @@ public final class PreviewWriter {
             gif = t.animatedGifs.get(32);
         }
         if (gif != null) {
-            return new Icon("gif", ImageUtil.base64Gif(gif));
+            return new Icon(ImageUtil.animatedFormatName(gif), ImageUtil.base64Animated(gif));
         }
         java.awt.image.BufferedImage image = t.icons.get(128);
         if (image == null) {
@@ -329,7 +329,7 @@ public final class PreviewWriter {
         if (t.kind == Target.Kind.FLUID) {
             byte[] gif = t.stillAnimatedGifs.get(32);
             if (gif != null) {
-                return new Icon("gif", ImageUtil.base64Gif(gif));
+                return new Icon(ImageUtil.animatedFormatName(gif), ImageUtil.base64Animated(gif));
             }
             java.awt.image.BufferedImage image = t.stillIcons.get(32);
             if (image != null) {
@@ -338,7 +338,7 @@ public final class PreviewWriter {
         }
         byte[] gif = t.animatedGifs.get(32);
         if (gif != null) {
-            return new Icon("gif", ImageUtil.base64Gif(gif));
+            return new Icon(ImageUtil.animatedFormatName(gif), ImageUtil.base64Animated(gif));
         }
         java.awt.image.BufferedImage image = t.icons.get(32);
         return image == null ? null : new Icon("png", ImageUtil.base64(image));

@@ -1,5 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.render;
 
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageTypeSpecifier;
@@ -21,6 +23,9 @@ import java.util.Map;
 import java.util.Set;
 
 public final class ImageUtil {
+    /** WebP 回退提示只记一次，避免每个图标刷屏。 */
+    private static boolean webpFallbackLogged;
+
     private ImageUtil() {
     }
 
@@ -53,8 +58,19 @@ public final class ImageUtil {
         return Base64.getEncoder().encodeToString(png(image));
     }
 
-    public static String base64Gif(byte[] gif) {
-        return Base64.getEncoder().encodeToString(gif);
+    /** 动图字节转 base64；WebP 与 GIF 通用。 */
+    public static String base64Animated(byte[] bytes) {
+        return Base64.getEncoder().encodeToString(bytes);
+    }
+
+    /** 按文件头判断动图格式，返回用于扩展名与 MIME 的短名（"webp" / "gif"）。 */
+    public static String animatedFormatName(byte[] bytes) {
+        if (bytes != null && bytes.length >= 12
+                && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
+            return "webp";
+        }
+        return "gif";
     }
 
     /**
@@ -94,6 +110,26 @@ public final class ImageUtil {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * 动图编码：优先无损 WebP（alpha 8 位，半透明图标不丢细节），
+     * 环境缺少原生编码器（arm64 等）时自动回退 GIF，只记一次日志。
+     *
+     * @param webp 配置是否选择 WebP；false 时直接走 GIF
+     */
+    public static byte[] animated(List<BufferedImage> frames, List<Integer> delaysMillis, boolean webp) {
+        if (webp) {
+            try {
+                return WebpEncoder.animate(frames, delaysMillis);
+            } catch (Throwable t) {
+                if (!webpFallbackLogged) {
+                    webpFallbackLogged = true;
+                    ExporterLog.LOG.warn("无损 WebP 编码不可用，动图回退 GIF：{}", t.toString());
+                }
+            }
+        }
+        return gif(frames, delaysMillis);
     }
 
     /** 首帧元数据：追加 NETSCAPE2.0 应用扩展，loop=0 无限循环。 */

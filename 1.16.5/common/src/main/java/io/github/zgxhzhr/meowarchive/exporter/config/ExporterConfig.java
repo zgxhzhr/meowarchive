@@ -17,6 +17,9 @@ import java.util.Arrays;
 import java.util.List;
 
 public final class ExporterConfig {
+    public static final String FORMAT_WEBP = "webp";
+    public static final String FORMAT_GIF = "gif";
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static ExporterConfig instance;
 
@@ -27,6 +30,8 @@ public final class ExporterConfig {
     public boolean embedIcons = true;
     /** 是否额外输出合并文件 &lt;ns&gt;_all.json。默认关闭：预览页直接由内存数据生成，不依赖该文件。 */
     public boolean animatedIcons = true;
+    /** 动图编码格式："webp"（无损，默认）或 "gif"（旧格式，alpha 只有透明/不透明）。 */
+    public String animatedFormat = FORMAT_WEBP;
     /** 物品 / 方块图标亮度倍数（读回后对 RGB 做乘法），默认 1.0 不改变。 */
     public float iconBrightness = 1.0F;
     /** 实体图标渲染方式："capture"（虚空拍照，默认）或 "offscreen"（离屏渲染）。 */
@@ -73,8 +78,19 @@ public final class ExporterConfig {
         cfg.iconBrightness = Math.max(0.5F, Math.min(3.0F, cfg.iconBrightness));
         cfg.entityRenderMode = EntityRenderMode.byId(cfg.entityRenderMode).id;
         cfg.itemRenderMode = ItemRenderMode.byId(cfg.itemRenderMode).id;
+        cfg.animatedFormat = normalizeAnimatedFormat(cfg.animatedFormat);
         instance = cfg;
         save();
+    }
+
+    /** 动图格式只接受 webp / gif，其余一律按默认的 WebP 处理。 */
+    public static String normalizeAnimatedFormat(String id) {
+        return FORMAT_GIF.equalsIgnoreCase(id) ? FORMAT_GIF : FORMAT_WEBP;
+    }
+
+    /** 动图是否使用无损 WebP。 */
+    public boolean webpAnimated() {
+        return FORMAT_WEBP.equals(normalizeAnimatedFormat(animatedFormat));
     }
 
     public static void save() {

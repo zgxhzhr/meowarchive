@@ -218,10 +218,10 @@ public final class ExportService {
         }
         for (int size : ALL_ICON_SIZES) {
             if (target.kind == Target.Kind.ITEM) {
-                // 平面动画物品额外导出 GIF，静态 PNG 仍保留作兜底
+                // 平面动画物品额外导出动图，静态 PNG 仍保留作兜底
                 exportAnimated(target, size);
             }
-            // 断点续跑复用了 PNG 时，已有缓存会直接跳过渲染，但缺失的 GIF 仍要补
+            // 断点续跑复用了 PNG 时，已有缓存会直接跳过渲染，但缺失的动图仍要补
             if (target.kind == Target.Kind.FLUID) {
                 if ("cube".equals(target.fluidIconSource)) {
                     exportFluidAnimated(target, size);
@@ -249,11 +249,11 @@ public final class ExportService {
                     target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
                 }
                 if ("cube".equals(target.fluidIconSource)) {
-                    // 动画流体的立体图标同样额外导出 GIF
+                    // 动画流体的立体图标同样额外导出动图
                     exportFluidAnimated(target, size);
                 }
                 if (size == 32 && "texture".equals(target.fluidStillIconSource)) {
-                    // 小图标用的单面静止贴图也导出 GIF
+                    // 小图标用的单面静止贴图也导出动图
                     exportFluidStillAnimated(target, size);
                 }
             } else if (base != null) {
@@ -353,14 +353,14 @@ public final class ExportService {
                         any = true;
                     }
                 }
-                byte[] gif = readBytes(target, size, "", "gif");
-                if (gif != null) {
-                    target.animatedGifs.put(size, gif);
+                byte[] animated = readAnimatedBytes(target, size, "");
+                if (animated != null) {
+                    target.animatedGifs.put(size, animated);
                 }
                 if (target.kind == Target.Kind.FLUID) {
-                    byte[] stillGif = readBytes(target, size, "_still", "gif");
-                    if (stillGif != null) {
-                        target.stillAnimatedGifs.put(size, stillGif);
+                    byte[] stillAnimated = readAnimatedBytes(target, size, "_still");
+                    if (stillAnimated != null) {
+                        target.stillAnimatedGifs.put(size, stillAnimated);
                     }
                 }
             }
@@ -443,7 +443,7 @@ public final class ExportService {
         }
     }
 
-    /** 平面动画物品：合成 GIF 落盘并缓存字节，供 JSON / 预览页直接内嵌。 */
+    /** 平面动画物品：合成动图落盘并缓存字节，供 JSON / 预览页直接内嵌。 */
     private void exportAnimated(Target target, int size) {
         if (!ExporterConfig.get().animatedIcons) {
             return;
@@ -457,18 +457,19 @@ public final class ExportService {
             if (icon == null) {
                 return;
             }
-            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
-            if (writeGif(target, size, gif)) {
-                target.animatedGifs.put(size, gif);
+            byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
+                    ExporterConfig.get().webpAnimated());
+            if (writeAnimated(target, size, animated)) {
+                target.animatedGifs.put(size, animated);
                 log.add("动图 " + target.uid() + " @" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
             recordTargetError(target, "animated", t);
-            ExporterLog.LOG.warn("GIF 导出失败: " + target.uid(), t);
+            ExporterLog.LOG.warn("动图导出失败: " + target.uid(), t);
         }
     }
 
-    /** 动画流体：逐帧合成 still + flowing 的立体图标并写 GIF。 */
+    /** 动画流体：逐帧合成 still + flowing 的立体图标并写动图。 */
     private void exportFluidAnimated(Target target, int size) {
         if (!ExporterConfig.get().animatedIcons) {
             return;
@@ -481,18 +482,19 @@ public final class ExportService {
             if (icon == null) {
                 return;
             }
-            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
-            if (writeGif(target, size, gif, "")) {
-                target.animatedGifs.put(size, gif);
+            byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
+                    ExporterConfig.get().webpAnimated());
+            if (writeAnimated(target, size, animated, "")) {
+                target.animatedGifs.put(size, animated);
                 log.add("动图 " + target.uid() + " @" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
             recordTargetError(target, "fluid_animated", t);
-            ExporterLog.LOG.warn("流体 GIF 导出失败: " + target.uid(), t);
+            ExporterLog.LOG.warn("流体动图导出失败: " + target.uid(), t);
         }
     }
 
-    /** 动画流体单面静止贴图：只取静止贴图逐帧合成 GIF，供小图标内嵌。 */
+    /** 动画流体单面静止贴图：只取静止贴图逐帧合成动图，供小图标内嵌。 */
     private void exportFluidStillAnimated(Target target, int size) {
         if (!ExporterConfig.get().animatedIcons) {
             return;
@@ -505,27 +507,29 @@ public final class ExportService {
             if (icon == null) {
                 return;
             }
-            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
-            if (writeGif(target, size, gif, "_still")) {
-                target.stillAnimatedGifs.put(size, gif);
+            byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
+                    ExporterConfig.get().webpAnimated());
+            if (writeAnimated(target, size, animated, "_still")) {
+                target.stillAnimatedGifs.put(size, animated);
                 log.add("动图 " + target.uid() + " @still" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
             recordTargetError(target, "fluid_still_animated", t);
-            ExporterLog.LOG.warn("流体静止 GIF 导出失败: " + target.uid(), t);
+            ExporterLog.LOG.warn("流体静止动图导出失败: " + target.uid(), t);
         }
     }
 
-    private boolean writeGif(Target target, int size, byte[] gif) {
-        return writeGif(target, size, gif, "");
+    private boolean writeAnimated(Target target, int size, byte[] animated) {
+        return writeAnimated(target, size, animated, "");
     }
 
-    private boolean writeGif(Target target, int size, byte[] gif, String extraSuffix) {
+    /** 动图落盘：扩展名按实际编码结果决定（WebP 不可用时会自动变成 GIF）。 */
+    private boolean writeAnimated(Target target, int size, byte[] animated, String extraSuffix) {
 
         if (request.mode == ExportMode.JSON_ONLY) {
             return true;
         }
-        // 与 PNG 一致：尺寸勾选只控制 GIF 文件是否落地。
+        // 与 PNG 一致：尺寸勾选只控制动图文件是否落地。
         if (!request.sizes.contains(size)) {
             return true;
         }
@@ -536,12 +540,23 @@ public final class ExportService {
                     ? ""
                     : "_" + target.stack.getItemDamage();
             suffix += extraSuffix;
-            Files.write(dir.resolve(fileBase(target) + suffix + "_" + size + ".gif"), gif);
+            String ext = ImageUtil.animatedFormatName(animated);
+            Files.write(dir.resolve(fileBase(target) + suffix + "_" + size + "." + ext), animated);
             return true;
         } catch (IOException e) {
-            recordTargetError(target, "write_gif", e);
+            recordTargetError(target, "write_animated", e);
             return false;
         }
+    }
+
+    /** 断点续跑读取动图：格式随配置切换，两种扩展名都试一次。 */
+    private byte[] readAnimatedBytes(Target target, int size, String extraSuffix) {
+        String preferred = ExporterConfig.get().webpAnimated()
+                ? ExporterConfig.FORMAT_WEBP : ExporterConfig.FORMAT_GIF;
+        String fallback = ExporterConfig.FORMAT_WEBP.equals(preferred)
+                ? ExporterConfig.FORMAT_GIF : ExporterConfig.FORMAT_WEBP;
+        byte[] bytes = readBytes(target, size, extraSuffix, preferred);
+        return bytes != null ? bytes : readBytes(target, size, extraSuffix, fallback);
     }
 
     private void finish(String message) {

@@ -208,7 +208,7 @@ public final class ArchiveWriter {
         }
         byte[] gif = t.animatedGifs.get(size);
         if (gif != null) {
-            return ImageUtil.base64Gif(gif);
+            return ImageUtil.base64Animated(gif);
         }
         return base64(t, size, includeIcons);
     }
@@ -224,7 +224,7 @@ public final class ArchiveWriter {
         }
         byte[] gif = t.stillAnimatedGifs.get(size);
         if (gif != null) {
-            return ImageUtil.base64Gif(gif);
+            return ImageUtil.base64Animated(gif);
         }
         var image = t.stillIcons.get(size);
         return image == null ? "" : ImageUtil.base64(image);

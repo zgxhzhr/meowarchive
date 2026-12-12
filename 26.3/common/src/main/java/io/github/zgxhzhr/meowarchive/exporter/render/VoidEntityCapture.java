@@ -481,7 +481,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 }
                 // 新槽位首次进入时，客户端可能还没收到实体。没收到就继续等，
                 // 否则抓到的是一张空帧，重试也救不回来。
-                if (spawnedNetId >= 0 && mc.level.getEntity(spawnedNetId) == null) {
+                if (spawnedNetId < 0) {
+                    fail(current, "target never spawned");
+                    return;
+                }
+                if (mc.level.getEntity(spawnedNetId) == null) {
                     if (syncWaits < MAX_SYNC_WAITS) {
                         syncWaits++;
                         ticksLeft = 5;
@@ -489,7 +493,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                                 syncWaits, MAX_SYNC_WAITS);
                         return;
                     }
-                    ExporterLog.LOG.warn("[VoidCap] client entity still missing, capture anyway");
+                    // 瀹㈡埛绔缁堟病鏀跺埌鐩爣瀹炰綋锛氭鏃舵姄鍒扮殑蹇呯劧鏄満鏅畫鐣欙紝鐩存帴鏀惧純
+                    fail(current, "client entity missing");
+                    return;
                 }
                 // 客户端若在传送后下坠过，机位会偏低，先拉回原点再抓帧
                 Vec3 cam = camPos;
@@ -684,6 +690,10 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 retryOrFail("empty or dirty frame");
                 return;
             }
+            if (spawnedId == null) {
+                retryOrFail("target not spawned");
+                return;
+            }
             hiRes = cropped;
             phase = Phase.DONE;
             ExporterLog.LOG.info("[VoidCap] captured {} bbox={}x{}", current,
@@ -834,9 +844,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 continue;
             }
             // 已拍完、正在等待掉落的实体不参与清理
-            if (isPendingDisposal(e.getUUID())) {
-                continue;
-            }
+
             // getRootVehicle 对普通实体返回自身，对乘客返回载具根；
             // 这样目标实体自己的多部件/乘客不会被误删。
             if (targetId != null && targetId.equals(e.getRootVehicle().getUUID())) {
@@ -885,10 +893,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             e = type.create(level, EntitySpawnReason.COMMAND);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] create entity failed: {} ({})", type, t.toString());
+            fail(current, "create entity failed: " + t);
             return null;
         }
         if (e == null) {
             ExporterLog.LOG.warn("[VoidCap] create entity failed: {}", type);
+            fail(current, "create entity failed");
             return null;
         }
         e.setPos(pos);
@@ -937,6 +947,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         if (!level.addFreshEntity(e)) {
             clearSessionMarker();
             ExporterLog.LOG.warn("[VoidCap] addFreshEntity refused: {}", type);
+            // 瀹炰綋娌¤繘涓栫晫灏卞繀椤讳腑姝紝鍚﹀垯浼氭姄鍒板満鏅噷娈嬬暀鐨勫叾瀹冨疄浣?            fail(current, "addFreshEntity refused");
             return null;
         }
         spawnedId = e.getUUID();

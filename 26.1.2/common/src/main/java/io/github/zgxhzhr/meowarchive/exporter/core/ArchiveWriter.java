@@ -201,14 +201,14 @@ public final class ArchiveWriter {
         return image == null ? "" : ImageUtil.base64(image);
     }
 
-    /** 物品图标：动画物品优先输出 GIF 裸 base64，其余维持 PNG。 */
+    /** 物品图标：动画物品优先输出动图裸 base64，其余维持 PNG。 */
     private static String itemIcon(Target t, int size, boolean includeIcons) {
         if (!includeIcons) {
             return "";
         }
         byte[] gif = t.animatedGifs.get(size);
         if (gif != null) {
-            return ImageUtil.base64Gif(gif);
+            return ImageUtil.base64Animated(gif);
         }
         return base64(t, size, includeIcons);
     }
@@ -224,7 +224,7 @@ public final class ArchiveWriter {
         }
         byte[] gif = t.stillAnimatedGifs.get(size);
         if (gif != null) {
-            return ImageUtil.base64Gif(gif);
+            return ImageUtil.base64Animated(gif);
         }
         var image = t.stillIcons.get(size);
         return image == null ? "" : ImageUtil.base64(image);

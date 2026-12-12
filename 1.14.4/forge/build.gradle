@@ -83,11 +83,24 @@ repositories {
     mavenCentral()
 }
 
+configurations {
+    // 无损 WebP 编解码库：运行时平铺进模组 jar，编译期不依赖
+    webpEmbed
+}
+
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     compileOnly 'org.slf4j:slf4j-api:1.7.30'
+    webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
 }
 
 jar {
+    from({ configurations.webpEmbed.collect { zipTree(it) } }) {
+        exclude 'META-INF/MANIFEST.MF'
+        exclude 'META-INF/*.SF'
+        exclude 'META-INF/*.DSA'
+        exclude 'META-INF/*.RSA'
+        exclude 'META-INF/maven/**'
+    }
     finalizedBy 'reobfJar'
 }

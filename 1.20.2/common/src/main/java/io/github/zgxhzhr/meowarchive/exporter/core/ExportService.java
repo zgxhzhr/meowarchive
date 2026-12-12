@@ -369,14 +369,14 @@ public final class ExportService {
                         any = true;
                     }
                 }
-                byte[] gif = readBytes(target, size, "", "gif");
-                if (gif != null) {
-                    target.animatedGifs.put(size, gif);
+                byte[] animated = readAnimatedBytes(target, size, "");
+                if (animated != null) {
+                    target.animatedGifs.put(size, animated);
                 }
                 if (target.kind == Target.Kind.FLUID) {
-                    byte[] stillGif = readBytes(target, size, "_still", "gif");
-                    if (stillGif != null) {
-                        target.stillAnimatedGifs.put(size, stillGif);
+                    byte[] stillAnimated = readAnimatedBytes(target, size, "_still");
+                    if (stillAnimated != null) {
+                        target.stillAnimatedGifs.put(size, stillAnimated);
                     }
                 }
             }
@@ -467,9 +467,10 @@ public final class ExportService {
             if (icon == null) {
                 return;
             }
-            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
-            if (writeGif(target, size, gif)) {
-                target.animatedGifs.put(size, gif);
+            byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
+                    ExporterConfig.get().webpAnimated());
+            if (writeAnimated(target, size, animated)) {
+                target.animatedGifs.put(size, animated);
                 log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
@@ -492,9 +493,10 @@ public final class ExportService {
             if (icon == null) {
                 return;
             }
-            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
-            if (writeGif(target, size, gif)) {
-                target.animatedGifs.put(size, gif);
+            byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
+                    ExporterConfig.get().webpAnimated());
+            if (writeAnimated(target, size, animated)) {
+                target.animatedGifs.put(size, animated);
                 log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
@@ -516,9 +518,10 @@ public final class ExportService {
             if (icon == null) {
                 return;
             }
-            byte[] gif = ImageUtil.gif(icon.frames, icon.delaysMillis);
-            if (writeGif(target, size, gif, "_still")) {
-                target.stillAnimatedGifs.put(size, gif);
+            byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
+                    ExporterConfig.get().webpAnimated());
+            if (writeAnimated(target, size, animated, "_still")) {
+                target.stillAnimatedGifs.put(size, animated);
                 log.add("动图 " + target.id + " @still" + size + "：" + icon.frames.size() + " 帧");
             }
         } catch (Throwable t) {
@@ -527,28 +530,40 @@ public final class ExportService {
         }
     }
 
-    private boolean writeGif(Target target, int size, byte[] gif) {
-        return writeGif(target, size, gif, "");
+    private boolean writeAnimated(Target target, int size, byte[] animated) {
+        return writeAnimated(target, size, animated, "");
     }
 
-    private boolean writeGif(Target target, int size, byte[] gif, String suffix) {
+    /** 动图落盘：扩展名按实际编码结果决定（WebP 不可用时会自动变成 GIF）。 */
+    private boolean writeAnimated(Target target, int size, byte[] animated, String suffix) {
 
         if (request.mode == ExportMode.JSON_ONLY) {
             return true;
         }
-        // 与 PNG 一致：尺寸勾选只控制 GIF 文件是否落地。
+        // 与 PNG 一致：尺寸勾选只控制动图文件是否落地。
         if (!request.sizes.contains(size)) {
             return true;
         }
         try {
             Path dir = output.resolve(target.namespace()).resolve("icons");
             Files.createDirectories(dir);
-            Files.write(dir.resolve(fileBase(target) + suffix + "_" + size + ".gif"), gif);
+            String ext = ImageUtil.animatedFormatName(animated);
+            Files.write(dir.resolve(fileBase(target) + suffix + "_" + size + "." + ext), animated);
             return true;
         } catch (Throwable e) {
-            recordTargetError(target, "write_gif", e);
+            recordTargetError(target, "write_animated", e);
             return false;
         }
+    }
+
+    /** 断点续跑读取动图：格式随配置切换，两种扩展名都试一次。 */
+    private byte[] readAnimatedBytes(Target target, int size, String suffix) {
+        String preferred = ExporterConfig.get().webpAnimated()
+                ? ExporterConfig.FORMAT_WEBP : ExporterConfig.FORMAT_GIF;
+        String fallback = ExporterConfig.FORMAT_WEBP.equals(preferred)
+                ? ExporterConfig.FORMAT_GIF : ExporterConfig.FORMAT_WEBP;
+        byte[] bytes = readBytes(target, size, suffix, preferred);
+        return bytes != null ? bytes : readBytes(target, size, suffix, fallback);
     }
 
     private void finish(String message) {

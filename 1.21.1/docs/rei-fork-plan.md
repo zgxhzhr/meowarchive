@@ -25,7 +25,7 @@ copies or substantial portions of the Software.`
 
 ### Apache 2.0 部分（内置 Auto Config）
 
-需保留其许可文本与归属声明（NOTICE，如有），不得按 MIT 重新授权。
+需保留其许可文本与归属声明（NOTICE，如有），不得按 MPL-2.0 重新授权。
 
 ### 我们主动做的（不是义务）
 

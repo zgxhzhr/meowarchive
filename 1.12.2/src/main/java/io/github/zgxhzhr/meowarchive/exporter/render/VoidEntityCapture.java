@@ -398,7 +398,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     return;
                 }
                 // 服务端已生成不代表客户端已收到；没收到就每 5 tick 再等，最多 6 轮
-                if (spawnedEntityId >= 0 && mc.world.getEntityByID(spawnedEntityId) == null) {
+                if (spawnedEntityId < 0) {
+                    fail(current, "target never spawned");
+                    return;
+                }
+                if (mc.world.getEntityByID(spawnedEntityId) == null) {
                     if (syncWaits < MAX_SYNC_WAITS) {
                         syncWaits++;
                         ticksLeft = 5;
@@ -406,8 +410,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                                 syncWaits, MAX_SYNC_WAITS, spawnedEntityId);
                         return;
                     }
-                    ExporterLog.LOG.warn("[VoidCap] client never received entity id={}, capture anyway",
-                            spawnedEntityId);
+                    // 瀹㈡埛绔缁堟病鏀跺埌鐩爣瀹炰綋锛氭鏃舵姄鍒扮殑蹇呯劧鏄満鏅畫鐣欙紝鐩存帴鏀惧純
+                    fail(current, "client entity missing");
+                    return;
                 }
                 // 客户端若在传送后下坠过，机位会偏低，先拉回原点再抓帧
                 Vec3d cam = camPos;
@@ -827,6 +832,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     /** 选定最佳候选图，结束本次捕获。 */
     private void commit() {
+        // 鐩爣瀹炰綋蹇呴』鍦ㄥ満锛氫笉鍦ㄥ満鏃惰繖涓€甯у彧鍙兘鏄満鏅畫鐣欙紙涓婁竴鍙疄浣?绌鸿儗鏅級
+        if (spawnedId == null) {
+            fail(current, "target not spawned");
+            return;
+        }
         phase = Phase.DONE;
         if (bestImg == null) {
             ExporterLog.LOG.warn("[VoidCap] no usable frame for {}", current == null ? null : current.id);
@@ -879,10 +889,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             e = EntityList.newEntity(target.entityClass, level);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] create entity failed: {} ({})", target.id, t.toString());
+            fail(current, "create entity failed: " + t);
             return null;
         }
         if (e == null) {
             ExporterLog.LOG.warn("[VoidCap] create entity failed: {}", target.id);
+            fail(current, "create entity failed");
             return null;
         }
         // 1.12.2 的 EntityFallingBlock(World) 构造器不初始化方块状态，加入世界后
@@ -907,6 +919,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             e.onUpdate();
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] pre-tick failed: {} ({})", target.id, t.toString());
+            fail(current, "pre-tick failed: " + t);
             return null;
         }
         // FML 会用实体 NBT 生成跨端 spawn 消息，写入即抛异常会导致消息截断。
@@ -914,6 +927,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             e.writeToNBT(new net.minecraft.nbt.NBTTagCompound());
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] NBT probe failed: {} ({})", target.id, t.toString());
+            fail(current, "NBT probe failed: " + t);
             return null;
         }
         e.setLocationAndAngles(spawnPos.x, spawnPos.y, spawnPos.z, 0.0F, 0.0F);
@@ -922,6 +936,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         if (!level.spawnEntity(e)) {
             clearSessionMarkerFor(e.getUniqueID());
             ExporterLog.LOG.warn("[VoidCap] spawnEntity refused: {}", target.id);
+            fail(current, "spawn refused");
             return null;
         }
         spawnedId = e.getUniqueID();
