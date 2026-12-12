@@ -455,7 +455,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 }
                 // 新槽位首次进入时，客户端可能还没收到实体。没收到就继续等，
                 // 否则抓到的是一张空帧，重试也救不回来。
-                if (spawnedNetId >= 0 && mc.level.getEntity(spawnedNetId) == null) {
+                if (spawnedNetId < 0) {
+                    fail(current, "target never spawned");
+                    return;
+                }
+                if (mc.level.getEntity(spawnedNetId) == null) {
                     if (syncWaits < MAX_SYNC_WAITS) {
                         syncWaits++;
                         ticksLeft = 5;
@@ -463,7 +467,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                                 syncWaits, MAX_SYNC_WAITS);
                         return;
                     }
-                    ExporterLog.LOG.warn("[VoidCap] client entity still missing, capture anyway");
+                    // 客户端始终没收到目标实体：此时抓到的必然是场景残留，直接放弃
+                    fail(current, "client entity missing");
+                    return;
                 }
                 // 客户端若在传送后下坠过，机位会偏低，先拉回原点再抓帧
                 Vec3 cam = camPos;
@@ -791,6 +797,16 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     /** 选定最佳候选图，结束本次捕获。 */
     private void commit() {
+        // 目标实体必须在场：不在场时这一帧只可能是场景残留（上一只实体/空背景）
+        if (spawnedId == null) {
+            fail(current, "target not spawned");
+            return;
+        }
+        Minecraft mc = mc();
+        if (spawnedNetId >= 0 && (mc.level == null || mc.level.getEntity(spawnedNetId) == null)) {
+            fail(current, "target missing at capture");
+            return;
+        }
         phase = Phase.DONE;
         if (bestImg == null) {
             ExporterLog.LOG.warn("[VoidCap] no usable frame for {}", current);
@@ -841,10 +857,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             e = type.create(level);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] create entity failed: {} ({})", type, t.toString());
+            fail(current, "create entity failed: " + t);
             return null;
         }
         if (e == null) {
             ExporterLog.LOG.warn("[VoidCap] create entity failed: {}", type);
+            fail(current, "create entity failed");
             return null;
         }
         e.setPos(pos);
@@ -892,6 +910,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         if (!level.addFreshEntity(e)) {
             clearSessionMarker();
             ExporterLog.LOG.warn("[VoidCap] addFreshEntity refused: {}", type);
+            // 实体没进世界就必须中止，否则会抓到场景里残留的其它实体
+            fail(current, "addFreshEntity refused");
             return null;
         }
         spawnedId = e.getUUID();
@@ -985,10 +1005,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             if (e.position().distanceToSqr(center) > r2) {
                 continue;
             }
-            // 已拍完、正在等待掉落的实体不参与清理
-            if (isPendingDisposal(e.getUUID())) {
-                continue;
-            }
+            // 等待清理的上一只实体同样要清掉：它掉落的这段时间可能正好落在当前机位画面里，
+            // 留着就会被当成当前实体的图标（清理半径小于槽位间距，不会误删其它槽位）
             // getRootVehicle 对普通实体返回自身，对乘客返回载具根；
             // 这样目标实体自己的多部件/乘客不会被误删。
             if (targetId != null && targetId.equals(e.getRootVehicle().getUUID())) {
@@ -1268,16 +1286,6 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             clearSessionMarkerIf(d.id);
         } catch (Throwable ignored) {
         }
-    }
-
-    /** 该实体是否在等待掉落后清理。 */
-    private boolean isPendingDisposal(UUID id) {
-        for (Disposal d : pendingDisposals) {
-            if (d.id.equals(id)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** 读取并推进槽位号，返回本次拍照的新站位。速度优先固定在基准点；质量优先才换槽位。 */
