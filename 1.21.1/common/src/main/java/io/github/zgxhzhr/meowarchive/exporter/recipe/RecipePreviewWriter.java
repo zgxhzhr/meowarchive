@@ -206,6 +206,11 @@ public final class RecipePreviewWriter {
                     || slot.x() >= background.width() || slot.y() >= background.height()) {
                 continue;
             }
+            // 产出槽可能没有名字：退回首个产出的名字，否则整格会被跳过
+            if ((name == null || name.isBlank()) && RecipeSlot.ROLE_OUTPUT.equals(slot.role())
+                    && firstOutputName != null) {
+                name = firstOutputName;
+            }
             String iconKey = icons.get(slot.index());
             int count = slot.count() > 1 ? slot.count() : counts.getOrDefault(slot.index(), 1);
             String countHtml = count > 1 ? "<span class=\"count\">" + count + "</span>" : "";
