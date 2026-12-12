@@ -169,6 +169,8 @@ public final class RegistryScanner {
                     vt.fluidVariant = v.length > 0 && v[0] != null ? v[0].toString() : "";
                     if (v.length > 1 && v[1] instanceof Integer tint) {
                         vt.fluidTint = tint;
+                        // 变体自带颜色：图标与 color 字段都用它
+                        vt.fluidColor = tint;
                     }
                     out.add(vt);
                 }
