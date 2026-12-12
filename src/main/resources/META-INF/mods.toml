@@ -1,6 +1,6 @@
 modLoader="javafml"
 loaderVersion="[25,)"
-license="MIT"
+license="MPL-2.0"
 
 [[mods]]
 modId="meowarchive"
