@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.platform;
 
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.platform.services.IPlatformHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.material.Fluid;
@@ -48,12 +49,12 @@ public class ForgePlatformHelper implements IPlatformHelper {
         return "forge";
     }
 
+    /** Forge 1.18 的流体信息挂在 FluidAttributes 上。 */
     @Override
     public String fluidTranslationKey(Fluid fluid) {
         try {
-            FluidAttributes attributes = fluid.getAttributes();
-            return attributes == null ? "" : attributes.getTranslationKey();
-        } catch (Throwable t) {
+            return fluid.getAttributes().getTranslationKey();
+        } catch (Throwable e) {
             return "";
         }
     }
@@ -63,7 +64,7 @@ public class ForgePlatformHelper implements IPlatformHelper {
         try {
             FluidAttributes attributes = fluid.getAttributes();
             return attributes == null ? null : attributes.getStillTexture();
-        } catch (Throwable t) {
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -73,7 +74,7 @@ public class ForgePlatformHelper implements IPlatformHelper {
         try {
             FluidAttributes attributes = fluid.getAttributes();
             return attributes == null ? null : attributes.getFlowingTexture();
-        } catch (Throwable t) {
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -83,8 +84,59 @@ public class ForgePlatformHelper implements IPlatformHelper {
         try {
             FluidAttributes attributes = fluid.getAttributes();
             return attributes == null ? -1 : attributes.getColor();
-        } catch (Throwable t) {
+        } catch (Throwable e) {
             return -1;
+        }
+    }
+
+    /**
+     * 流体变体：1.18 没有数据组件，能枚举的只有模组自己提供的"药水流体"。
+     * 这里按反射探测 Create 的药水流体工厂，逐个药水类型展开一条；探测不到就返回空列表，
+     * 不伪造变体。变体标识用该版本的药水注册名（没有组件 SNBT 可用）。
+     */
+    @Override
+    public java.util.List<Object[]> fluidVariants(Fluid fluid) {
+        try {
+            ResourceLocation id = net.minecraft.core.Registry.FLUID.getKey(fluid);
+            if (id == null || !"potion".equals(id.getPath())) {
+                return java.util.List.of();
+            }
+            ExporterLog.LOG.info("FVARIANT|start|{}", id);
+            Class<?> handler = Class.forName(
+                    "com.simibubi.create.content.fluids.potion.PotionFluidHandler");
+            java.lang.reflect.Method factory = null;
+            for (String name : new String[]{"getPotionFluid", "getFluidFromPotionItem"}) {
+                try {
+                    factory = handler.getMethod(name, net.minecraft.world.item.ItemStack.class);
+                    break;
+                } catch (NoSuchMethodException ignored) {
+                    // 试下一个候选方法名
+                }
+            }
+            if (factory == null) {
+                ExporterLog.LOG.info("FVARIANT|无可用工厂|{}", id);
+                return java.util.List.of();
+            }
+            java.util.List<Object[]> out = new java.util.ArrayList<>();
+            for (net.minecraft.world.item.alchemy.Potion potion
+                    : net.minecraftforge.registries.ForgeRegistries.POTIONS) {
+                net.minecraft.world.item.ItemStack stack = net.minecraft.world.item.alchemy.PotionUtils
+                        .setPotion(new net.minecraft.world.item.ItemStack(
+                                net.minecraft.world.item.Items.POTION), potion);
+                Object fluidStack = factory.invoke(null, stack);
+                if (fluidStack == null) {
+                    continue;
+                }
+                ResourceLocation potionId = net.minecraftforge.registries.ForgeRegistries.POTIONS
+                        .getKey(potion);
+                out.add(new Object[]{String.valueOf(potionId),
+                        net.minecraft.world.item.alchemy.PotionUtils.getColor(stack), fluidStack});
+            }
+            ExporterLog.LOG.info("FVARIANT|done|{}|{}", id, out.size());
+            return out;
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("FVARIANT|失败|{}", t.toString());
+            return java.util.List.of();
         }
     }
 }
