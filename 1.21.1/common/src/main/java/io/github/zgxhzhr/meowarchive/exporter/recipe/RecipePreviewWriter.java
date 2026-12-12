@@ -195,7 +195,18 @@ public final class RecipePreviewWriter {
                 counts.put(input.slot, input.count);
             }
         }
-        String firstOutputName = record.outputs.isEmpty() ? null : record.outputs.getFirst().registerName;
+        // 产出名：registerName → name → fluid 依次回退（流体产出没有 registerName）
+        String firstOutputName = null;
+        if (!record.outputs.isEmpty()) {
+            RecipeOutput first = record.outputs.getFirst();
+            firstOutputName = first.registerName;
+            if (firstOutputName == null || firstOutputName.isBlank()) {
+                firstOutputName = first.name;
+            }
+            if (firstOutputName == null || firstOutputName.isBlank()) {
+                firstOutputName = first.fluid;
+            }
+        }
         String firstOutputIcon = record.outputs.isEmpty() ? null : record.outputs.getFirst().icon32;
         int firstOutputCount = record.outputs.isEmpty() ? 1 : record.outputs.getFirst().count;
         for (RecipeSlot slot : record.slots) {
