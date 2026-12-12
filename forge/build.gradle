@@ -57,8 +57,14 @@ repositories {
     }
 }
 
+configurations {
+    // 无损 WebP 编解码库：运行时平铺进模组 jar，编译期不依赖
+    webpEmbed
+}
+
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
 }
 
 sourceSets.main.java.srcDir rootProject.file('common/src/main/java')
@@ -90,6 +96,13 @@ processResources {
 jar {
     from(rootProject.file('LICENSE')) {
         rename { "${it}_${mod_name}" }
+    }
+    from({ configurations.webpEmbed.collect { zipTree(it) } }) {
+        exclude 'META-INF/MANIFEST.MF'
+        exclude 'META-INF/*.SF'
+        exclude 'META-INF/*.DSA'
+        exclude 'META-INF/*.RSA'
+        exclude 'META-INF/maven/**'
     }
     manifest {
         attributes([
