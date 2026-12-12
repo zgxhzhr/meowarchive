@@ -151,6 +151,14 @@ public final class RegistryScanner {
         }
         fillNames(nameJobs, lang);
         for (Target t : out) {
+            if (t.kind == Target.Kind.ITEM && t.nameZh.trim().isEmpty() && t.nameEn.trim().isEmpty()) {
+                // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                String locKey = t.stack.getItem().getDescriptionId();
+                t.nameZh = locKey;
+                t.nameEn = locKey;
+            }
+        }
+        for (Target t : out) {
             if (t.kind == Target.Kind.FLUID) {
                 finishFluidName(t, lang);
             }
