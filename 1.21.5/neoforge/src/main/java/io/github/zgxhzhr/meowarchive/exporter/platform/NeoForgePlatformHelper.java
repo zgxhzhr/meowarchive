@@ -39,6 +39,22 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     }
 
     @Override
+    public java.util.Map<String, java.util.List<Path>> modSourcePaths() {
+        java.util.Map<String, java.util.List<Path>> out = new java.util.LinkedHashMap<>();
+        for (IModInfo info : ModList.get().getMods()) {
+            try {
+                Path path = info.getOwningFile().getFile().getFilePath();
+                if (path != null) {
+                    out.put(info.getModId(), java.util.List.of(path));
+                }
+            } catch (Throwable ignored) {
+                // 个别模组拿不到源文件路径，跳过
+            }
+        }
+        return out;
+    }
+
+    @Override
     public boolean isDevelopmentEnvironment() {
         // NeoForge 21.5 / 21.8 用的是 FancyModLoader 7~9，FMLEnvironment 还是静态字段形式
         return !FMLEnvironment.production;

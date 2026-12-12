@@ -39,6 +39,24 @@ public class FabricPlatformHelper implements IPlatformHelper {
                 .orElse(modId);
     }
 
+    /** 模组 jar / 目录根路径：Origin 与 getRootPaths 各版本都在，取不到就跳过。 */
+    @Override
+    public java.util.Map<String, java.util.List<Path>> modSourcePaths() {
+        java.util.Map<String, java.util.List<Path>> out = new java.util.LinkedHashMap<>();
+        for (ModContainer container : FabricLoader.getInstance().getAllMods()) {
+            try {
+                String modId = container.getMetadata().getId();
+                java.util.List<Path> roots = container.getRootPaths();
+                if (modId != null && roots != null && !roots.isEmpty()) {
+                    out.put(modId, roots);
+                }
+            } catch (Throwable ignored) {
+                // 个别模组拿不到根路径，跳过
+            }
+        }
+        return out;
+    }
+
     @Override
     public boolean isDevelopmentEnvironment() {
         return FabricLoader.getInstance().isDevelopmentEnvironment();

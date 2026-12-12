@@ -4,7 +4,7 @@ import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
-import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import io.github.zgxhzhr.meowarchive.exporter.scan.NamespaceIndex;
 import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -97,17 +97,12 @@ public final class TargetPickerScreen extends Screen {
         int contentW = contentRight - contentLeft;
 
         namespaceNames.clear();
-        Map<String, String> modIdByLower = new HashMap<>();
-        for (String id : Services.PLATFORM.loadedModIds()) {
-            modIdByLower.put(id.toLowerCase(Locale.ROOT), id);
-        }
         for (Target target : all) {
             String ns = target.namespace();
             if (namespaceNames.containsKey(ns)) {
                 continue;
             }
-            String modId = modIdByLower.get(ns.toLowerCase(Locale.ROOT));
-            namespaceNames.put(ns, modId == null ? ns : Services.PLATFORM.modName(modId));
+            namespaceNames.put(ns, NamespaceIndex.displayName(ns));
         }
         rebuildNamespaces();
 

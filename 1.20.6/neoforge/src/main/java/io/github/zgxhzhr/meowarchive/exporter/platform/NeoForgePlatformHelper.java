@@ -38,6 +38,26 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     }
 
     @Override
+    public java.util.Map<String, java.util.List<Path>> modSourcePaths() {
+        java.util.Map<String, java.util.List<Path>> out = new java.util.LinkedHashMap<>();
+        for (String modId : loadedModIds()) {
+            try {
+                var file = ModList.get().getModFileById(modId);
+                if (file == null || file.getFile() == null) {
+                    continue;
+                }
+                Path path = file.getFile().getFilePath();
+                if (path != null) {
+                    out.put(modId, java.util.List.of(path));
+                }
+            } catch (Throwable ignored) {
+                // 个别模组拿不到源文件路径，跳过
+            }
+        }
+        return out;
+    }
+
+    @Override
     public boolean isDevelopmentEnvironment() {
         return !FMLLoader.isProduction();
     }

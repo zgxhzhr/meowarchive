@@ -136,6 +136,53 @@ public final class ExportService {
         return null;
     }
 
+    /**
+     * 用调用方给出的 Target 列表直接开始导出（数据包物品等无法通过注册表扫描得到的条目）。
+     *
+     * @param explicit  已经构建好的条目
+     * @param namespace 输出目录使用的命名空间
+     */
+    public synchronized String startWithTargets(List<Target> explicit, String namespace) {
+        if (running) {
+            return "已有导出任务在运行";
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.world == null || mc.player == null) {
+            return "请先进入一个世界";
+        }
+        targets = explicit == null ? new ArrayList<Target>() : new ArrayList<>(explicit);
+        if (targets.isEmpty()) {
+            return "所选命名空间没有可导出的内容";
+        }
+        ExportRequest req = new ExportRequest(ExportMode.FULL);
+        req.namespaces.add(namespace);
+        req.kinds.add(Target.Kind.ITEM);
+        req.sizes.add(32);
+        req.sizes.add(128);
+        request = req;
+        running = true;
+        index = 0;
+        cancelRequested = false;
+        failures.clear();
+        noVisualTargets.clear();
+        suspectTargets.clear();
+        error = "";
+        lastResult = "";
+        startedAt = System.currentTimeMillis();
+        output = ExporterConfig.get().outputPath();
+        log.clear();
+        try {
+            Files.createDirectories(output);
+        } catch (IOException e) {
+            running = false;
+            return "无法创建输出目录：" + e.getMessage();
+        }
+        log.add("数据包导出 " + targets.size() + " 条 → " + output);
+        // 与常规导出保持一致：先切到只有内置原版的资源包，避免图标被资源包替换
+        applyForceVanilla();
+        return null;
+    }
+
     public void onHudRender() {
         if (!running || request == null || targetDone()) {
             return;

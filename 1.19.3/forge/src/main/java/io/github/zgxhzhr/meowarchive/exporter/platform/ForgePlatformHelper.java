@@ -40,6 +40,25 @@ public class ForgePlatformHelper implements IPlatformHelper {
     }
 
     @Override
+    public java.util.Map<String, java.util.List<Path>> modSourcePaths() {
+        java.util.Map<String, java.util.List<Path>> out = new java.util.LinkedHashMap<>();
+        try {
+            for (net.minecraftforge.forgespi.language.IModFileInfo file : ModList.get().getModFiles()) {
+                Path path = file.getFile().getFilePath();
+                if (path == null) {
+                    continue;
+                }
+                for (IModInfo mod : file.getMods()) {
+                    out.put(mod.getModId(), java.util.List.of(path));
+                }
+            }
+        } catch (Throwable e) {
+            ExporterLog.LOG.warn("读取模组源文件失败: {}", e.toString());
+        }
+        return out;
+    }
+
+    @Override
     public boolean isDevelopmentEnvironment() {
         return !FMLLoader.isProduction();
     }

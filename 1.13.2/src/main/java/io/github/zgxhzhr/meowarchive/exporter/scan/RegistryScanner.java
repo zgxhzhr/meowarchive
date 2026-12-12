@@ -71,6 +71,12 @@ public final class RegistryScanner {
                 for (ItemStack stack : variants(item)) {
                     Target t = Target.item(id, stack);
                     fillNames(t, lang, stack.getTranslationKey(), stack::getDisplayName);
+                    if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
+                        // 中英文翻译都缺失时退化为本地化 key（item.namespace.path），避免 JSON 里名称为空
+                        String locKey = localizationKey(id, stack);
+                        t.nameZh = locKey;
+                        t.nameEn = locKey;
+                    }
                     t.creativeTab = creativeTab(item);
                     // 1.13 移除了矿物词典，改用标签体系；这里保持空列表以维持输出结构
                     t.tags = "[]";
@@ -383,6 +389,22 @@ public final class RegistryScanner {
 
     private static boolean exists(ResourceLocation location) {
         return FluidIconRenderer.resource(Minecraft.getInstance().getResourceManager(), location) != null;
+    }
+
+    /**
+     * 物品的本地化 key：1.13 的缺省形态是 {@code item.<namespace>.<path>}，
+     * 模组重写过 translation key 时沿用那个值；两者都取不到时按注册名拼。
+     */
+    private static String localizationKey(ResourceLocation id, ItemStack stack) {
+        try {
+            String key = stack.getTranslationKey();
+            if (key != null && !key.isEmpty()) {
+                return key;
+            }
+        } catch (Throwable ignored) {
+            // 个别模组的实现会抛异常，退回注册名转写
+        }
+        return "item." + id.getNamespace() + "." + id.getPath();
     }
 
     private static void fillNames(Target t, LanguagePair lang, String key,

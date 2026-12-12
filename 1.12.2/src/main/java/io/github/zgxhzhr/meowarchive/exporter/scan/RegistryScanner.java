@@ -78,6 +78,12 @@ public final class RegistryScanner {
                 for (ItemStack stack : variants(item)) {
                     Target t = Target.item(id, stack);
                     fillNames(t, lang, item.getUnlocalizedName(), stack::getDisplayName);
+                    if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
+                        // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                        String locKey = item.getUnlocalizedName();
+                        t.nameZh = locKey;
+                        t.nameEn = locKey;
+                    }
                     t.creativeTab = creativeTab(item);
                     t.tags = oreDictNames(item);
                     out.add(t);
