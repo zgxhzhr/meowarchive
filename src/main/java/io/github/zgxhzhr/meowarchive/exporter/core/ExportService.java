@@ -14,6 +14,7 @@ import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidCubeAnimator;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
+import io.github.zgxhzhr.meowarchive.exporter.render.ItemAnimationRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ItemIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import net.minecraft.client.Minecraft;
@@ -467,7 +468,8 @@ public final class ExportService {
             return;
         }
         try {
-            AnimatedIconRenderer.AnimatedIcon icon = AnimatedIconRenderer.render(target.stack, size);
+            AnimatedIconRenderer.AnimatedIcon icon = ItemAnimationRenderer.render(
+                    target.stack, size, request.itemRenderMode, new StringBuilder());
             if (icon == null) {
                 return;
             }
