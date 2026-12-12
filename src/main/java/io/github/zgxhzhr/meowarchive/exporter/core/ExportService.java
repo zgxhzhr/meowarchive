@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.client.ClientPlatform;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.AnimatedIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
@@ -29,9 +30,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 导出编排：扫描 → 每帧渲染一个目标 → 落 PNG → 写导出 JSON。
@@ -57,6 +61,12 @@ public final class ExportService {
     private Path output;
     private long startedAt;
     private boolean cancelRequested;
+
+    /** 强制原版纹理：导出期间临时停用所有资源包，结束后恢复。 */
+    private static List<String> savedPacks;
+    private static List<String> savedIncompatible;
+    private static int forceVanillaDelay;
+    private static boolean forceVanillaApplied;
 
     private ExportService() {
     }
@@ -118,11 +128,20 @@ public final class ExportService {
             }
         }
         log.add("开始导出 " + targets.size() + " 条 → " + output);
+        // 导出前模组检查：结果写进日志，界面状态行会显示这一条
+        warnExtraMods(req.namespaces);
+        // 强制原版纹理：先切到只有内置原版的资源包，重载完成后再开始渲染
+        applyForceVanilla();
         return null;
     }
 
     public void onHudRender() {
         if (!running || request == null || targetDone()) {
+            return;
+        }
+        if (forceVanillaDelay > 0) {
+            // 等资源重载完成再渲染：否则会读到旧图集里的模组替换纹理
+            forceVanillaDelay--;
             return;
         }
         if (cancelRequested) {
@@ -563,6 +582,7 @@ public final class ExportService {
         }
         running = false;
         request = null;
+        restorePacks();
     }
 
     private void fail(String message) {
@@ -576,6 +596,7 @@ public final class ExportService {
         log.add("失败：" + message);
         running = false;
         request = null;
+        restorePacks();
     }
 
     private void writeStatus(String state, String message) throws IOException {
@@ -672,6 +693,77 @@ public final class ExportService {
         }
     }
 
+    /** 停用所有资源包（含模组提供的替换原版纹理的包），只留内置原版。 */
+    private void applyForceVanilla() {
+        // 可用 -Dmeowarchive.forceVanilla=false 关闭，用于排查贴图异常的来源
+        if (!Boolean.parseBoolean(System.getProperty("meowarchive.forceVanilla", "true"))) {
+            return;
+        }
+        if (forceVanillaApplied) {
+            return;
+        }
+        Minecraft mc = Minecraft.getMinecraft();
+        savedPacks = new ArrayList<>(mc.gameSettings.resourcePacks);
+        savedIncompatible = new ArrayList<>(mc.gameSettings.incompatibleResourcePacks);
+        if (savedPacks.isEmpty() && savedIncompatible.isEmpty()) {
+            return;   // 本来就只有原版
+        }
+        mc.gameSettings.resourcePacks.clear();
+        mc.gameSettings.incompatibleResourcePacks.clear();
+        mc.refreshResources();
+        forceVanillaApplied = true;
+        forceVanillaDelay = 60;   // 约 3 秒等资源重载完成，再开始导出
+    }
+
+    /** 导出结束后恢复用户原来的资源包选择。 */
+    private void restorePacks() {
+        if (!forceVanillaApplied) {
+            return;
+        }
+        forceVanillaApplied = false;
+        forceVanillaDelay = 0;
+        Minecraft mc = Minecraft.getMinecraft();
+        if (savedPacks != null) {
+            mc.gameSettings.resourcePacks.clear();
+            mc.gameSettings.resourcePacks.addAll(savedPacks);
+        }
+        if (savedIncompatible != null) {
+            mc.gameSettings.incompatibleResourcePacks.clear();
+            mc.gameSettings.incompatibleResourcePacks.addAll(savedIncompatible);
+        }
+        mc.refreshResources();
+    }
+
+    /** 导出前模组检查：本体/MC/加载器与目标命名空间之外已安装的模组只记日志提示，不阻断。 */
+    private void warnExtraMods(Set<String> namespaces) {
+        Set<String> allowed = new HashSet<>();
+        allowed.add("meowarchive");
+        allowed.add("minecraft");
+        allowed.add("forge");
+        allowed.add("fml");
+        allowed.add("mcp");
+        if (namespaces != null) {
+            for (String ns : namespaces) {
+                if (ns != null) {
+                    allowed.add(ns.toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        List<String> extra = new ArrayList<>();
+        for (String id : ClientPlatform.loadedModIds()) {
+            if (id != null && !allowed.contains(id.toLowerCase(Locale.ROOT))) {
+                extra.add(id);
+            }
+        }
+        if (extra.isEmpty()) {
+            return;
+        }
+        Collections.sort(extra);
+        String list = String.join(", ", extra);
+        ExporterLog.LOG.warn("检测到目标之外已安装的模组：{}（只提示，导出继续）", list);
+        log.add("模组检查：" + list);
+    }
+
     public String error() {
         return error;
     }
@@ -687,6 +779,11 @@ public final class ExportService {
 
     public int done() {
         return index;
+    }
+
+    /** 0..1 总体进度，界面用它画精确比例的进度条与百分比。 */
+    public double progressFraction() {
+        return total() <= 0 ? 0.0 : Math.min(1.0, done() / (double) total());
     }
 
     public int total() {
