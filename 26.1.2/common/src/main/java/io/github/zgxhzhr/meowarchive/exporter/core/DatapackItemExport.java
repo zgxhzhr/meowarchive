@@ -2,7 +2,9 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 
 import net.minecraft.client.Minecraft;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
@@ -62,37 +64,83 @@ public final class DatapackItemExport {
         return out;
     }
 
-    public static List<String> namespaces() {
-        // 诊断：把扫到的命名空间与配方数打出来
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        for (RecipeHolder<?> holder : allRecipes()) {
-            counts.merge(holder.id().identifier().getNamespace(), 1, Integer::sum);
+    /** 一次遍历配方得到的完整结果：命名空间（按配方数降序）+ 每个命名空间的可导出物品。 */
+    public static final class Snapshot {
+        public final List<String> namespaces;
+        public final Map<String, Integer> recipeCounts;
+        public final Map<String, List<ItemStack>> items;
+
+        Snapshot(List<String> namespaces, Map<String, Integer> recipeCounts,
+                 Map<String, List<ItemStack>> items) {
+            this.namespaces = namespaces;
+            this.recipeCounts = recipeCounts;
+            this.items = items;
         }
-        for (String ns : namespacesFromResources()) {
-            if (!counts.containsKey(ns)) {
-                try {
-                    counts.put(ns, countRecipes(ns));
-                } catch (Throwable ignored) {
-                    // 忽略
+
+        /** 该命名空间可导出的物品数。 */
+        public int count(String namespace) {
+            List<ItemStack> list = items.get(namespace);
+            return list == null ? 0 : list.size();
+        }
+    }
+
+    /**
+     * 只遍历一次配方，同时得到命名空间列表与各命名空间的物品。
+     * 界面与导出都走这里，避免按命名空间反复全量扫描（命名空间多时是平方级开销）。
+     */
+    public static Snapshot snapshot() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<String, Map<String, ItemStack>> byGive = new LinkedHashMap<>();
+        for (RecipeHolder<?> holder : allRecipes()) {
+            String ns = holder.id().identifier().getNamespace();
+            counts.merge(ns, 1, Integer::sum);
+            Map<String, ItemStack> bucket = byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>());
+            for (RecipeDisplay display : holder.value().display()) {
+                for (ItemStack stack : stacksOf(display.result())) {
+                    if (stack.isEmpty()) {
+                        continue;
+                    }
+                    String give = PreviewWriter.giveName(stack);
+                    // 只要带组件的：纯原版物品不属于这个数据包
+                    if (give.indexOf('[') < 0) {
+                        continue;
+                    }
+                    bucket.putIfAbsent(give, stack);
                 }
             }
         }
-        List<String> out = new ArrayList<>(counts.keySet());
-        out.sort((a, b) -> Integer.compare(counts.get(b), counts.get(a)));
-        io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
-                "DPEXPORT|namespaces={}|{}", out.size(), counts);
-        return out;
+        // 兜底：配方尚未同步到客户端时，至少把 data/<ns>/recipe 里的命名空间列出来
+        for (String ns : namespacesFromResources()) {
+            counts.putIfAbsent(ns, 0);
+        }
+        List<String> ordered = new ArrayList<>(counts.keySet());
+        ordered.sort((a, b) -> Integer.compare(counts.get(b), counts.get(a)));
+        Map<String, List<ItemStack>> items = new LinkedHashMap<>();
+        byGive.forEach((ns, m) -> items.put(ns, new ArrayList<>(m.values())));
+        ExporterLog.LOG.info("DPEXPORT|namespaces={}|{}", ordered.size(), counts);
+        return new Snapshot(ordered, counts, items);
     }
+
+    public static List<String> namespaces() {
+        return snapshot().namespaces;
+    }
+
+    /** 标签类显示最多展开这么多物品，防止一个标签列出几千条。 */
+    private static final int TAG_LIMIT = 256;
 
     /**
      * 把显示结果解析成 ItemStack。
      *
      * <p>26.x 的 {@code resolveForStacks} 需要 ContextMap，而 ContextMap 只能由私有的
-     * ContextKeySet 构造，所以这里直接处理最常见两种显示类型：单个物品、组合。
+     * ContextKeySet 构造，所以这里手动处理各类 SlotDisplay。
      */
     private static List<ItemStack> stacksOf(SlotDisplay display) {
         if (display instanceof SlotDisplay.ItemStackSlotDisplay single) {
             ItemStack stack = single.stack().create();
+            return stack.isEmpty() ? List.of() : List.of(stack);
+        }
+        if (display instanceof SlotDisplay.ItemSlotDisplay single) {
+            ItemStack stack = new ItemStack(single.item().value());
             return stack.isEmpty() ? List.of() : List.of(stack);
         }
         if (display instanceof SlotDisplay.Composite composite) {
@@ -102,44 +150,40 @@ public final class DatapackItemExport {
             }
             return out;
         }
+        // 带组件包裹：内层才是实际显示的内容
+        if (display instanceof SlotDisplay.OnlyWithComponent wrapped) {
+            return limit(stacksOf(wrapped.source()));
+        }
+        // 合成剩余物：产出以 input 为准
+        if (display instanceof SlotDisplay.WithRemainder remainder) {
+            return stacksOf(remainder.input());
+        }
+        // 标签：展开成标签内的物品（常见于输入槽，输出偶尔也会用）
+        if (display instanceof SlotDisplay.TagSlotDisplay tag) {
+            List<ItemStack> out = new ArrayList<>();
+            for (var holder : BuiltInRegistries.ITEM.getTagOrEmpty(tag.tag())) {
+                if (out.size() >= TAG_LIMIT) {
+                    break;
+                }
+                Item item = holder.value();
+                if (item != null) {
+                    out.add(new ItemStack(item));
+                }
+            }
+            return out;
+        }
+        // Empty / AnyFuel / WithAnyPotion / DyedSlotDemo / SmithingTrimDemo 没有确定的单品结果
         return List.of();
     }
 
-    private static int countRecipes(String namespace) {
-        int n = 0;
-        for (RecipeHolder<?> holder : allRecipes()) {
-            if (holder.id().identifier().getNamespace().equals(namespace)) {
-                n++;
-            }
-        }
-        return n;
+    private static List<ItemStack> limit(List<ItemStack> stacks) {
+        return stacks.size() <= TAG_LIMIT ? stacks : new ArrayList<>(stacks.subList(0, TAG_LIMIT));
     }
 
     /** 收集该命名空间下所有带组件的产出入 ItemStack（按 /give 写法去重）。 */
     public static List<ItemStack> collect(String namespace) {
-        Map<String, ItemStack> byGive = new LinkedHashMap<>();
-        for (RecipeHolder<?> holder : allRecipes()) {
-            if (!holder.id().identifier().getNamespace().equals(namespace)) {
-                continue;
-            }
-            for (RecipeDisplay display : holder.value().display()) {
-                List<ItemStack> stacks = stacksOf(display.result());
-                for (ItemStack stack : stacks) {
-                    if (stack.isEmpty()) {
-                        continue;
-                    }
-                    String give = PreviewWriter.giveName(stack);
-                    // 只要带组件的：纯原版物品不属于这个数据包
-                    if (!give.contains("[")) {
-                        continue;
-                    }
-                    byGive.putIfAbsent(give, stack);
-                }
-            }
-        }
-        io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
-                "DPEXPORT|collect|ns={}|items={}", namespace, byGive.size());
-        return new ArrayList<>(byGive.values());
+        List<ItemStack> list = snapshot().items.get(namespace);
+        return list == null ? List.of() : list;
     }
 
     /**
