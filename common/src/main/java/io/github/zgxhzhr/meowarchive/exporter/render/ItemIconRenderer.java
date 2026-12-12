@@ -13,6 +13,7 @@ import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
 
 import java.awt.image.BufferedImage;
 
@@ -118,7 +119,16 @@ public final class ItemIconRenderer {
             RenderSystem.applyModelViewMatrix();
 
             // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，读回像素时统一提亮。
-            return target.read(ExporterConfig.get().iconBrightness);
+            BufferedImage image = target.read(ExporterConfig.get().iconBrightness);
+            // 诊断：读回来的像素全透明，记录首个像素与 GL 错误，便于定位
+            if (image != null && ImageUtil.blank(image)) {
+                int first = image.getRGB(0, 0);
+                String dbg = (first >>> 24) + "," + ((first >> 16) & 0xFF) + ","
+                        + ((first >> 8) & 0xFF) + "," + (first & 0xFF) + ",";
+                ExporterLog.LOG.warn("物品图标全透明: {} GLerr={} 首字节={}",
+                        stack.getItem(), GL11.glGetError(), dbg);
+            }
+            return image;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
