@@ -29,12 +29,16 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
             ExportService.get().tick();
             AutoExport.tick();
             VoidEntityCapture.INSTANCE.onClientTick();
+            FabricRecipeExport.onClientTick(client);
         });
         EntityCapture.install(VoidEntityCapture.INSTANCE);
         WorldRenderEvents.END_MAIN.register(context -> VoidEntityCapture.INSTANCE.onLevelRendered());
         HudElementRegistry.addLast(
                 ResourceLocation.fromNamespaceAndPath(ModItems.MOD_ID, "export_hud"),
-                (graphics, deltaTracker) -> ExportService.get().onHudRender(graphics));
+                (graphics, deltaTracker) -> {
+                    ExportService.get().onHudRender(graphics);
+                    FabricRecipeExport.onHudRender(graphics);
+                });
         ExportCommand.register();
         ExporterLog.LOG.info("Meow Archive Exporter ready");
     }
