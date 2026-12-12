@@ -43,6 +43,22 @@ public final class RecipeBatchExport {
         private Session(RecipeExportProvider provider, List<?> queue, String namespace, Path root) {
             this.provider = provider;
             this.queue = queue;
+        if (queue != null) {
+            java.util.Map<String, Integer> byCat = new java.util.LinkedHashMap<>();
+            for (Object e : queue) {
+                String k = "?";
+                try {
+                    Object cat = e.getClass().getMethod("category").invoke(e);
+                    k = String.valueOf(cat.getClass().getMethod("getRecipeType")
+                            .invoke(cat));
+                } catch (Throwable ignored) {
+                    // 取不到就归类为 ?
+                }
+                byCat.merge(k, 1, Integer::sum);
+            }
+            io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.info(
+                    "QUEUE|total={}|{}", queue.size(), byCat);
+        }
             this.namespace = namespace;
             this.root = root;
         }
