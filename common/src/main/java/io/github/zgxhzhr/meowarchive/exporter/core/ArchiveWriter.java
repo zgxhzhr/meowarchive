@@ -169,7 +169,11 @@ public final class ArchiveWriter {
         o.addProperty("Englishname", t.nameEn);
         o.addProperty("mod", t.namespace());
         o.addProperty("registerName", t.id.toString());
-        o.addProperty("color", t.fluidColor);
+        // 变体自带 tint 时以它为准，否则沿用流体默认色
+        o.addProperty("color", t.fluidTint >= 0 ? t.fluidTint : t.fluidColor);
+        if (t.fluidVariant != null && !t.fluidVariant.isBlank()) {
+            o.addProperty("variant", t.fluidVariant);
+        }
         o.addProperty("bucket", t.bucket.isEmpty()
                 ? "" : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(t.bucket.getItem()).toString());
         o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());

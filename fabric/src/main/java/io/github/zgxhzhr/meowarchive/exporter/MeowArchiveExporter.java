@@ -30,6 +30,7 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
             ExportService.get().tick();
             AutoExport.tick();
             VoidEntityCapture.INSTANCE.onClientTick();
+            FabricRecipeExport.onClientTick(client);
         });
         WorldRenderEvents.BEFORE_ENTITIES.register(context ->
                 VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.BEFORE_ENTITIES));
@@ -37,7 +38,10 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
                 VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_ENTITIES));
         WorldRenderEvents.LAST.register(context ->
                 VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL));
-        HudRenderCallback.EVENT.register((graphics, tickDelta) -> ExportService.get().onHudRender(graphics));
+        HudRenderCallback.EVENT.register((graphics, tickDelta) -> {
+            ExportService.get().onHudRender(graphics);
+            FabricRecipeExport.onHudRender(graphics);
+        });
         ExportCommand.register();
         ExporterLog.LOG.info("Meow Archive Exporter ready");
     }
