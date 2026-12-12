@@ -124,8 +124,8 @@ public final class ExporterScreen extends Screen {
             selected.add(namespaces.get(0).id);
         }
 
-        panelW = Math.min(560, width - 32);
-        panelH = height - 32;
+        panelW = Math.min(width - 20, Math.max(280, (int) Math.round(width * 0.92)));
+        panelH = Math.min(height - 20, Math.max(150, (int) Math.round(height * 0.94)));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
         contentLeft = panelX + PAD;
@@ -515,8 +515,10 @@ public final class ExporterScreen extends Screen {
             int maxScroll = contentH - listH;
             int progress = Math.min(trackH - thumbH,
                     (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
-            int barX = listX + listW - 4;
-            graphics.fill(barX, listY + 2 + progress, barX + 2, listY + 2 + progress + thumbH, 0x66FFFFFF);
+            int barX = listX + listW - 7;
+            // 轨道 + 加粗滑块（原来 2px 半透明，小窗口下几乎看不见）
+            graphics.fill(barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            graphics.fill(barX, listY + 2 + progress, barX + 5, listY + 2 + progress + thumbH, 0xCCFFFFFF);
         }
     }
 
@@ -529,9 +531,10 @@ public final class ExporterScreen extends Screen {
             graphics.drawString(font, label, contentLeft, statusY, MeowArchiveStyle.ACCENT, false);
             int barW = contentRight - contentLeft;
             graphics.fill(contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = service.total() == 0 ? 0 : (int) (barW * (service.done() / (float) service.total()));
+            int filled = (int) (barW * service.progressFraction());
             graphics.fill(contentLeft, statusY + 11, contentLeft + filled, statusY + 17, 0xFFD0A060);
-            String detail = service.done() + " / " + service.total();
+            String detail = service.done() + " / " + service.total()
+                    + "  " + String.format("%.2f%%", service.progressFraction() * 100.0);
             List<String> log = service.recentLog();
             if (!log.isEmpty()) {
                 detail += " · " + log.get(log.size() - 1);

@@ -705,6 +705,11 @@ public final class ExportService {
         return lastResult;
     }
 
+    /** 精确进度（0~1），供进度条使用。 */
+    public double progressFraction() {
+        return total() <= 0 ? 0.0 : Math.min(1.0, done() / (double) total());
+    }
+
     public int done() {
         return index;
     }
