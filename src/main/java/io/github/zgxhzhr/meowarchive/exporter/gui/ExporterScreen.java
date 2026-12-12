@@ -17,7 +17,6 @@ import org.lwjgl.input.Mouse;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -35,7 +34,10 @@ public final class ExporterScreen extends GuiScreen {
     private static final int PAD = 14;
 
     private final List<NsEntry> namespaces = new ArrayList<>();
-    private final List<NsEntry> filteredNamespaces = new ArrayList<>();
+    /** 当前显示的行：模组行 + 展开后的命名空间子行。 */
+    private final List<Row> rows = new ArrayList<>();
+    /** 已展开的模组行（按归属方 key）。 */
+    private final Set<String> expanded = new HashSet<>();
     private final Set<String> selected = new HashSet<>();
     private GuiTextField nsSearch;
     private ExportMode mode = ExportMode.FULL;
@@ -101,29 +103,32 @@ public final class ExporterScreen extends GuiScreen {
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
         voidQuality = ExporterConfig.get().voidCaptureQuality;
         Set<String> contentNamespaces = RegistryScanner.contentNamespaces();
-        Map<String, String> modIdByLower = new HashMap<>();
-        for (String id : ClientPlatform.loadedModIds()) {
-            if (isHiddenNamespace(id)) {
-                continue;
-            }
-            modIdByLower.put(id.toLowerCase(Locale.ROOT), id);
-        }
         List<String> domains = new ArrayList<>(contentNamespaces);
         java.util.Collections.sort(domains);
+        // 一个模组可能注册多个命名空间，甚至在一个 jar 里打包多个模块（每个模块单独注册），
+        // 按归属的模组源文件归并成一行，行内再列出具体命名空间。
+        Map<String, NsEntry> groups = new java.util.LinkedHashMap<>();
         for (String domain : domains) {
             if (isHiddenNamespace(domain)) {
                 continue;
             }
-            // 注册域被 ResourceLocation 强制小写，modId 却可能是 "Jaffas" 这类带大写的名字；
-            // 按小写匹配回原始 modId 取显示名，匹配不到就直接用域名，避免整块内容被漏掉。
-            String modId = modIdByLower.get(domain.toLowerCase(Locale.ROOT));
-            namespaces.add(new NsEntry(domain, modId == null ? domain : ClientPlatform.modName(modId)));
+            ClientPlatform.NamespaceOwner owner = ClientPlatform.namespaceOwner(domain);
+            String key = owner == null ? "ns:" + domain : "owner:" + owner.key;
+            NsEntry entry = groups.get(key);
+            if (entry == null) {
+                entry = new NsEntry(key, owner == null ? domain : owner.name);
+                groups.put(key, entry);
+            }
+            entry.ids.add(domain);
         }
+        namespaces.addAll(groups.values());
         if (contentNamespaces.contains("minecraft")) {
-            namespaces.add(0, new NsEntry("minecraft", "Minecraft"));
+            NsEntry vanilla = new NsEntry("minecraft", "Minecraft");
+            vanilla.ids.add("minecraft");
+            namespaces.add(0, vanilla);
         }
         if (selected.isEmpty() && !namespaces.isEmpty()) {
-            selected.add(namespaces.get(0).id);
+            selected.addAll(namespaces.get(0).ids);
         }
 
         // 自适应：屏幕 92% 宽 / 94% 高，并保证最小可用尺寸。
@@ -372,7 +377,7 @@ public final class ExporterScreen extends GuiScreen {
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
         for (NsEntry entry : namespaces) {
-            request.namespaces.add(entry.id);
+            request.namespaces.addAll(entry.ids);
         }
         request.kinds.add(Target.Kind.ITEM);
         request.kinds.add(Target.Kind.ENTITY);
@@ -414,8 +419,8 @@ public final class ExporterScreen extends GuiScreen {
         MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 25);
 
         fontRendererObj.drawString("命名空间", listX, contentTop, MeowArchiveStyle.HEADER_COLOR, false);
-        String count = "已选 " + selected.size() + " · 显示 " + filteredNamespaces.size()
-                + "/" + namespaces.size();
+        String count = "已选 " + selected.size() + " · " + rows.size() + " 行 / "
+                + namespaces.size() + " 组";
         fontRendererObj.drawString(count, listX + listW - fontRendererObj.getStringWidth(count), contentTop,
                 MeowArchiveStyle.SUBTEXT_COLOR, false);
         fontRendererObj.drawString("导出选项", rightX, contentTop, MeowArchiveStyle.HEADER_COLOR, false);
@@ -459,7 +464,7 @@ public final class ExporterScreen extends GuiScreen {
         MeowArchiveStyle.fill(listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
         MeowArchiveStyle.outline(listX, listY, listW, listH, 0x558B5A2B);
 
-        if (filteredNamespaces.isEmpty()) {
+        if (rows.isEmpty()) {
             fontRendererObj.drawString(namespaces.isEmpty() ? "没有可导出的命名空间" : "没有匹配的命名空间",
                     listX + 8, listY + 8, MeowArchiveStyle.SUBTEXT_COLOR, false);
             return;
@@ -468,12 +473,15 @@ public final class ExporterScreen extends GuiScreen {
         MeowArchiveStyle.enableScissor(mc, listX, listY, listW, listH);
         for (int row = 0; row < visibleRows; row++) {
             int idx = scroll + row;
-            if (idx >= filteredNamespaces.size()) {
+            if (idx >= rows.size()) {
                 break;
             }
-            NsEntry entry = filteredNamespaces.get(idx);
+            Row item = rows.get(idx);
+            NsEntry entry = item.group;
             int rowY = listY + row * ROW_H;
-            boolean on = selected.contains(entry.id);
+            boolean on = item.child == null
+                    ? !entry.ids.isEmpty() && selected.containsAll(entry.ids)
+                    : selected.contains(item.child);
             boolean hover = MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY);
             if (on) {
                 MeowArchiveStyle.fill(listX, rowY, listX + listW, rowY + ROW_H - 1,
@@ -483,16 +491,28 @@ public final class ExporterScreen extends GuiScreen {
                         MeowArchiveStyle.ROW_HOVER);
             }
             MeowArchiveStyle.checkBox(listX + 6, rowY + 7, on);
-            int textLeft = listX + 6 + MeowArchiveStyle.checkSize() + 6;
-            int textW = listX + listW - 6 - textLeft;
-            fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, entry.name, textW), textLeft,
-                    rowY + 3, on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
-            fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, entry.id, textW), textLeft,
-                    rowY + 13, MeowArchiveStyle.SUBTEXT_COLOR, false);
+            boolean arrow = item.child == null && entry.ids.size() > 1;
+            int indent = item.child == null ? 0 : 12;
+            int textLeft = listX + 6 + MeowArchiveStyle.checkSize() + 6 + indent;
+            int textW = listX + listW - 6 - textLeft - (arrow ? 14 : 0);
+            if (item.child == null) {
+                fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, entry.title(), textW),
+                        textLeft, rowY + 3,
+                        on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
+                fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, entry.subtitle(), textW),
+                        textLeft, rowY + 13, MeowArchiveStyle.SUBTEXT_COLOR, false);
+                if (arrow) {
+                    drawArrow(listX + listW - 15, rowY + 9, expanded.contains(entry.key));
+                }
+            } else {
+                fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, item.child, textW),
+                        textLeft, rowY + 7,
+                        on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
+            }
         }
         MeowArchiveStyle.disableScissor();
 
-        int contentH = filteredNamespaces.size() * ROW_H;
+        int contentH = rows.size() * ROW_H;
         if (contentH > listH) {
             int trackH = listH - 4;
             int thumbH = Math.max(16, trackH * listH / contentH);
@@ -558,10 +578,27 @@ public final class ExporterScreen extends GuiScreen {
         if (mouseButton == 0 && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
             int row = (mouseY - listY) / ROW_H;
             int idx = scroll + row;
-            if (idx < filteredNamespaces.size()) {
-                String id = filteredNamespaces.get(idx).id;
-                if (!selected.remove(id)) {
-                    selected.add(id);
+            if (idx < rows.size()) {
+                Row item = rows.get(idx);
+                NsEntry entry = item.group;
+                // 复选框只负责勾选；模组行点其它地方展开 / 收起
+                boolean onBox = mouseX < listX + 8 + MeowArchiveStyle.checkSize();
+                if (!onBox && item.child == null && entry.ids.size() > 1) {
+                    if (!expanded.remove(entry.key)) {
+                        expanded.add(entry.key);
+                    }
+                    refreshNamespaces();
+                    return;
+                }
+                if (item.child == null) {
+                    // 整组一起勾选/取消，避免同一模组的命名空间被拆散
+                    if (selected.containsAll(entry.ids)) {
+                        selected.removeAll(entry.ids);
+                    } else {
+                        selected.addAll(entry.ids);
+                    }
+                } else if (!selected.remove(item.child)) {
+                    selected.add(item.child);
                 }
                 return;
             }
@@ -604,11 +641,11 @@ public final class ExporterScreen extends GuiScreen {
     public void handleMouseInput() throws java.io.IOException {
         super.handleMouseInput();
         int delta = Mouse.getEventDWheel();
-        if (delta != 0 && filteredNamespaces.size() > visibleRows) {
+        if (delta != 0 && rows.size() > visibleRows) {
             int mouseX = Mouse.getEventX() * width / mc.displayWidth;
             int mouseY = height - Mouse.getEventY() * height / mc.displayHeight - 1;
             if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
-                scroll = Math.max(0, Math.min(filteredNamespaces.size() - visibleRows,
+                scroll = Math.max(0, Math.min(rows.size() - visibleRows,
                         scroll - Integer.signum(delta)));
             }
         }
@@ -621,25 +658,72 @@ public final class ExporterScreen extends GuiScreen {
 
     private void refreshNamespaces() {
         String query = nsSearch == null ? "" : nsSearch.getText().trim().toLowerCase(Locale.ROOT);
-        filteredNamespaces.clear();
+        rows.clear();
         for (NsEntry entry : namespaces) {
-            if (query.isEmpty()
-                    || entry.id.toLowerCase(Locale.ROOT).contains(query)
-                    || entry.name.toLowerCase(Locale.ROOT).contains(query)) {
-                filteredNamespaces.add(entry);
+            boolean nameHit = entry.name.toLowerCase(Locale.ROOT).contains(query);
+            List<String> hits = new ArrayList<>();
+            for (String id : entry.ids) {
+                if (query.isEmpty() || nameHit || id.toLowerCase(Locale.ROOT).contains(query)) {
+                    hits.add(id);
+                }
+            }
+            if (hits.isEmpty()) {
+                continue;
+            }
+            rows.add(new Row(entry, null));
+            // 搜索时自动展开命中的子项，方便直接勾选单个命名空间
+            boolean open = (!query.isEmpty() || expanded.contains(entry.key))
+                    && entry.ids.size() > 1;
+            if (open) {
+                for (String id : hits) {
+                    rows.add(new Row(entry, id));
+                }
             }
         }
-        int maxScroll = Math.max(0, filteredNamespaces.size() - visibleRows);
+        int maxScroll = Math.max(0, rows.size() - visibleRows);
         scroll = Math.min(scroll, maxScroll);
     }
 
-    private static final class NsEntry {
-        final String id;
-        final String name;
+    /** 展开箭头：展开时朝下，收起时朝右。 */
+    private void drawArrow(int x, int y, boolean open) {
+        int color = MeowArchiveStyle.SUBTEXT_COLOR;
+        for (int i = 0; i < 3; i++) {
+            if (open) {
+                MeowArchiveStyle.fill(x + i, y + i, x + 7 - i, y + i + 1, color);
+            } else {
+                MeowArchiveStyle.fill(x + i, y + i, x + i + 1, y + 7 - i, color);
+            }
+        }
+    }
 
-        NsEntry(String id, String name) {
-            this.id = id;
+    /** 列表中的一行：child 为 null 是模组行，否则是展开出来的命名空间子行。 */
+    private static final class Row {
+        final NsEntry group;
+        final String child;
+
+        Row(NsEntry group, String child) {
+            this.group = group;
+            this.child = child;
+        }
+    }
+
+    /** 一个归属方（模组 jar）下的同源命名空间。 */
+    private static final class NsEntry {
+        final String key;
+        final String name;
+        final List<String> ids = new ArrayList<>();
+
+        NsEntry(String key, String name) {
+            this.key = key;
             this.name = name;
+        }
+
+        String title() {
+            return ids.size() > 1 ? name + " · " + ids.size() + " 个命名空间" : name;
+        }
+
+        String subtitle() {
+            return String.join(", ", ids);
         }
     }
 }

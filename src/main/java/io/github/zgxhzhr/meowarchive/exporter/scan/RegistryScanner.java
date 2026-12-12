@@ -153,6 +153,7 @@ public final class RegistryScanner {
     }
 
     private static void scanItems(ExportRequest request, LanguagePair lang, List<Target> out) {
+        int startIndex = out.size();
         try {
             net.minecraftforge.fml.common.registry.FMLControlledNamespacedRegistry<Item> registry =
                     net.minecraftforge.fml.common.registry.GameData.getItemRegistry();
@@ -185,6 +186,15 @@ public final class RegistryScanner {
             ExporterLog.LOG.warn("扫描物品注册表失败: {}", e.toString());
         }
         fillItemNames(out, lang);
+        for (int i = startIndex; i < out.size(); i++) {
+            Target t = out.get(i);
+            if (t.stack != null && t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
+                // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                String locKey = t.stack.getUnlocalizedName();
+                t.nameZh = locKey;
+                t.nameEn = locKey;
+            }
+        }
     }
 
     /**
