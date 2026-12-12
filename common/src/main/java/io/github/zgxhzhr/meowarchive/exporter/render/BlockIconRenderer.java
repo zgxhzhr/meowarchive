@@ -16,12 +16,14 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
@@ -56,13 +58,10 @@ public final class BlockIconRenderer {
         if (mc.level == null) {
             return null;
         }
-        if (state.getRenderShape() == RenderShape.INVISIBLE) {
-            return null;
-        }
         BlockEntity blockEntity = createBlockEntity(state, blockEntityTag);
         try {
             float pitch = clamp(options.pitch, -90.0F, 90.0F);
-            float yaw = options.yaw;
+            float yaw = options.yaw + frontYaw(state);
 
             // 探测：用更大的画布量出模型实际占据的像素范围，避免门、告示牌这类高模型被裁切。
             int probeSize = Math.max(size * 2, 256);
@@ -332,5 +331,30 @@ public final class BlockIconRenderer {
 
     private static float clamp(float value, float min, float max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /**
+     * 告示牌、箱子、楼梯这类带朝向的方块，默认把正面转向镜头。
+     * 否则打开界面时可能正对着背面，告示牌的文字会反着、支撑木棍挡在板子前面。
+     */
+    @SuppressWarnings("unchecked")
+    private static float frontYaw(BlockState state) {
+        for (Property<?> property : state.getProperties()) {
+            if (!"facing".equals(property.getName())) {
+                continue;
+            }
+            if (property.getValueClass() != Direction.class) {
+                continue;
+            }
+            Direction facing = (Direction) state.getValue((Property<Direction>) property);
+            if (!facing.getAxis().isHorizontal()) {
+                continue;
+            }
+            if (facing == Direction.SOUTH) return 0.0F;
+            if (facing == Direction.WEST) return 90.0F;
+            if (facing == Direction.NORTH) return 180.0F;
+            if (facing == Direction.EAST) return 270.0F;
+        }
+        return 0.0F;
     }
 }
