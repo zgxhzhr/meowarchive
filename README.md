@@ -47,6 +47,7 @@ meowarchive-export/
    ├─ <namespace>_entities.json  实体，每行一条 JSON
    ├─ <namespace>_effects.json   效果，JSON 数组
    ├─ <namespace>_fluids.json    流体，每行一条 JSON
+   ├─ <namespace>_recipes.json   配方，每行一条 JSON（仅 Forge，点「导出配方」才产出）
    ├─ preview.html               单文件预览页，图标内嵌
    └─ icons/<path>_32.png
       icons/<path>_128.png
@@ -158,7 +159,11 @@ forge/        Forge 入口、命令、平台服务实现
 - 支持 1.15.2 的 Fabric 与 Forge。导出在客户端执行；模组注册了物品「喵呜机」，不是纯客户端模组，客户端与服务端需保持一致。
 - 实体渲染器如果依赖乘客、坐骑、特殊 AI 状态，可能渲染不出来，会在数据里标记。
 - 物品图标取默认 ItemStack，不导出 NBT 变体。
-- 配方、附魔暂不导出。
+- 配方只在 Forge 客户端导出，产物是 `<ns>/<ns>_recipes.json`（JSONL）；Fabric 端不开配方。
+- 配方导出只含配方本身（类型、机器类别、产出、输入），且需要先进入世界，因为数据来自客户端的配方管理器。
+- 配方缺槽位几何、GUI 底图、文字层与预览页：这几项依赖助手模组（fork 过的 JEI）按类别绘制布局，1.15.2 没有这条链路，属已知缺口。
+- 流体变体不导出：1.13~1.16 没有数据组件，流体也没有"变体"概念（药水不是流体），`color` 仍取流体自身的 tint。
+- 附魔暂不导出。
 
 ## 许可
 

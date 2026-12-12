@@ -12,6 +12,8 @@
   失败写 `preflight_failed`，`exitWhenDone: true` 时以退出码 4 结束。
 - 机器可读状态：`<output>/status.json`（任务结束时写入）。
 - 事件流：`<output>/events.jsonl`（每次运行追加，一行一个 JSON）。
+- 配方导出：Forge 客户端导出界面的「导出配方」按钮（需先进世界，数据来自客户端配方管理器）；
+  产物 `<output>/<namespace>/<namespace>_recipes.json`（JSONL，一行一条配方），Fabric 端不提供该入口。
 
 ## 自动导出配置
 
