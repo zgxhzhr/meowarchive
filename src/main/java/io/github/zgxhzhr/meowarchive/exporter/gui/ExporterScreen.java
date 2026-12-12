@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientPlatform;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
@@ -8,6 +9,7 @@ import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
+import io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.fluid.Fluid;
@@ -132,8 +134,10 @@ public final class ExporterScreen extends GuiScreen {
             selected.add(namespaces.get(0).id);
         }
 
-        panelW = Math.min(560, width - 32);
-        panelH = height - 32;
+        // 自适应：屏幕 92% 宽 / 94% 高，并保证最小可用尺寸。
+        // GUI 缩放 4 时可用宽度只有 ~317 单位，固定 560 会被裁掉。
+        panelW = Math.min(width - 20, Math.max(280, (int) Math.round(width * 0.92)));
+        panelH = Math.min(height - 20, Math.max(150, (int) Math.round(height * 0.94)));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
         contentLeft = panelX + PAD;
@@ -170,41 +174,47 @@ public final class ExporterScreen extends GuiScreen {
         addButton(modeButton);
 
         int half = (rightW - 8) / 2;
-        itemsButton = new WoodButton(2, rightX, y + 25, half, 20, "物品 / 方块", () -> {
+        // 配方导出入口占用一行；提供方未注册（未进世界）时整列不留空行
+        int recipeRow = RecipeExportApi.available() ? 1 : 0;
+        int rowShift = recipeRow * 25;
+        if (recipeRow == 1) {
+            addButton(new WoodButton(21, rightX, y + 25, rightW, 20, "导出配方", this::exportRecipes));
+        }
+        itemsButton = new WoodButton(2, rightX, y + 25 + rowShift, half, 20, "物品 / 方块", () -> {
             items = !items;
             itemsButton.setChecked(items);
         }).withCheckBox(items);
         addButton(itemsButton);
-        entitiesButton = new WoodButton(3, rightX + rightW - half, y + 25, half, 20, "实体", () -> {
+        entitiesButton = new WoodButton(3, rightX + rightW - half, y + 25 + rowShift, half, 20, "实体", () -> {
             entities = !entities;
             entitiesButton.setChecked(entities);
         }).withCheckBox(entities);
         addButton(entitiesButton);
-        effectsButton = new WoodButton(4, rightX, y + 50, half, 20, "效果", () -> {
+        effectsButton = new WoodButton(4, rightX, y + 50 + rowShift, half, 20, "效果", () -> {
             effects = !effects;
             effectsButton.setChecked(effects);
         }).withCheckBox(effects);
         addButton(effectsButton);
-        fluidsButton = new WoodButton(13, rightX + rightW - half, y + 50, half, 20, "流体", () -> {
+        fluidsButton = new WoodButton(13, rightX + rightW - half, y + 50 + rowShift, half, 20, "流体", () -> {
             fluids = !fluids;
             fluidsButton.setChecked(fluids);
         }).withCheckBox(fluids);
         addButton(fluidsButton);
 
-        size32Button = new WoodButton(5, rightX, y + 75, half, 20, "32×32", () -> {
+        size32Button = new WoodButton(5, rightX, y + 75 + rowShift, half, 20, "32×32", () -> {
             size32 = !size32;
             size32Button.setChecked(size32);
         }).withCheckBox(size32);
         addButton(size32Button);
-        size128Button = new WoodButton(6, rightX + rightW - half, y + 75, half, 20, "128×128", () -> {
+        size128Button = new WoodButton(6, rightX + rightW - half, y + 75 + rowShift, half, 20, "128×128", () -> {
             size128 = !size128;
             size128Button.setChecked(size128);
         }).withCheckBox(size128);
         addButton(size128Button);
 
-        addButton(new WoodButton(7, rightX, y + 100, half, 20, "单个图标…",
+        addButton(new WoodButton(7, rightX, y + 100 + rowShift, half, 20, "单个图标…",
                 () -> mc.displayGuiScreen(new TargetPickerScreen(this, pickerRequest()))));
-        animatedButton = new WoodButton(11, rightX + rightW - half, y + 100, half, 20, "动图导出", () -> {
+        animatedButton = new WoodButton(11, rightX + rightW - half, y + 100 + rowShift, half, 20, "动图导出", () -> {
             animated = !animated;
             ExporterConfig.get().animatedIcons = animated;
             ExporterConfig.save();
@@ -214,18 +224,18 @@ public final class ExporterScreen extends GuiScreen {
 
         int resetW = 42;
         brightnessX = rightX;
-        brightnessY = y + 125;
+        brightnessY = y + 125 + rowShift;
         brightnessW = rightW - resetW - 4;
         brightnessH = 20;
-        addButton(new WoodButton(12, rightX + rightW - resetW, y + 125, resetW, 20, "默认", () -> {
+        addButton(new WoodButton(12, rightX + rightW - resetW, y + 125 + rowShift, resetW, 20, "默认", () -> {
             setIconBrightness(1.0F);
             ExporterConfig.save();
         }));
 
         // 物品渲染方式：二选一（单选），组标题画在按钮上方
         itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
-        itemModeLabelY = y + 149;
-        int itemModeY = y + 159;
+        itemModeLabelY = y + 149 + rowShift;
+        int itemModeY = y + 159 + rowShift;
         vanillaItemButton = new WoodButton(17, rightX, itemModeY, half, 20, ItemRenderMode.VANILLA.label, () -> {
             setItemRenderMode(ItemRenderMode.VANILLA);
         }).withCheckBox(itemRenderMode == ItemRenderMode.VANILLA);
@@ -237,8 +247,8 @@ public final class ExporterScreen extends GuiScreen {
         addButton(offscreenItemButton);
 
         // 实体渲染方式：二选一（单选），组标题画在按钮上方
-        entityModeLabelY = y + 183;
-        int entityModeY = y + 193;
+        entityModeLabelY = y + 183 + rowShift;
+        int entityModeY = y + 193 + rowShift;
         captureModeButton = new WoodButton(14, rightX, entityModeY, half, 20, "虚空拍照", () -> {
             setEntityRenderMode(EntityRenderMode.CAPTURE);
         }).withCheckBox(entityRenderMode == EntityRenderMode.CAPTURE);
@@ -315,6 +325,29 @@ public final class ExporterScreen extends GuiScreen {
         }
         if (qualityButton != null) {
             qualityButton.setChecked(quality);
+        }
+    }
+
+    /**
+     * 导出配方：只针对当前选中的第一个命名空间，且要求已进入世界。
+     * 本版本没有槽位几何与 GUI 底图，产物只有 {@code <ns>_recipes.json}。
+     */
+    private void exportRecipes() {
+        if (selected.isEmpty()) {
+            message = "至少选择一个命名空间";
+            return;
+        }
+        String namespace = selected.iterator().next();
+        // 导出前模组检查：只提示不阻断（本版本没有联动模组选择页，无法要求玩家先移除）
+        List<String> extra = RecipeExportApi.extraMods(namespace,
+                java.util.Collections.<String>emptyList(), ClientPlatform.loadedModIds());
+        if (!extra.isEmpty()) {
+            ExporterLog.LOG.warn("检测到目标之外已安装的模组：{}（配方导出继续）", extra);
+        }
+        String result = RecipeExportApi.start(namespace);
+        message = result == null ? "配方导出不可用：没有可用的提供方" : result;
+        if (!extra.isEmpty()) {
+            message += "（另有目标之外的模组：" + String.join(", ", extra) + "）";
         }
     }
 
@@ -554,9 +587,11 @@ public final class ExporterScreen extends GuiScreen {
             int maxScroll = contentH - listH;
             int progress = Math.min(trackH - thumbH,
                     (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
-            int barX = listX + listW - 4;
-            MeowArchiveStyle.fill(barX, listY + 2 + progress, barX + 2,
-                    listY + 2 + progress + thumbH, 0x66FFFFFF);
+            int barX = listX + listW - 7;
+            // 轨道 + 加粗滑块（原来 2px 半透明，小窗口下几乎看不见）
+            MeowArchiveStyle.fill(barX, listY + 2, barX + 5, listY + 2 + trackH, 0x40000000);
+            MeowArchiveStyle.fill(barX, listY + 2 + progress, barX + 5,
+                    listY + 2 + progress + thumbH, 0xCCFFFFFF);
         }
     }
 
@@ -568,11 +603,13 @@ public final class ExporterScreen extends GuiScreen {
             fontRenderer.drawString(label, contentLeft, statusY, MeowArchiveStyle.ACCENT);
             int barW = contentRight - contentLeft;
             MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = service.total() == 0 ? 0
-                    : (int) (barW * (service.done() / (float) service.total()));
+            // 用精确浮点比例画进度条，避免只按条目数取整导致长时间停在 0%
+            double fraction = service.progressFraction();
+            int filled = (int) (barW * fraction);
             MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + filled, statusY + 17,
                     0xFFD0A060);
-            String detail = service.done() + " / " + service.total();
+            String detail = service.done() + " / " + service.total()
+                    + "  " + String.format(Locale.ROOT, "%.2f%%", fraction * 100.0);
             List<String> log = service.recentLog();
             if (!log.isEmpty()) {
                 detail += " · " + log.get(log.size() - 1);

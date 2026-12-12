@@ -64,6 +64,9 @@ public final class MeowArchive {
         @SubscribeEvent
         public static void onClientSetup(FMLClientSetupEvent event) {
             ClientEvents.register();
+            // 配方导出提供方：本体只枚举配方数据，界面上的入口按可用性显示
+            io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.register(
+                    new io.github.zgxhzhr.meowarchive.exporter.recipe.ForgeRecipeExportProvider());
         }
     }
 
