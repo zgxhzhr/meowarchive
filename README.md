@@ -13,6 +13,7 @@ MIT License。
 - 物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 为每行一条的 JSON
 - 效果 `<ns>/<ns>_effects.json` 为缩进的 JSON 数组，字段见源码注释
 - 预览页 `<ns>/preview.html`：单文件、图标内嵌，可筛选/搜索，点卡片复制注册名
+- 配方导出（可选）：装了配方提供方模组时会多出「导出配方」入口，产出 `<ns>_recipes.json`、`<ns>_guis.json` 与 `guis/` 底图
 - 失败、无可见模型与可疑条目写入 `failures.txt`，`status.json` 同步列出注册名与原因
 - 进度、日志、错误都在界面内显示
 
@@ -46,10 +47,30 @@ meowarchive-export/
    ├─ <namespace>_entities.json  实体，每行一条 JSON
    ├─ <namespace>_effects.json   效果，JSON 数组
    ├─ <namespace>_fluids.json    流体，每行一条 JSON
+   ├─ <namespace>_recipes.json   配方，每行一条 JSON（仅配方导出产出）
+   ├─ <namespace>_guis.json      配方底图与画面变体（仅配方导出产出）
+   ├─ guis/<hash>.png|gif        底图文件，由 guis.json 引用
    ├─ preview.html               单文件预览页，图标内嵌
    └─ icons/<path>_32.png
       icons/<path>_128.png
 ```
+
+### 配方导出
+
+配方导出走**依赖反转**：导出机本身不含 JEI/REI 代码，配方枚举与类别画面由外部「配方提供方」模组
+（fork 过的 JEI 等）注册进来。**没装提供方时入口整体隐藏**，其它导出与自动导出不受影响。
+
+- 界面：左侧选中命名空间 → 点「导出配方」→ 在确认页勾选「配方依赖的联动模组」→ 导出。
+  勾选的模组会放行命名空间过滤（它们的机器加工本模组物品时配方照导）。
+- 无界面触发：游戏目录放 `jei_export.txt`，首行命名空间、次行条数上限（可空）、第三行联动模组
+  （逗号分隔）、第四行写 `gui` 表示只导底图；读到即删除，一次文件只触发一次。
+- 命令：`/meowarchive recipes <命名空间>`。
+- 导出前会临时停用全部资源包（保证底图是原版材质），结束后自动恢复；
+  不想这样可加 JVM 参数 `-Dmeowarchive.forceVanilla=false`。
+- 动图底图默认不采集，可在确认页打开开关。
+
+字段说明见 [`docs/recipe-json.md`](docs/recipe-json.md)，设计说明与已知缺口见
+[`docs/recipe-export.md`](docs/recipe-export.md)，其它导出类型见 [`docs/export-json.md`](docs/export-json.md)。
 
 ### 自动导出
 
@@ -119,8 +140,11 @@ forge/        Forge 入口、命令、平台服务实现
 
 - 支持 1.19.3 的 Fabric 与 Forge。导出在客户端执行；模组注册了物品「喵呜机」，不是纯客户端模组，客户端与服务端需保持一致。
 - 实体渲染器如果依赖乘客、坐骑、特殊 AI 状态，可能渲染不出来，会在数据里标记。
-- 物品图标取默认 ItemStack，不导出 NBT 变体。
-- 配方、附魔暂不导出。
+- 物品图标的默认 ItemStack 为准，不导出 NBT 变体。
+- 配方导出需要外部配方提供方模组；未安装时界面不显示入口（设计如此，不是故障）。
+- 配方底图的动图采集可能非常慢，默认关闭。
+- 药水流体等「带变体的流体」在 1.19.3 上依赖第三方模组（如 Create）提供的流体工厂；探测不到就不展开变体，只导出基础流体。
+- 附魔暂不导出。
 
 ## 许可
 
