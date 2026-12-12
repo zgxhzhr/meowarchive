@@ -97,17 +97,13 @@ public final class TargetPickerScreen extends GuiScreen {
         int contentW = contentRight - contentLeft;
 
         namespaceNames.clear();
-        Map<String, String> modIdByLower = new HashMap<>();
-        for (String id : ClientPlatform.loadedModIds()) {
-            modIdByLower.put(id.toLowerCase(Locale.ROOT), id);
-        }
         for (Target target : all) {
             String ns = target.namespace();
             if (namespaceNames.containsKey(ns)) {
                 continue;
             }
-            String modId = modIdByLower.get(ns.toLowerCase(Locale.ROOT));
-            namespaceNames.put(ns, modId == null ? ns : ClientPlatform.modName(modId));
+            ClientPlatform.NamespaceOwner owner = ClientPlatform.namespaceOwner(ns);
+            namespaceNames.put(ns, owner == null ? ns : owner.name);
         }
         rebuildNamespaces();
 
