@@ -100,32 +100,24 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
                     "FVARIANT|start|{}", id);
             Class<?> handler = Class.forName(
                     "com.simibubi.create.content.fluids.potion.PotionFluidHandler");
-            Class<?> contentsType = net.minecraft.world.item.alchemy.PotionContents.class;
-            Class<?> bottleType = Class.forName(
-                    "com.simibubi.create.content.fluids.potion.PotionFluid");
-            Object regular = null;
-            for (Object constant : bottleType.getEnumConstants()) {
-                if (String.valueOf(constant).equalsIgnoreCase("REGULAR")) {
-                    regular = constant;
-                    break;
-                }
-            }
-            if (regular == null) {
-                return java.util.List.of();
-            }
-            var method = handler.getMethod("getFluidFromPotion", contentsType, bottleType, int.class);
+            // 用"药水物品 -> 流体"的入口，避免依赖 BottleType（1.21.1 里它不是枚举）
+            var method = handler.getMethod("getFluidFromPotionItem",
+                    net.minecraft.world.item.ItemStack.class);
             java.util.List<Object[]> out = new java.util.ArrayList<>();
             for (var potion : net.minecraft.core.registries.BuiltInRegistries.POTION.asHolderIdMap()) {
                 net.minecraft.world.item.alchemy.PotionContents contents =
                         new net.minecraft.world.item.alchemy.PotionContents(potion);
-                Object stack = method.invoke(null, contents, regular, 1000);
-                if (stack == null) {
+                var stack = new net.minecraft.world.item.ItemStack(
+                        net.minecraft.world.item.Items.POTION);
+                stack.set(net.minecraft.core.component.DataComponents.POTION_CONTENTS, contents);
+                Object fluidStack = method.invoke(null, stack);
+                if (fluidStack == null) {
                     continue;
                 }
                 String variant = "{minecraft:potion_contents:{potion:\""
                         + potion.unwrapKey().map(k -> k.location().toString()).orElse("")
                         + "\"}}";
-                out.add(new Object[]{variant, contents.getColor(), stack});
+                out.add(new Object[]{variant, contents.getColor(), fluidStack});
             }
             return out;
         } catch (Throwable t) {
