@@ -201,19 +201,22 @@ public final class PreviewWriter {
                     if (sb.length() > 0) {
                         sb.append(',');
                     }
+                    // 26.x 起移除标记写进键名（!组件名），统一取裸名判断
+                    boolean removedFlag = componentKey.startsWith("!");
+                    String plainKey = removedFlag ? componentKey.substring(1) : componentKey;
                     var componentValue = components.get(componentKey);
-                    if ("minecraft:max_damage".equals(componentKey)) {
+                    if ("minecraft:max_damage".equals(plainKey)) {
                         touchesMaxDamage = true;
-                    } else if ("minecraft:max_stack_size".equals(componentKey)) {
+                    } else if ("minecraft:max_stack_size".equals(plainKey)) {
                         // 堆叠数 > 1 与可损坏互斥，give 校验会拒绝，必须同时移除 max_damage
                         stackable = !"1".equals(componentValue.toString());
                     }
-                    if (componentValue instanceof CompoundTag removed && removed.isEmpty()) {
+                    if (removedFlag || componentValue instanceof CompoundTag removed && removed.isEmpty()) {
                         // 移除标记在 NBT 里编码成空 compound；命令语法必须写成 !组件名
-                        sb.append('!').append(componentKey);
+                        sb.append('!').append(plainKey);
                     } else {
                         // 1.21.5 起文本组件在命令里直接写 SNBT，不能包成 JSON 字符串
-                        sb.append(componentKey).append('=').append(componentValue);
+                        sb.append(plainKey).append('=').append(componentValue);
                     }
                 }
                 if (stackable && !touchesMaxDamage) {
