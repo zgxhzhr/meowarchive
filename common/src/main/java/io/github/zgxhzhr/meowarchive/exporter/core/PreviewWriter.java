@@ -343,6 +343,7 @@ public final class PreviewWriter {
             .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;overflow:hidden}
             .card.intro{grid-column:1/-1}
             .top{display:flex;gap:14px;align-items:flex-start}
+            .top>div{min-width:0;flex:1 1 auto}
             .top img{width:96px;height:96px;image-rendering:pixelated;background:#151210;
               border:1px solid #3a2a1c;border-radius:8px}
             .noicon{width:96px;height:96px;display:flex;align-items:center;justify-content:center;
@@ -352,6 +353,11 @@ public final class PreviewWriter {
             .name{font-size:17px;font-weight:600;color:#ffe082}
             .sub{color:var(--dim);font-size:12px;min-height:16px}
             .meta{color:#b9a78f;font-size:12px;margin-top:4px;word-break:break-all}
+            .reg{margin-top:6px;font-size:12px;color:#c9bfae;max-width:100%}
+            .reg code{display:block;box-sizing:border-box;max-width:100%;background:#151210;
+              border:1px solid #3a2a1c;border-radius:4px;padding:3px 6px;margin-top:2px;
+              font-family:Consolas,monospace;font-size:11px;line-height:1.45;
+              white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;user-select:all}
             .badge{display:inline-block;font-size:11px;color:#1b140d;background:var(--accent);
               border-radius:4px;padding:1px 7px;margin-bottom:6px}
             .badge.warn{background:#a8574a;color:#ffe9e4;margin-left:4px}
