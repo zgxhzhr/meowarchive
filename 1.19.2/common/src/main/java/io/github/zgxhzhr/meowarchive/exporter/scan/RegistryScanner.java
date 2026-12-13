@@ -379,6 +379,28 @@ public final class RegistryScanner {
      * 1.19.2 没有按语言代码加载整张语言表的公开接口，
      * 这里直接从资源包读取各命名空间的 lang 文件合并成表，再包成 Language 供临时注入。
      */
+    /** 数据包物品没有可查的翻译键：把同一个显示名分别按 zh_cn / en_us 解析一次。 */
+    public static String[] localizedDisplayName(Supplier<Component> name) {
+        LanguagePair lang = loadLanguages();
+        String zh = resolveName(lang.zh, "", name);
+        String en = resolveName(lang.en, "", name);
+        if (zh.isEmpty() || en.isEmpty()) {
+            String raw = "";
+            try {
+                Component component = name.get();
+                raw = component == null ? "" : clean(component.getString());
+            } catch (Throwable ignored) {
+                // 个别模组的实现会抛异常，退回空串
+            }
+            if (zh.isEmpty()) {
+                zh = raw;
+            }
+            if (en.isEmpty()) {
+                en = raw;
+            }
+        }
+        return new String[]{zh, en};
+    }
     private static LanguagePair loadLanguages() {
         LanguagePair pair = new LanguagePair();
         pair.zh = new MapLanguage(loadLanguage("zh_cn"));

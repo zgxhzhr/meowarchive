@@ -195,11 +195,29 @@ public final class PreviewWriter {
             if (components != null && !components.isEmpty()) {
                 // 物品参数的组件语法是 id[组件=值,组件=值]，不是 JSON 的 "组件":值。
                 StringBuilder sb = new StringBuilder();
+                boolean stackable = false;
+                boolean touchesMaxDamage = false;
                 for (String componentKey : components.keySet()) {
                     if (sb.length() > 0) {
                         sb.append(',');
                     }
-                    sb.append(componentKey).append('=').append(components.get(componentKey));
+                    var componentValue = components.get(componentKey);
+                    if ("minecraft:max_damage".equals(componentKey)) {
+                        touchesMaxDamage = true;
+                    } else if ("minecraft:max_stack_size".equals(componentKey)) {
+                        // 堆叠数 > 1 与可损坏互斥，give 校验会拒绝，必须同时移除 max_damage
+                        stackable = !"1".equals(componentValue.toString());
+                    }
+                    if (componentValue instanceof CompoundTag removed && removed.isEmpty()) {
+                        // 移除标记在 NBT 里编码成空 compound；命令语法必须写成 !组件名
+                        sb.append('!').append(componentKey);
+                    } else {
+                        // 1.21.5 起文本组件在命令里直接写 SNBT，不能包成 JSON 字符串
+                        sb.append(componentKey).append('=').append(componentValue);
+                    }
+                }
+                if (stackable && !touchesMaxDamage) {
+                    sb.append(",!minecraft:max_damage");
                 }
                 return id + "[" + sb + "]";
             }

@@ -432,6 +432,47 @@ public final class RegistryScanner {
      * 1.19.2 没有按语言代码加载整张语言表的公开接口，
      * 这里直接从资源包读取各命名空间的 lang 文件合并成表。
      */
+    /** 数据包物品没有可查的翻译键：把同一个显示名分别按 zh_cn / en_us 渲染一次。 */
+    public static String[] localizedDisplayName(Supplier<Component> name) {
+        LanguagePair lang = loadLanguages();
+        Map<String, String> backup = snapshotLanguage();
+        String zh = "";
+        String en = "";
+        try {
+            if (backup != null && lang.zh != null && !lang.zh.isEmpty()) {
+                applyLanguage(lang.zh);
+                zh = clean(rawDisplayName(name));
+            }
+            if (backup != null && lang.en != null && !lang.en.isEmpty()) {
+                applyLanguage(lang.en);
+                en = clean(rawDisplayName(name));
+            }
+        } finally {
+            if (backup != null) {
+                applyLanguage(backup);
+            }
+        }
+        if (zh.isEmpty() || en.isEmpty()) {
+            String raw = clean(rawDisplayName(name));
+            if (zh.isEmpty()) {
+                zh = raw;
+            }
+            if (en.isEmpty()) {
+                en = raw;
+            }
+        }
+        return new String[]{zh, en};
+    }
+
+    /** 当前语言下的显示名原文。 */
+    private static String rawDisplayName(Supplier<Component> name) {
+        try {
+            Component component = name.get();
+            return component == null ? "" : component.getString();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
     private static LanguagePair loadLanguages() {
         LanguagePair pair = new LanguagePair();
         pair.zh = loadLanguage("zh_cn");

@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
+import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.RegistryAccess;
@@ -858,10 +859,11 @@ public final class DatapackItemExport {
             Identifier id = Identifier.fromNamespaceAndPath(namespace, "dp" + (++i));
             Target target = Target.item(id, stack);
             // 名字取物品自身的显示名（数据包通常用 item_name 组件指定）
-            String display = stack.getHoverName().getString();
-            if (display != null && !display.isBlank()) {
-                target.nameZh = display;
-                target.nameEn = display;
+            // 数据包物品没有可查的翻译键：同一个显示名分别按 zh_cn / en_us 解析
+            String[] names = RegistryScanner.localizedDisplayName(stack::getHoverName);
+            if (!names[0].isEmpty() || !names[1].isEmpty()) {
+                target.nameZh = names[0];
+                target.nameEn = names[1];
             }
             targets.add(target);
         }

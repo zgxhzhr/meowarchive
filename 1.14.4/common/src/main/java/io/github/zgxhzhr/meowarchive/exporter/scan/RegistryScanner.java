@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TranslatableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.effect.MobEffect;
@@ -323,6 +324,63 @@ public final class RegistryScanner {
      * 1.19.2 没有按语言代码加载整张语言表的公开接口，
      * 这里直接从资源包读取各命名空间的 lang 文件合并成表。
      */
+    /** 数据包物品没有可查的翻译键：把同一个显示名分别按 zh_cn / en_us 解析一次。 */
+    public static String[] localizedDisplayName(Supplier<Component> name) {
+        LanguagePair lang = loadLanguages();
+        String zh = translateFor(name, lang.zh);
+        String en = translateFor(name, lang.en);
+        if (zh.isEmpty() || en.isEmpty()) {
+            String raw = "";
+            try {
+                Component component = name.get();
+                raw = component == null ? "" : clean(component.getString());
+            } catch (Throwable ignored) {
+                // 个别模组的实现会抛异常，退回空串
+            }
+            if (zh.isEmpty()) {
+                zh = raw;
+            }
+            if (en.isEmpty()) {
+                en = raw;
+            }
+        }
+        return new String[]{zh, en};
+    }
+
+    /** 按语言表展开翻译组件；不是翻译组件或缺翻译时返回空串，交给调用方退回显示名。 */
+    private static String translateFor(Supplier<Component> name, Map<String, String> language) {
+        if (language == null || language.isEmpty()) {
+            return "";
+        }
+        try {
+            Component component = name.get();
+            if (!(component instanceof TranslatableComponent)) {
+                return "";
+            }
+            TranslatableComponent translatable = (TranslatableComponent) component;
+            String template = language.get(translatable.getKey());
+            if (template == null) {
+                return "";
+            }
+            Object[] args = translatable.getArgs();
+            if (args == null || args.length == 0) {
+                return clean(template);
+            }
+            for (Object arg : args) {
+                // 参数本身也是组件时模板无法直接格式化，交给显示名兜底
+                if (arg instanceof Component) {
+                    return "";
+                }
+            }
+            try {
+                return clean(String.format(template, args));
+            } catch (RuntimeException e) {
+                return "";
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
     private static LanguagePair loadLanguages() {
         LanguagePair pair = new LanguagePair();
         pair.zh = loadLanguage("zh_cn");
