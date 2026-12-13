@@ -193,8 +193,7 @@ public final class DatapackItemExport {
         }
         ItemStack built = buildStack(entry, byGive, ns);
         if (built != null) {
-            byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>())
-                    .putIfAbsent(giveName(built), built);
+            putDedup(byGive, ns, built);
         }
     }
 
@@ -249,6 +248,41 @@ public final class DatapackItemExport {
         }
         stack.setTag(tag);
         return stack;
+    }
+
+    /**
+     * 物品身份键：同一件物品可能被多个来源定义，NBT 文本会因为 Lore 写法、
+     * 是否附带 Damage/Enchantments 而不同，但游戏里是同一个东西。
+     * 这里用「物品 id + CustomModelData（若有）」作为身份，去掉可变字段的干扰。
+     */
+    private static String identityKey(ItemStack stack) {
+        String id = String.valueOf(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        CompoundTag tag = stack.getTag();
+        if (tag == null) {
+            return id + "{}";
+        }
+        String cmd = tag.contains("CustomModelData") ? tag.get("CustomModelData").toString() : "";
+        if (!cmd.isEmpty()) {
+            // 药水等还要带上 Potion，否则同 CMD 的不同药水会被合并
+            String potion = tag.contains("Potion") ? tag.getString("Potion") : "";
+            return id + "#cmd:" + cmd + (potion.isEmpty() ? "" : "#p:" + potion);
+        }
+        return id + "{" + tag + "}";
+    }
+
+    /** 按身份键去重：重复时保留 NBT 更完整的那份（字符串更长）。 */
+    private static void putDedup(Map<String, Map<String, ItemStack>> byGive, String ns,
+            ItemStack stack) {
+        Map<String, ItemStack> bucket = byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>());
+        String key = identityKey(stack);
+        ItemStack old = bucket.get(key);
+        if (old == null) {
+            bucket.put(key, stack);
+            return;
+        }
+        if (giveName(stack).length() > giveName(old).length()) {
+            bucket.put(key, stack);
+        }
     }
 
     /** 读取一张战利品表 JSON（带缓存）。 */
@@ -340,8 +374,7 @@ public final class DatapackItemExport {
                                     stack.setTag(itemTag.getCompound("tag"));
                                 }
                                 if (stack.getTag() != null && !stack.getTag().isEmpty()) {
-                                    byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>())
-                                            .putIfAbsent(giveName(stack), stack);
+                                    putDedup(byGive, ns, stack);
                                 }
                             }
                         }
@@ -386,8 +419,7 @@ public final class DatapackItemExport {
         } catch (Throwable t) {
             return;
         }
-        byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>())
-                .putIfAbsent(giveName(stack), stack);
+        putDedup(byGive, ns, stack);
     }
 
     /** 一次遍历配方得到的完整结果：命名空间（按配方数降序）+ 每个命名空间的可导出物品。 */
