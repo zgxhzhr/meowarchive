@@ -373,11 +373,12 @@ public final class PreviewWriter {
             .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;overflow:hidden}
             .card.intro{grid-column:1/-1}
             .top{display:flex;gap:14px;align-items:flex-start}
+            .top>div:not(.thumbs){min-width:0;flex:1 1 auto;overflow:hidden}
             .top img{width:96px;height:96px;image-rendering:pixelated;background:#151210;
               border:1px solid #3a2a1c;border-radius:8px}
             .noicon{width:96px;height:96px;display:flex;align-items:center;justify-content:center;
               color:var(--dim);border:1px dashed #3a2a1c;border-radius:8px;font-size:12px;flex:0 0 96px}
-            .thumbs{display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+            .thumbs{display:flex;flex-direction:column;gap:6px;flex:0 0 96px;width:96px}
             .top img.sm{width:40px;height:40px;border:1px solid #3a2a1c;border-radius:6px;background:#151210;image-rendering:pixelated}
             .name{font-size:17px;font-weight:600;color:#ffe082}
             .sub{color:var(--dim);font-size:12px;min-height:16px}
@@ -395,9 +396,11 @@ public final class PreviewWriter {
               color:#c9bda8;font:11px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-all;
               max-height:340px;overflow:auto}
             .kv{display:grid;grid-template-columns:88px 1fr;gap:2px 8px;font-size:12px;margin-top:6px}
-            .reg{margin-top:6px;font-size:12px;color:#c9bfae}
-            .reg code{display:inline-block;background:#151210;border:1px solid #3a2a1c;border-radius:4px;
-              padding:2px 5px;font-family:Consolas,monospace;word-break:break-all;user-select:all}
+            .reg{margin-top:6px;font-size:12px;color:#c9bfae;max-width:100%}
+            .reg code{display:block;box-sizing:border-box;max-width:100%;background:#151210;
+              border:1px solid #3a2a1c;border-radius:4px;padding:3px 6px;margin-top:2px;
+              font-family:Consolas,monospace;font-size:11px;line-height:1.45;
+              white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;user-select:all}
             .kv dt{color:var(--dim)}.kv dd{margin:0;color:#d8cbb5;word-break:break-all}
             .empty{color:#7d6f60;font-style:italic;grid-column:1/-1;padding:40px;text-align:center}
             </style></head><body>

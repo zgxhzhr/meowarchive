@@ -1,0 +1,28 @@
+Meow Archive Exporter
+Copyright (c) 2026 zgxhzhr
+
+This project is licensed under the Mozilla Public License 2.0 (MPL-2.0).
+Full text: LICENSE (repository root) and META-INF/licenses/MPL-2.0.txt inside each jar.
+
+Bundled assets:
+- common/src/main/resources/assets/meowarchive/textures/item/miao_wu_ji.png
+  Original artwork by the project author; distributed with this repository
+  under the MPL-2.0.
+
+Bundled third-party components (obligations):
+- webp-imageio 0.3.3 (io.github.darkxanter:webp-imageio)
+  Apache License 2.0. Bundled into the jar as com/luciad/imageio/webp/** classes
+  and the native libraries under native/**.
+  License text: META-INF/licenses/APACHE-2.0-webp-imageio.txt
+  Upstream: https://github.com/luciad/webp-imageio
+- libwebp (Google Inc.)
+  BSD 3-Clause. Distributed as the native binaries bundled with webp-imageio.
+  License text: META-INF/licenses/BSD-3-Clause-libwebp.txt
+  Upstream: https://chromium.googlesource.com/webm/libwebp
+
+Third-party notes:
+- Fabric API is a runtime dependency (Apache-2.0), not bundled.
+- The in-game icon export approach (one target per frame, GUI-phase offscreen
+  framebuffer, pixel readback) originates from the author's own ZHR_SuperDBG
+  project and is re-licensed here under MPL-2.0.
+- Minecraft is a trademark of Mojang Studios. No Mojang assets are bundled.
