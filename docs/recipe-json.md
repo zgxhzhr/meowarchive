@@ -7,7 +7,7 @@
 ```
 <outputDir>/<命名空间>/<命名空间>_recipes.json
 <outputDir>/<命名空间>/<命名空间>_guis.json             （GUI 底图与画面变体）
-<outputDir>/<命名空间>/guis/<hash>.png|gif              （底图文件，由 guis.json 引用）
+<outputDir>/<命名空间>/guis/<hash>.png|webp|gif              （底图文件，由 guis.json 引用）
 <outputDir>/<命名空间>/<命名空间>_animated-report.txt   （底图动图判定明细）
 <outputDir>/<命名空间>/<命名空间>_recipes_preview.html  （人工检查用，不是数据源）
 ```
@@ -38,7 +38,7 @@
 | `slots` | object[] | 画面上的槽位几何 + 该槽里的物品；出现 `gui` 时省略，见下 |
 | `texts` | object[] | 类别自己画上去的文字（如"20%"、"EU/t"） |
 | `background` | string | 干净底图（不含物品）的资产键 |
-| `backgroundAnim` | string | 底图动图（GIF）的资产键，仅动画底图才有 |
+| `backgroundAnim` | string | 底图动图（默认无损 WebP，编码不可用时回退 GIF）的资产键，仅动画底图才有 |
 | `backgroundFrames` | int | 动图帧数，与 `backgroundAnim` 同时出现 |
 | `gui` | string | 所属 GUI 的语义 id；出现时不再写 `slots`，几何到 `guis.json` 里按 id 查 |
 | `textLayer` | string | 文字层资产键（透明底，只含文字像素） |
@@ -176,9 +176,9 @@ create:mixing#1a2b3c4d
 | `width` / `height` | 底图像素尺寸 |
 | `slots` | 槽位几何（`index`/`role`/`x`/`y`/`w`/`h`），不含物品 |
 | `name` / `items` | 机器显示名与该类别的催化剂物品 id（无催化剂时省略） |
-| `variants` | 画面变体数组：`hash`（内容哈希，等于配方行的 `background`）、`file`（`guis/<hash>.png` 或 `.gif`）、`data`（base64）、动图另有 `animated` 与 `frames` |
+| `variants` | 画面变体数组：`hash`（内容哈希，等于配方行的 `background`）、`file`（`guis/<hash>.png`、`.webp` 或 `.gif`）、`data`（base64）、动图另有 `animated` 与 `frames` |
 
-同一布局的不同画面归到同一条 GUI 记录下，配方行通过 `gui` 找到布局、通过 `background` 命中具体变体。`guis/` 目录是可直接取用的 PNG/GIF，`data` 便于下游一次性读取。
+同一布局的不同画面归到同一条 GUI 记录下，配方行通过 `gui` 找到布局、通过 `background` 命中具体变体。`guis/` 目录是可直接取用的 PNG/WebP/GIF，`data` 便于下游一次性读取。
 
 ## `raw`
 
