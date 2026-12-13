@@ -343,12 +343,12 @@ public final class PreviewWriter {
             .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;overflow:hidden}
             .card.intro{grid-column:1/-1}
             .top{display:flex;gap:14px;align-items:flex-start}
-            .top>div{min-width:0;flex:1 1 auto}
+            .top>div:not(.thumbs){min-width:0;flex:1 1 auto;overflow:hidden}
             .top img{width:96px;height:96px;image-rendering:pixelated;background:#151210;
               border:1px solid #3a2a1c;border-radius:8px}
             .noicon{width:96px;height:96px;display:flex;align-items:center;justify-content:center;
               color:var(--dim);border:1px dashed #3a2a1c;border-radius:8px;font-size:12px;flex:0 0 96px}
-            .thumbs{display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+            .thumbs{display:flex;flex-direction:column;gap:6px;flex:0 0 96px;width:96px}
             .top img.sm{width:40px;height:40px;border:1px solid #3a2a1c;border-radius:6px;background:#151210;image-rendering:pixelated}
             .name{font-size:17px;font-weight:600;color:#ffe082}
             .sub{color:var(--dim);font-size:12px;min-height:16px}
