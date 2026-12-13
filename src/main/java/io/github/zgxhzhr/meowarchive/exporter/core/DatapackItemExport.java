@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.init.Items;
@@ -557,10 +558,11 @@ public final class DatapackItemExport {
             // 用序号做 path，保证输出文件名唯一；registerName 仍然写完整 /give 写法
             ResourceLocation id = new ResourceLocation(namespace, "dp" + (++index));
             Target target = Target.item(id, stack);
-            String display = hoverName(stack);
-            if (!display.isEmpty()) {
-                target.nameZh = display;
-                target.nameEn = display;
+            // 数据包物品没有可查的翻译键：同一个显示名分别按 zh_cn / en_us 解析
+            String[] names = RegistryScanner.localizedDisplayName(stack::getDisplayName);
+            if (!names[0].isEmpty() || !names[1].isEmpty()) {
+                target.nameZh = names[0];
+                target.nameEn = names[1];
             }
             targets.add(target);
         }

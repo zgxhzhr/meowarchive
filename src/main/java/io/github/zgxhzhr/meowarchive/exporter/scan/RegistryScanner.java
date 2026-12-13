@@ -529,6 +529,28 @@ public final class RegistryScanner {
                 || value.startsWith("Format error");
     }
 
+    /** 数据包物品没有可查的翻译键：把同一个显示名分别按 zh_cn / en_us 渲染一次。 */
+    public static String[] localizedDisplayName(Supplier<ITextComponent> name) {
+        LanguagePair lang = loadLanguages();
+        String zh = renderDisplay(name, lang.zh);
+        String en = renderDisplay(name, lang.en);
+        if (zh.isEmpty() || en.isEmpty()) {
+            String raw = "";
+            try {
+                ITextComponent component = name.get();
+                raw = component == null ? "" : clean(component.getString());
+            } catch (Throwable ignored) {
+                // 个别模组的实现会抛异常，退回空串
+            }
+            if (zh.isEmpty()) {
+                zh = raw;
+            }
+            if (en.isEmpty()) {
+                en = raw;
+            }
+        }
+        return new String[]{zh, en};
+    }
     private static LanguagePair loadLanguages() {
         LanguagePair pair = new LanguagePair();
         pair.zh = loadLanguage("zh_cn");
