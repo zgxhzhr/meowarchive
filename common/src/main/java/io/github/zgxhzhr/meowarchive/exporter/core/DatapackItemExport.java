@@ -33,6 +33,9 @@ import java.util.Map;
  */
 public final class DatapackItemExport {
 
+    /** 战利品表 JSON 缓存（解析引用时避免反复读盘）。 */
+    private static final Map<String, JsonObject> CACHE = new LinkedHashMap<>();
+
     private DatapackItemExport() {
     }
 
@@ -143,63 +146,135 @@ public final class DatapackItemExport {
         JsonObject obj = pool.getAsJsonObject();
         if (obj.has("entries") && obj.get("entries").isJsonArray()) {
             for (JsonElement e : obj.getAsJsonArray("entries")) {
-                walkEntry(e, ns, byGive);
+                walkEntry(e, ns, byGive, 0);
             }
         }
     }
 
+    /**
+     * 递归处理战利品表条目。
+     *
+     * <p>支持的形态：{@code minecraft:item}（含 set_nbt / set_name）、
+     * {@code minecraft:loot_table} 引用（递归、带深度限制防环）、
+     * 以及 children/alternatives 组合。
+     */
     private static void walkEntry(JsonElement element, String ns,
-            Map<String, Map<String, ItemStack>> byGive) {
-        if (element == null || !element.isJsonObject()) {
+            Map<String, Map<String, ItemStack>> byGive, int depth) {
+        if (element == null || !element.isJsonObject() || depth > 8) {
             return;
         }
         JsonObject entry = element.getAsJsonObject();
         String type = entry.has("type") ? entry.get("type").getAsString() : "";
-        // 组合类型：children 里继续找
+
+        // 组合类型（alternatives / group / sequence）：children 里继续找
         if (entry.has("children") && entry.get("children").isJsonArray()) {
             for (JsonElement child : entry.getAsJsonArray("children")) {
-                walkEntry(child, ns, byGive);
+                walkEntry(child, ns, byGive, depth + 1);
             }
             return;
         }
+
+        // 引用另一张战利品表：递归解析
+        if ("minecraft:loot_table".equals(type) && entry.has("value")) {
+            String ref = entry.get("value").getAsString();
+            String refNs = ref.contains(":") ? ref.substring(0, ref.indexOf(':')) : "minecraft";
+            String refPath = ref.contains(":") ? ref.substring(ref.indexOf(':') + 1) : ref;
+            JsonObject nested = lootTableJson(refNs, refPath);
+            if (nested != null && nested.has("pools")) {
+                for (JsonElement pool : nested.getAsJsonArray("pools")) {
+                    walkPool(pool, refNs, byGive);
+                }
+            }
+            return;
+        }
+
         if (!"minecraft:item".equals(type) || !entry.has("name")) {
             return;
         }
+        ItemStack built = buildStack(entry, byGive, ns);
+        if (built != null) {
+            byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>())
+                    .putIfAbsent(giveName(built), built);
+        }
+    }
+
+    /** 基底物品 + functions → ItemStack；没有可还原的 NBT/名称时返回 null。 */
+    private static ItemStack buildStack(JsonObject entry,
+            Map<String, Map<String, ItemStack>> byGive, String ns) {
         ItemStack stack;
         try {
             var item = BuiltInRegistries.ITEM.get(new ResourceLocation(entry.get("name").getAsString()));
+            if (item == null || item == net.minecraft.world.item.Items.AIR) {
+                return null;
+            }
             stack = new ItemStack(item);
         } catch (Throwable t) {
-            return;
+            return null;
         }
         CompoundTag tag = new CompoundTag();
-        if (entry.has("functions")) {
+        String displayName = null;
+        if (entry.has("functions") && entry.get("functions").isJsonArray()) {
             for (JsonElement fn : entry.getAsJsonArray("functions")) {
                 if (!fn.isJsonObject()) {
                     continue;
                 }
                 JsonObject f = fn.getAsJsonObject();
-                if (f.has("function") && "minecraft:set_nbt".equals(f.get("function").getAsString())
-                        && f.has("tag")) {
+                String name = f.has("function") ? f.get("function").getAsString() : "";
+                if ("minecraft:set_nbt".equals(name) && f.has("tag")) {
                     try {
                         CompoundTag parsed = TagParser.parseTag(f.get("tag").getAsString());
                         if (parsed != null) {
                             tag.merge(parsed);
                         }
                     } catch (Throwable ignored) {
-                        // 单条 NBT 解析失败就跳过
+                        // 单条解析失败不影响其它
                     }
+                } else if ("minecraft:set_name".equals(name) && f.has("name")) {
+                    displayName = f.get("name").toString();
                 }
             }
         }
+        // 只有 set_name 时，合成 display.Name，保证能复现
+        if (displayName != null && !tag.contains("display")) {
+            CompoundTag display = new CompoundTag();
+            try {
+                display.put("Name", TagParser.parseTag(displayName));
+            } catch (Throwable ignored) {
+                display.putString("Name", displayName);
+            }
+            tag.put("display", display);
+        }
         if (tag.isEmpty()) {
-            return;
+            return null;
         }
         stack.setTag(tag);
-        byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>())
-                .putIfAbsent(giveName(stack), stack);
+        return stack;
     }
 
+    /** 读取一张战利品表 JSON（带缓存）。 */
+    private static JsonObject lootTableJson(String ns, String path) {
+        String key = ns + ":" + path;
+        if (CACHE.containsKey(key)) {
+            return CACHE.get(key);
+        }
+        CACHE.put(key, null);
+        try {
+            var rm = dataResourceManager();
+            var rl = new ResourceLocation(ns, "loot_tables/" + path + ".json");
+            var res = rm.getResource(rl);
+            if (res.isEmpty()) {
+                return null;
+            }
+            try (var in = res.get().open()) {
+                JsonObject json = JsonParser.parseReader(
+                        new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
+                CACHE.put(key, json);
+                return json;
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+    }
 
     /** 从 {@code data/<ns>/functions/**} 的 {@code /give}、{@code /item replace} 里提取物品。 */
     private static void collectFunctions(Map<String, Integer> counts,
@@ -246,6 +321,36 @@ public final class DatapackItemExport {
             if (secondSpace > 0) {
                 start = secondSpace + 1;
             }
+        } else if (text.startsWith("summon ")) {
+            // summon <entity> <x> <y> <z> {...,Item:{id:"...",Count:1b,tag:{...}}}
+            int brace = text.indexOf('{');
+            if (brace > 0) {
+                String nbtText = text.substring(brace).trim();
+                try {
+                    var tag = TagParser.parseTag(nbtText);
+                    if (tag != null && tag.contains("Item")) {
+                        var itemTag = tag.getCompound("Item");
+                        String itemId = itemTag.getString("id");
+                        if (!itemId.isEmpty()) {
+                            var rl = new ResourceLocation(itemId);
+                            var item = BuiltInRegistries.ITEM.get(rl);
+                            if (item != null && item != net.minecraft.world.item.Items.AIR) {
+                                ItemStack stack = new ItemStack(item);
+                                if (itemTag.contains("tag")) {
+                                    stack.setTag(itemTag.getCompound("tag"));
+                                }
+                                if (stack.getTag() != null && !stack.getTag().isEmpty()) {
+                                    byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>())
+                                            .putIfAbsent(giveName(stack), stack);
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // 解析失败就算了
+                }
+            }
+            return;
         } else if (text.startsWith("item replace")) {
             int with = text.indexOf(" with ");
             if (with > 0) {
