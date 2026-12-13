@@ -8,7 +8,7 @@
 ```
 <outputDir>/<命名空间>/<命名空间>_recipes.json
 <outputDir>/<命名空间>/<命名空间>_guis.json             （GUI 底图与画面变体）
-<outputDir>/<命名空间>/guis/<hash>.png|gif              （底图文件，由 guis.json 引用）
+<outputDir>/<命名空间>/guis/<hash>.png|webp|gif              （底图文件，由 guis.json 引用）
 <outputDir>/<命名空间>/<命名空间>_animated-report.txt   （底图动图判定明细）
 <outputDir>/<命名空间>/<命名空间>_recipes_preview.html  （人工检查用，不是数据源）
 ```

@@ -30,7 +30,7 @@ Mozilla Public License 2.0（MPL-2.0）。
 | 模式 | 行为 |
 |---|---|
 | 完整导出（JSON + 图标） | 渲染图标、写 `<namespace>/icons` PNG，并写出 JSON |
-| 只导出 JSON | 不写 PNG/GIF 文件；图标仍会按 32/128 渲染，并以 base64 内嵌到 JSON 的图标字段，同时生成预览页 |
+| 只导出 JSON | 不写 PNG/WebP 文件；图标仍会按 32/128 渲染，并以 base64 内嵌到 JSON 的图标字段，同时生成预览页 |
 | 只导出图标 | 只写 `<namespace>/icons` PNG，不写 JSON |
 | 导出单个图标 | 打开条目搜索列表，选一个物品/实体/效果，只导它的图 |
 
@@ -103,7 +103,7 @@ meowarchive-export/
 | `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
 | `effectNeutral` | 状态效果导出名，默认 `BUFF` |
 | `embedIcons` | 是否把图标内嵌进 JSON 与预览页，默认 `true`（当前版本固定内嵌） |
-| `animatedIcons` | 是否额外导出动画 GIF，默认 `true` |
+| `animatedIcons` | 是否额外导出动画图标（默认无损 WebP，编码不可用时回退 GIF），默认 `true` |
 | `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
 | `autoConfirm` | 自动确认启动提示，默认 `true` |
 | `exitWhenDone` | 导出结束后关闭客户端，默认 `false` |
@@ -152,3 +152,12 @@ forge/        Forge 入口、命令、平台服务实现
 - 物品贴图 `assets/meowarchive/textures/item/miao_wu_ji.png` 为项目作者自制素材，随本仓库以 MPL-2.0 授权。
 - 图标导出的「一帧一个 + GUI 阶段离屏 FBO + 像素读回」做法来自作者自己的 ZHR_SuperDBG，按 MPL-2.0 重新授权。
 - Fabric API 为运行时依赖，不打包。
+
+## 第三方组件与许可义务
+
+随 jar 打包（非运行时依赖）：
+
+- **webp-imageio 0.3.3**（Apache-2.0）：`com/luciad/imageio/webp/**` 类与 `native/**` 原生库；许可证全文见 jar 内 `META-INF/licenses/APACHE-2.0-webp-imageio.txt`。
+- **libwebp**（BSD-3-Clause）：随 webp-imageio 分发的原生二进制；全文见 `META-INF/licenses/BSD-3-Clause-libwebp.txt`。
+
+运行时不打包：Fabric API（Apache-2.0）。汇总声明与其它说明见仓库根目录 `NOTICE` 及 jar 内 `META-INF/THIRD-PARTY-NOTICES.txt`。

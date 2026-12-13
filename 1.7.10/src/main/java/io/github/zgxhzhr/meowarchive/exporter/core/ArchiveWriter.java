@@ -153,7 +153,8 @@ public final class ArchiveWriter {
         JsonObject o = new JsonObject();
         o.addProperty("name", displayName(t));
         o.addProperty("englishName", t.nameEn);
-        o.addProperty("registerName", t.registerName());
+        // 物品写 /give 写法（含元数据与 NBT），与预览页保持一致
+        o.addProperty("registerName", PreviewWriter.giveName(t.stack));
         o.addProperty("metadata", t.stack.getItemDamage());
         o.addProperty("type", t.stack.getItem() instanceof ItemBlock ? "Block" : "Item");
         o.addProperty("maxStacksSize", t.stack.getMaxStackSize());

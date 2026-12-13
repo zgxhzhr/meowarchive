@@ -165,6 +165,10 @@ public final class PreviewWriter {
                 + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime + ";base64," + small.base64 + "\" alt=\"\">")
                 + "</div>";
         String meta = meta(t);
+        // 物品的注册名写成 /give 写法（含 NBT），可直接粘到 /give @s 后面
+        String regName = t.kind == Target.Kind.ITEM && t.stack != null
+                ? DatapackItemExport.giveName(t.stack) : t.id.toString();
+        String reg = "<div class=\"reg\">注册名：<code>" + esc(regName) + "</code></div>";
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
         return "<article class=\"card\" data-k=\"" + kind + "\" data-s=\"" + esc(search) + "\">\n"
                 + "<div class=\"top\">" + thumb + "<div>\n"
@@ -172,6 +176,7 @@ public final class PreviewWriter {
                 + "<div class=\"sub\">" + esc(t.nameEn) + "</div>\n"
                 + badges + "\n"
                 + "<div class=\"meta\">" + esc(meta) + "</div>\n"
+                + reg + "\n"
                 + "</div></div>\n"
                 + "<details><summary>原始 JSON</summary><pre class=\"raw\">" + esc(rawJson(t, kind))
                 + "</pre></details>\n"
@@ -209,7 +214,9 @@ public final class PreviewWriter {
             o.addProperty("Englishname", t.nameEn);
             o.addProperty("mod", t.namespace());
         }
-        o.addProperty("registerName", t.id.toString());
+        // 物品的注册名要用 /give 写法（含 NBT），内部 id 只用于文件名
+        o.addProperty("registerName", t.kind == Target.Kind.ITEM && t.stack != null
+                ? DatapackItemExport.giveName(t.stack) : t.id.toString());
         switch (t.kind) {
             case ITEM:
                 o.addProperty("type", t.stack.getItem() instanceof BlockItem ? "Block" : "Item");
