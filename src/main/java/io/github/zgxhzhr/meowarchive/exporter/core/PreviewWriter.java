@@ -163,6 +163,8 @@ public final class PreviewWriter {
                 + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime + ";base64," + small.base64 + "\" alt=\"\">")
                 + "</div>";
         String meta = meta(t);
+        String regName = t.kind == Target.Kind.ITEM ? giveName(t.stack) : t.registerName();
+        String reg = "<div class=\"reg\">注册名：<code>" + esc(regName) + "</code></div>";
         String search = (t.nameZh + " " + t.nameEn + " " + t.registerName()).toLowerCase(Locale.ROOT);
         // 先把整段卡片拼成一个字符串再替换，否则链式 replace 只会作用在最后一个字面量上
         String card = "<article class=\"card\" data-k=\"__KIND__\" data-s=\"__SEARCH__\">\n"
@@ -171,6 +173,7 @@ public final class PreviewWriter {
                 + "<div class=\"sub\">__EN__</div>\n"
                 + "__BADGES__\n"
                 + "<div class=\"meta\">__META__</div>\n"
+                + "__REG__\n"
                 + "</div></div>\n"
                 + "<details><summary>原始 JSON</summary><pre class=\"raw\">__RAW__</pre></details>\n"
                 + "</article>";
@@ -181,6 +184,7 @@ public final class PreviewWriter {
                 .replace("__EN__", esc(t.nameEn))
                 .replace("__BADGES__", badges.toString())
                 .replace("__META__", esc(meta))
+                .replace("__REG__", reg)
                 .replace("__RAW__", esc(rawJson(t, kind)));
     }
 
@@ -231,7 +235,8 @@ public final class PreviewWriter {
             o.addProperty("Englishname", t.nameEn);
             o.addProperty("mod", t.namespace());
         }
-        o.addProperty("registerName", t.registerName());
+        // 物品的注册名要用 /give 写法（含元数据与 NBT），实体/效果/流体仍用注册表键
+        o.addProperty("registerName", t.kind == Target.Kind.ITEM ? giveName(t.stack) : t.registerName());
         if (t.kind == Target.Kind.ITEM) {
             o.addProperty("metadata", t.stack.getItemDamage());
             o.addProperty("type", t.stack.getItem() instanceof ItemBlock ? "Block" : "Item");
@@ -319,6 +324,30 @@ public final class PreviewWriter {
                     + " " + (4 * ((animated.length + 2) / 3)) + " chars>";
         }
         return foldedStill(t, size);
+    }
+
+    /** /give 写法：注册名，元数据非 0 与有 NBT 时依次追加，与导出 JSON 的 registerName 一致。 */
+    public static String giveName(net.minecraft.item.ItemStack stack) {
+        if (stack == null || stack.getItem() == null) {
+            return "";
+        }
+        String id;
+        try {
+            String name = cpw.mods.fml.common.registry.GameData.getItemRegistry()
+                    .getNameForObject(stack.getItem());
+            id = name == null ? "" : name;
+        } catch (Throwable e) {
+            id = "";
+        }
+        StringBuilder sb = new StringBuilder(id);
+        if (stack.getItemDamage() != 0) {
+            sb.append(' ').append(stack.getItemDamage());
+        }
+        net.minecraft.nbt.NBTTagCompound tag = stack.getTagCompound();
+        if (tag != null) {
+            sb.append(' ').append(tag.toString());
+        }
+        return sb.toString();
     }
 
     private static String displayName(Target t) {
