@@ -179,7 +179,10 @@ public final class PreviewWriter {
             o.addProperty("Englishname", t.nameEn);
             o.addProperty("mod", t.namespace());
         }
-        o.addProperty("registerName", t.id.toString());
+        // 物品的注册名要用 /give 写法（含 NBT），内部 id 只用于文件名
+        o.addProperty("registerName", t.kind == Target.Kind.ITEM
+                ? DatapackItemExport.giveName(t.stack)
+                : t.id.toString());
         switch (t.kind) {
             case ITEM -> {
                 o.addProperty("type", t.stack.getItem() instanceof BlockItem ? "Block" : "Item");
