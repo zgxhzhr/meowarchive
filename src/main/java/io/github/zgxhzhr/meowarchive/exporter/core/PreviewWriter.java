@@ -331,10 +331,13 @@ public final class PreviewWriter {
         net.minecraft.util.ResourceLocation id =
                 net.minecraft.item.Item.itemRegistry.getNameForObject(stack.getItem());
         StringBuilder sb = new StringBuilder(id == null ? "" : id.toString());
-        if (stack.getItemDamage() != 0) {
-            sb.append(' ').append(stack.getItemDamage());
-        }
+        // 1.12.2 及更早的 /give 是 <玩家> <物品> [数量] [损伤值] [NBT]，数量和损伤值不能跳过
+        sb.append(" 1");
+        int damage = stack.getItemDamage();
         net.minecraft.nbt.NBTTagCompound tag = stack.getTagCompound();
+        if (damage != 0 || tag != null) {
+            sb.append(' ').append(damage);
+        }
         if (tag != null) {
             sb.append(' ').append(tag.toString());
         }
