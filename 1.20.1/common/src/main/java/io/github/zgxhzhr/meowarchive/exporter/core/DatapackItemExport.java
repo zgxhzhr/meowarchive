@@ -62,7 +62,7 @@ public final class DatapackItemExport {
     private static java.util.Set<String> namespacesFromResources() {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         try {
-            var rm = Minecraft.getInstance().getResourceManager();
+            var rm = dataResourceManager();
             var map = rm.listResources("data", id -> id.getPath().endsWith(".json"));
             for (var id : map.keySet()) {
                 String path = id.getPath();
@@ -87,10 +87,28 @@ public final class DatapackItemExport {
      *    "functions":[{"function":"minecraft:set_nbt","tag":"{CustomModelData:47}"}]}}。
      * 这里只处理能直接还原成 ItemStack 的部分：基底物品 + {@code set_nbt}。
      */
+    /**
+     * 数据包资源管理器。
+     *
+     * <p>loot_tables / functions / advancements 属于服务端数据包，客户端的 ResourceManager
+     * 只加载 assets，拿不到这些；单人下必须走 IntegratedServer 的资源管理器。
+     */
+    private static net.minecraft.server.packs.resources.ResourceManager dataResourceManager() {
+        try {
+            var server = Minecraft.getInstance().getSingleplayerServer();
+            if (server != null) {
+                return server.getResourceManager();
+            }
+        } catch (Throwable ignored) {
+            // 退回到客户端
+        }
+        return Minecraft.getInstance().getResourceManager();
+    }
+
     private static void collectLootTables(Map<String, Integer> counts,
             Map<String, Map<String, ItemStack>> byGive) {
         try {
-            var rm = Minecraft.getInstance().getResourceManager();
+            var rm = dataResourceManager();
             if (rm == null) {
                 return;
             }
@@ -187,7 +205,7 @@ public final class DatapackItemExport {
     private static void collectFunctions(Map<String, Integer> counts,
             Map<String, Map<String, ItemStack>> byGive) {
         try {
-            var rm = Minecraft.getInstance().getResourceManager();
+            var rm = dataResourceManager();
             if (rm == null) {
                 return;
             }
