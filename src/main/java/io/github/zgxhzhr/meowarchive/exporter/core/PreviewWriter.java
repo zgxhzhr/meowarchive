@@ -163,6 +163,10 @@ public final class PreviewWriter {
                 + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
                 + "</div>";
         String meta = meta(t);
+        // 物品的注册名写成 /give 写法（含 NBT），可直接粘到 /give @s 后面
+        String regName = t.kind == Target.Kind.ITEM && t.stack != null
+                ? DatapackItemExport.giveName(t.stack) : t.id.toString();
+        String reg = "<div class=\"reg\">注册名：<code>" + esc(regName) + "</code></div>";
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
         // 先把整段卡片拼成一个字符串再替换，否则链式 replace 只会作用在最后一个字面量上
         String card = "<article class=\"card\" data-k=\"__KIND__\" data-s=\"__SEARCH__\">\n"
@@ -171,6 +175,7 @@ public final class PreviewWriter {
                 + "<div class=\"sub\">__EN__</div>\n"
                 + "__BADGES__\n"
                 + "<div class=\"meta\">__META__</div>\n"
+                + "__REG__\n"
                 + "</div></div>\n"
                 + "<details><summary>原始 JSON</summary><pre class=\"raw\">__RAW__</pre></details>\n"
                 + "</article>";
@@ -181,6 +186,7 @@ public final class PreviewWriter {
                 .replace("__EN__", esc(t.nameEn))
                 .replace("__BADGES__", badges.toString())
                 .replace("__META__", esc(meta))
+                .replace("__REG__", reg)
                 .replace("__RAW__", esc(rawJson(t, kind)));
     }
 
@@ -217,7 +223,9 @@ public final class PreviewWriter {
             o.addProperty("Englishname", t.nameEn);
             o.addProperty("mod", t.namespace());
         }
-        o.addProperty("registerName", t.id.toString());
+        // 物品的注册名要用 /give 写法（含 NBT），内部 id 只用于文件名
+        o.addProperty("registerName", t.kind == Target.Kind.ITEM && t.stack != null
+                ? DatapackItemExport.giveName(t.stack) : t.id.toString());
         if (t.kind == Target.Kind.ITEM) {
             o.addProperty("metadata", t.stack.getDamage());
             o.addProperty("type", t.stack.getItem() instanceof ItemBlock ? "Block" : "Item");
