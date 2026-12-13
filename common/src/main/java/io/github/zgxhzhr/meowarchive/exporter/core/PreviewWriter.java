@@ -131,6 +131,9 @@ public final class PreviewWriter {
                 + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
                 + "</div>";
         String meta = meta(t);
+        String regName = t.kind == Target.Kind.ITEM
+                ? DatapackItemExport.giveName(t.stack) : t.id.toString();
+        String reg = "<div class=\"reg\">注册名：<code>" + esc(regName) + "</code></div>";
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
         return """
                 <article class="card" data-k="__KIND__" data-s="__SEARCH__">
@@ -139,7 +142,7 @@ public final class PreviewWriter {
                 <div class="sub">__EN__</div>
                 __BADGES__
                 <div class="meta">__META__</div>
-                __GIVE__
+                __REG__
                 </div></div>
                 <details><summary>原始 JSON</summary><pre class="raw">__RAW__</pre></details>
                 </article>"""
@@ -150,20 +153,8 @@ public final class PreviewWriter {
                 .replace("__EN__", esc(t.nameEn))
                 .replace("__BADGES__", badges.toString())
                 .replace("__META__", esc(meta))
-                .replace("__GIVE__", giveLine(t))
+                .replace("__REG__", reg)
                 .replace("__RAW__", esc(rawJson(t, kind)));
-    }
-
-    /** 物品的 /give 命令行：可直接复制进聊天框（引号不转义）。 */
-    private static String giveLine(Target t) {
-        if (t.kind != Target.Kind.ITEM || t.stack.isEmpty()) {
-            return "";
-        }
-        String give = DatapackItemExport.giveName(t.stack);
-        if (give == null || give.isBlank()) {
-            return "";
-        }
-        return "<div class=\"give\"><code>" + esc("/give @s " + give) + "</code></div>";
     }
 
     private static String meta(Target t) {

@@ -104,9 +104,7 @@ public final class ArchiveWriter {
         JsonObject o = new JsonObject();
         o.addProperty("name", displayName(t));
         o.addProperty("englishName", t.nameEn);
-        String giveRaw = DatapackItemExport.giveName(t.stack);
-        o.addProperty("registerName", giveRaw);
-        o.addProperty("giveCommand", giveRaw.isEmpty() ? "" : "/give @s " + giveRaw);
+        o.addProperty("registerName", DatapackItemExport.giveName(t.stack));
         o.addProperty("type", t.stack.getItem() instanceof BlockItem ? "Block" : "Item");
         o.addProperty("maxStacksSize", t.stack.getMaxStackSize());
         o.addProperty("maxDurability", t.stack.getMaxDamage());
