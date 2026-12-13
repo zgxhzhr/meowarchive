@@ -1,16 +1,33 @@
 package io.github.zgxhzhr.meowarchive.exporter.core;
 
-import net.minecraft.client.Minecraft;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.TagParser;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.display.RecipeDisplay;
 import net.minecraft.world.item.crafting.display.SlotDisplay;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -20,12 +37,36 @@ import java.util.Map;
 /**
  * 数据包物品导出。
  *
- * <p>纯数据包（如 Factory Mechanics）不注册任何物品，机器是"原版物品 + item_model 组件"。
- * 这类内容无法通过注册表扫描得到，只能从配方产出里提取：
- * 遍历指定命名空间的配方 → 取每个 {@link RecipeDisplay#result()} → 解析成带组件的 ItemStack，
- * 再按 {@code /give} 写法去重，就是这批"虚拟物品"。
+ * <p>纯数据包（如 Factory Mechanics）不注册任何物品，机器是"原版物品 + 数据组件"。
+ * 这类内容无法通过注册表扫描得到，只能从数据包内容里提取，共三个来源：
+ * <ol>
+ *   <li>配方：遍历指定命名空间的配方 → 取每个 {@link RecipeDisplay#result()} → 解析成带组件的 ItemStack；</li>
+ *   <li>战利品表：{@code data/<ns>/loot_table/**} 里 {@code minecraft:item} 条目 +
+ *       {@code minecraft:set_components} / {@code minecraft:set_name} 函数；</li>
+ *   <li>函数：{@code data/<ns>/function/**} 里的 {@code give}、{@code item replace}、
+ *       {@code summon} 中可确定还原的物品字段。</li>
+ * </ol>
+ * 三种来源都按"身份键"去重，最终得到能直接用 {@code /give} 写法复现的物品列表。
  */
 public final class DatapackItemExport {
+
+    /** 战利品表 JSON 缓存（解析引用时避免反复读盘）。 */
+    private static final Map<String, JsonObject> CACHE = new LinkedHashMap<>();
+
+    /** 战利品表引用递归深度上限（防环）。 */
+    private static final int MAX_DEPTH = 8;
+
+    /**
+     * 1.21 起数据包目录改名为单数（{@code loot_table}、{@code function}），
+     * 旧写法仍可能出现在包里，两个都扫。
+     */
+    private static final List<String> LOOT_DIRS = List.of("loot_table", "loot_tables");
+    private static final List<String> FUNCTION_DIRS = List.of("function", "functions");
+    private static final List<String> RECIPE_DIRS = List.of("recipe", "recipes");
+
+    /** 判定物品身份时忽略的组件：只影响状态/展示，不构成新物品。 */
+    private static final List<String> IGNORED_IDENTITY_COMPONENTS = List.of(
+            "minecraft:damage", "minecraft:lore", "minecraft:enchantments", "minecraft:stored_enchantments");
 
     private DatapackItemExport() {
     }
@@ -41,6 +82,46 @@ public final class DatapackItemExport {
         return rm == null ? List.of() : rm.getRecipes();
     }
 
+    private static RegistryAccess registryAccess() {
+        var server = Minecraft.getInstance().getSingleplayerServer();
+        if (server != null) {
+            return server.registryAccess();
+        }
+        var level = Minecraft.getInstance().level;
+        return level == null ? null : level.registryAccess();
+    }
+
+    /**
+     * 数据包资源管理器。
+     *
+     * <p>loot_table / function 属于服务端数据包（{@code PackType.SERVER_DATA}），客户端的
+     * ResourceManager 只加载 assets，用它扫描会得到空结果；单人下必须走 IntegratedServer 的。
+     */
+    private static ResourceManager dataResourceManager() {
+        try {
+            var server = Minecraft.getInstance().getSingleplayerServer();
+            if (server != null) {
+                return server.getResourceManager();
+            }
+        } catch (Throwable ignored) {
+            // 退回到客户端
+        }
+        return Minecraft.getInstance().getResourceManager();
+    }
+
+    /** 组件编解码器优先带注册表信息（附魔/药水等组件依赖它），取不到时退回纯 NBT。 */
+    private static DynamicOps<Tag> nbtOps() {
+        try {
+            RegistryAccess access = registryAccess();
+            if (access != null) {
+                return RegistryOps.create(NbtOps.INSTANCE, access);
+            }
+        } catch (Throwable ignored) {
+            // 退回纯 NBT
+        }
+        return NbtOps.INSTANCE;
+    }
+
     /**
      * 兜底来源：直接看资源管理器里 {@code data/<ns>/recipe/*.json} 的命名空间。
      * 即使配方还没同步到客户端（例如刚进世界），也能把数据包列出来。
@@ -48,17 +129,24 @@ public final class DatapackItemExport {
     private static java.util.Set<String> namespacesFromResources() {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         try {
-            var rm = Minecraft.getInstance().getResourceManager();
+            var rm = dataResourceManager();
             var map = rm.listResources("data", id -> id.getPath().endsWith(".json"));
             for (var id : map.keySet()) {
                 String path = id.getPath();
                 int slash = path.indexOf('/');
-                if (slash > 0 && path.contains("/recipe/")) {
-                    out.add(path.substring(0, slash));
+                if (slash <= 0) {
+                    continue;
+                }
+                for (String dir : RECIPE_DIRS) {
+                    if (path.contains("/" + dir + "/")) {
+                        out.add(path.substring(0, slash));
+                        break;
+                    }
                 }
             }
         } catch (Throwable t) {
             // 资源管理器不可用就忽略
+            ExporterLog.LOG.debug("扫描配方资源失败: {}", t.toString());
         }
         return out;
     }
@@ -84,7 +172,7 @@ public final class DatapackItemExport {
     }
 
     /**
-     * 只遍历一次配方，同时得到命名空间列表与各命名空间的物品。
+     * 只遍历一次，同时得到命名空间列表与各命名空间的物品。
      * 界面与导出都走这里，避免按命名空间反复全量扫描（命名空间多时是平方级开销）。
      */
     public static Snapshot snapshot() {
@@ -93,23 +181,29 @@ public final class DatapackItemExport {
         for (RecipeHolder<?> holder : allRecipes()) {
             String ns = holder.id().location().getNamespace();
             counts.merge(ns, 1, Integer::sum);
-            Map<String, ItemStack> bucket = byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>());
             for (RecipeDisplay display : holder.value().display()) {
                 for (ItemStack stack : stacksOf(display.result())) {
                     if (stack.isEmpty()) {
                         continue;
                     }
-                    String give = PreviewWriter.giveName(stack);
                     // 只要带组件的：纯原版物品不属于这个数据包
-                    if (give.indexOf('[') < 0) {
+                    if (PreviewWriter.giveName(stack).indexOf('[') < 0) {
                         continue;
                     }
-                    bucket.putIfAbsent(give, stack);
+                    putDedup(byGive, ns, stack);
                 }
             }
         }
+        // 第二个来源：数据包常用 loot_table 定义物品（基底物品 + set_components），这类没有配方
+        collectLootTables(counts, byGive);
+        // 第三个来源：function 里的 give / item replace / summon（武器包常见做法）
+        collectFunctions(counts, byGive);
         // 兜底：配方尚未同步到客户端时，至少把 data/<ns>/recipe 里的命名空间列出来
         for (String ns : namespacesFromResources()) {
+            counts.putIfAbsent(ns, 0);
+        }
+        // 战利品表引用可能落在别的命名空间，保证它也有计数项，否则界面上看不到
+        for (String ns : byGive.keySet()) {
             counts.putIfAbsent(ns, 0);
         }
         List<String> ordered = new ArrayList<>(counts.keySet());
@@ -171,7 +265,576 @@ public final class DatapackItemExport {
         return List.of();
     }
 
-    /** 收集该命名空间下所有带组件的产出入 ItemStack（按 /give 写法去重）。 */
+    // ------------------------------------------------------------------
+    // 战利品表
+    // ------------------------------------------------------------------
+
+    /**
+     * 从 {@code data/<ns>/loot_table/**} 里提取带组件的物品。
+     *
+     * <p>不少武器/道具类数据包不写配方，而是用战利品表定义物品：
+     * {@code {"type":"minecraft:item","name":"minecraft:iron_sword",
+     *    "functions":[{"function":"minecraft:set_components",
+     *                  "components":{"minecraft:item_model":"ns:blade"}}]}}。
+     * 这里只处理能直接还原成 ItemStack 的部分：基底物品 + set_components / set_name。
+     */
+    private static void collectLootTables(Map<String, Integer> counts,
+            Map<String, Map<String, ItemStack>> byGive) {
+        try {
+            var rm = dataResourceManager();
+            if (rm == null) {
+                return;
+            }
+            List<Map.Entry<ResourceLocation, net.minecraft.server.packs.resources.Resource>> files =
+                    new ArrayList<>();
+            for (String dir : LOOT_DIRS) {
+                files.addAll(rm.listResources(dir, id -> id.getPath().endsWith(".json")).entrySet());
+            }
+            for (var entry : files) {
+                String ns = entry.getKey().getNamespace();
+                counts.putIfAbsent(ns, 0);
+                JsonObject json;
+                try (var in = entry.getValue().open()) {
+                    json = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8))
+                            .getAsJsonObject();
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (json == null || !json.has("pools") || !json.get("pools").isJsonArray()) {
+                    continue;
+                }
+                for (JsonElement pool : json.getAsJsonArray("pools")) {
+                    walkPool(pool, ns, byGive);
+                }
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("扫描战利品表失败: {}", t.toString());
+        }
+    }
+
+    private static void walkPool(JsonElement pool, String ns,
+            Map<String, Map<String, ItemStack>> byGive) {
+        if (pool == null || !pool.isJsonObject()) {
+            return;
+        }
+        JsonObject obj = pool.getAsJsonObject();
+        if (obj.has("entries") && obj.get("entries").isJsonArray()) {
+            for (JsonElement e : obj.getAsJsonArray("entries")) {
+                walkEntry(e, ns, byGive, 0);
+            }
+        }
+    }
+
+    /**
+     * 递归处理战利品表条目。
+     *
+     * <p>支持的形态：{@code minecraft:item}（含 set_components / set_name）、
+     * {@code minecraft:loot_table} 引用（递归、带深度限制防环）、
+     * 以及 children/alternatives/group/sequence 组合。
+     */
+    private static void walkEntry(JsonElement element, String ns,
+            Map<String, Map<String, ItemStack>> byGive, int depth) {
+        if (element == null || !element.isJsonObject() || depth > MAX_DEPTH) {
+            return;
+        }
+        JsonObject entry = element.getAsJsonObject();
+        String type = entry.has("type") ? entry.get("type").getAsString() : "";
+
+        // 组合类型（alternatives / group / sequence）：children 里继续找
+        if (entry.has("children") && entry.get("children").isJsonArray()) {
+            for (JsonElement child : entry.getAsJsonArray("children")) {
+                walkEntry(child, ns, byGive, depth + 1);
+            }
+            return;
+        }
+
+        // 引用另一张战利品表：递归解析
+        if ("minecraft:loot_table".equals(type) && entry.has("value")) {
+            JsonElement refValue = entry.get("value");
+            if (refValue.isJsonObject()) {
+                // 内联表：直接展开自己的 pools
+                JsonObject inline = refValue.getAsJsonObject();
+                if (inline.has("pools") && inline.get("pools").isJsonArray()) {
+                    for (JsonElement pool : inline.getAsJsonArray("pools")) {
+                        walkPoolWithDepth(pool, ns, byGive, depth + 1);
+                    }
+                }
+                return;
+            }
+            String ref = refValue.getAsString();
+            int colon = ref.indexOf(':');
+            String refNs = colon > 0 ? ref.substring(0, colon) : "minecraft";
+            String refPath = colon > 0 ? ref.substring(colon + 1) : ref;
+            JsonObject nested = lootTableJson(refNs, refPath);
+            if (nested != null && nested.has("pools") && nested.get("pools").isJsonArray()) {
+                for (JsonElement pool : nested.getAsJsonArray("pools")) {
+                    walkPoolWithDepth(pool, refNs, byGive, depth + 1);
+                }
+            }
+            return;
+        }
+
+        if (!"minecraft:item".equals(type) || !entry.has("name")) {
+            return;
+        }
+        ItemStack built = buildStack(entry, ns);
+        if (built != null) {
+            putDedup(byGive, ns, built);
+        }
+    }
+
+    /** 引用展开后继续按深度限制递归（条目层继续走 walkEntry）。 */
+    private static void walkPoolWithDepth(JsonElement pool, String ns,
+            Map<String, Map<String, ItemStack>> byGive, int depth) {
+        if (pool == null || !pool.isJsonObject() || depth > MAX_DEPTH) {
+            return;
+        }
+        JsonObject obj = pool.getAsJsonObject();
+        if (obj.has("entries") && obj.get("entries").isJsonArray()) {
+            for (JsonElement e : obj.getAsJsonArray("entries")) {
+                walkEntry(e, ns, byGive, depth);
+            }
+        }
+    }
+
+    /** 读取一张战利品表 JSON（带缓存）。 */
+    private static JsonObject lootTableJson(String ns, String path) {
+        String key = ns + ":" + path;
+        if (CACHE.containsKey(key)) {
+            return CACHE.get(key);
+        }
+        CACHE.put(key, null);
+        try {
+            var rm = dataResourceManager();
+            if (rm == null) {
+                return null;
+            }
+            for (String dir : LOOT_DIRS) {
+                var rl = ResourceLocation.fromNamespaceAndPath(ns, dir + "/" + path + ".json");
+                var res = rm.getResource(rl);
+                if (res.isEmpty()) {
+                    continue;
+                }
+                try (var in = res.get().open()) {
+                    JsonObject json = JsonParser.parseReader(
+                            new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
+                    CACHE.put(key, json);
+                    return json;
+                }
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+        return null;
+    }
+
+    /** 战利品表条目 → ItemStack：基底物品 + set_components / set_name。 */
+    private static ItemStack buildStack(JsonObject entry, String ns) {
+        String itemId;
+        try {
+            itemId = entry.get("name").getAsString();
+        } catch (Throwable t) {
+            return null;
+        }
+        JsonObject components = new JsonObject();
+        if (entry.has("functions") && entry.get("functions").isJsonArray()) {
+            for (JsonElement fn : entry.getAsJsonArray("functions")) {
+                if (!fn.isJsonObject()) {
+                    continue;
+                }
+                JsonObject f = fn.getAsJsonObject();
+                String name = f.has("function") ? f.get("function").getAsString() : "";
+                if ("minecraft:set_components".equals(name) && f.has("components")
+                        && f.get("components").isJsonObject()) {
+                    // 组件是合并语义：后面的函数覆盖同名的前一个
+                    for (var e : f.getAsJsonObject("components").entrySet()) {
+                        if (e.getKey().startsWith("!")) {
+                            // "!" 前缀是移除组件，导出时没法落在成品上，跳过
+                            continue;
+                        }
+                        components.add(e.getKey(), e.getValue());
+                    }
+                } else if ("minecraft:set_name".equals(name) && f.has("name")) {
+                    // target 缺省是 custom_name，item_name 会替换物品默认名
+                    String target = f.has("target") ? f.get("target").getAsString() : "custom_name";
+                    String key = "item_name".equals(target)
+                            ? "minecraft:item_name" : "minecraft:custom_name";
+                    components.add(key, f.get("name"));
+                }
+            }
+        }
+        return stackOf(itemId, components);
+    }
+
+    /**
+     * 组件 JSON → ItemStack。
+     *
+     * <p>用 {@link DataComponentPatch#CODEC} 把组件表解码成补丁再套到基底物品上，
+     * 这样每个组件的取值格式（文本组件、枚举、注册表引用…）都由游戏自己的编解码器负责。
+     *
+     * @return null 表示不是可还原的物品（物品不存在、没有组件、组件解析失败）
+     */
+    private static ItemStack stackOf(String itemId, JsonObject components) {
+        if (itemId == null || itemId.isEmpty() || components == null || components.isEmpty()) {
+            return null;
+        }
+        try {
+            ResourceLocation rl = ResourceLocation.tryParse(itemId);
+            if (rl == null) {
+                return null;
+            }
+            Item item = BuiltInRegistries.ITEM.getValue(rl);
+            if (item == null || item == Items.AIR) {
+                return null;
+            }
+            Tag encoded = componentsToNbt(components);
+            if (!(encoded instanceof CompoundTag componentsTag) || componentsTag.isEmpty()) {
+                return null;
+            }
+            var result = DataComponentPatch.CODEC.parse(nbtOps(), componentsTag);
+            DataComponentPatch patch = result.result().orElse(null);
+            if (patch == null || patch.isEmpty()) {
+                ExporterLog.LOG.debug("DPEXPORT|components-fail|{}|{}", itemId,
+                        result.error().map(err -> err.message()).orElse(""));
+                return null;
+            }
+            ItemStack stack = new ItemStack(item);
+            stack.applyComponents(patch);
+            return stack;
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("DPEXPORT|components-error|{}|{}", itemId, t.toString());
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 函数（.mcfunction）
+    // ------------------------------------------------------------------
+
+    /** 从 {@code data/<ns>/function/**} 的 {@code /give}、{@code /item replace}、{@code /summon} 里提取物品。 */
+    private static void collectFunctions(Map<String, Integer> counts,
+            Map<String, Map<String, ItemStack>> byGive) {
+        try {
+            var rm = dataResourceManager();
+            if (rm == null) {
+                return;
+            }
+            List<Map.Entry<ResourceLocation, net.minecraft.server.packs.resources.Resource>> files =
+                    new ArrayList<>();
+            for (String dir : FUNCTION_DIRS) {
+                files.addAll(rm.listResources(dir, id -> id.getPath().endsWith(".mcfunction")).entrySet());
+            }
+            for (var entry : files) {
+                String ns = entry.getKey().getNamespace();
+                counts.putIfAbsent(ns, 0);
+                List<String> lines;
+                try (var in = entry.getValue().open()) {
+                    lines = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))
+                            .lines().toList();
+                } catch (Throwable t) {
+                    continue;
+                }
+                for (String line : lines) {
+                    scanCommand(line, ns, byGive);
+                }
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("扫描函数失败: {}", t.toString());
+        }
+    }
+
+    /** 识别 give &lt;target&gt; &lt;item&gt;[组件] 与 item replace ... with &lt;item&gt;[组件]。 */
+    private static void scanCommand(String line, String ns,
+            Map<String, Map<String, ItemStack>> byGive) {
+        if (line == null) {
+            return;
+        }
+        String text = line.trim();
+        if (text.isEmpty() || text.startsWith("#")) {
+            return;
+        }
+        if (text.startsWith("give ")) {
+            // 跳过 give 与目标选择器，剩下的是物品参数
+            int firstSpace = text.indexOf(' ');
+            int secondSpace = text.indexOf(' ', firstSpace + 1);
+            if (secondSpace > 0) {
+                scanItemArgument(text, secondSpace + 1, ns, byGive);
+            }
+            return;
+        }
+        if (text.startsWith("summon ")) {
+            scanSummon(text, ns, byGive);
+            return;
+        }
+        if (text.startsWith("item replace")) {
+            int with = text.indexOf(" with ");
+            if (with > 0) {
+                scanItemArgument(text, with + 6, ns, byGive);
+            }
+        }
+    }
+
+    /** 解析 {@code <物品id>[组件=值,组件=值]} 形式的物品参数。 */
+    private static void scanItemArgument(String text, int start, String ns,
+            Map<String, Map<String, ItemStack>> byGive) {
+        if (start < 0 || start >= text.length()) {
+            return;
+        }
+        int end = endOfArgument(text, start);
+        String item = text.substring(start, Math.min(end, text.length())).trim();
+        int bracket = item.indexOf('[');
+        int close = item.lastIndexOf(']');
+        if (bracket <= 0 || close <= bracket) {
+            // 没有组件参数就不是数据包物品
+            return;
+        }
+        String itemId = item.substring(0, bracket).trim();
+        JsonObject components = new JsonObject();
+        parseComponentList(item.substring(bracket + 1, close), components);
+        ItemStack stack = stackOf(itemId, components);
+        if (stack != null) {
+            putDedup(byGive, ns, stack);
+        }
+    }
+
+    /** summon 实体 NBT 里的 {@code Item:{id:...,count:1,components:{...}}}。 */
+    private static void scanSummon(String text, String ns,
+            Map<String, Map<String, ItemStack>> byGive) {
+        int brace = text.indexOf('{');
+        if (brace < 0) {
+            return;
+        }
+        Tag root = parseSnbt(text.substring(brace).trim());
+        if (!(root instanceof CompoundTag entity)) {
+            return;
+        }
+        if (!(entity.get("Item") instanceof CompoundTag itemTag)) {
+            return;
+        }
+        JsonElement itemJson = NbtOps.INSTANCE.convertTo(JsonOps.INSTANCE, itemTag);
+        if (!itemJson.isJsonObject()) {
+            return;
+        }
+        JsonObject item = itemJson.getAsJsonObject();
+        String itemId = item.has("id") ? item.get("id").getAsString() : "";
+        JsonObject components = item.has("components") && item.get("components").isJsonObject()
+                ? item.getAsJsonObject("components") : null;
+        ItemStack stack = stackOf(itemId, components);
+        if (stack != null) {
+            putDedup(byGive, ns, stack);
+        }
+    }
+
+    /** 把 {@code 组件=值,组件=值} 拆开，每个值按 SNBT 解析后转成组件 JSON。 */
+    private static void parseComponentList(String listText, JsonObject out) {
+        for (String part : splitTopLevel(listText, ',')) {
+            String piece = part.trim();
+            if (piece.isEmpty()) {
+                continue;
+            }
+            int eq = indexOfTopLevel(piece, '=');
+            if (eq <= 0) {
+                // "!组件" 或直接写组件名（无值）：不带可还原的值
+                continue;
+            }
+            String key = piece.substring(0, eq).trim();
+            if (key.isEmpty() || key.startsWith("!")) {
+                continue;
+            }
+            Tag value = parseSnbt(piece.substring(eq + 1).trim());
+            if (value == null) {
+                continue;
+            }
+            JsonElement json = NbtOps.INSTANCE.convertTo(JsonOps.INSTANCE, value);
+            if (isNameComponent(key) && json.isJsonPrimitive() && json.getAsJsonPrimitive().isString()) {
+                // /give 里文本组件常写成 JSON 字符串（'{"text":"..."}'），能还原就还原成结构化组件
+                JsonElement structured = parseJsonText(json.getAsString());
+                if (structured != null) {
+                    json = structured;
+                }
+            }
+            out.add(key, json);
+        }
+    }
+
+    /** 需要按文本组件还原的组件名。 */
+    private static boolean isNameComponent(String key) {
+        return "minecraft:item_name".equals(key) || "minecraft:custom_name".equals(key);
+    }
+
+    /** 字符串形式的文本组件（JSON）：解析成功时返回结构化结果，否则 null。 */
+    private static JsonElement parseJsonText(String text) {
+        String trimmed = text.trim();
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            return null;
+        }
+        try {
+            JsonElement json = JsonParser.parseString(trimmed);
+            return json.isJsonObject() || json.isJsonArray() ? json : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 解析一段 SNBT，失败返回 null。 */
+    private static Tag parseSnbt(String text) {
+        if (text == null || text.isEmpty()) {
+            return null;
+        }
+        try {
+            var reader = new com.mojang.brigadier.StringReader(text);
+            Tag tag = new TagParser(reader).readValue();
+            return reader.canRead() ? null : tag;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 物品参数到空白为止：括号与引号内的空格不算结束。 */
+    private static int endOfArgument(String text, int start) {
+        int depth = 0;
+        char quote = 0;
+        for (int i = start; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '{' || c == '[' || c == '(') {
+                depth++;
+            } else if (c == '}' || c == ']' || c == ')') {
+                depth--;
+            } else if (depth <= 0 && Character.isWhitespace(c)) {
+                return i;
+            }
+        }
+        return text.length();
+    }
+
+    /** 按顶层分隔符切分，忽略括号与引号内的分隔符。 */
+    private static List<String> splitTopLevel(String text, char separator) {
+        List<String> out = new ArrayList<>();
+        int depth = 0;
+        char quote = 0;
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '{' || c == '[' || c == '(') {
+                depth++;
+            } else if (c == '}' || c == ']' || c == ')') {
+                depth--;
+            } else if (c == separator && depth == 0) {
+                out.add(text.substring(start, i));
+                start = i + 1;
+            }
+        }
+        out.add(text.substring(start));
+        return out;
+    }
+
+    /** 顶层某个字符的位置（括号与引号内不算），找不到返回 -1。 */
+    private static int indexOfTopLevel(String text, char target) {
+        int depth = 0;
+        char quote = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '{' || c == '[' || c == '(') {
+                depth++;
+            } else if (c == '}' || c == ']' || c == ')') {
+                depth--;
+            } else if (c == target && depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // ------------------------------------------------------------------
+    // 去重
+    // ------------------------------------------------------------------
+
+    /** 物品的组件补丁（编码成 NBT，和 /give 写法同源）。 */
+    private static CompoundTag componentsOf(ItemStack stack) {
+        Tag encoded = DataComponentPatch.CODEC.encodeStart(nbtOps(), stack.getComponentsPatch())
+                .result().orElse(null);
+        return encoded instanceof CompoundTag tag ? tag : null;
+    }
+
+    /**
+     * 物品身份键：同一件物品可能被多个来源定义，组件表会因为写法、是否附带耐久/附魔而不同，
+     * 但游戏里是同一个东西。
+     *
+     * <p>有 {@code minecraft:custom_data} 或 {@code minecraft:item_model} 时只认该组件
+     * （数据包正是靠它区分同一原版物品的不同"虚拟物品"），否则用完整组件补丁，
+     * 并忽略只影响状态/展示的 damage、lore、enchantments。
+     */
+    private static String identityKey(ItemStack stack) {
+        ResourceLocation key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        String id = key == null ? "" : key.toString();
+        CompoundTag components = componentsOf(stack);
+        if (components == null || components.isEmpty()) {
+            return id + "[]";
+        }
+        Tag customData = components.get("minecraft:custom_data");
+        if (customData != null) {
+            return id + "#custom_data:" + customData;
+        }
+        Tag itemModel = components.get("minecraft:item_model");
+        if (itemModel != null) {
+            return id + "#item_model:" + itemModel;
+        }
+        CompoundTag filtered = components.copy();
+        for (String ignored : IGNORED_IDENTITY_COMPONENTS) {
+            filtered.remove(ignored);
+        }
+        return id + "[" + filtered + "]";
+    }
+
+    /** 按身份键去重：重复时保留信息更完整的那份（give 写法更长）。 */
+    private static void putDedup(Map<String, Map<String, ItemStack>> byGive, String ns,
+            ItemStack stack) {
+        Map<String, ItemStack> bucket = byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>());
+        String key = identityKey(stack);
+        ItemStack old = bucket.get(key);
+        if (old == null) {
+            bucket.put(key, stack);
+            return;
+        }
+        if (PreviewWriter.giveName(stack).length() > PreviewWriter.giveName(old).length()) {
+            bucket.put(key, stack);
+        }
+    }
+
+    /** 组件 JSON → NBT 的小工具：统一走 JsonOps → NbtOps 的转换。 */
+    private static Tag componentsToNbt(JsonObject json) {
+        return JsonOps.INSTANCE.convertTo(NbtOps.INSTANCE, json);
+    }
+
+    // ------------------------------------------------------------------
+    // 对外入口
+    // ------------------------------------------------------------------
+
+    /** 收集该命名空间下所有带组件的产出入 ItemStack（按身份键去重）。 */
     public static List<ItemStack> collect(String namespace) {
         List<ItemStack> list = snapshot().items.get(namespace);
         return list == null ? List.of() : list;
@@ -188,7 +851,7 @@ public final class DatapackItemExport {
         }
         List<ItemStack> stacks = collect(namespace);
         if (stacks.isEmpty()) {
-            return "该命名空间没有可导出的物品（配方产出里没有带组件的东西）";
+            return "该命名空间没有可导出的物品（配方、战利品表、函数里都没有带组件的东西）";
         }
         List<Target> targets = new ArrayList<>(stacks.size());
         int i = 0;
