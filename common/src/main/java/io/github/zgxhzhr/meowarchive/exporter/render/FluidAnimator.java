@@ -26,15 +26,9 @@ public final class FluidAnimator {
     private FluidAnimator() {
     }
 
-    /** 主图标的动画帧：流动贴图优先，缺失时退回静止贴图；帧数不足 2 时返回 null。 */
+    /** 主图标的动画帧：与静止贴图同源（保证大图标与小图标样式一致）；帧数不足 2 时返回 null。 */
     public static AnimatedIconRenderer.AnimatedIcon render(Target target, int size) {
-        try {
-            return assemble(load(target.flowingTexture != null ? target.flowingTexture : target.stillTexture,
-                    target.fluidColor, size));
-        } catch (Throwable t) {
-            ExporterLog.LOG.warn("流体动画图标异常: {}", target.id, t);
-            return null;
-        }
+        return renderFlat(target, size);
     }
 
     /** 单面静止贴图的动画帧（IconStill / IconStillSmall）；帧数不足 2 时返回 null。 */
