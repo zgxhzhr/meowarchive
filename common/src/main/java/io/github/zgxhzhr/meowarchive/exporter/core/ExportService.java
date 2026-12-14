@@ -240,21 +240,16 @@ public final class ExportService {
             }
             BufferedImage image;
             if (target.kind == Target.Kind.FLUID) {
-                // 平面图（静止贴图/桶）保留一份，主图标用单面流动贴图
+                // 平面图标（静止贴图/桶）同时作为主图标，保证大图标与小图标样式一致
                 BufferedImage flat = FluidIconRenderer.renderFlat(target, size);
                 if (flat != null) {
                     target.stillIcons.put(size, flat);
                     writePng(target, size, flat, "_still");
                 }
-                image = FluidIconRenderer.renderFlowing(target, size);
-                if (image != null) {
-                    target.fluidIconSource = "flowing";
-                } else {
-                    image = flat;
-                    target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
-                }
-                if ("flowing".equals(target.fluidIconSource)) {
-                    // 动画流动贴图的单面图标同样额外导出 GIF
+                image = flat;
+                target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
+                if ("texture".equals(target.fluidIconSource)) {
+                    // 大图标与小图标同源：静止贴图逐帧输出 GIF
                     exportFluidAnimated(target, size);
                 }
                 if (size == 32 && "texture".equals(target.fluidStillIconSource)) {
@@ -397,7 +392,7 @@ public final class ExportService {
                 }
             }
             if (!target.icons.isEmpty() && target.kind == Target.Kind.FLUID) {
-                target.fluidIconSource = "flowing";
+                target.fluidIconSource = "texture";
             }
             if (any) {
                 reused++;
@@ -494,6 +489,9 @@ public final class ExportService {
 
     /** 动画流体：逐帧合成 still + flowing 的立体图标并写 GIF。 */
     private void exportFluidAnimated(Target target, int size) {
+        if (size != 128) {
+            return;
+        }
         if (!ExporterConfig.get().animatedIcons) {
             return;
         }
