@@ -63,9 +63,6 @@ public final class ExporterScreen extends Screen {
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton animatedButton;
-    private WoodButton webpFormatButton;
-    private WoodButton gifFormatButton;
-    private String animatedFormat = ExporterConfig.FORMAT_WEBP;
     private WoodButton captureButton;
     private WoodButton offscreenButton;
     private WoodButton vanillaItemButton;
@@ -111,7 +108,6 @@ public final class ExporterScreen extends Screen {
     protected void init() {
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
-        animatedFormat = ExporterConfig.normalizeAnimatedFormat(ExporterConfig.get().animatedFormat);
         Set<String> contentNamespaces = contentNamespaces();
         List<String> domains = new ArrayList<>(contentNamespaces);
         Collections.sort(domains);
@@ -270,15 +266,6 @@ public final class ExporterScreen extends Screen {
             }).withCheckBox(animated));
             y += rowH + rowGap;
 
-            // 动图编码格式：WebP 无损保留半透明，GIF 兼容旧输出
-            webpFormatButton = addRenderableWidget(new WoodButton(rightX, y, half, rowH,
-                    Component.literal("动图：WebP"), () -> setAnimatedFormat(ExporterConfig.FORMAT_WEBP))
-                    .withCheckBox(ExporterConfig.FORMAT_WEBP.equals(animatedFormat)));
-            gifFormatButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
-                    Component.literal("动图：GIF"), () -> setAnimatedFormat(ExporterConfig.FORMAT_GIF))
-                    .withCheckBox(ExporterConfig.FORMAT_GIF.equals(animatedFormat)));
-            y += rowH + rowGap;
-
             int resetW = 40;
             brightnessSlider = addRenderableWidget(new WoodSlider(rightX, y, rightW - resetW - 4,
                     Component.literal("图标亮度"), 0.5F, 3.0F, ExporterConfig.get().iconBrightness,
@@ -338,18 +325,6 @@ public final class ExporterScreen extends Screen {
                 Component.literal("打开目录"), this::openOutput));
         addRenderableWidget(new WoodButton(contentRight - closeW, actionY, closeW, 20,
                 Component.literal("关闭"), this::onClose));
-    }
-
-    private void setAnimatedFormat(String format) {
-        animatedFormat = ExporterConfig.normalizeAnimatedFormat(format);
-        ExporterConfig.get().animatedFormat = animatedFormat;
-        ExporterConfig.save();
-        if (webpFormatButton != null) {
-            webpFormatButton.setChecked(ExporterConfig.FORMAT_WEBP.equals(animatedFormat));
-        }
-        if (gifFormatButton != null) {
-            gifFormatButton.setChecked(ExporterConfig.FORMAT_GIF.equals(animatedFormat));
-        }
     }
 
     /** 切换物品渲染方式（互斥单选），并立刻写入配置。 */

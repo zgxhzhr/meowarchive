@@ -3,9 +3,9 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 /**
  * 实体图标的渲染方式。
  *
- * <p>{@link #CAPTURE} 是默认方式：在虚空维度召唤实体，用游戏内摄像机实拍，
- * 玻璃/水等半透明层由完整渲染管线处理；{@link #OFFSCREEN} 是客户端离屏渲染，
- * 速度快、不传送玩家，但部分复杂模型可能缺层。效果不理想时可切换。
+ * <p>{@link #OFFSCREEN} 是默认方式：客户端离屏渲染，速度快、不传送玩家。
+ * {@link #CAPTURE} 会在虚空维度召唤实体并由游戏摄像机实拍，玻璃/水等半透明层
+ * 由完整渲染管线处理，但会移动玩家；需要时可在配置里切换。
  */
 public enum EntityRenderMode {
     CAPTURE("capture", "虚空拍照"),
@@ -19,11 +19,11 @@ public enum EntityRenderMode {
         this.label = label;
     }
 
-    /** 配置文件 / 自动导出配置里的字符串，未知值一律回落到虚空拍照。 */
+    /** 配置文件 / 自动导出配置里的字符串，未知值一律回落到离屏渲染。 */
     public static EntityRenderMode byId(String id) {
-        if (id != null && OFFSCREEN.id.equalsIgnoreCase(id.trim())) {
-            return OFFSCREEN;
+        if (id != null && CAPTURE.id.equalsIgnoreCase(id.trim())) {
+            return CAPTURE;
         }
-        return CAPTURE;
+        return OFFSCREEN;
     }
 }

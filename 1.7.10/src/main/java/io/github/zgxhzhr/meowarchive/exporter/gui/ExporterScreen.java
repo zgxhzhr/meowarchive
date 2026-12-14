@@ -48,8 +48,6 @@ public final class ExporterScreen extends GuiScreen {
     private boolean size32 = true;
     private boolean size128 = true;
     private boolean animated = true;
-    /** 动图编码格式：webp（无损）/ gif（旧格式）。 */
-    private String animatedFormat = ExporterConfig.FORMAT_WEBP;
     private int scroll;
     private String message = "";
     private WoodButton modeButton;
@@ -60,8 +58,6 @@ public final class ExporterScreen extends GuiScreen {
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton animatedButton;
-    private WoodButton webpFormatButton;
-    private WoodButton gifFormatButton;
     private WoodButton vanillaItemButton;
     private WoodButton offscreenItemButton;
     private WoodButton voidModeButton;
@@ -104,7 +100,6 @@ public final class ExporterScreen extends GuiScreen {
         this.buttonList.clear();
         namespaces.clear();
         animated = ExporterConfig.get().animatedIcons;
-        animatedFormat = ExporterConfig.normalizeAnimatedFormat(ExporterConfig.get().animatedFormat);
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
         voidQuality = ExporterConfig.get().voidCaptureQuality;
         Set<String> contentNamespaces = RegistryScanner.contentNamespaces();
@@ -218,21 +213,11 @@ public final class ExporterScreen extends GuiScreen {
         }).withCheckBox(animated);
         buttonList.add(animatedButton);
 
-        // 动图编码格式：WebP 无损保留半透明，GIF 兼容旧输出（互斥单选）
-        webpFormatButton = new WoodButton(22, rightX, y + 125, half, 20, "动图：WebP",
-                () -> setAnimatedFormat(ExporterConfig.FORMAT_WEBP))
-                .withCheckBox(ExporterConfig.FORMAT_WEBP.equals(animatedFormat));
-        buttonList.add(webpFormatButton);
-        gifFormatButton = new WoodButton(23, rightX + rightW - half, y + 125, half, 20, "动图：GIF",
-                () -> setAnimatedFormat(ExporterConfig.FORMAT_GIF))
-                .withCheckBox(ExporterConfig.FORMAT_GIF.equals(animatedFormat));
-        buttonList.add(gifFormatButton);
-
         int resetW = 40;
-        brightnessSlider = new BrightnessSlider(rightX, y + 150, rightW - resetW - 4, 0.5F, 3.0F,
+        brightnessSlider = new BrightnessSlider(rightX, y + 125, rightW - resetW - 4, 0.5F, 3.0F,
                 ExporterConfig.get().iconBrightness,
                 v -> ExporterConfig.get().iconBrightness = v);
-        buttonList.add(new WoodButton(12, rightX + rightW - resetW, y + 150, resetW, 20, "默认", () -> {
+        buttonList.add(new WoodButton(12, rightX + rightW - resetW, y + 125, resetW, 20, "默认", () -> {
             ExporterConfig.get().iconBrightness = 1.0F;
             brightnessSlider.setValueSilently(1.0F);
             ExporterConfig.save();
@@ -240,8 +225,8 @@ public final class ExporterScreen extends GuiScreen {
 
         // 物品渲染方式：二选一（单选），组标题画在按钮上方
         itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
-        itemModeLabelY = y + 174;
-        int itemModeY = y + 184;
+        itemModeLabelY = y + 149;
+        int itemModeY = y + 159;
         vanillaItemButton = new WoodButton(17, rightX, itemModeY, half, 20,
                 ItemRenderMode.VANILLA.label, () -> setItemRenderMode(ItemRenderMode.VANILLA))
                 .withCheckBox(itemRenderMode == ItemRenderMode.VANILLA);
@@ -252,8 +237,8 @@ public final class ExporterScreen extends GuiScreen {
         buttonList.add(offscreenItemButton);
 
         // 实体渲染方式：二选一（单选），组标题画在按钮上方
-        entityModeLabelY = y + 208;
-        entityModeY = y + 218;
+        entityModeLabelY = y + 183;
+        entityModeY = y + 193;
         voidModeButton = new WoodButton(14, rightX, entityModeY, half, 20,
                 EntityRenderMode.VOID.label, () -> setEntityRenderMode(EntityRenderMode.VOID))
                 .withCheckBox(entityRenderMode == EntityRenderMode.VOID);
@@ -294,20 +279,8 @@ public final class ExporterScreen extends GuiScreen {
                 () -> mc.displayGuiScreen(null)));
     }
 
-    /** 切换物品渲染方式（互斥单选），并立刻写入配置。 */
-    /** 切换动图编码格式（互斥单选），并立刻写入配置。 */
-    private void setAnimatedFormat(String format) {
-        animatedFormat = ExporterConfig.normalizeAnimatedFormat(format);
-        ExporterConfig.get().animatedFormat = animatedFormat;
-        ExporterConfig.save();
-        if (webpFormatButton != null) {
-            webpFormatButton.setChecked(ExporterConfig.FORMAT_WEBP.equals(animatedFormat));
-        }
-        if (gifFormatButton != null) {
-            gifFormatButton.setChecked(ExporterConfig.FORMAT_GIF.equals(animatedFormat));
-        }
-    }
 
+    /** 切换物品渲染方式（互斥单选），并立刻写入配置。 */
     private void setItemRenderMode(ItemRenderMode mode) {
         itemRenderMode = mode;
         ExporterConfig.get().itemRenderMode = mode.id;

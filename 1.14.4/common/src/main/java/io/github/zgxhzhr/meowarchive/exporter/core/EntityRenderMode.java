@@ -19,11 +19,11 @@ public enum EntityRenderMode {
         this.label = label;
     }
 
-    /** 配置文件 / 自动导出配置里的字符串，未知值一律回落到虚空拍照。 */
+    /** 配置文件 / 自动导出配置里的字符串，未知值一律回落到离屏渲染。 */
     public static EntityRenderMode byId(String id) {
-        if (id != null && OFFSCREEN.id.equalsIgnoreCase(id.trim())) {
-            return OFFSCREEN;
+        if (id != null && VOID.id.equalsIgnoreCase(id.trim())) {
+            return VOID;
         }
-        return VOID;
+        return OFFSCREEN;
     }
 }
