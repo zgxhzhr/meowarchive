@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
@@ -189,10 +190,19 @@ public final class PreviewWriter {
         }
         var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
         String id = key == null ? "" : key.toString();
-        Tag encoded = ItemStack.CODEC.encodeStart(NbtOps.INSTANCE, stack).result().orElse(null);
-        if (encoded instanceof CompoundTag tag) {
-            CompoundTag components = tag.getCompound("components").orElse(null);
-            if (components != null && !components.isEmpty()) {
+        Tag encoded = DataComponentPatch.CODEC.encodeStart(NbtOps.INSTANCE, stack.getComponentsPatch())
+                .result().orElse(null);
+        if (encoded instanceof CompoundTag components) {
+            CompoundTag defaults = defaultComponents(stack);
+            if (!defaults.isEmpty()) {
+                // 与物品原型默认值相同的组件在 /give 里可以省略
+                for (String k : new ArrayList<>(components.keySet())) {
+                    if (!k.startsWith("!") && defaults.get(k) != null && defaults.get(k).equals(components.get(k))) {
+                        components.remove(k);
+                    }
+                }
+            }
+            if (!components.isEmpty()) {
                 // 物品参数的组件语法是 id[组件=值,组件=值]，不是 JSON 的 "组件":值。
                 StringBuilder sb = new StringBuilder();
                 boolean stackable = false;
@@ -226,6 +236,12 @@ public final class PreviewWriter {
             }
         }
         return id;
+    }
+
+    /** 物品原型自带的组件（完整编码），用于剔除 /give 里可以省略的默认值。 */
+    private static CompoundTag defaultComponents(ItemStack stack) {
+        Tag encoded = ItemStack.CODEC.encodeStart(NbtOps.INSTANCE, new ItemStack(stack.getItem())).result().orElse(null);
+        return encoded instanceof CompoundTag tag ? tag.getCompound("components").orElseGet(CompoundTag::new) : new CompoundTag();
     }
 
     /** 与导出文件同构的原始 JSON，图标字段折叠为长度说明。 */
