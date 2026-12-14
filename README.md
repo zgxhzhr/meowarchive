@@ -12,7 +12,7 @@ Mozilla Public License 2.0（MPL-2.0）。
 - BUFF / DEBUFF 图标：直接读取 `textures/mob_effect/<id>.png` 原图，NEAREST 放大，并校验颜色数
 - 物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 为每行一条的 JSON
 - 效果 `<ns>/<ns>_effects.json` 为缩进的 JSON 数组，字段见 `docs/export-json.md`
-- 流体 `<ns>/<ns>_fluids.json` 为本仓库扩展：只导 source 流体；主图标是立体方块（顶面静止贴图 + 侧面流动贴图，自动取动画首帧），无静止贴图时退回桶物品；平面图标另存 `IconStill`；药水等带 NBT 的流体按变体各出一行，`variant` 记录 NBT SNBT
+- 流体 `<ns>/<ns>_fluids.json` 为本仓库扩展：只导 source 流体；主图标是单面流动贴图（流动纹理优先，取动画首帧），纹理缺失时退回静止贴图与桶物品；平面图标另存 `IconStill`；药水等带 NBT 的流体按变体各出一行，`variant` 记录 NBT SNBT
 - 配方 `<ns>/<ns>_recipes.json`（JSONL）与 `<ns>/<ns>_guis.json`（GUI 底图与变体）：需要配套的 JEI 构建，详见「配方导出」
 - 预览页 `<ns>/preview.html`：单文件、图标内嵌，可筛选/搜索，点卡片复制注册名；配方另有 `<ns>_recipes_preview.html`
 - 失败、无可见模型与可疑条目写入 `failures.txt`，`status.json` 同步列出注册名与原因
