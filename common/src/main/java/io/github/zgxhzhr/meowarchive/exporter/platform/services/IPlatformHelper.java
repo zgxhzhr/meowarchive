@@ -51,7 +51,7 @@ public interface IPlatformHelper {
         return null;
     }
 
-    /** 流体流动贴图（立方体侧面用）；取不到返回 null。 */
+    /** 流体流动贴图（主图标用）；取不到返回 null。 */
     default Identifier fluidFlowingTexture(Fluid fluid) {
         return null;
     }
