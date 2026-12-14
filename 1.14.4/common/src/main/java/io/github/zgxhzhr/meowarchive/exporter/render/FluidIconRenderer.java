@@ -168,11 +168,12 @@ public final class FluidIconRenderer {
         int tr = (argb >> 16) & 0xFF;
         int tg = (argb >> 8) & 0xFF;
         int tb = argb & 0xFF;
+        int ta = (argb >>> 24) & 0xFF;
         BufferedImage out = new BufferedImage(image.getWidth(), image.getHeight(), BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < image.getHeight(); y++) {
             for (int x = 0; x < image.getWidth(); x++) {
                 int p = image.getRGB(x, y);
-                int a = (p >>> 24) & 0xFF;
+                int a = ((p >>> 24) & 0xFF) * ta / 255;
                 int r = ((p >> 16) & 0xFF) * tr / 255;
                 int g = ((p >> 8) & 0xFF) * tg / 255;
                 int b = (p & 0xFF) * tb / 255;
