@@ -218,7 +218,7 @@ public final class ArchiveWriter {
         return o;
     }
 
-    /** 流体：名字、着色、桶与静止贴图，图标优先来自立体方块。 */
+    /** 流体：名字、着色、桶与静止贴图，图标优先来自单面流动贴图。 */
     private static JsonObject fluidJson(Target t, boolean includeIcons) {
         JsonObject o = new JsonObject();
         o.addProperty("name", displayName(t));
@@ -229,7 +229,7 @@ public final class ArchiveWriter {
         o.addProperty("bucket", bucketId(t));
         o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
         o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
-        o.addProperty("Icon", cubeIcon(t, 128, includeIcons));
+        o.addProperty("Icon", fluidIcon(t, 128, includeIcons));
         o.addProperty("IconSmall", stillSmallIcon(t, 32, includeIcons));
         o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
         o.addProperty("iconMode", "nearest");
@@ -280,7 +280,7 @@ public final class ArchiveWriter {
     }
 
     /** 流体主图标：动画流体的动图优先，其余维持 PNG。 */
-    private static String cubeIcon(Target t, int size, boolean includeIcons) {
+    private static String fluidIcon(Target t, int size, boolean includeIcons) {
         return itemIcon(t, size, includeIcons);
     }
 
@@ -296,10 +296,10 @@ public final class ArchiveWriter {
         return image == null ? "" : ImageUtil.base64(image);
     }
 
-    /** 流体小图标：动画静止贴图优先输出动图，其次平面 PNG，最后退回立体图。 */
+    /** 流体小图标：动画静止贴图优先输出动图，其次平面 PNG，最后退回主图标。 */
     private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
         String still = stillBase64(t, size, includeIcons);
-        return still.isEmpty() ? cubeIcon(t, size, includeIcons) : still;
+        return still.isEmpty() ? fluidIcon(t, size, includeIcons) : still;
     }
 
     private static void writeJsonl(Path file, List<JsonObject> lines) throws IOException {
