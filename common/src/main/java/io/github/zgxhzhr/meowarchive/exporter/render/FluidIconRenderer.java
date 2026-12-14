@@ -9,24 +9,11 @@ import java.awt.image.BufferedImage;
 import java.io.InputStream;
 
 /**
- * 流体图标。主图标是单面流动纹理（流动贴图优先，缺失时退回静止贴图，再退回桶物品）；
- * 另外保留一份平面静止图（静止贴图优先，缺失时退回桶物品）。
+ * 流体图标。主图标与小图标同源：静止贴图优先（按源纹理原生尺寸渲染），
+ * 缺失/全透明时退回桶物品；IconStill 与主图标内容一致。
  */
 public final class FluidIconRenderer {
     private FluidIconRenderer() {
-    }
-
-    /** 单面流动图标：流动贴图优先，缺失/全透明时返回 null（由调用方退回平面图）。 */
-    public static BufferedImage renderFlowing(Target target, int size) {
-        BufferedImage flowing = loadTexture(
-                target.flowingTexture != null ? target.flowingTexture : target.stillTexture,
-                target.fluidColor, size);
-        if (flowing != null && !ImageUtil.blank(flowing)) {
-            target.fluidIconSource = "flowing";
-            return flowing;
-        }
-        target.fluidIconSource = "";
-        return null;
     }
 
     /**
