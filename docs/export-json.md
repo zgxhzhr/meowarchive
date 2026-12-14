@@ -59,8 +59,8 @@
 | `variant` | string | 变体标识；1.18.2 没有数据组件，写药水注册名（如 `minecraft:healing`），无变体时整个字段省略 |
 | `bucket` | string | 对应桶物品 id，无桶为空串 |
 | `stillTexture` / `flowingTexture` | string | 静止 / 流动纹理 id |
-| `Icon` / `IconSmall` | string | base64 PNG 128×128 / 32×32（立体方块） |
-| `iconSource` | string | `cube` / `texture` / `bucket` / 空 |
+| `Icon` / `IconSmall` | string | base64 PNG 128×128 / 32×32（单面流动贴图） |
+| `iconSource` | string | `flowing` / `texture` / `bucket` / 空 |
 | `iconMode` | string | 恒为 `nearest` |
 | `IconStill` / `IconStillSmall` | string | 平面图 128 / 32 |
 | `stillIconSource` | string | `texture` / `bucket` / 空 |
