@@ -60,9 +60,9 @@ public final class Target {
     public String fluidVariant = "";
     /** 该变体的 tint 色；-1 表示沿用流体默认色。 */
     public int fluidTint = -1;
-    /** 流体：实际使用的图标来源（flowing / texture / bucket / 空）。 */
+    /** 流体：实际使用的图标来源（texture / bucket / 空）。 */
     public String fluidIconSource = "";
-    /** 流体：流动贴图（主图标纹理），取不到时为 null。 */
+    /** 流体：流动贴图（仅记录，图标使用静止贴图），取不到时为 null。 */
     public ResourceLocation flowingTexture;
     /** 流体：旧的平面图标（静止贴图/桶），保留给调用方。 */
     public final Map<Integer, BufferedImage> stillIcons = new LinkedHashMap<>();
