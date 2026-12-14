@@ -215,7 +215,7 @@ public final class ArchiveWriter {
         return o;
     }
 
-    /** 流体：名字、着色、桶与静止贴图，图标优先来自单面流动贴图。 */
+    /** 流体：名字、着色、桶与静止贴图，主图标与 IconStill 同源（静止贴图优先，退回桶物品）。 */
     private static JsonObject fluidJson(Target t, boolean includeIcons) {
         JsonObject o = new JsonObject();
         o.addProperty("name", displayName(t));

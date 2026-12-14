@@ -83,10 +83,10 @@ Icon         → icon128
 | `variant` | string | 变体标识（NBT SNBT，药水即 `{minecraft:potion_contents:{potion:"…"}}`）；无变体时整个字段省略 |
 | `bucket` | string | 对应桶物品 id，无桶为空串 |
 | `stillTexture` | string | 静止纹理 id（如 `block/water_still`），无则空串 |
-| `flowingTexture` | string | 流动纹理 id（主图标纹理），无则空串 |
-| `Icon` | string | base64 PNG 128×128，单面流动贴图（流动纹理优先） |
+| `flowingTexture` | string | 流动纹理 id（仅记录，图标使用静止贴图），无则空串 |
+| `Icon` | string | base64 PNG 128×128，单面静止贴图（与 IconSmall 同源，按源纹理原生尺寸渲染） |
 | `IconSmall` | string | base64 PNG 32×32 |
-| `iconSource` | string | `flowing`（单面流动贴图）/ `texture` / `bucket` / 空；纹理缺失时退回平面图 |
+| `iconSource` | string | `texture`（静止贴图）/ `bucket` / 空 |
 | `iconMode` | string | always `nearest` |
 | `IconStill` | string | base64 PNG 128×128，保留的平面图（静止贴图优先，无贴图退回桶） |
 | `IconStillSmall` | string | base64 PNG 32×32 |

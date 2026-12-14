@@ -303,20 +303,13 @@ public final class ExportService {
                     return;
                 }
                 try {
-                    // 平面图（静止贴图/桶）保留一份，主图标用单面流动贴图
+                    // 平面图标（静止贴图/桶）同时作为主图标，保证大图标与小图标样式一致
                     if (flat != null && !ImageUtil.blank(flat)) {
                         target.stillIcons.put(size, flat);
                         writePng(target, size, flat, "_still");
                     }
-                    BufferedImage flowing = FluidIconRenderer.renderFlowing(target, size);
-                    BufferedImage image = flowing;
-                    if (flowing != null) {
-                        target.fluidIconSource = "flowing";
-                    } else {
-                        image = flat;
-                        target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
-                    }
-                    done.accept(image);
+                    target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
+                    done.accept(flat);
                 } catch (Throwable t) {
                     captureGen++;
                     capturing = false;
@@ -386,8 +379,8 @@ public final class ExportService {
 
     private void finalizeTargetDetails(Target target) {
         if (request != null) {
-            if (target.kind == Target.Kind.FLUID && "flowing".equals(target.fluidIconSource)) {
-                // 动画流动贴图的单面图标同样额外导出 GIF
+            if (target.kind == Target.Kind.FLUID && "texture".equals(target.fluidIconSource)) {
+                // 大图标与小图标同源：静止贴图逐帧输出 GIF
                 for (int size : request.sizes) {
                     if (target.icons.containsKey(size)) {
                         exportFluidAnimated(target, size);
@@ -491,7 +484,7 @@ public final class ExportService {
                 }
             }
             if (!target.icons.isEmpty() && target.kind == Target.Kind.FLUID) {
-                target.fluidIconSource = "flowing";
+                target.fluidIconSource = "texture";
             }
             if (any) {
                 reused++;
@@ -584,8 +577,11 @@ public final class ExportService {
                 });
     }
 
-    /** 动画流体：按流动贴图逐帧合成单面图标并写动图。 */
+    /** 动画流体：静止贴图逐帧合成大图标动图（仅 128，32 由 IconStillSmall 承担）。 */
     private void exportFluidAnimated(Target target, int size) {
+        if (size != 128) {
+            return;
+        }
         if (!ExporterConfig.get().animatedIcons) {
             return;
         }

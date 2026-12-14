@@ -304,7 +304,7 @@ public final class ExportService {
 
     /**
      * 流体一次产出两套图标：平面图（静止贴图/桶）存进 stillIcons 并单独落盘，
-     * 主图标优先流动贴图单面图，纹理缺失时退回平面图。
+     * 主图标与小图标同源（静止贴图优先，退回桶物品），大图标按源纹理原生尺寸渲染。
      */
     private void renderFluid(Target target, int size, long gen, Consumer<BufferedImage> done) {
         FluidIconRenderer.renderFlat(target, size, flat -> {
@@ -316,16 +316,12 @@ public final class ExportService {
                     target.stillIcons.put(size, flat);
                     writePng(target, size, flat, "_still");
                 }
-                BufferedImage flowing = FluidIconRenderer.renderFlowing(target, size);
-                if (flowing != null && !ImageUtil.blank(flowing)) {
-                    target.fluidIconSource = "flowing";
-                    // 动画流动贴图的单面图标同样额外导出 GIF
+                target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
+                if (size == 128 && "texture".equals(target.fluidIconSource)) {
+                    // 大图标与小图标同源：静止贴图逐帧输出 GIF
                     exportFluidAnimated(target, size);
-                    done.accept(flowing);
-                } else {
-                    target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
-                    done.accept(flat);
                 }
+                done.accept(flat);
                 if (size == 32 && "texture".equals(target.fluidStillIconSource)) {
                     // 小图标用的单面静止贴图也导出 GIF
                     exportFluidStillAnimated(target, size);
@@ -485,7 +481,7 @@ public final class ExportService {
                 }
             }
             if (!target.icons.isEmpty() && target.kind == Target.Kind.FLUID) {
-                target.fluidIconSource = "flowing";
+                target.fluidIconSource = "texture";
             }
             if (any) {
                 reused++;
@@ -578,8 +574,11 @@ public final class ExportService {
                 });
     }
 
-    /** 动画流体：按流动贴图逐帧合成单面图标并写动图。 */
+    /** 动画流体：静止贴图逐帧合成大图标动图（仅 128，32 由 IconStillSmall 承担）。 */
     private void exportFluidAnimated(Target target, int size) {
+        if (size != 128) {
+            return;
+        }
         if (!ExporterConfig.get().animatedIcons) {
             return;
         }
