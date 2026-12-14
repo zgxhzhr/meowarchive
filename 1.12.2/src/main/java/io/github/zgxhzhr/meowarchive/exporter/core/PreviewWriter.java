@@ -366,7 +366,7 @@ public final class PreviewWriter {
     }
 
     /** 动图 / PNG 内嵌信息（Java 8 无 record，用普通静态类）。 */
-    /** 小图标：流体用单面静止动图（退回平面 PNG / 小立方体），其余用 32px 主图标。 */
+    /** 小图标：流体用单面静止动图（退回平面 PNG / 主图标），其余用 32px 主图标。 */
     private static Icon smallIcon(Target t) {
         if (t.kind == Target.Kind.FLUID) {
             byte[] animated = t.stillAnimatedGifs.get(32);

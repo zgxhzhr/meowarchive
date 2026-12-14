@@ -10,7 +10,7 @@ import io.github.zgxhzhr.meowarchive.exporter.render.AnimatedIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
-import io.github.zgxhzhr.meowarchive.exporter.render.FluidCubeAnimator;
+import io.github.zgxhzhr.meowarchive.exporter.render.FluidAnimator;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import io.github.zgxhzhr.meowarchive.exporter.render.ItemAnimationRenderer;
@@ -203,15 +203,15 @@ public final class ExportService {
             base = target.icons.get(baseSize);
             if (base == null) {
                 if (target.kind == Target.Kind.FLUID) {
-                    // 平面图（静止贴图/桶）保留一份，主图标用立体方块
+                    // 平面图（静止贴图/桶）保留一份，主图标用单面流动贴图
                     BufferedImage flat = FluidIconRenderer.renderFlat(target, baseSize);
                     if (flat != null) {
                         target.stillIcons.put(baseSize, flat);
                         writePng(target, baseSize, flat, "_still");
                     }
-                    base = FluidIconRenderer.renderCube(target, baseSize);
+                    base = FluidIconRenderer.renderFlowing(target, baseSize);
                     if (base != null) {
-                        target.fluidIconSource = "cube";
+                        target.fluidIconSource = "flowing";
                     } else {
                         base = flat;
                         target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
@@ -244,8 +244,8 @@ public final class ExportService {
                         // 基准尺寸随后会被下面的循环跳过，这里补导 GIF
                         exportAnimated(target, baseSize);
                     }
-                    if (target.kind == Target.Kind.FLUID && "cube".equals(target.fluidIconSource)) {
-                        // 动画流体的立体图标同样额外导出 GIF
+                    if (target.kind == Target.Kind.FLUID && "flowing".equals(target.fluidIconSource)) {
+                        // 动画流动贴图的单面图标同样额外导出 GIF
                         exportFluidAnimated(target, baseSize);
                     }
                 } else {
@@ -283,8 +283,8 @@ public final class ExportService {
                 writePng(target, size, image);
                 any = true;
             }
-            if (target.kind == Target.Kind.FLUID && "cube".equals(target.fluidIconSource)) {
-                // 动画流体的立体图标同样额外导出 GIF
+            if (target.kind == Target.Kind.FLUID && "flowing".equals(target.fluidIconSource)) {
+                // 动画流动贴图的单面图标同样额外导出 GIF
                 exportFluidAnimated(target, size);
             }
             if (target.kind == Target.Kind.FLUID && size == 32
@@ -374,7 +374,7 @@ public final class ExportService {
                 exportAnimated(target, size);
             }
         }
-        if (target.kind == Target.Kind.FLUID && "cube".equals(target.fluidIconSource)) {
+        if (target.kind == Target.Kind.FLUID && "flowing".equals(target.fluidIconSource)) {
             for (int size : request.sizes) {
                 if (target.icons.containsKey(size)) {
                     exportFluidAnimated(target, size);
@@ -437,7 +437,7 @@ public final class ExportService {
                 }
             }
             if (!target.icons.isEmpty() && target.kind == Target.Kind.FLUID) {
-                target.fluidIconSource = "cube";
+                target.fluidIconSource = "flowing";
             }
             if (any) {
                 reused++;
@@ -539,7 +539,7 @@ public final class ExportService {
         }
     }
 
-    /** 动画流体：逐帧合成 still + flowing 的立体图标并写动图。 */
+    /** 动画流体：按流动贴图逐帧合成单面图标并写动图。 */
     private void exportFluidAnimated(Target target, int size) {
         if (!ExporterConfig.get().animatedIcons) {
             return;
@@ -548,7 +548,7 @@ public final class ExportService {
             return;
         }
         try {
-            AnimatedIconRenderer.AnimatedIcon icon = FluidCubeAnimator.render(target, size);
+            AnimatedIconRenderer.AnimatedIcon icon = FluidAnimator.render(target, size);
             if (icon == null) {
                 return;
             }
@@ -577,7 +577,7 @@ public final class ExportService {
             return;
         }
         try {
-            AnimatedIconRenderer.AnimatedIcon icon = FluidCubeAnimator.renderFlat(target, size);
+            AnimatedIconRenderer.AnimatedIcon icon = FluidAnimator.renderFlat(target, size);
             if (icon == null) {
                 return;
             }

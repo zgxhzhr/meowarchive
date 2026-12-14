@@ -332,7 +332,7 @@ public final class PreviewWriter {
     }
 
     /** Java 8 没有 record，用普通静态类承载 mime 与 base64。 */
-    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 小立方体），其余用 32px 主图标。 */
+    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 主图标），其余用 32px 主图标。 */
     private static Icon smallIcon(Target t) {
         if (t.kind == Target.Kind.FLUID) {
             byte[] gif = t.stillAnimatedGifs.get(32);

@@ -6,122 +6,86 @@ import com.google.gson.JsonParser;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.Resource;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 动画流体的立体方块图标：把静止贴图（顶面）与流动贴图（侧面）各自的动画帧
- * 按 tick 时间轴合成，逐帧复用 {@link FluidIconRenderer#composeCube}。
- *
- * <p>另外提供单面静止贴图（小图标 IconSmall / IconStillSmall）的动画帧合成。
+ * 流体动画图标。主图标按流动贴图（缺失时退回静止贴图）的动画帧逐帧输出，
+ * 单面静止贴图（IconStill / IconStillSmall）走同一套帧合并逻辑。
  */
-public final class FluidCubeAnimator {
+public final class FluidAnimator {
     private static final int MAX_TICKS = 1200;
 
-    private FluidCubeAnimator() {
+    private FluidAnimator() {
     }
 
-    /** 没有动画帧时返回 null；返回的帧已缩放并着色。 */
+    /** 主图标的动画帧：流动贴图优先，缺失时退回静止贴图；帧数不足 2 时返回 null。 */
     public static AnimatedIconRenderer.AnimatedIcon render(Target target, int size) {
         try {
-            Layer top = load(target.stillTexture, target.fluidColor, size);
-            if (top == null) {
-                return null;
-            }
-            Layer side = load(target.flowingTexture != null ? target.flowingTexture : target.stillTexture,
-                    target.fluidColor, size);
-            if (side == null) {
-                side = top;
-            }
-            if (top.frames.size() <= 1 && side.frames.size() <= 1) {
-                return null;
-            }
-            int total = lcmCapped(top.period, side.period);
-
-            List<BufferedImage> frames = new ArrayList<>();
-            List<Integer> delays = new ArrayList<>();
-            BufferedImage previous = null;
-            int run = 0;
-            int distinct = 0;
-            for (int tick = 0; tick < total; tick++) {
-                BufferedImage cube = FluidIconRenderer.composeCube(
-                        top.frameAt(tick), side.frameAt(tick), size);
-                if (previous != null && same(previous, cube)) {
-                    run++;
-                    continue;
-                }
-                if (previous != null) {
-                    frames.add(previous);
-                    delays.add(run * 50);
-                    distinct++;
-                }
-                previous = cube;
-                run = 1;
-            }
-            if (previous != null) {
-                frames.add(previous);
-                delays.add(run * 50);
-                distinct++;
-            }
-            if (distinct < 2) {
-                return null;
-            }
-            return new AnimatedIconRenderer.AnimatedIcon(frames, delays);
+            return assemble(load(target.flowingTexture != null ? target.flowingTexture : target.stillTexture,
+                    target.fluidColor, size));
         } catch (Throwable t) {
             ExporterLog.LOG.warn("流体动画图标异常: {}", target.id, t);
             return null;
         }
     }
 
-    /** 动画流体的单面静止图标：只取静止贴图的帧序列；静态贴图返回 null。 */
+    /** 单面静止贴图的动画帧（IconStill / IconStillSmall）；帧数不足 2 时返回 null。 */
     public static AnimatedIconRenderer.AnimatedIcon renderFlat(Target target, int size) {
         try {
-            Layer still = load(target.stillTexture, target.fluidColor, size);
-            if (still == null || still.frames.size() <= 1) {
-                return null;
-            }
-            List<BufferedImage> frames = new ArrayList<>();
-            List<Integer> delays = new ArrayList<>();
-            BufferedImage previous = null;
-            int run = 0;
-            int distinct = 0;
-            for (int tick = 0; tick < still.period; tick++) {
-                BufferedImage frame = still.frameAt(tick);
-                if (previous != null && same(previous, frame)) {
-                    run++;
-                    continue;
-                }
-                if (previous != null) {
-                    frames.add(previous);
-                    delays.add(run * 50);
-                    distinct++;
-                }
-                previous = frame;
-                run = 1;
-            }
-            if (previous != null) {
-                frames.add(previous);
-                delays.add(run * 50);
-                distinct++;
-            }
-            if (distinct < 2) {
-                return null;
-            }
-            return new AnimatedIconRenderer.AnimatedIcon(frames, delays);
+            return assemble(load(target.stillTexture, target.fluidColor, size));
         } catch (Throwable t) {
             ExporterLog.LOG.warn("流体静止动画图标异常: {}", target.id, t);
             return null;
         }
     }
 
+    /** 合并相邻的相同帧并换算成每帧毫秒数；不足 2 帧时返回 null。 */
+    private static AnimatedIconRenderer.AnimatedIcon assemble(Layer layer) {
+        if (layer == null || layer.frames.size() <= 1) {
+            return null;
+        }
+        List<BufferedImage> frames = new ArrayList<>();
+        List<Integer> delays = new ArrayList<>();
+        BufferedImage previous = null;
+        int run = 0;
+        int distinct = 0;
+        for (int tick = 0; tick < layer.period; tick++) {
+            BufferedImage frame = layer.frameAt(tick);
+            if (previous != null && same(previous, frame)) {
+                run++;
+                continue;
+            }
+            if (previous != null) {
+                frames.add(previous);
+                delays.add(run * 50);
+                distinct++;
+            }
+            previous = frame;
+            run = 1;
+        }
+        if (previous != null) {
+            frames.add(previous);
+            delays.add(run * 50);
+            distinct++;
+        }
+        if (distinct < 2) {
+            return null;
+        }
+        return new AnimatedIconRenderer.AnimatedIcon(frames, delays);
+    }
+
     /** 读贴图与同名 .mcmeta，按网格切帧，缩放到图标尺寸后着色。 */
-    private static Layer load(Identifier texture, int tint, int size) {
+    private static Layer load(ResourceLocation texture, int tint, int size) {
         if (texture == null || size <= 0) {
             return null;
         }
@@ -132,7 +96,7 @@ public final class FluidCubeAnimator {
                 return null;
             }
             BufferedImage sheet;
-            try (InputStream in = resolved.resource.open()) {
+            try (InputStream in = resolved.resource.getInputStream()) {
                 sheet = ImageIO.read(in);
             }
             if (sheet == null) {
@@ -143,7 +107,7 @@ public final class FluidCubeAnimator {
                 return single(sheet, tint, size);
             }
 
-            // 与 AnimationMetadataSection#calculateFrameSize 一致
+            // 与原版 AnimationMetadataSection 的帧尺寸推导一致
             int frameW = animation.has("width") ? animation.get("width").getAsInt() : -1;
             int frameH = animation.has("height") ? animation.get("height").getAsInt() : -1;
             int frameTime = animation.has("frametime") ? Math.max(1, animation.get("frametime").getAsInt()) : 1;
@@ -207,14 +171,18 @@ public final class FluidCubeAnimator {
             }
             return new Layer(frames, times);
         } catch (Throwable t) {
-            ExporterLog.LOG.debug("流体贴图动画读取失败 {}: {}", texture, t.toString());
+            ExporterLog.LOG.debug("流体贴图动画读取失败 {}: {}", texture.toString(), t.toString());
             return null;
         }
     }
 
     private static Layer single(BufferedImage sheet, int tint, int size) {
         BufferedImage frame = ImageUtil.fit(FluidIconRenderer.firstFrame(sheet), size);
-        return new Layer(List.of(color(frame, tint)), List.of(1));
+        List<BufferedImage> frames = new ArrayList<>();
+        frames.add(color(frame, tint));
+        List<Integer> times = new ArrayList<>();
+        times.add(1);
+        return new Layer(frames, times);
     }
 
     private static BufferedImage color(BufferedImage image, int tint) {
@@ -222,29 +190,39 @@ public final class FluidCubeAnimator {
     }
 
     /** 依次尝试候选路径，返回第一个存在的资源及其 .mcmeta 位置。 */
-    private static Resolved resolve(Minecraft mc, Identifier texture) {
-        for (Identifier candidate : FluidIconRenderer.candidates(texture)) {
-            var resources = mc.getResourceManager().getResourceStack(candidate);
-            if (!resources.isEmpty()) {
-                Identifier mcmeta = Identifier.fromNamespaceAndPath(
-                        candidate.getNamespace(), candidate.getPath() + ".mcmeta");
-                return new Resolved(resources.get(0), mcmeta);
+    private static Resolved resolve(Minecraft mc, ResourceLocation texture) {
+        for (ResourceLocation candidate : FluidIconRenderer.candidates(texture)) {
+            try {
+                Resource resource = mc.getResourceManager().getResource(candidate);
+                if (resource != null) {
+                    ResourceLocation mcmeta = new ResourceLocation(
+                            candidate.getNamespace(), candidate.getPath() + ".mcmeta");
+                    return new Resolved(resource, mcmeta);
+                }
+            } catch (java.io.IOException ignored) {
+                // 该候选不可读，继续尝试下一个
             }
         }
         return null;
     }
 
-    private static JsonObject readAnimation(Minecraft mc, Identifier location) {
+    private static JsonObject readAnimation(Minecraft mc, ResourceLocation location) {
         try {
-            var resources = mc.getResourceManager().getResourceStack(location);
-            if (resources.isEmpty()) {
+            Resource resource = mc.getResourceManager().getResource(location);
+            if (resource == null) {
                 return null;
             }
             String text;
-            try (InputStream in = resources.get(0).open()) {
-                text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            try (InputStream in = resource.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                text = new String(out.toByteArray(), StandardCharsets.UTF_8);
             }
-            JsonElement root = JsonParser.parseString(text);
+            JsonElement root = new JsonParser().parse(text);
             if (!root.isJsonObject()) {
                 return null;
             }
@@ -286,8 +264,15 @@ public final class FluidCubeAnimator {
         return true;
     }
 
-    private record Resolved(net.minecraft.server.packs.resources.Resource resource,
-                            Identifier mcmeta) {
+    /** 已解析到的资源与对应的 .mcmeta 位置。 */
+    private static final class Resolved {
+        final Resource resource;
+        final ResourceLocation mcmeta;
+
+        Resolved(Resource resource, ResourceLocation mcmeta) {
+            this.resource = resource;
+            this.mcmeta = mcmeta;
+        }
     }
 
     /** 已缩放着色的帧序列 + 每帧持续 tick 数。 */

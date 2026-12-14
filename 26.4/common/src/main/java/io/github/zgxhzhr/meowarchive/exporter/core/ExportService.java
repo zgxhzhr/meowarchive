@@ -11,7 +11,7 @@ import io.github.zgxhzhr.meowarchive.exporter.render.ItemAnimationRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
-import io.github.zgxhzhr.meowarchive.exporter.render.FluidCubeAnimator;
+import io.github.zgxhzhr.meowarchive.exporter.render.FluidAnimator;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import io.github.zgxhzhr.meowarchive.exporter.render.ItemIconRenderer;
@@ -304,7 +304,7 @@ public final class ExportService {
 
     /**
      * 流体一次产出两套图标：平面图（静止贴图/桶）存进 stillIcons 并单独落盘，
-     * 主图标优先等距立方体，立方体失败时退回平面图。
+     * 主图标优先流动贴图单面图，纹理缺失时退回平面图。
      */
     private void renderFluid(Target target, int size, long gen, Consumer<BufferedImage> done) {
         FluidIconRenderer.renderFlat(target, size, flat -> {
@@ -316,12 +316,12 @@ public final class ExportService {
                     target.stillIcons.put(size, flat);
                     writePng(target, size, flat, "_still");
                 }
-                BufferedImage cube = FluidIconRenderer.renderCube(target, size);
-                if (cube != null && !ImageUtil.blank(cube)) {
-                    target.fluidIconSource = "cube";
-                    // 动画流体的立体图标同样额外导出 GIF
+                BufferedImage flowing = FluidIconRenderer.renderFlowing(target, size);
+                if (flowing != null && !ImageUtil.blank(flowing)) {
+                    target.fluidIconSource = "flowing";
+                    // 动画流动贴图的单面图标同样额外导出 GIF
                     exportFluidAnimated(target, size);
-                    done.accept(cube);
+                    done.accept(flowing);
                 } else {
                     target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
                     done.accept(flat);
@@ -485,7 +485,7 @@ public final class ExportService {
                 }
             }
             if (!target.icons.isEmpty() && target.kind == Target.Kind.FLUID) {
-                target.fluidIconSource = "cube";
+                target.fluidIconSource = "flowing";
             }
             if (any) {
                 reused++;
@@ -578,7 +578,7 @@ public final class ExportService {
                 });
     }
 
-    /** 动画流体：逐帧合成 still + flowing 的立体图标并写动图。 */
+    /** 动画流体：按流动贴图逐帧合成单面图标并写动图。 */
     private void exportFluidAnimated(Target target, int size) {
         if (!ExporterConfig.get().animatedIcons) {
             return;
@@ -587,7 +587,7 @@ public final class ExportService {
             return;
         }
         try {
-            AnimatedIconRenderer.AnimatedIcon icon = FluidCubeAnimator.render(target, size);
+            AnimatedIconRenderer.AnimatedIcon icon = FluidAnimator.render(target, size);
             if (icon == null) {
                 return;
             }
@@ -612,7 +612,7 @@ public final class ExportService {
             return;
         }
         try {
-            AnimatedIconRenderer.AnimatedIcon icon = FluidCubeAnimator.renderFlat(target, size);
+            AnimatedIconRenderer.AnimatedIcon icon = FluidAnimator.renderFlat(target, size);
             if (icon == null) {
                 return;
             }

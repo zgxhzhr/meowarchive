@@ -61,9 +61,9 @@ public final class Target {
     public ResourceLocation stillTexture;
     /** 流体：着色（ARGB），-1 表示未知。 */
     public int fluidColor = -1;
-    /** 流体：实际使用的图标来源（cube / texture / bucket / 空）。 */
+    /** 流体：实际使用的图标来源（flowing / texture / bucket / 空）。 */
     public String fluidIconSource = "";
-    /** 流体：流动贴图（立方体侧面），取不到时为 null。 */
+    /** 流体：流动贴图（主图标纹理），取不到时为 null。 */
     public ResourceLocation flowingTexture;
     /** 流体：旧的平面图标（静止贴图/桶），保留给调用方。 */
     public final Map<Integer, BufferedImage> stillIcons = new LinkedHashMap<>();

@@ -330,7 +330,7 @@ public final class PreviewWriter {
         return image == null ? null : new Icon("png", ImageUtil.base64(image));
     }
 
-    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 小立方体），其余用 32px 主图标。 */
+    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 主图标），其余用 32px 主图标。 */
     private static Icon smallIcon(Target t) {
         if (t.kind == Target.Kind.FLUID) {
             byte[] gif = t.stillAnimatedGifs.get(32);
