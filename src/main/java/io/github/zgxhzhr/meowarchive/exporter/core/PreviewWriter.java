@@ -323,6 +323,21 @@ public final class PreviewWriter {
         return foldedStill(t, size);
     }
 
+    /** 去掉与默认物品等价的空标记（Damage:0、RepairCost:0），避免 give 里出现多余 NBT。 */
+    private static net.minecraft.nbt.NBTTagCompound cleanTag(net.minecraft.nbt.NBTTagCompound tag) {
+        if (tag == null) {
+            return null;
+        }
+        net.minecraft.nbt.NBTTagCompound copy = (net.minecraft.nbt.NBTTagCompound) tag.copy();
+        if (copy.hasKey("Damage", 3) && copy.getInteger("Damage") == 0) {
+            copy.removeTag("Damage");
+        }
+        if (copy.hasKey("RepairCost", 3) && copy.getInteger("RepairCost") == 0) {
+            copy.removeTag("RepairCost");
+        }
+        return copy.hasNoTags() ? null : copy;
+    }
+
     /** /give 写法：注册名，元数据非 0 与有 NBT 时依次追加，与导出 JSON 的 registerName 一致。 */
     public static String giveName(net.minecraft.item.ItemStack stack) {
         if (stack == null || stack.getItem() == null) {
@@ -334,7 +349,7 @@ public final class PreviewWriter {
         // 1.12.2 及更早的 /give 是 <玩家> <物品> [数量] [损伤值] [NBT]，数量和损伤值不能跳过
         sb.append(" 1");
         int damage = stack.getItemDamage();
-        net.minecraft.nbt.NBTTagCompound tag = stack.getTagCompound();
+        net.minecraft.nbt.NBTTagCompound tag = cleanTag(stack.getTagCompound());
         if (damage != 0 || tag != null) {
             sb.append(' ').append(damage);
         }
