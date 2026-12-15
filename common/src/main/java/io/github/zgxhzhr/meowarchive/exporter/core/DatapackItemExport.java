@@ -248,7 +248,7 @@ public final class DatapackItemExport {
      */
     private static String identityKey(ItemStack stack) {
         String id = String.valueOf(BuiltInRegistries.ITEM.getKey(stack.getItem()));
-        CompoundTag tag = stack.getTag();
+        CompoundTag tag = cleanTag(stack.getTag());
         if (tag == null) {
             return id + "{}";
         }
@@ -484,6 +484,21 @@ public final class DatapackItemExport {
 
     public static List<String> namespaces() {
         return snapshot().namespaces;
+    }
+
+    /** 去掉与默认物品等价的空标记（Damage:0、RepairCost:0），避免 give 里出现多余 NBT。 */
+    private static CompoundTag cleanTag(CompoundTag tag) {
+        if (tag == null) {
+            return null;
+        }
+        CompoundTag copy = tag.copy();
+        if (copy.contains("Damage") && copy.getInt("Damage") == 0) {
+            copy.remove("Damage");
+        }
+        if (copy.contains("RepairCost") && copy.getInt("RepairCost") == 0) {
+            copy.remove("RepairCost");
+        }
+        return copy.isEmpty() ? null : copy;
     }
 
     /** 收集该命名空间下所有带 NBT 的产出入 ItemStack（按 /give 写法去重）。 */
