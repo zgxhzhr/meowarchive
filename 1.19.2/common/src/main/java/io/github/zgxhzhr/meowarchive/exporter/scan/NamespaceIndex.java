@@ -46,6 +46,8 @@ public final class NamespaceIndex {
     }
 
     private static Map<String, Owner> owners;
+    /** 从 {@code assets/}、{@code data/} 或数据包里真正扫到的命名空间，不含模组 id。 */
+    private static java.util.Set<String> scannedNamespaces;
 
     private NamespaceIndex() {
     }
@@ -67,9 +69,13 @@ public final class NamespaceIndex {
     /**
      * 索引里出现过的全部命名空间（含只在 data/ 里加了配方、标签的数据包型模组，
      * 它们的命名空间不在注册表里，只靠注册表扫不出来）。
+     *
+     * <p>只返回真实扫描到的命名空间，模组 id 不算：像 {@code mixinextras} 这类库模组
+     * 只有 id 没有资源，混进来会被当成一个可选命名空间显示。
      */
     public static synchronized java.util.Set<String> knownNamespaces() {
-        return new java.util.HashSet<>(index().keySet());
+        index();
+        return new java.util.HashSet<>(scannedNamespaces);
     }
 
     private static Map<String, Owner> index() {
@@ -77,21 +83,37 @@ public final class NamespaceIndex {
             return owners;
         }
         Map<String, Owner> out = new HashMap<>();
+        java.util.Set<String> scanned = new java.util.HashSet<>();
         try {
-            buildModIndex(out);
+            buildModIndex(out, scanned);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("建立命名空间索引失败: {}", t.toString());
         }
         try {
-            buildPackIndex(out);
+            buildPackIndex(out, scanned);
         } catch (Throwable t) {
             ExporterLog.LOG.debug("扫描数据包失败: {}", t.toString());
         }
         owners = out;
+        scannedNamespaces = scanned;
         return out;
     }
 
-    private static void buildModIndex(Map<String, Owner> out) {
+    /**
+     * 只有真实文件系统上的文件 / 目录能用来区分模组。Fabric 对 jar 模组返回的根路径
+     * 是 jar 内部文件系统的 {@code /}，所有模组相同，必须排除。
+     */
+    private static boolean isRealPath(java.nio.file.Path path) {
+        try {
+            return path != null
+                    && path.getFileSystem() == java.nio.file.FileSystems.getDefault()
+                    && (Files.isRegularFile(path) || Files.isDirectory(path));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void buildModIndex(Map<String, Owner> out, java.util.Set<String> scanned) {
         List<String> modIds = new ArrayList<>();
         try {
             modIds.addAll(Services.PLATFORM.loadedModIds());
@@ -111,15 +133,20 @@ public final class NamespaceIndex {
             if (modId == null || modId.isEmpty()) {
                 continue;
             }
-            List<Path> roots = sources.get(modId);
-            String key = roots == null || roots.isEmpty()
+            List<Path> roots = new ArrayList<>();
+            List<Path> raw = sources.get(modId);
+            if (raw != null) {
+                for (Path path : raw) {
+                    if (isRealPath(path) && !roots.contains(path)) {
+                        roots.add(path);
+                    }
+                }
+            }
+            String key = roots.isEmpty()
                     ? "mod:" + modId.toLowerCase(Locale.ROOT)
                     : "src:" + roots.get(0).toAbsolutePath();
             modIdsByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(modId);
-            rootsByKey.computeIfAbsent(key, k -> new ArrayList<>());
-            if (roots != null) {
-                rootsByKey.get(key).addAll(roots);
-            }
+            rootsByKey.computeIfAbsent(key, k -> new ArrayList<>()).addAll(roots);
         }
         Map<String, Owner> ownerByKey = new HashMap<>();
         for (Map.Entry<String, List<String>> entry : modIdsByKey.entrySet()) {
@@ -132,7 +159,7 @@ public final class NamespaceIndex {
         for (Map.Entry<String, List<Path>> entry : rootsByKey.entrySet()) {
             Owner owner = ownerByKey.get(entry.getKey());
             for (Path root : entry.getValue()) {
-                scanModRoot(root, owner, out);
+                scanModRoot(root, owner, out, scanned);
             }
         }
     }
@@ -196,13 +223,15 @@ public final class NamespaceIndex {
     }
 
     /** 从模组 jar / 目录反查它注册过的命名空间（assets 与 data 两个顶层目录）。 */
-    private static void scanModRoot(Path root, Owner owner, Map<String, Owner> out) {
+    private static void scanModRoot(Path root, Owner owner, Map<String, Owner> out,
+            java.util.Set<String> scanned) {
         for (String top : new String[]{"assets", "data"}) {
             Path dir = root.resolve(top);
             if (Files.isDirectory(dir)) {
                 try (Stream<Path> children = Files.list(dir)) {
                     children.filter(Files::isDirectory)
-                            .forEach(child -> addNamespace(out, child.getFileName().toString(), owner));
+                            .forEach(child -> addNamespace(out, scanned,
+                                    child.getFileName().toString(), owner));
                 } catch (Throwable e) {
                     ExporterLog.LOG.debug("扫描模组目录失败 {}: {}", root, e.toString());
                 }
@@ -219,7 +248,7 @@ public final class NamespaceIndex {
                     }
                     int end = name.indexOf('/', top.length() + 1);
                     if (end > top.length() + 1) {
-                        addNamespace(out, name.substring(top.length() + 1, end), owner);
+                        addNamespace(out, scanned, name.substring(top.length() + 1, end), owner);
                     }
                 }
             } catch (Throwable e) {
@@ -228,7 +257,8 @@ public final class NamespaceIndex {
         }
     }
 
-    private static void addNamespace(Map<String, Owner> out, String namespace, Owner owner) {
+    private static void addNamespace(Map<String, Owner> out, java.util.Set<String> scanned,
+            String namespace, Owner owner) {
         if (namespace == null || namespace.isEmpty()) {
             return;
         }
@@ -239,38 +269,39 @@ public final class NamespaceIndex {
             }
         }
         out.putIfAbsent(key, owner);
+        scanned.add(key);
     }
 
     /** 数据包：内容放在 datapacks 目录里的模组，界面显示数据包名。 */
-    private static void buildPackIndex(Map<String, Owner> out) {
+    private static void buildPackIndex(Map<String, Owner> out, java.util.Set<String> scanned) {
         Path gameDir = Services.PLATFORM.gameDir();
         if (gameDir == null) {
             return;
         }
-        scanPackDir(gameDir.resolve("datapacks"), out);
+        scanPackDir(gameDir.resolve("datapacks"), out, scanned);
         Path saves = gameDir.resolve("saves");
         if (Files.isDirectory(saves)) {
             try (Stream<Path> worlds = Files.list(saves)) {
                 worlds.filter(Files::isDirectory)
-                        .forEach(world -> scanPackDir(world.resolve("datapacks"), out));
+                        .forEach(world -> scanPackDir(world.resolve("datapacks"), out, scanned));
             } catch (Throwable e) {
                 ExporterLog.LOG.debug("扫描存档数据包失败: {}", e.toString());
             }
         }
     }
 
-    private static void scanPackDir(Path dir, Map<String, Owner> out) {
+    private static void scanPackDir(Path dir, Map<String, Owner> out, java.util.Set<String> scanned) {
         if (!Files.isDirectory(dir)) {
             return;
         }
         try (Stream<Path> packs = Files.list(dir)) {
-            packs.forEach(pack -> scanPack(pack, out));
+            packs.forEach(pack -> scanPack(pack, out, scanned));
         } catch (Throwable e) {
             ExporterLog.LOG.debug("读取数据包目录失败 {}: {}", dir, e.toString());
         }
     }
 
-    private static void scanPack(Path pack, Map<String, Owner> out) {
+    private static void scanPack(Path pack, Map<String, Owner> out, java.util.Set<String> scanned) {
         String name = pack.getFileName() == null ? "" : pack.getFileName().toString();
         try {
             String title;
@@ -305,7 +336,7 @@ public final class NamespaceIndex {
             }
             Owner owner = new Owner("pack:" + pack.toAbsolutePath(), title);
             for (String namespace : namespaces) {
-                addNamespace(out, namespace, owner);
+                addNamespace(out, scanned, namespace, owner);
             }
         } catch (Throwable e) {
             ExporterLog.LOG.debug("读取数据包失败 {}: {}", pack, e.toString());
