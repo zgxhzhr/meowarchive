@@ -38,9 +38,42 @@ public class FabricPlatformHelper implements IPlatformHelper {
     public java.util.Map<String, java.util.List<Path>> modSourcePaths() {
         java.util.Map<String, java.util.List<Path>> out = new java.util.LinkedHashMap<>();
         for (ModContainer mod : FabricLoader.getInstance().getAllMods()) {
-            out.put(mod.getMetadata().getId(), mod.getRootPaths());
+            out.put(mod.getMetadata().getId(), sourcePaths(mod));
         }
         return out;
+    }
+
+    /**
+     * 模组的真实源文件路径。
+     *
+     * <p>{@code getRootPaths()} 对 jar 模组返回的是 jar 内部文件系统的根目录 {@code /}，
+     * 每个模组拿到的绝对路径都一样，按它归并会把所有模组并成一个，所以优先取
+     * {@code getOrigin().getPaths()}（真实 jar 文件），旧版加载器没有该接口时再退回。
+     */
+    private static java.util.List<Path> sourcePaths(ModContainer mod) {
+        try {
+            Object origin = mod.getClass().getMethod("getOrigin").invoke(mod);
+            Object paths = origin.getClass().getMethod("getPaths").invoke(origin);
+            if (paths instanceof java.util.List) {
+                java.util.List<?> list = (java.util.List<?>) paths;
+                java.util.List<Path> real = new java.util.ArrayList<Path>();
+                for (Object item : list) {
+                    if (item instanceof Path) {
+                        real.add((Path) item);
+                    }
+                }
+                if (!real.isEmpty()) {
+                    return real;
+                }
+            }
+        } catch (Throwable ignored) {
+            // 旧版 Fabric Loader 没有 origin API
+        }
+        try {
+            return mod.getRootPaths();
+        } catch (Throwable t) {
+            return java.util.Collections.emptyList();
+        }
     }
 
     @Override
