@@ -578,9 +578,6 @@ public final class AutoExport {
         if (json.has("embedIcons")) {
             config.embedIcons = json.get("embedIcons").getAsBoolean();
         }
-        if (json.has("animatedIcons")) {
-            config.animatedIcons = json.get("animatedIcons").getAsBoolean();
-        }
         if (json.has("animatedFormat")) {
             config.animatedFormat = ExporterConfig.normalizeAnimatedFormat(json.get("animatedFormat").getAsString());
         }
