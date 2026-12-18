@@ -7,17 +7,25 @@ import io.github.zgxhzhr.meowarchive.exporter.core.SingleEntityConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.SingleEntityExporter;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityRenderOptions;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiComponent;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.Registry;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextComponent;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.Level;
 
 import java.awt.image.BufferedImage;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * 单实体渲染界面：左边实时预览，右边分页提供视角/外观/导出配置，底部一键出图。
@@ -61,6 +69,7 @@ public final class EntityPreviewScreen extends Screen {
     private int previewBox;
     private int rightX;
     private int rightW;
+    private int toolsY;
     private int tabsY;
     private int contentTop;
     private int statusY;
@@ -87,7 +96,8 @@ public final class EntityPreviewScreen extends Screen {
 
         rightX = previewX + previewBox + 14;
         rightW = Math.max(120, panelX + panelW - PAD - rightX);
-        tabsY = panelY + 30;
+        toolsY = panelY + 30;
+        tabsY = toolsY + 26;
         contentTop = tabsY + 24;
         statusY = panelY + panelH - 42;
         actionY = panelY + panelH - 24;
@@ -100,6 +110,13 @@ public final class EntityPreviewScreen extends Screen {
         clearWidgets();
         offsetXSlider = null;
         offsetYSlider = null;
+
+        // 工具行：直接作用于现场真实实体，与下面三个分页不是同级
+        int toolW = (rightW - 8) / 2;
+        addRenderableWidget(new WoodButton(rightX, toolsY, toolW, 20,
+                new TextComponent("清理生物AI"), this::clearLiveAi));
+        addRenderableWidget(new WoodButton(rightX + toolW + 8, toolsY, toolW, 20,
+                new TextComponent("复制生物NBT"), this::copyEntityNbt));
 
         int tabW = (rightW - 8) / 3;
         for (int i = 0; i < TABS.length; i++) {
@@ -166,11 +183,6 @@ public final class EntityPreviewScreen extends Screen {
                     rightX, half);
             addToggle(y + ROW_STEP, "512×512", cfg.sizes.contains(512), on -> toggleSize(512, on),
                     rightX + rightW - half, half);
-            addToggle(y + ROW_STEP * 2, "使用现场实体", cfg.useLiveEntity, on -> {
-                cfg.useLiveEntity = on;
-                posed = null;
-                dirty = true;
-            });
         }
 
         int gap = 6;
@@ -269,26 +281,72 @@ public final class EntityPreviewScreen extends Screen {
     }
 
     /**
-     * 预览和导出共用同一份“冻结”实体：现场模式拷 NBT 复制一份，默认模式按类型新建。
-     * 这样两次渲染之间不会因为生物动画（史莱姆挤压、手臂摆动）而变形，位置也就对得上了。
+     * 单实体渲染统一走 A 方案：直接渲染世界里那只真实实体。
+     * 它带着服务端同步来的真实状态（例如要等出场动画结束才显形的模型），
+     * 代价是姿势受 AI 影响，需要固定姿势时先点“清理生物AI”。
      */
     private Entity currentEntity() {
-        if (posed != null) {
-            return posed;
+        if (!live.isRemoved()) {
+            return live;
         }
-        Entity built = null;
-        if (cfg.useLiveEntity) {
-            built = SingleEntityExporter.copyOf(live);
-        }
-        if (built == null && minecraft != null && minecraft.level != null) {
+        // 现场实体已被移除时才退回裸建，至少还能出一张默认姿势
+        if (posed == null && minecraft != null && minecraft.level != null) {
             try {
-                built = type.create(minecraft.level);
+                posed = type.create(minecraft.level);
             } catch (Throwable ignored) {
-                built = null;
+                posed = null;
             }
         }
-        posed = built == null ? live : built;
         return posed;
+    }
+
+    /** 停用现场实体的 AI、清空目标并站定，避免“现场渲染”时姿势乱动。 */
+    private void clearLiveAi() {
+        if (!(live instanceof Mob)) {
+            message = "该实体不是生物，没有可清理的 AI";
+            return;
+        }
+        Mob mob = (Mob) live;
+        // 客户端的 noAi 只是本地字段，AI/寻路由服务端推进，必须让集成服务端那只实体也停手；
+        // 否则服务端继续发位置包，画面上看起来就像“AI 没清理掉”。
+        mob.setNoAi(true);
+        mob.setTarget(null);
+        mob.getNavigation().stop();
+        mob.setDeltaMovement(0.0, 0.0, 0.0);
+        Minecraft mc = Minecraft.getInstance();
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            message = "只能在单人/集成服务器里清理生物 AI";
+            return;
+        }
+        UUID id = live.getUUID();
+        ResourceKey<Level> dim = live.level.dimension();
+        server.execute(() -> {
+            ServerLevel level = server.getLevel(dim);
+            Entity other = level == null ? null : level.getEntity(id);
+            if (other instanceof Mob) {
+                Mob serverMob = (Mob) other;
+                serverMob.setNoAi(true);
+                serverMob.setTarget(null);
+                serverMob.getNavigation().stop();
+                serverMob.setDeltaMovement(0.0, 0.0, 0.0);
+            }
+        });
+        dirty = true;
+        message = "已停用该生物的 AI 与目标";
+    }
+
+    /** 把现场实体的 NBT（SNBT 文本）复制到剪贴板，便于排查模型不显形之类的问题。 */
+    private void copyEntityNbt() {
+        try {
+            CompoundTag tag = new CompoundTag();
+            live.saveWithoutId(tag);
+            String snbt = tag.toString();
+            Minecraft.getInstance().keyboardHandler.setClipboard(snbt);
+            message = "已复制实体 NBT（" + snbt.length() + " 字符）";
+        } catch (Throwable t) {
+            message = "复制实体 NBT 失败：" + t;
+        }
     }
 
     @Override
@@ -331,7 +389,7 @@ public final class EntityPreviewScreen extends Screen {
         String typeId = Registry.ENTITY_TYPE.getKey(type).toString();
         font.draw(pose, MeowArchiveStyle.clamp(font, typeId, previewBox),
                 previewX, previewY + previewBox + 5, MeowArchiveStyle.SUBTEXT_COLOR);
-        String source = cfg.useLiveEntity ? "来源：现场实体" : "来源：默认实体";
+        String source = "来源：现场真实实体";
         font.draw(pose, source, previewX, previewY + previewBox + 16, MeowArchiveStyle.SUBTEXT_COLOR);
         font.draw(pose, "拖动预览可调整偏移", previewX, previewY + previewBox + 27,
                 MeowArchiveStyle.SUBTEXT_COLOR);

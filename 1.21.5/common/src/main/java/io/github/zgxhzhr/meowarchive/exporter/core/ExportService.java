@@ -239,17 +239,7 @@ public final class ExportService {
                 } else {
                     skippedSizes.add(target.id + "#" + size);
                 }
-                if (target.kind == Target.Kind.ITEM && ExporterConfig.get().animatedIcons
-                        && !target.animatedGifs.containsKey(size)) {
-                    // 平面动画物品额外导出动图，静态 PNG 仍保留作兜底；
-                    // 逐帧渲染是异步回调链，结束后才释放 capturing
-                    startItemAnimation(target, size, gen);
-                } else {
-                    if (target.kind == Target.Kind.ITEM) {
-                        animReport.add(target.id + " @" + size + " -> 动图开关关闭");
-                    }
-                    capturing = false;
-                }
+                capturing = false;
             } catch (Throwable t) {
                 captureGen++;
                 capturing = false;
@@ -259,7 +249,19 @@ public final class ExportService {
             }
         };
         try {
-            renderTarget(target, size, done);
+            if (target.kind == Target.Kind.ITEM) {
+                if (target.animatedGifs.containsKey(size)) {
+                    // 断点续跑已有动图：同样不再生成静态图
+                    skippedSizes.add(target.id + "#" + size);
+                    capturing = false;
+                } else {
+                    // 有动图的物品只出动图，不再生成静态图；动图导出失败时才回退静态图标
+                    startItemAnimation(target, size, gen, () ->
+                            ItemIconRenderer.renderAsync(target.stack, size, request.itemRenderMode, done));
+                }
+            } else {
+                renderTarget(target, size, done);
+            }
         } catch (Throwable t) {
             captureGen++;
             capturing = false;
@@ -270,7 +272,6 @@ public final class ExportService {
 
     private void renderTarget(Target target, int size, Consumer<BufferedImage> done) {
         switch (target.kind) {
-            case ITEM -> ItemIconRenderer.renderAsync(target.stack, size, request.itemRenderMode, done);
             case ENTITY -> {
                 EntityCapture.Backend cap = EntityCapture.get();
                 if (request.entityRenderMode == EntityRenderMode.OFFSCREEN || cap == null) {
@@ -405,7 +406,8 @@ public final class ExportService {
             target.noVisual = true;
             noVisualTargets.put(target.id.toString(), "无桶物品且无静止贴图");
         }
-        if (target.icons.isEmpty() && target.kind == Target.Kind.ITEM) {
+        if (target.icons.isEmpty() && target.animatedGifs.isEmpty()
+                && target.kind == Target.Kind.ITEM) {
             failures.put(target.id.toString(), "渲染为空");
             log.add("渲染为空：" + target.id);
             ExporterLog.LOG.warn("渲染为空：{}", target.id);
@@ -532,8 +534,8 @@ public final class ExportService {
         }
     }
 
-    /** 平面动画物品：逐帧走原版渲染路径采集，完成后写动图并缓存字节。 */
-    private void startItemAnimation(Target target, int size, long gen) {
+    /** 平面动画物品：逐帧走原版渲染路径采集，完成后写动图并缓存字节；没采到动图时回退静态图标。 */
+    private void startItemAnimation(Target target, int size, long gen, Runnable fallback) {
         StringBuilder reason = new StringBuilder();
         ItemAnimationRenderer.renderAsync(target.stack, size, request.itemRenderMode, reason,
                 icon -> {
@@ -556,16 +558,26 @@ public final class ExportService {
                         recordTargetError(target, "animated", t);
                         ExporterLog.LOG.warn("动图导出失败: {}", target.id, t);
                     }
-                    capturing = false;
+                    if (target.animatedGifs.containsKey(size)) {
+                        // 有动图就不再生成静态图
+                        skippedSizes.add(target.id + "#" + size);
+                        capturing = false;
+                        return;
+                    }
+                    try {
+                        fallback.run();
+                    } catch (Throwable t) {
+                        captureGen++;
+                        capturing = false;
+                        recordTargetError(target, "render", t);
+                        finalizeTarget(target);
+                    }
                 });
     }
 
     /** 动画流体：静止贴图逐帧合成大图标动图（仅 128，32 由 IconStillSmall 承担）。 */
     private void exportFluidAnimated(Target target, int size) {
         if (size != 128) {
-            return;
-        }
-        if (!ExporterConfig.get().animatedIcons) {
             return;
         }
         if (target.animatedGifs.containsKey(size)) {
@@ -590,9 +602,6 @@ public final class ExportService {
 
     /** 动画流体单面静止贴图：只取静止贴图逐帧合成动图，供小图标内嵌。 */
     private void exportFluidStillAnimated(Target target, int size) {
-        if (!ExporterConfig.get().animatedIcons) {
-            return;
-        }
         if (target.stillAnimatedGifs.containsKey(size)) {
             return;
         }

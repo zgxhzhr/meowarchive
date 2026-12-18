@@ -212,7 +212,10 @@ public final class ExportService {
                     base = flat;
                     target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
                 } else if (target.kind == Target.Kind.ITEM) {
-                    base = ItemIconRenderer.render(target.stack, baseSize, request.itemRenderMode);
+                    // 有动图的物品只出动图，不再生成静态图；动图导出失败时才回退静态图标
+                    base = exportAnimated(target, baseSize)
+                            ? null
+                            : ItemIconRenderer.render(target.stack, baseSize, request.itemRenderMode);
                 } else if (target.kind == Target.Kind.ENTITY) {
                     EntityCapture.Backend cap = EntityCapture.get();
                     if (request.entityRenderMode == EntityRenderMode.OFFSCREEN || cap == null) {
@@ -235,10 +238,6 @@ public final class ExportService {
                     target.icons.put(baseSize, base);
                     writePng(target, baseSize, base);
                     any = true;
-                    if (target.kind == Target.Kind.ITEM) {
-                        // 基准尺寸随后会被下面的循环跳过，这里补导 GIF
-                        exportAnimated(target, baseSize);
-                    }
                     if (target.kind == Target.Kind.FLUID && "texture".equals(target.fluidIconSource)) {
                         // 大图标与小图标同源：静止贴图逐帧输出 GIF
                         exportFluidAnimated(target, baseSize);
@@ -253,8 +252,11 @@ public final class ExportService {
                 continue;
             }
             if (target.kind == Target.Kind.ITEM) {
-                // 平面动画物品额外导出 GIF，静态 PNG 仍保留作兜底
-                exportAnimated(target, size);
+                // 有动图的物品只出动图，不再生成静态图；动图导出失败时才回退静态图标
+                if (exportAnimated(target, size)) {
+                    any = true;
+                    continue;
+                }
             }
             if (target.kind == Target.Kind.FLUID) {
                 // 平面图标随主图标一起缩放，供 IconStill 字段使用
@@ -270,6 +272,8 @@ public final class ExportService {
                 image = ImageUtil.fit(base, size);
             } else if (target.kind == Target.Kind.EFFECT) {
                 image = EffectIconRenderer.render(target.id, size);
+            } else if (target.kind == Target.Kind.ITEM) {
+                image = ItemIconRenderer.render(target.stack, size, request.itemRenderMode);
             } else {
                 continue;
             }
@@ -325,7 +329,8 @@ public final class ExportService {
             target.noVisual = true;
             noVisualTargets.put(target.id.toString(), "无桶物品且无静止贴图");
         }
-        if (target.icons.isEmpty() && target.kind == Target.Kind.ITEM) {
+        if (target.icons.isEmpty() && target.animatedGifs.isEmpty()
+                && target.kind == Target.Kind.ITEM) {
             failures.put(target.id.toString(), "渲染为空");
             log.add("渲染为空：" + target.id);
             ExporterLog.LOG.warn("渲染为空：{}", target.id);
@@ -504,14 +509,10 @@ public final class ExportService {
         }
     }
 
-    /** 平面动画物品：合成动图落盘并缓存字节，供 JSON / 预览页直接内嵌。 */
-    private void exportAnimated(Target target, int size) {
-        if (!ExporterConfig.get().animatedIcons) {
-            animReport.add(target.id + " @" + size + " -> 动图开关关闭");
-            return;
-        }
+    /** 平面动画物品：合成动图落盘并缓存字节，供 JSON / 预览页直接内嵌。返回是否已产出动图。 */
+    private boolean exportAnimated(Target target, int size) {
         if (target.animatedGifs.containsKey(size)) {
-            return;
+            return true;
         }
         StringBuilder reason = new StringBuilder();
         try {
@@ -519,27 +520,26 @@ public final class ExportService {
                     target.stack, size, request.itemRenderMode, reason);
             animReport.add(target.id + " @" + size + " -> " + reason);
             if (icon == null) {
-                return;
+                return false;
             }
             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
                     ExporterConfig.get().webpAnimated());
             if (writeAnimated(target, size, animated)) {
                 target.animatedGifs.put(size, animated);
                 log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
+                return true;
             }
         } catch (Throwable t) {
             animReport.add(target.id + " @" + size + " -> 异常：" + t);
             recordTargetError(target, "animated", t);
             ExporterLog.LOG.warn("动图导出失败: {}", target.id, t);
         }
+        return false;
     }
 
     /** 动画流体：静止贴图逐帧合成大图标动图（仅 128，32 由 IconStillSmall 承担）。 */
     private void exportFluidAnimated(Target target, int size) {
         if (size != 128) {
-            return;
-        }
-        if (!ExporterConfig.get().animatedIcons) {
             return;
         }
         if (target.animatedGifs.containsKey(size)) {
@@ -568,9 +568,6 @@ public final class ExportService {
 
     /** 动画流体单面静止贴图：只取静止贴图逐帧合成动图，供小图标内嵌。 */
     private void exportFluidStillAnimated(Target target, int size) {
-        if (!ExporterConfig.get().animatedIcons) {
-            return;
-        }
         if (target.stillAnimatedGifs.containsKey(size)) {
             return;
         }

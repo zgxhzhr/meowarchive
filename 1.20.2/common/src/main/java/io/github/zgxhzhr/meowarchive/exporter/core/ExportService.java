@@ -240,9 +240,15 @@ public final class ExportService {
                         image = EntityIconRenderer.render(target.entityType, size);
                     }
                 }
+            } else if (target.kind == Target.Kind.ITEM) {
+                // 有动图的物品只出动图，不再生成静态图；动图导出失败时才回退静态图标
+                if (exportAnimated(target, size)) {
+                    any = true;
+                    continue;
+                }
+                image = ItemIconRenderer.render(target.stack, size, request.itemRenderMode);
             } else {
                 image = switch (target.kind) {
-                    case ITEM -> ItemIconRenderer.render(target.stack, size, request.itemRenderMode);
                     case EFFECT -> EffectIconRenderer.render(target.id, size);
                     default -> null;
                 };
@@ -251,10 +257,6 @@ public final class ExportService {
                 target.icons.put(size, image);
                 writePng(target, size, image, "");
                 any = true;
-            }
-            if (target.kind == Target.Kind.ITEM) {
-                // 平面动画物品额外导出 GIF，静态 PNG 仍保留作兜底
-                exportAnimated(target, size);
             }
             if (target.kind == Target.Kind.FLUID && "texture".equals(target.fluidIconSource)) {
                 // 大图标与小图标同源：静止贴图逐帧输出 GIF
@@ -445,42 +447,39 @@ public final class ExportService {
         }
     }
 
-    /** 平面动画物品：合成 GIF 落盘并缓存字节，供 JSON / 预览页直接内嵌。 */
-    private void exportAnimated(Target target, int size) {
-        if (!ExporterConfig.get().animatedIcons) {
-            animReport.add(target.id + " @" + size + " -> 动图开关关闭");
-            return;
-        }
+    /** 平面动画物品：合成 GIF 落盘并缓存字节，供 JSON / 预览页直接内嵌。返回是否已产出动图。 */
+    private boolean exportAnimated(Target target, int size) {
         if (target.animatedGifs.containsKey(size)) {
-            return;
+            return true;
         }
         StringBuilder reason = new StringBuilder();
         try {
+            // 立体方块物品同样逐帧尝试：渲染路径与静态 PNG 完全一致，
+            // 贴图不变时会被判定为静态物品并回退静态图，不额外增加产出。
             AnimatedIconRenderer.AnimatedIcon icon = ItemAnimationRenderer.render(
                     target.stack, size, request.itemRenderMode, reason);
             animReport.add(target.id + " @" + size + " -> " + reason);
             if (icon == null) {
-                return;
+                return false;
             }
             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
                     ExporterConfig.get().webpAnimated());
             if (writeAnimated(target, size, animated)) {
                 target.animatedGifs.put(size, animated);
                 log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
+                return true;
             }
         } catch (Throwable t) {
             animReport.add(target.id + " @" + size + " -> 异常：" + t);
             recordTargetError(target, "animated", t);
             ExporterLog.LOG.warn("GIF 导出失败: {}", target.id, t);
         }
+        return false;
     }
 
     /** 动画流体：逐帧合成 still + flowing 的立体图标并写 GIF。 */
     private void exportFluidAnimated(Target target, int size) {
         if (size != 128) {
-            return;
-        }
-        if (!ExporterConfig.get().animatedIcons) {
             return;
         }
         if (target.animatedGifs.containsKey(size)) {
@@ -505,9 +504,6 @@ public final class ExportService {
 
     /** 动画流体单面静止贴图：只取静止贴图逐帧合成 GIF，供小图标内嵌。 */
     private void exportFluidStillAnimated(Target target, int size) {
-        if (!ExporterConfig.get().animatedIcons) {
-            return;
-        }
         if (target.stillAnimatedGifs.containsKey(size)) {
             return;
         }

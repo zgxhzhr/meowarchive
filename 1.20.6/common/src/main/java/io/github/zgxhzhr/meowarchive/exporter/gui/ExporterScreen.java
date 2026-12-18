@@ -51,7 +51,6 @@ public final class ExporterScreen extends Screen {
     private boolean fluids = true;
     private boolean size32 = true;
     private boolean size128 = true;
-    private boolean animated;
     private EntityRenderMode entityRenderMode = EntityRenderMode.CAPTURE;
     private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
     private int scroll;
@@ -63,7 +62,6 @@ public final class ExporterScreen extends Screen {
     private WoodButton fluidsButton;
     private WoodButton size32Button;
     private WoodButton size128Button;
-    private WoodButton animatedButton;
     private WoodButton captureButton;
     private WoodButton offscreenButton;
     private WoodButton vanillaItemButton;
@@ -108,7 +106,6 @@ public final class ExporterScreen extends Screen {
     @Override
     protected void init() {
         namespaces.clear();
-        animated = ExporterConfig.get().animatedIcons;
         Set<String> contentNamespaces = contentNamespaces();
         List<String> domains = new ArrayList<>(contentNamespaces);
         Collections.sort(domains);
@@ -264,16 +261,9 @@ public final class ExporterScreen extends Screen {
             }).withCheckBox(size128));
             y += rowH + rowGap;
 
-            addRenderableWidget(new WoodButton(rightX, y, half, rowH,
+            addRenderableWidget(new WoodButton(rightX, y, rightW, rowH,
                     Component.literal("单个图标…"), () ->
                     Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
-            animatedButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y, half, rowH,
-                    Component.literal("动图导出"), () -> {
-                animated = !animated;
-                ExporterConfig.get().animatedIcons = animated;
-                ExporterConfig.save();
-                animatedButton.setChecked(animated);
-            }).withCheckBox(animated));
             y += rowH + rowGap;
 
             int resetW = 40;

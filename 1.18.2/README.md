@@ -86,7 +86,6 @@ meowarchive-export/
   "outputDir": "meowarchive-export",
   "effectNeutral": "BUFF",
   "embedIcons": true,
-  "animatedIcons": true,
   "iconBrightness": 1.0,
   "autoConfirm": true,
   "exitWhenDone": false,
@@ -109,8 +108,7 @@ meowarchive-export/
 | `sizes` | 图标尺寸列表，缺省 `[32, 128]` |
 | `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
 | `effectNeutral` | 状态效果导出名，默认 `BUFF` |
-| `embedIcons` | 是否把图标内嵌进 JSON 与预览页，默认 `true`（当前版本固定内嵌） |
-| `animatedIcons` | 是否额外导出动画图标（默认无损 WebP，编码不可用时回退 GIF），默认 `true` |
+| `embedIcons` | 是否把图标内嵌进 JSON 与预览页，默认 `true`（当前版本固定内嵌；动图始终导出，有动图的物品只输出动图） |
 | `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
 | `autoConfirm` | 自动确认启动提示，默认 `true` |
 | `exitWhenDone` | 导出结束后关闭客户端，默认 `false` |

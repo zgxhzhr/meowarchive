@@ -57,7 +57,6 @@ public final class ExporterScreen extends GuiScreen {
     private boolean fluids = true;
     private boolean size32 = true;
     private boolean size128 = true;
-    private boolean animated = true;
     private int scroll;
     private String message = "";
     private WoodButton modeButton;
@@ -67,7 +66,6 @@ public final class ExporterScreen extends GuiScreen {
     private WoodButton fluidsButton;
     private WoodButton size32Button;
     private WoodButton size128Button;
-    private WoodButton animatedButton;
     private WoodButton vanillaItemButton;
     private WoodButton offscreenItemButton;
     private WoodButton captureModeButton;
@@ -118,7 +116,6 @@ public final class ExporterScreen extends GuiScreen {
         dpLabels.clear();
         dpCounts.clear();
         dpScroll = 0;
-        animated = ExporterConfig.get().animatedIcons;
         iconBrightness = ExporterConfig.get().iconBrightness;
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
         voidQuality = ExporterConfig.get().voidCaptureQuality;
@@ -229,15 +226,8 @@ public final class ExporterScreen extends GuiScreen {
         }).withCheckBox(size128);
         addButton(size128Button);
 
-        addButton(new WoodButton(7, rightX, y + 100 + rowShift, half, 20, "单个图标…",
+        addButton(new WoodButton(7, rightX, y + 100 + rowShift, rightW, 20, "单个图标…",
                 () -> mc.displayGuiScreen(new TargetPickerScreen(this, pickerRequest()))));
-        animatedButton = new WoodButton(11, rightX + rightW - half, y + 100 + rowShift, half, 20, "动图导出", () -> {
-            animated = !animated;
-            ExporterConfig.get().animatedIcons = animated;
-            ExporterConfig.save();
-            animatedButton.setChecked(animated);
-        }).withCheckBox(animated);
-        addButton(animatedButton);
 
         int resetW = 42;
         brightnessX = rightX;

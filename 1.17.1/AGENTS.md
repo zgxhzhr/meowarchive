@@ -72,7 +72,6 @@ gui                    # 第 4 行：可选，写 gui 表示只导底图
 | `targets` | `items`、`entities`、`effects`、`fluids`，缺省四类全导 |
 | `sizes` | 图标尺寸，缺省 `[32, 128]` |
 | `outputDir` | 输出目录，缺省 `meowarchive-export` |
-| `animatedIcons` | 是否导出动图，缺省 `true` |
 | `requiredMods` | 必需前置模组 id 数组；缺失时预检失败 |
 | `loader` | 期望的加载器（`fabric` / `forge`）；留空不检查 |
 | `minMemoryMb` | 最低最大堆内存（MB），缺省 `1024`；`0` 表示不检查 |

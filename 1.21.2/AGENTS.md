@@ -32,7 +32,6 @@ v0.1 以 GUI 为主，但已提供无人值守自动导出和 `-Dmeowarchive.job
 | `targets` | `items`、`entities`、`effects`、`fluids`，缺省四类全导 |
 | `sizes` | 图标尺寸，缺省 `[32, 128]` |
 | `outputDir` | 输出目录，缺省 `meowarchive-export` |
-| `animatedIcons` | 是否导出动图，缺省 `true` |
 | `iconBrightness` | 图标亮度倍数，范围 0.5–3.0 |
 | `entityRenderMode` | 实体渲染方式：`capture`（默认）或 `offscreen` |
 | `itemRenderMode` | 物品渲染方式：`vanilla`（默认）或 `offscreen` |
