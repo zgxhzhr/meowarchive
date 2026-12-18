@@ -51,7 +51,6 @@ public final class ExporterScreen extends Screen {
     private boolean fluids = true;
     private boolean size32 = true;
     private boolean size128 = true;
-    private boolean animated = true;
     private EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
     private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
     private int scroll;
@@ -63,7 +62,6 @@ public final class ExporterScreen extends Screen {
     private WoodButton fluidsButton;
     private WoodButton size32Button;
     private WoodButton size128Button;
-    private WoodButton animatedButton;
     private WoodButton captureButton;
     private WoodButton offscreenButton;
     private WoodButton speedButton;
@@ -108,7 +106,6 @@ public final class ExporterScreen extends Screen {
     @Override
     protected void init() {
         namespaces.clear();
-        animated = ExporterConfig.get().animatedIcons;
         Set<String> contentNamespaces = contentNamespaces();
         List<String> domains = new ArrayList<>(contentNamespaces);
         domains.sort(String::compareTo);
@@ -211,16 +208,9 @@ public final class ExporterScreen extends Screen {
             size128Button.setChecked(size128);
         }).withCheckBox(size128));
 
-        addRenderableWidget(new WoodButton(rightX, y + 100, half, 20,
+        addRenderableWidget(new WoodButton(rightX, y + 100, rightW, 20,
                 new TextComponent("单个图标…"), () ->
                 Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
-        animatedButton = addRenderableWidget(new WoodButton(rightX + rightW - half, y + 100, half, 20,
-                new TextComponent("动图导出"), () -> {
-            animated = !animated;
-            ExporterConfig.get().animatedIcons = animated;
-            ExporterConfig.save();
-            animatedButton.setChecked(animated);
-        }).withCheckBox(animated));
 
         int resetW = 40;
         brightnessSlider = addRenderableWidget(new WoodSlider(rightX, y + 125, rightW - resetW - 4,
