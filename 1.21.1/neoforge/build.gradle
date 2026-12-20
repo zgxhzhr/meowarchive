@@ -14,6 +14,11 @@ neoForge {
             client()
             systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
         }
+        autoTest {
+            client()
+            // 无人值守导出：读 run/job.json（world / structures / exitWhenDone）
+            systemProperty 'meowarchive.job', 'job.json'
+        }
         server {
             server()
             systemProperty 'neoforge.enabledGameTestNamespaces', mod_id

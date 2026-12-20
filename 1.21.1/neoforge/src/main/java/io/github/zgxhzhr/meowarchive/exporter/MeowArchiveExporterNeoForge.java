@@ -100,12 +100,15 @@ public final class MeowArchiveExporterNeoForge {
         io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .installStarterWithMods((ns, mods) -> requestRecipeExport(ns));
         ExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
         triggerReiExportIfRequested();
         AutoExport.tick();
     }
 
     private void renderGui(RenderGuiEvent.Post event) {
         ExportService.get().onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                .onHudRender(event.getGuiGraphics());
         if (pendingExport && forceVanillaDelay > 0) {
             forceVanillaDelay--;
             return;
@@ -147,18 +150,36 @@ public final class MeowArchiveExporterNeoForge {
     }
 
     private void registerClientCommands(RegisterClientCommandsEvent event) {
-        event.getDispatcher().register(Commands.literal("meowarchive").executes(context -> {
+        var root = Commands.literal("meowarchive").executes(context -> {
             Minecraft.getInstance().setScreen(new ExporterScreen());
             return 1;
-        }).then(Commands.literal("entity").executes(context -> {
+        });
+        root.then(Commands.literal("entity").executes(context -> {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
             return 1;
-        })).then(Commands.literal("rei")
+        }));
+        root.then(Commands.literal("structure")
                 .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
                         .executes(context -> {
                             String ns = com.mojang.brigadier.arguments.StringArgumentType
                                     .getString(context, "namespace");
-                            var root = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().start(ns);
+                            if (err != null) {
+                                context.getSource().sendFailure(net.minecraft.network.chat
+                                        .Component.literal(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> net.minecraft.network.chat
+                                    .Component.literal("已开始结构导出：" + ns), false);
+                            return 1;
+                        })));
+        root.then(Commands.literal("rei")
+                .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(context -> {
+                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                    .getString(context, "namespace");
+                            var root0 = io.github.zgxhzhr.meowarchive.exporter.platform.Services.PLATFORM
                                     .gameDir().resolve(
                                             io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputDir);
                             if (io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
@@ -170,7 +191,8 @@ public final class MeowArchiveExporterNeoForge {
                                         .Component.literal("没有可用的配方导出提供方"));
                             }
                             return 1;
-                        }))));
+                        })));
+        event.getDispatcher().register(root);
     }
 
     private static boolean reiTriggerChecked;
@@ -294,27 +316,13 @@ public final class MeowArchiveExporterNeoForge {
         if (total <= 0) {
             return;
         }
-        var font = net.minecraft.client.Minecraft.getInstance().font;
-        int x = 10;
-        int y = 10;
-        int w = 220;
-        int barH = 10;
-        int panelH = 34;
-        // 固定底板：避免与游戏 HUD 交替绘制导致闪烁
-        graphics.fill(x - 6, y - 6, x + w + 6, y + panelH, 0xE0101418);
-        graphics.fill(x - 6, y - 6, x + w + 6, y - 5, 0xFF3A4450);
-        graphics.drawString(font, "喵呜档案 · 配方导出", x, y, 0xFFB8C4D0, false);
-        int barY = y + 14;
-        graphics.fill(x, barY, x + w, barY + barH, 0xFF1B2129);
         // 用精确进度（含"当前这张动图"的采集比例），否则采集阶段一直是 0%
         double fraction = io.github.zgxhzhr.meowarchive.exporter.core.ExportService.get()
                 .progressFraction();
-        int filled = (int) Math.round(w * fraction);
-        graphics.fill(x, barY, x + filled, barY + barH, 0xFF4CAF50);
-        String pct = String.format("%.2f%%", fraction * 100.0);
-        String phase = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.phaseLabel();
-        String text = done + "/" + total + "  " + pct + (phase.isEmpty() ? "" : "  · " + phase);
-        graphics.drawString(font, text, x, barY + barH + 2, 0xFFD0D8E0, false);
+        io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud.draw(graphics, 10, 10, 260,
+                "导出中：配方", fraction,
+                io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud.detail(done, total, fraction,
+                        io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.phaseLabel()));
     }
 }
 

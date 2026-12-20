@@ -180,25 +180,11 @@ final class FabricRecipeExport {
         if (total <= 0) {
             return;
         }
-        var font = Minecraft.getInstance().font;
-        int x = 10;
-        int y = 10;
-        int w = 220;
-        int barH = 10;
-        int panelH = 34;
-        // 固定底板：避免与游戏 HUD 交替绘制导致闪烁
-        graphics.fill(x - 6, y - 6, x + w + 6, y + panelH, 0xE0101418);
-        graphics.fill(x - 6, y - 6, x + w + 6, y - 5, 0xFF3A4450);
-        graphics.drawString(font, "喵呜档案 · 配方导出", x, y, 0xFFB8C4D0, false);
-        int barY = y + 14;
-        graphics.fill(x, barY, x + w, barY + barH, 0xFF1B2129);
         // 用精确进度（含"当前这张动图"的采集比例），否则采集阶段一直是 0%
         double fraction = ExportService.get().progressFraction();
-        int filled = (int) Math.round(w * fraction);
-        graphics.fill(x, barY, x + filled, barY + barH, 0xFF4CAF50);
-        String pct = String.format("%.2f%%", fraction * 100.0);
-        String phase = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.phaseLabel();
-        String text = done + "/" + total + "  " + pct + (phase.isEmpty() ? "" : "  · " + phase);
-        graphics.drawString(font, text, x, barY + barH + 2, 0xFFD0D8E0, false);
+        io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud.draw(graphics, 10, 10, 260,
+                "导出中：配方", fraction,
+                io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud.detail(done, total, fraction,
+                        io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.phaseLabel()));
     }
 }
