@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import io.github.zgxhzhr.meowarchive.exporter.render.BlockEntityModelCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
 import net.minecraft.client.Minecraft;
@@ -12,6 +13,7 @@ import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
@@ -101,6 +103,7 @@ public final class StructureModelBuilder {
     /** 图集：sprite → 序号，同时负责按需读图。 */
     private static final class Atlas {
         final Map<TextureAtlasSprite, Integer> indices = new IdentityHashMap<>();
+        final Map<ResourceLocation, Integer> textures = new HashMap<>();
         final List<Sprite> sprites = new ArrayList<>();
         int failed;
 
@@ -108,6 +111,158 @@ public final class StructureModelBuilder {
         int add(BufferedImage image) {
             sprites.add(new Sprite(image));
             return sprites.size() - 1;
+        }
+
+        /**
+         * 方块实体录到的贴图 + UV → 图集里的精灵序号，同时把 UV 改成该精灵内的 0~1。
+         *
+         * <p>箱子、床、旗帜、告示牌在 1.21 走动态图集（{@code textures/atlas/...}），
+         * 资源包里没有拼好的整图，但录到的 UV 是图集坐标，可以按坐标反查精灵，
+         * 再走和方块图集完全一样的「读源 PNG」路径。普通文件贴图的 UV 本来就是 0~1。
+         */
+        int resolve(ResourceLocation texture, float[] uv) {
+            if (!texture.getPath().startsWith("textures/atlas/")) {
+                return indexOfTexture(texture);
+            }
+            TextureAtlas atlas = textureAtlas(texture);
+            if (atlas == null) {
+                return -1;
+            }
+            TextureAtlasSprite sprite = findSprite(texture, atlas, uv);
+            if (sprite == null) {
+                return -1;
+            }
+            int index = indexOf(sprite);
+            remapLocal(sprite, uv);
+            return index;
+        }
+
+        private TextureAtlas textureAtlas(ResourceLocation location) {
+            try {
+                if (Minecraft.getInstance().getTextureManager().getTexture(location)
+                        instanceof TextureAtlas atlas) {
+                    return atlas;
+                }
+            } catch (Throwable ignored) {
+                // 取不到就按失败处理
+            }
+            return null;
+        }
+
+        /** 四个顶点都落在这张精灵的矩形里才认；图集里精灵互不重叠，命中即可。 */
+        private static TextureAtlasSprite findSprite(ResourceLocation texture, TextureAtlas atlas,
+                                                     float[] uv) {
+            float u0 = Math.min(Math.min(uv[0], uv[2]), Math.min(uv[4], uv[6]));
+            float u1 = Math.max(Math.max(uv[0], uv[2]), Math.max(uv[4], uv[6]));
+            float v0 = Math.min(Math.min(uv[1], uv[3]), Math.min(uv[5], uv[7]));
+            float v1 = Math.max(Math.max(uv[1], uv[3]), Math.max(uv[5], uv[7]));
+            for (TextureAtlasSprite sprite : allSprites(texture, atlas)) {
+                if (u0 >= sprite.getU0() - 1.0E-3F && u1 <= sprite.getU1() + 1.0E-3F
+                        && v0 >= sprite.getV0() - 1.0E-3F && v1 <= sprite.getV1() + 1.0E-3F) {
+                    return sprite;
+                }
+            }
+            return null;
+        }
+
+        /** 图集里的全部精灵。取精灵表的入口在 Fabric / NeoForge 两边名字不同，只能按签名反射。 */
+        private static final Map<ResourceLocation, List<TextureAtlasSprite>> ATLAS_SPRITES =
+                new HashMap<>();
+
+        private static List<TextureAtlasSprite> allSprites(ResourceLocation texture,
+                                                           TextureAtlas atlas) {
+            List<TextureAtlasSprite> cached = ATLAS_SPRITES.get(texture);
+            if (cached != null) {
+                return cached;
+            }
+            List<TextureAtlasSprite> list = new ArrayList<>();
+            for (java.lang.reflect.Method method : TextureAtlas.class.getMethods()) {
+                if (method.getParameterCount() != 0) {
+                    continue;
+                }
+                Class<?> returns = method.getReturnType();
+                if (!Map.class.isAssignableFrom(returns)
+                        && !Iterable.class.isAssignableFrom(returns)) {
+                    continue;
+                }
+                try {
+                    method.setAccessible(true);
+                    Object value = method.invoke(atlas);
+                    if (value instanceof Map<?, ?> map) {
+                        for (Object element : map.values()) {
+                            if (element instanceof TextureAtlasSprite sprite) {
+                                list.add(sprite);
+                            }
+                        }
+                    } else if (value instanceof Iterable<?> iterable) {
+                        for (Object element : iterable) {
+                            if (element instanceof TextureAtlasSprite sprite) {
+                                list.add(sprite);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // 换下一个候选方法
+                }
+                if (!list.isEmpty()) {
+                    break;
+                }
+            }
+            ATLAS_SPRITES.put(texture, list);
+            return list;
+        }
+
+        /** 图集坐标 → 精灵内 0~1；方块图集那条路用的是同一套换算。 */
+        private static void remapLocal(TextureAtlasSprite sprite, float[] uv) {
+            float du = sprite.getU1() - sprite.getU0();
+            float dv = sprite.getV1() - sprite.getV0();
+            if (du <= 1.0E-6F || dv <= 1.0E-6F) {
+                return;
+            }
+            for (int i = 0; i < 4; i++) {
+                uv[i * 2] = (uv[i * 2] - sprite.getU0()) / du;
+                uv[i * 2 + 1] = (uv[i * 2 + 1] - sprite.getV0()) / dv;
+            }
+        }
+
+        /**
+         * 按贴图路径加一张图（非图集的普通文件贴图）。
+         * 读不到时返回 -1，由调用方丢掉这批面片而不是铺洋红色。
+         */
+        int indexOfTexture(ResourceLocation texture) {
+            Integer existing = textures.get(texture);
+            if (existing != null) {
+                return existing;
+            }
+            BufferedImage image = readEntityTexture(texture);
+            int index = -1;
+            if (image == null) {
+                failed++;
+                if (failed <= 8) {
+                    ExporterLog.LOG.warn("结构方块实体贴图读取失败：{}", texture);
+                }
+            } else {
+                index = add(image);
+            }
+            textures.put(texture, index);
+            return index;
+        }
+
+        /** RenderType 里存的已经是 {@code textures/xxx.png}，少数模组只给裸路径，补齐后再读。 */
+        private static BufferedImage readEntityTexture(ResourceLocation texture) {
+            String normalized = texture.getPath();
+            if (!normalized.startsWith("textures/")) {
+                normalized = "textures/" + normalized;
+            }
+            if (!normalized.endsWith(".png")) {
+                normalized += ".png";
+            }
+            BufferedImage image = readTexture(
+                    ResourceLocation.fromNamespaceAndPath(texture.getNamespace(), normalized));
+            if (image == null && !normalized.equals(texture.getPath())) {
+                image = readTexture(texture);
+            }
+            return image;
         }
 
         int indexOf(TextureAtlasSprite sprite) {
@@ -184,8 +339,11 @@ public final class StructureModelBuilder {
                     for (BakedQuad quad : all) {
                         appendQuad(quads, quad, state, blockColors, mc, tintPos, atlas);
                     }
+                    // 方块实体渲染器画出来的几何（箱子、头颅、旗帜、告示牌、附魔台的书等）：
+                    // 方块模型里没有这些面片，靠现场录制补进来；录制不到时下面再兜底
+                    appendBlockEntityGeometry(quads, state, stateTags.get(si), atlas);
                     if (quads.isEmpty()) {
-                        // 模型没有四边形：流体（水/岩浆）用流体静止贴图拼立方体并着色；
+                        // 模型没有四边形、录制也失败：流体（水/岩浆）用流体静止贴图拼立方体并着色；
                         // 旗帜/头颅这类不成块的整体走交叉竖面；其余交给方块实体渲染器
                         // 六面离屏渲染；都不行才退回粒子图标
                         if (!appendFluidCube(quads, state, atlas)
@@ -408,6 +566,35 @@ public final class StructureModelBuilder {
 
     /** 立方体单面的像素尺寸：告示牌文字要看得清，又不能把图集撑爆。 */
     private static final int FACE_SIZE = 64;
+
+    /**
+     * 录制方块实体渲染器实际画出的几何：位置已经在方块局部 0~1 空间，UV 是各自贴图的 0~1。
+     * 贴图读不到的面片直接丢弃（例如容器里物品用的动态方块图集），不影响其余部分。
+     */
+    private static void appendBlockEntityGeometry(List<Quad> out, BlockState state, CompoundTag tag,
+                                                  Atlas atlas) {
+        List<BlockEntityModelCapture.Quad> captured;
+        try {
+            captured = BlockEntityModelCapture.capture(state, tag);
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("结构方块实体录制失败 {}: {}", state, t.toString());
+            return;
+        }
+        for (BlockEntityModelCapture.Quad source : captured) {
+            Quad quad = new Quad();
+            System.arraycopy(source.xyz, 0, quad.xyz, 0, quad.xyz.length);
+            System.arraycopy(source.uv, 0, quad.uv, 0, quad.uv.length);
+            int sprite = atlas.resolve(source.texture, quad.uv);
+            if (sprite < 0) {
+                continue;
+            }
+            quad.r = source.r;
+            quad.g = source.g;
+            quad.b = source.b;
+            quad.sprite = sprite;
+            out.add(quad);
+        }
+    }
 
     /**
      * 方块实体主导的状态（模型本身没有四边形）：六个正投影方向各渲染一张。

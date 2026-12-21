@@ -340,7 +340,7 @@ public final class BlockIconRenderer {
     }
 
     /** 按方块状态找到对应的方块实体类型并复制一份，再把现场 NBT 灌进去。 */
-    private static BlockEntity createBlockEntity(BlockState state, CompoundTag tag) {
+    public static BlockEntity createBlockEntity(BlockState state, CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
             return null;

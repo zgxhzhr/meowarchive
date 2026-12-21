@@ -158,7 +158,8 @@ public final class StructureHtmlWriter {
             <div id="ent"></div>
             <div id="bar">
               <button id="mode">轨道视角</button>
-              <button id="xray" title="开启后墙体半透明且相机可以穿墙，方便在建筑内部查看">穿透：关</button>
+              <button id="xray" title="所有方块半透明显示，方便看穿建筑（不影响相机移动）">透视：关</button>
+              <button id="noclip" title="自由视角下相机可以穿过方块飞行（不改变方块透明度）">穿墙：关</button>
               <span id="speedLabel" style="color:#9fb0c0; display:none"></span>
               <label>层剖切</label>
               <input id="cut" type="range" min="0" max="100" value="100">
@@ -423,11 +424,11 @@ public final class StructureHtmlWriter {
               const len = Math.hypot(mx, my, mz);
               if (len < 1e-4) return;
               const step = [mx / len * speed, my / len * speed, mz / len * speed];
-              if (xray) {
+              if (noclip) {
                 eye[0] += step[0]; eye[1] += step[1]; eye[2] += step[2];
                 return;
               }
-              // 不开穿透时相机被方块挡住：逐轴试探，撞墙就停在这个轴上
+              // 不开穿墙时相机被方块挡住：逐轴试探，撞墙就停在这个轴上
               for (let a = 0; a < 3; a++) {
                 const old = eye[a];
                 eye[a] += step[a];
@@ -477,6 +478,7 @@ public final class StructureHtmlWriter {
 
             let cutFraction = 1;
             let xray = false;
+            let noclip = false;
             function draw() {
               if (!img.complete || img.width === 0) return;
               const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -505,7 +507,7 @@ public final class StructureHtmlWriter {
               gl.disable(gl.BLEND);
               gl.depthMask(true);
               if (xray) {
-                // 穿透模式：全部半透明且不写深度，建筑内部的方块也能透出来看
+                // 透视模式：全部半透明且不写深度，建筑内部的方块也能透出来看
                 gl.enable(gl.BLEND);
                 gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
                 gl.depthMask(false);
@@ -607,8 +609,13 @@ public final class StructureHtmlWriter {
             const xrayBtn = document.getElementById('xray');
             xrayBtn.addEventListener('click', () => {
               xray = !xray;
-              xrayBtn.textContent = xray ? '穿透：开' : '穿透：关';
+              xrayBtn.textContent = xray ? '透视：开' : '透视：关';
               draw();
+            });
+            const noclipBtn = document.getElementById('noclip');
+            noclipBtn.addEventListener('click', () => {
+              noclip = !noclip;
+              noclipBtn.textContent = noclip ? '穿墙：开' : '穿墙：关';
             });
             const speedLabel = document.getElementById('speedLabel');
             function updateSpeedLabel() {
@@ -625,9 +632,19 @@ public final class StructureHtmlWriter {
             });
             document.addEventListener('pointerlockchange', () => {
               locked = document.pointerLockElement === canvas;
-              if (!locked && mode === 'free') setMode('orbit');
+              // 按住 Alt 临时释放鼠标时不算退出自由视角
+              if (!locked && mode === 'free' && !altHeld) setMode('orbit');
             });
+            // 自由视角下鼠标被锁在画布里，按住 Alt 暂时放出来点界面按钮，松开自动收回
+            let altHeld = false;
             window.addEventListener('keydown', e => {
+              if (e.code === 'AltLeft' || e.code === 'AltRight') {
+                if (mode === 'free' && !altHeld) {
+                  altHeld = true;
+                  if (document.pointerLockElement) document.exitPointerLock();
+                }
+                return;
+              }
               if (mode !== 'free') return;
               if (e.code === 'Escape') return;
               if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
@@ -635,7 +652,14 @@ public final class StructureHtmlWriter {
               keys.add(e.code);
               startMoveLoop();
             });
-            window.addEventListener('keyup', e => keys.delete(e.code));
+            window.addEventListener('keyup', e => {
+              if (e.code === 'AltLeft' || e.code === 'AltRight') {
+                altHeld = false;
+                if (mode === 'free' && !locked) lockPointer();
+                return;
+              }
+              keys.delete(e.code);
+            });
             window.addEventListener('blur', () => keys.clear());
 
             const cutEl = document.getElementById('cut');
