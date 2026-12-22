@@ -107,11 +107,16 @@ public final class StructureHtmlWriter {
             <html lang="zh-CN">
             <head>
             <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
             <title>结构预览</title>
             <style>
-              html, body { margin: 0; height: 100%; overflow: hidden; background: #14181d;
-                           color: #dfe6ee; font-family: "Microsoft YaHei", system-ui, sans-serif; }
-              #view { display: block; width: 100%; height: 100%; }
+              html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #14181d;
+                           color: #dfe6ee; font-family: "Microsoft YaHei", system-ui, sans-serif;
+                           -webkit-user-select: none; user-select: none; overscroll-behavior: none;
+                           -webkit-text-size-adjust: 100%; }
+              @supports (height: 100dvh) { body { height: 100dvh; } }
+              #view { display: block; width: 100%; height: 100%; touch-action: none;
+                      -webkit-touch-callout: none; }
               #hud { position: fixed; left: 16px; top: 16px; padding: 12px 14px; max-width: 380px;
                      max-height: calc(100% - 120px); overflow: auto;
                      background: rgba(20, 24, 29, .86); border: 1px solid #2a323b; border-radius: 8px;
@@ -149,6 +154,22 @@ public final class StructureHtmlWriter {
               #ent { position: fixed; right: 16px; bottom: 20px; max-width: 300px; padding: 8px 12px;
                      background: rgba(20, 24, 29, .9); border: 1px solid #2a323b; border-radius: 8px;
                      font-size: 11px; color: #9fb0c0; line-height: 1.6; display: none; }
+              @media (max-width: 720px), (max-height: 520px) {
+                #hud { left: 8px; top: 8px; padding: 8px 10px; max-width: calc(100% - 16px);
+                       max-height: 36%; font-size: 12px; }
+                #hud b { font-size: 13px; }
+                #panel { left: 8px; right: 8px; top: auto; width: auto; padding: 10px 12px;
+                         bottom: calc(96px + env(safe-area-inset-bottom)); max-height: 40%; }
+                #ent { left: 8px; right: 8px; bottom: calc(96px + env(safe-area-inset-bottom));
+                       max-width: none; max-height: 40%; overflow: auto; }
+                #bar { left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom));
+                       transform: none; flex-wrap: wrap; justify-content: center; gap: 6px 10px;
+                       padding: 8px 10px; border-radius: 16px; max-height: 38%; overflow: auto; }
+                #bar input[type=range] { width: min(36vw, 170px); min-height: 28px; }
+                #bar button { min-height: 34px; padding: 6px 12px; font-size: 13px;
+                              border-radius: 17px; }
+                #hud, #panel, #ent { touch-action: auto; -webkit-overflow-scrolling: touch; }
+              }
             </style>
             </head>
             <body>
@@ -173,11 +194,13 @@ public final class StructureHtmlWriter {
             const canvas = document.getElementById('view');
             const gl = canvas.getContext('webgl2', {antialias: true, alpha: false});
             if (!gl) {
-              document.body.innerHTML = '<p style="padding:32px">当前浏览器不支持 WebGL2</p>';
+              document.body.innerHTML = '<p style="padding:32px;line-height:1.8">当前浏览器不支持 WebGL2，请在系统浏览器（Chrome / Edge / Safari）中打开本文件。</p>';
             }
             const size = DATA.size;
             const maxDim = Math.max(size[0], size[1], size[2]);
             const center = [size[0] / 2, size[1] / 2, size[2] / 2];
+            // 触屏设备隐藏依赖鼠标锁定和键盘的自由视角相关按钮
+            const isTouch = !!(window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches);
 
             let instances = DATA.states.map(() => []);
             for (const b of DATA.blocks) {
@@ -326,7 +349,10 @@ public final class StructureHtmlWriter {
             img.src = ATLAS_URL;
 
             // ===== 相机 =====
-            let yaw = -0.7, pitch = 0.6, dist = maxDim * 1.9;
+            // 竖屏时水平视野更窄，初始距离相应拉远，保证整个结构能完整入画
+            const initAspect = (canvas.clientWidth || window.innerWidth || 1)
+                / (canvas.clientHeight || window.innerHeight || 1);
+            let yaw = -0.7, pitch = 0.6, dist = maxDim * Math.max(1.9, 1.25 / initAspect);
             const target = center.slice();
 
             // 自由视角：眼睛坐标 + 朝向角，与轨道相机来回切换
@@ -566,8 +592,10 @@ public final class StructureHtmlWriter {
 
             // ===== 交互 =====
             let dragging = 0, lastX = 0, lastY = 0, moved = 0;
+            let lastTouchTime = 0;
             canvas.addEventListener('contextmenu', e => e.preventDefault());
             canvas.addEventListener('mousedown', e => {
+              if (Date.now() - lastTouchTime < 700) return;
               if (mode === 'free') {
                 // 自由视角下点击只是抢回鼠标指针，不是拾取
                 if (!locked) lockPointer();
@@ -622,6 +650,101 @@ public final class StructureHtmlWriter {
               draw();
             }, {passive: false});
 
+            // ===== 触摸交互（移动端） =====
+            let touchCount = 0, tLastX = 0, tLastY = 0, tMoved = 0, tStartT = 0;
+            let tPinchDist = 0, tMidX = 0, tMidY = 0, tTapOkay = false;
+            function pinchInfo(e) {
+              const a = e.touches[0], b = e.touches[1];
+              return {
+                dist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY) || 1,
+                mx: (a.clientX + b.clientX) / 2,
+                my: (a.clientY + b.clientY) / 2
+              };
+            }
+            // 双指拖动平移取景中心（和右键拖动一致）
+            function panBy(dx, dy) {
+              const eye0 = orbitEye();
+              let fx = target[0] - eye0[0], fy0 = target[1] - eye0[1], fz = target[2] - eye0[2];
+              const fl = Math.hypot(fx, fy0, fz) || 1;
+              fx /= fl; fy0 /= fl; fz /= fl;
+              let rx = -fz, rz = fx;
+              const rl = Math.hypot(rx, rz) || 1;
+              rx /= rl; rz /= rl;
+              const scale = dist * 0.0016;
+              target[0] -= (rx * dx - fx * dy) * scale;
+              target[2] -= (rz * dx - fz * dy) * scale;
+            }
+            canvas.addEventListener('touchstart', e => {
+              e.preventDefault();
+              lastTouchTime = Date.now();
+              if (e.touches.length === 1) {
+                const t = e.touches[0];
+                touchCount = 1;
+                tLastX = t.clientX; tLastY = t.clientY;
+                tMoved = 0;
+                tStartT = performance.now();
+                tTapOkay = mode === 'orbit';
+              } else if (e.touches.length >= 2) {
+                touchCount = 2;
+                tTapOkay = false;
+                tMoved = 100;
+                const p = pinchInfo(e);
+                tPinchDist = p.dist; tMidX = p.mx; tMidY = p.my;
+              }
+            }, {passive: false});
+            canvas.addEventListener('touchmove', e => {
+              e.preventDefault();
+              lastTouchTime = Date.now();
+              if (e.touches.length === 1 && touchCount === 1) {
+                const t = e.touches[0];
+                const dx = t.clientX - tLastX, dy = t.clientY - tLastY;
+                tMoved += Math.abs(dx) + Math.abs(dy);
+                tLastX = t.clientX; tLastY = t.clientY;
+                if (mode === 'free') {
+                  fy -= dx * 0.004;
+                  fp = Math.max(-1.54, Math.min(1.54, fp - dy * 0.004));
+                } else {
+                  yaw -= dx * 0.008;
+                  pitch = Math.max(-1.5, Math.min(1.5, pitch + dy * 0.008));
+                }
+                draw();
+              } else if (e.touches.length >= 2 && mode === 'orbit') {
+                const p = pinchInfo(e);
+                if (tPinchDist > 0) {
+                  dist = Math.max(maxDim * 0.25, Math.min(maxDim * 8, dist * (tPinchDist / p.dist)));
+                }
+                const dx = p.mx - tMidX, dy = p.my - tMidY;
+                tPinchDist = p.dist; tMidX = p.mx; tMidY = p.my;
+                panBy(dx, dy);
+                draw();
+              }
+            }, {passive: false});
+            canvas.addEventListener('touchend', e => {
+              e.preventDefault();
+              lastTouchTime = Date.now();
+              if (e.touches.length === 0) {
+                // 单指轻点：拾取方块
+                if (tTapOkay && touchCount === 1 && tMoved < 12
+                        && performance.now() - tStartT < 500 && e.changedTouches.length > 0) {
+                  pick(e.changedTouches[0]);
+                }
+                touchCount = 0;
+                tTapOkay = false;
+              } else if (e.touches.length === 1) {
+                // 双指松开一指：继续用单指旋转，避免视角跳变
+                const t = e.touches[0];
+                touchCount = 1;
+                tLastX = t.clientX; tLastY = t.clientY;
+                tMoved = 100;
+                tTapOkay = false;
+              }
+            }, {passive: false});
+            canvas.addEventListener('touchcancel', e => {
+              touchCount = 0;
+              tTapOkay = false;
+            });
+            window.addEventListener('resize', () => draw());
+
             // ===== 自由视角切换 =====
             function lockPointer() {
               try {
@@ -644,6 +767,10 @@ public final class StructureHtmlWriter {
               noclip = !noclip;
               noclipBtn.textContent = noclip ? '穿墙：开' : '穿墙：关';
             });
+            if (isTouch) {
+              modeBtn.style.display = 'none';
+              noclipBtn.style.display = 'none';
+            }
             const speedLabel = document.getElementById('speedLabel');
             function updateSpeedLabel() {
               speedLabel.textContent = '速度 ' + flySpeed.toFixed(2) + '×（滚轮调节）';
