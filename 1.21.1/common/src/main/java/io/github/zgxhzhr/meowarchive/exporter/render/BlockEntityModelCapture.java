@@ -60,13 +60,25 @@ public final class BlockEntityModelCapture {
      * @return 录到的四边形；没有渲染器或一条都没录到时返回空表
      */
     public static List<Quad> capture(BlockState state, CompoundTag tag) {
+        if (state == null) {
+            return new ArrayList<>();
+        }
+        return capture(BlockIconRenderer.createBlockEntity(state, tag));
+    }
+
+    /**
+     * 录制世界里真实存在的方块实体：模组多方块机器（整座神社这类）的几何只有
+     * 真正的方块实体实例才画得出来，光靠状态 + NBT 复刻出来的副本往往缺运行态字段。
+     *
+     * <p>返回的顶点仍在方块局部空间（渲染器不接收世界平移），由调用方按方块坐标偏移。
+     *
+     * @param blockEntity 客户端世界里的方块实体，可为 null
+     * @return 录到的四边形；没有渲染器或一条都没录到时返回空表
+     */
+    public static List<Quad> capture(BlockEntity blockEntity) {
         List<Quad> out = new ArrayList<>();
         Minecraft mc = Minecraft.getInstance();
-        if (state == null || mc.level == null) {
-            return out;
-        }
-        BlockEntity blockEntity = BlockIconRenderer.createBlockEntity(state, tag);
-        if (blockEntity == null) {
+        if (blockEntity == null || mc.level == null) {
             return out;
         }
         BlockEntityRenderer<BlockEntity> renderer = dispatcherRenderer(blockEntity);
@@ -79,11 +91,18 @@ public final class BlockEntityModelCapture {
                     OverlayTexture.NO_OVERLAY);
         } catch (Throwable t) {
             // 模组渲染器可能依赖玩家/世界状态，出错就交给调用方退回静态模型
-            ExporterLog.LOG.debug("方块实体录制失败 {}: {}", blockEntity.getType(), t.toString());
+            if (FAILURES++ < 3) {
+                ExporterLog.LOG.info("方块实体录制失败 {}: {}", blockEntity.getType(), t.toString());
+            } else {
+                ExporterLog.LOG.debug("方块实体录制失败 {}: {}", blockEntity.getType(), t.toString());
+            }
             return out;
         }
         return recorder.build(out);
     }
+
+    /** 录制异常的计数，只把前几次提到 info，避免整片方块实体刷屏。 */
+    private static int FAILURES;
 
     @SuppressWarnings("unchecked")
     private static BlockEntityRenderer<BlockEntity> dispatcherRenderer(BlockEntity blockEntity) {

@@ -101,6 +101,7 @@ public final class MeowArchiveExporterNeoForge {
                 .installStarterWithMods((ns, mods) -> requestRecipeExport(ns));
         ExportService.get().tick();
         io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         triggerReiExportIfRequested();
         AutoExport.tick();
     }
@@ -109,6 +110,9 @@ public final class MeowArchiveExporterNeoForge {
         ExportService.get().onHudRender(event.getGuiGraphics());
         io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
                 .onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                .onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(event.getGuiGraphics());
         if (pendingExport && forceVanillaDelay > 0) {
             forceVanillaDelay--;
             return;

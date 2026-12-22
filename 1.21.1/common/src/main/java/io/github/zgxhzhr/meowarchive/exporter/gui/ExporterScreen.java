@@ -348,6 +348,16 @@ public final class ExporterScreen extends Screen {
             qualityButton.setTooltip(Tooltip.create(Component.literal("仅影响实体虚空拍照：每次换位置，减少残留影响")));
         }
 
+        // 选区导出：进游戏用喵呜机中键点两个角点，导出那块区域（多方块机器）
+        WoodButton selectionButton = addRenderableWidget(new WoodButton(
+                contentRight - 96, panelY + 7, 96, 15,
+                Component.literal("选区导出…"), () -> {
+            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.begin();
+            Minecraft.getInstance().setScreen(null);
+        }));
+        selectionButton.setTooltip(Tooltip.create(Component.literal(
+                "手持喵呜机中键点两个角点，右键确认；直接读取存档区域，可导出模组多方块机器")));
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;

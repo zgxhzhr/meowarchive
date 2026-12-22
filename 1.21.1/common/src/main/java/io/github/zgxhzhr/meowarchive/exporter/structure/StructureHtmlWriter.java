@@ -181,6 +181,8 @@ public final class StructureHtmlWriter {
 
             let instances = DATA.states.map(() => []);
             for (const b of DATA.blocks) {
+              // b[4] = 1：这个格子的几何已经单独录制在 extra 里，别再铺一遍状态模型
+              if (b[4]) continue;
               instances[b[3]].push(b[0], b[1], b[2]);
             }
             // 体素索引：用于点击拾取
@@ -237,9 +239,7 @@ public final class StructureHtmlWriter {
             };
 
             // 每个状态一套几何 + 一份实例坐标
-            const meshes = [];
-            for (let i = 0; i < DATA.states.length; i++) {
-              const q = DATA.states[i].q;
+            function makeMesh(q, offsets) {
               const n = q.length / 23;
               const pos = new Float32Array(n * 12);
               const uv = new Float32Array(n * 8);
@@ -266,7 +266,7 @@ public final class StructureHtmlWriter {
                 index[k * 6 + 4] = k * 4 + 2;
                 index[k * 6 + 5] = k * 4 + 3;
               }
-              const mesh = {count: n * 6, vao: gl.createVertexArray(), offsets: instances[i].length / 3};
+              const mesh = {count: n * 6, vao: gl.createVertexArray(), offsets: offsets.length / 3};
               gl.bindVertexArray(mesh.vao);
               bindAttr(loc.pos, pos, 3);
               bindAttr(loc.uv, uv, 2);
@@ -276,12 +276,27 @@ public final class StructureHtmlWriter {
               gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
               const offBuf = gl.createBuffer();
               gl.bindBuffer(gl.ARRAY_BUFFER, offBuf);
-              gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(instances[i]), gl.STATIC_DRAW);
+              gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(offsets), gl.STATIC_DRAW);
               gl.enableVertexAttribArray(loc.off);
               gl.vertexAttribPointer(loc.off, 3, gl.FLOAT, false, 0, 0);
               gl.vertexAttribDivisor(loc.off, 1);
               gl.bindVertexArray(null);
+              return mesh;
+            }
+
+            const meshes = [];
+            for (let i = 0; i < DATA.states.length; i++) {
+              const mesh = makeMesh(DATA.states[i].q, instances[i]);
+              mesh.translucent = !!DATA.states[i].translucent;
               meshes.push(mesh);
+            }
+            // 方块实体单独录到的几何：坐标已是结构绝对坐标，一份实例固定在原点
+            const extraMeshes = [];
+            for (const group of [[DATA.extra, false], [DATA.extraAlpha, true]]) {
+              if (!group[0] || !group[0].length) continue;
+              const mesh = makeMesh(group[0], [0, 0, 0]);
+              mesh.translucent = group[1];
+              extraMeshes.push(mesh);
             }
 
             function bindAttr(location, data, size) {
@@ -516,11 +531,11 @@ public final class StructureHtmlWriter {
                 gl.uniform1f(loc.alpha, 1.0);
               }
               drawPass(false);
-              // 半透明：最后画，关掉深度写入
+              // 半透明：最后画，关掉深度写入；透视模式下也要一起变淡，别留一层实心壳
               gl.enable(gl.BLEND);
               gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
               gl.depthMask(false);
-              gl.uniform1f(loc.alpha, 1.0);
+              gl.uniform1f(loc.alpha, xray ? 0.22 : 1.0);
               drawPass(true);
               gl.depthMask(true);
               gl.disable(gl.BLEND);
@@ -528,11 +543,15 @@ public final class StructureHtmlWriter {
 
             function drawPass(translucent) {
               for (let i = 0; i < meshes.length; i++) {
-                if (!meshes[i].offsets || meshes[i].count === 0) continue;
-                if (!!DATA.states[i].translucent !== translucent) continue;
-                gl.bindVertexArray(meshes[i].vao);
-                gl.drawElementsInstanced(gl.TRIANGLES, meshes[i].count, gl.UNSIGNED_INT, 0,
-                    meshes[i].offsets);
+                const m = meshes[i];
+                if (!m.offsets || m.count === 0 || m.translucent !== translucent) continue;
+                gl.bindVertexArray(m.vao);
+                gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, m.offsets);
+              }
+              for (const m of extraMeshes) {
+                if (m.count === 0 || m.translucent !== translucent) continue;
+                gl.bindVertexArray(m.vao);
+                gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, 1);
               }
               gl.bindVertexArray(null);
             }

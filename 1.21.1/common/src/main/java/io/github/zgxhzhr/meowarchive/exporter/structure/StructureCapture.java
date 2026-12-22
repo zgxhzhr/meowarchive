@@ -655,6 +655,28 @@ public final class StructureCapture {
         return data;
     }
 
+    /**
+     * 直接从玩家所在维度读一块选区（多方块机器导出）。
+     *
+     * <p>不放置、不清空，只读；实体按与原点相对坐标记录，不参与清理。
+     * 覆盖模组多方块机器：读的是存档里真实存在的方块与方块实体，
+     * 不依赖 worldgen 结构注册表。必须在服务端线程调用。
+     */
+    public static StructureData captureRegion(ServerLevel level, ResourceLocation id,
+                                              BlockPos origin, int sx, int sy, int sz) {
+        if (sx <= 0 || sy <= 0 || sz <= 0) {
+            throw new IllegalStateException("选区尺寸非法：" + sx + "x" + sy + "x" + sz);
+        }
+        if ((long) sx * sy * sz > MAX_VOLUME) {
+            throw new IllegalStateException("选区过大（" + sx + "x" + sy + "x" + sz + "）");
+        }
+        StructureData data = new StructureData(id, sx, sy, sz);
+        // readRegion 会把这些实体登记成“可清理”，选区是真实世界，不能清理，所以只丢弃这份列表
+        List<Entity> present = new ArrayList<>();
+        readRegion(level, origin, sx, sy, sz, data, present);
+        return data;
+    }
+
     /** 读回放置区域：方块、方块实体、实体。 */
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities) {

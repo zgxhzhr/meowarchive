@@ -77,6 +77,14 @@ public final class StructureModelBuilder {
         final int h;
         /** 贴图里存在「半透明」像素（0 < alpha < 250），这类方块必须走半透明通道。 */
         final boolean semiTransparent;
+        /**
+         * 半透明像素占可见像素的比例足够高，才真的按混合通道画。
+         *
+         * <p>整机模型（神社这类）的贴图常常只有几百个抗锯齿边缘像素是半透明的，
+         * 其余全是不透明；只要有一个半透明像素就整批丢进「不写深度」的混合通道，
+         * 前后遮挡顺序全乱，会看到莫名其妙的黑洞和穿插。
+         */
+        final boolean blended;
         int x;
         int y;
 
@@ -84,19 +92,28 @@ public final class StructureModelBuilder {
             this.image = image;
             this.w = image.getWidth();
             this.h = image.getHeight();
-            this.semiTransparent = scanAlpha(image);
+            int[] counts = scanAlpha(image);
+            this.semiTransparent = counts[0] > 0;
+            this.blended = counts[0] * 8 >= counts[1];
         }
 
-        private static boolean scanAlpha(BufferedImage image) {
+        /** @return {半透明像素数, 可见像素数} */
+        private static int[] scanAlpha(BufferedImage image) {
+            int partial = 0;
+            int visible = 0;
             for (int y = 0; y < image.getHeight(); y++) {
                 for (int x = 0; x < image.getWidth(); x++) {
                     int alpha = (image.getRGB(x, y) >>> 24) & 0xFF;
-                    if (alpha > 0 && alpha < 250) {
-                        return true;
+                    if (alpha == 0) {
+                        continue;
+                    }
+                    visible++;
+                    if (alpha < 250) {
+                        partial++;
                     }
                 }
             }
-            return false;
+            return new int[]{partial, visible};
         }
     }
 
@@ -308,6 +325,16 @@ public final class StructureModelBuilder {
     }
 
     public static Result build(StructureData data) {
+        return build(data, null);
+    }
+
+    /**
+     * @param worldOrigin 选区在真实世界里的原点；非 null 时逐个读取客户端世界里真实的
+     *                    方块实体来录制几何（多方块机器整机渲染只有真实例画得出来），
+     *                    并把这些四边形作为「结构绝对坐标」写进 {@code extra}。
+     *                    结构导出（虚空放置）传 null，保持按状态共享几何。
+     */
+    public static Result build(StructureData data, BlockPos worldOrigin) {
         Minecraft mc = Minecraft.getInstance();
         BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
         BlockColors blockColors = mc.getBlockColors();
@@ -323,6 +350,12 @@ public final class StructureModelBuilder {
         }
 
         List<List<Quad>> stateQuads = new ArrayList<>();
+        // 真实方块实体录到的几何：坐标已经是结构绝对坐标，不能再按状态实例化
+        List<Quad> extraQuads = new ArrayList<>();
+        java.util.Set<Integer> hiddenCells = new java.util.HashSet<>();
+        if (worldOrigin != null) {
+            captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
+        }
         JsonArray statesJson = new JsonArray();
         for (int si = 0; si < data.states.size(); si++) {
             BlockState state = data.states.get(si);
@@ -346,7 +379,11 @@ public final class StructureModelBuilder {
                         // 模型没有四边形、录制也失败：流体（水/岩浆）用流体静止贴图拼立方体并着色；
                         // 旗帜/头颅这类不成块的整体走交叉竖面；其余交给方块实体渲染器
                         // 六面离屏渲染；都不行才退回粒子图标
-                        if (!appendFluidCube(quads, state, atlas)
+                        boolean live = worldOrigin != null && stateTags.containsKey(si);
+                        if (live) {
+                            // 选区导出：这种方块的几何由真实方块实体那段单独提供，
+                            // 编一个假外形只会多出一堆方块壳
+                        } else if (!appendFluidCube(quads, state, atlas)
                                 && !(prefersBillboard(state) && appendBillboard(quads, state,
                                         stateTags.get(si), atlas))
                                 && !appendBlockEntityCube(quads, state, stateTags.get(si), atlas)) {
@@ -397,11 +434,33 @@ public final class StructureModelBuilder {
             statesJson.get(i).getAsJsonObject().add("q", quadsJson);
         }
 
+        // 真实方块实体几何：绝对坐标，前端只画一份；按贴图是否半透明分两个通道
+        JsonArray extraJson = new JsonArray();
+        JsonArray extraAlphaJson = new JsonArray();
+        for (Quad quad : extraQuads) {
+            Sprite sprite = atlas.sprites.get(quad.sprite);
+            if (sprite == null) {
+                continue;
+            }
+            JsonArray target = sprite.blended ? extraAlphaJson : extraJson;
+            for (int v = 0; v < 4; v++) {
+                target.add(round(quad.xyz[v * 3]));
+                target.add(round(quad.xyz[v * 3 + 1]));
+                target.add(round(quad.xyz[v * 3 + 2]));
+                target.add(round((sprite.x + quad.uv[v * 2] * sprite.w) / atlasImage.getWidth()));
+                target.add(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h) / atlasImage.getHeight()));
+            }
+            target.add(round(quad.r));
+            target.add(round(quad.g));
+            target.add(round(quad.b));
+        }
+
         JsonArray blocksJson = new JsonArray();
         for (int y = 0; y < data.sizeY; y++) {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
-                    int state = data.cells[data.index(x, y, z)];
+                    int cell = data.index(x, y, z);
+                    int state = data.cells[cell];
                     if (state < 0) {
                         continue;
                     }
@@ -410,6 +469,10 @@ public final class StructureModelBuilder {
                     block.add(y);
                     block.add(z);
                     block.add(state);
+                    if (hiddenCells.contains(cell)) {
+                        // 这个格子的几何已经由真实方块实体单独录制，前端别再铺状态模型
+                        block.add(1);
+                    }
                     blocksJson.add(block);
                 }
             }
@@ -428,6 +491,10 @@ public final class StructureModelBuilder {
         root.add("atlas", atlasJson);
         root.add("states", statesJson);
         root.add("blocks", blocksJson);
+        if (!extraJson.isEmpty() || !extraAlphaJson.isEmpty()) {
+            root.add("extra", extraJson);
+            root.add("extraAlpha", extraAlphaJson);
+        }
 
         JsonObject blockEntities = new JsonObject();
         for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
@@ -463,6 +530,69 @@ public final class StructureModelBuilder {
             root.addProperty("terrainMissing", true);
         }
         return new Result(root, atlasImage);
+    }
+
+    /**
+     * 逐个读取选区里真实的方块实体，录下渲染器画出的几何，并换算到结构坐标系。
+     *
+     * <p>多方块机器（整座神社）的方块本身只有草和祭坛，外观全靠方块实体渲染器
+     * 在渲染阶段整机画出来；用「状态 + NBT 复刻一个副本」录制会缺运行态字段
+     * （例如祭坛的 IsRender），所以选区导出直接画世界里那一个真实例。
+     *
+     * @param hidden 录到几何的格子，前端不再按状态模型重复铺设
+     */
+    private static void captureLiveBlockEntities(StructureData data, BlockPos origin, Atlas atlas,
+                                                 List<Quad> out, java.util.Set<Integer> hidden) {
+        var level = Minecraft.getInstance().level;
+        if (level == null) {
+            return;
+        }
+        int captured = 0;
+        int empty = 0;
+        for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
+            int cell = entry.getKey();
+            if (cell < 0 || cell >= data.cells.length) {
+                continue;
+            }
+            int x = cell % data.sizeX;
+            int z = (cell / data.sizeX) % data.sizeZ;
+            int y = cell / (data.sizeX * data.sizeZ);
+            try {
+                var blockEntity = level.getBlockEntity(origin.offset(x, y, z));
+                List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.capture(blockEntity);
+                int added = 0;
+                for (BlockEntityModelCapture.Quad source : quads) {
+                    Quad quad = new Quad();
+                    for (int v = 0; v < 4; v++) {
+                        quad.xyz[v * 3] = source.xyz[v * 3] + x;
+                        quad.xyz[v * 3 + 1] = source.xyz[v * 3 + 1] + y;
+                        quad.xyz[v * 3 + 2] = source.xyz[v * 3 + 2] + z;
+                    }
+                    System.arraycopy(source.uv, 0, quad.uv, 0, quad.uv.length);
+                    int sprite = atlas.resolve(source.texture, quad.uv);
+                    if (sprite < 0) {
+                        continue;
+                    }
+                    quad.r = source.r;
+                    quad.g = source.g;
+                    quad.b = source.b;
+                    quad.sprite = sprite;
+                    out.add(quad);
+                    added++;
+                }
+                if (added > 0) {
+                    hidden.add(cell);
+                    captured++;
+                } else {
+                    empty++;
+                }
+            } catch (Throwable t) {
+                empty++;
+                ExporterLog.LOG.debug("选区方块实体录制失败 {}: {}", origin.offset(x, y, z), t.toString());
+            }
+        }
+        ExporterLog.LOG.info("选区方块实体录制：{} 个有几何，{} 个没有（共 {} 个方块实体，{} 条面片）",
+                captured, empty, data.blockEntities.size(), out.size());
     }
 
     private static void addAll(List<BakedQuad> out, List<BakedQuad> quads) {
