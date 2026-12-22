@@ -26,6 +26,8 @@ public final class ItemIconRenderer {
     private static final float BLOCK_GAIN = 1.3F;
     /** 线路一：原版 GUI 光照下立体方块偏暗，读回后按像素补 1.4 倍亮度，平面物品不受影响。 */
     private static final float LINE_ONE_BLOCK_GAIN = 1.4F;
+    /** 自定义物品渲染钩子要一个 RenderBlocks 实例；只用来给模组渲染器读方块模型。 */
+    private static final RenderBlocks CUSTOM_BLOCKS = new RenderBlocks();
 
     private ItemIconRenderer() {
     }
@@ -71,8 +73,14 @@ public final class ItemIconRenderer {
             // 不用 renderItemAndEffectIntoGUI：它会给附魔物品叠一层 glint，
             // 而 glint 的混合模式会把整块区域的目标 alpha 清零，离屏读回来就是全透明。
             // 静态图标只需要物品本体，跳过 glint 也更稳定。
-            RenderItem.getInstance().renderItemIntoGUI(mc.fontRenderer,
-                    mc.getTextureManager(), stack, 0, 0);
+            //
+            // 但 renderItemIntoGUI 不经过 Forge 的 INVENTORY 自定义渲染钩子，
+            // 全靠 IItemRenderer 画物品的模组（RotaryCraft 这类）会退化成缺失贴图。
+            // 所以先手动问一次钩子，返回 true 说明已经画好，才走原版图标。
+            if (!renderCustomInventoryItem(stack)) {
+                RenderItem.getInstance().renderItemIntoGUI(mc.fontRenderer,
+                        mc.getTextureManager(), stack, 0, 0);
+            }
             GL11.glPopMatrix();
 
             RenderHelper.disableStandardItemLighting();
@@ -109,6 +117,24 @@ public final class ItemIconRenderer {
             // 渲染器异常时可能让 Tessellator 停在绘制状态，之后的 HUD 绘制会抛 Already tesselating。
             EntityIconRenderer.resetTessellator();
             RenderUtil.restoreGuiState();
+        }
+    }
+
+    /**
+     * 让 Forge 的 INVENTORY 自定义渲染钩子先画一遍（模组 IItemRenderer 走的正是这条路）。
+     * 没有自定义渲染器时返回 false，调用方继续走原版图标。
+     */
+    private static boolean renderCustomInventoryItem(ItemStack stack) {
+        try {
+            if (net.minecraftforge.client.MinecraftForgeClient.getItemRenderer(stack,
+                    net.minecraftforge.client.IItemRenderer.ItemRenderType.INVENTORY) == null) {
+                return false;
+            }
+            return net.minecraftforge.client.ForgeHooksClient.renderInventoryItem(CUSTOM_BLOCKS,
+                    Minecraft.getMinecraft().getTextureManager(), stack, true, 0.0F, 0.0F, 0.0F);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("自定义物品渲染失败 {}: {}", stack.getItem(), t.toString());
+            return false;
         }
     }
 

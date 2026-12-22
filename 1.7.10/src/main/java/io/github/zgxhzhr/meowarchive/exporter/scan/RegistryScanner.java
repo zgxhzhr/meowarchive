@@ -911,7 +911,11 @@ public final class RegistryScanner {
                     }
                 }
                 if (!seen) {
-                    variants.add(stack.copy());
+                    // 变体只按 id + 损伤值区分：创造栏里带附魔/能量等 NBT 的栈不再单独成条，
+                    // 否则归档里会多出一批仅 NBT 不同的重复条目。
+                    ItemStack clean = stack.copy();
+                    clean.setTagCompound(null);
+                    variants.add(clean);
                 }
             }
         }

@@ -62,7 +62,7 @@ public final class BlockIconRenderer {
                 || (state.getBlock().getRenderType() == -1 && tileEntity == null)) {
             return null;
         }
-        PreviewAccess access = new PreviewAccess(mc.theWorld, state, pos);
+        PreviewAccess access = new PreviewAccess(mc.theWorld, state, pos, tileEntity);
         try {
             float pitch = clamp(options.pitch, -90.0F, 90.0F);
             float yaw = options.yaw + frontYaw(state.getBlock(),
@@ -317,16 +317,20 @@ public final class BlockIconRenderer {
         private final World world;
         private final IBlockState state;
         private final BlockPos origin;
+        /** 原点方块的方块实体：模组 ISBRH（管道、轴、机器）要靠它决定画什么。 */
+        private final TileEntity tileEntity;
 
-        private PreviewAccess(World world, IBlockState state, BlockPos origin) {
+        private PreviewAccess(World world, IBlockState state, BlockPos origin,
+                              TileEntity tileEntity) {
             this.world = world;
             this.state = state;
             this.origin = origin;
+            this.tileEntity = tileEntity;
         }
 
         @Override
         public TileEntity getTileEntity(BlockPos pos) {
-            return null;
+            return BlockPos.ORIGIN.equals(pos) ? tileEntity : null;
         }
 
         @Override

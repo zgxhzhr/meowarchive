@@ -54,7 +54,7 @@ public final class BlockIconRenderer {
         if (block.getRenderType() == -1 && tileEntity == null) {
             return null;
         }
-        PreviewAccess access = new PreviewAccess(mc.theWorld, block, metadata, x, z);
+        PreviewAccess access = new PreviewAccess(mc.theWorld, block, metadata, x, z, tileEntity);
         try {
             float pitch = clamp(options.pitch, -90.0F, 90.0F);
             float yaw = options.yaw + frontYaw(block, metadata);
@@ -307,13 +307,17 @@ public final class BlockIconRenderer {
         private final int metadata;
         private final int originX;
         private final int originZ;
+        /** 中心方块的方块实体：模组 ISBRH（管道、轴、机器）要靠它决定画什么。 */
+        private final TileEntity tileEntity;
 
-        private PreviewAccess(World world, Block block, int metadata, int originX, int originZ) {
+        private PreviewAccess(World world, Block block, int metadata, int originX, int originZ,
+                              TileEntity tileEntity) {
             this.world = world;
             this.block = block;
             this.metadata = metadata;
             this.originX = originX;
             this.originZ = originZ;
+            this.tileEntity = tileEntity;
         }
 
         private boolean center(int x, int y, int z) {
@@ -327,7 +331,7 @@ public final class BlockIconRenderer {
 
         @Override
         public TileEntity getTileEntity(int x, int y, int z) {
-            return null;
+            return center(x, y, z) ? tileEntity : null;
         }
 
         @Override
