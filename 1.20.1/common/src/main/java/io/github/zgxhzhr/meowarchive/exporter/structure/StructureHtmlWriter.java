@@ -451,11 +451,17 @@ public final class StructureHtmlWriter {
               }
             }
 
+            function cutPlane() {
+              return cutFraction >= 1 ? 1.0e9 : size[1] * cutFraction + 0.05;
+            }
+
             function solidAt(x, y, z) {
               const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
               if (ix < 0 || iy < 0 || iz < 0 || ix >= size[0] || iy >= size[1] || iz >= size[2]) {
                 return false;
               }
+              // 被层剖切隐藏的方块不再拦路，否则会在空气墙上卡住
+              if (iy + 0.5 > cutPlane()) return false;
               const st = grid[(iy * size[2] + iz) * size[0] + ix];
               if (st < 0) return false;
               // 水、玻璃这类半透明方块不挡路，否则会卡在池塘里
@@ -515,7 +521,7 @@ public final class StructureHtmlWriter {
               gl.uniformMatrix4fv(loc.vp, false, vp);
               // 满层时不裁切：模型覆盖层常比方块高一点点（如 y=4.0006），
               // 直接用 size[1] 当切面会把最顶上那层贴图整片丢掉
-              gl.uniform1f(loc.cut, cutFraction >= 1 ? 1.0e9 : size[1] * cutFraction + 0.05);
+              gl.uniform1f(loc.cut, cutPlane());
               gl.uniform1i(loc.tex, 0);
               gl.activeTexture(gl.TEXTURE0);
               gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -712,11 +718,14 @@ public final class StructureHtmlWriter {
               dir = [dir[0] / dl, dir[1] / dl, dir[2] / dl];
               const step = 0.08;
               const maxT = maxDim * 4;
+              const cutY = cutPlane();
               for (let t = 0; t < maxT; t += step) {
                 const x = Math.floor(p0[0] + dir[0] * t);
                 const y = Math.floor(p0[1] + dir[1] * t);
                 const z = Math.floor(p0[2] + dir[2] * t);
                 if (x < 0 || y < 0 || z < 0 || x >= size[0] || y >= size[1] || z >= size[2]) continue;
+                // 被层剖切隐藏的方块不参与拾取
+                if (y + 0.5 > cutY) continue;
                 const st = grid[(y * size[2] + z) * size[0] + x];
                 if (st >= 0) {
                   showBlock(x, y, z, st);
