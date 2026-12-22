@@ -114,6 +114,8 @@ public final class MeowArchiveExporterNeoForge {
         io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .installStarterWithMods((ns, mods) -> requestRecipeExport(ns));
         ExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         triggerReiExportIfRequested();
         AutoExport.tick();
         VoidEntityCapture.INSTANCE.onClientTick();
@@ -125,6 +127,11 @@ public final class MeowArchiveExporterNeoForge {
                 ResourceLocation.fromNamespaceAndPath(ModItems.MOD_ID, "export_hud"),
                 (graphics, deltaTracker) -> {
                     ExportService.get().onHudRender(graphics);
+                    io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                            .onHudRender(graphics);
+                    io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                            .onHudRender(graphics);
+                    io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(graphics);
                     recipeHud(graphics);
                 });
     }
@@ -136,7 +143,22 @@ public final class MeowArchiveExporterNeoForge {
         }).then(Commands.literal("entity").executes(context -> {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
             return 1;
-        })).then(Commands.literal("rei")
+        })).then(Commands.literal("structure")
+                .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(context -> {
+                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                    .getString(context, "namespace");
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().start(ns);
+                            if (err != null) {
+                                context.getSource().sendFailure(net.minecraft.network.chat
+                                        .Component.literal(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> net.minecraft.network.chat
+                                    .Component.literal("已开始结构导出：" + ns), false);
+                            return 1;
+                        }))).then(Commands.literal("rei")
                 .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
                         .executes(context -> {
                             String ns = com.mojang.brigadier.arguments.StringArgumentType

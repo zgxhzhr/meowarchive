@@ -48,21 +48,35 @@ public final class RegistryScanner {
                     continue;
                 }
                 ItemStack stack = new ItemStack(item);
-                Target t = Target.item(id, stack);
-                fillNames(t, lang, item.getDescriptionId(), stack::getHoverName);
-                if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
-                    // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
-                    String locKey = item.getDescriptionId();
-                    t.nameZh = locKey;
-                    t.nameEn = locKey;
+                if (mc.level == null) {
+                    ExporterLog.LOG.info("[变体] 当前没有世界，无法读取模组注册表，跳过 NBT 变体");
                 }
-                t.creativeTab = creativeTab(item, lang);
-                t.tags = net.minecraft.tags.ItemTags.getAllTags()
-                        .getMatchingTags(item)
-                        .stream()
-                        .map(ResourceLocation::toString)
-                        .collect(Collectors.joining(",", "[", "]"));
-                out.add(t);
+                List<ItemVariants.Variant> variants = ItemVariants.expand(stack,
+                        mc.level == null ? null : mc.level.registryAccess());
+                if (variants.size() > 1) {
+                    ExporterLog.LOG.info("NBT 变体 {}: {} 个", id, variants.size());
+                }
+                for (ItemVariants.Variant variant : variants) {
+                    ItemStack variantStack = variant.stack();
+                    ResourceLocation variantId = variant.label().isEmpty() ? id
+                            : new ResourceLocation(id.getNamespace(),
+                                    id.getPath() + "_" + variant.label());
+                    Target t = Target.item(variantId, variantStack);
+                    fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
+                    if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
+                        // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                        String locKey = item.getDescriptionId();
+                        t.nameZh = locKey;
+                        t.nameEn = locKey;
+                    }
+                    t.creativeTab = creativeTab(item, lang);
+                    t.tags = net.minecraft.tags.ItemTags.getAllTags()
+                            .getMatchingTags(item)
+                            .stream()
+                            .map(ResourceLocation::toString)
+                            .collect(Collectors.joining(",", "[", "]"));
+                    out.add(t);
+                }
             }
         }
         if (request.kinds.contains(Target.Kind.EFFECT)) {

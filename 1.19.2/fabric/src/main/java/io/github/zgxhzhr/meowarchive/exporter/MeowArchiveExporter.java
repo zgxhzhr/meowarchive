@@ -37,6 +37,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
             FabricRecipeExport.tick();
             AutoExport.tick();
             VoidEntityCapture.INSTANCE.onClientTick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         });
         WorldRenderEvents.BEFORE_ENTITIES.register(context ->
                 VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.BEFORE_ENTITIES));
@@ -46,6 +48,11 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
                 VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL));
         HudRenderCallback.EVENT.register((pose, tickDelta) -> {
             ExportService.get().onHudRender(pose);
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                    .onHudRender(pose);
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                    .onHudRender(pose);
+            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(pose);
             // 配方导出必须在帧内渲染，逐帧推进
             FabricRecipeExport.render(pose);
         });

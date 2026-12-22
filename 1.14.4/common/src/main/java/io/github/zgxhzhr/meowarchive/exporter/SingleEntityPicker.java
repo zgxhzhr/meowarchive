@@ -47,6 +47,10 @@ public final class SingleEntityPicker {
         if (mc.window == null) {
             return;
         }
+        // 选区模式优先：中键选角点、右键确认，此时不进入单方块/实体预览
+        if (SelectionMode.tick(mc)) {
+            return;
+        }
         boolean down = GLFW.glfwGetMouseButton(mc.window.getWindow(),
                 GLFW.GLFW_MOUSE_BUTTON_MIDDLE) == GLFW.GLFW_PRESS;
         boolean edge = down && !wasDown;

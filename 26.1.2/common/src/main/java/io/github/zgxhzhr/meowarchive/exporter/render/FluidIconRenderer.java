@@ -44,6 +44,11 @@ public final class FluidIconRenderer {
         done.accept(null);
     }
 
+    /** 读取流体静止贴图（结构预览拼流体立方体用）：首帧 → 缩放到目标尺寸 → 着色。 */
+    public static BufferedImage loadStillIcon(Identifier texture, int tint, int size) {
+        return loadTexture(texture, tint, size);
+    }
+
     /** 读取贴图：补全资源路径 → 取动画首帧 → 缩放到目标尺寸 → 着色。 */
     private static BufferedImage loadTexture(Identifier texture, int tint, int size) {
         if (texture == null) {

@@ -41,8 +41,14 @@ public final class ForgeClientEvents {
 
     private static void addOverlayLayers(AddGuiOverlayLayersEvent event) {
         // 1.21.5 的 HUD 换成分层绘制，追加一层用于推进导出任务
-        event.getLayeredDraw().add((graphics, deltaTracker) ->
-                ExportService.get().onHudRender(graphics));
+        event.getLayeredDraw().add((graphics, deltaTracker) -> {
+            ExportService.get().onHudRender(graphics);
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                    .onHudRender(graphics);
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                    .onHudRender(graphics);
+            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(graphics);
+        });
         // Forge 1.21.5 没有世界渲染阶段事件：把"世界已画完"转发给拍照实现的
         // 唯一可用时机是 HUD 首层（原版 HUD 绘制前）。该时机没有清屏点，
         // 读到不透明背景时拍照会判定失败并回退离屏渲染。
@@ -64,6 +70,8 @@ public final class ForgeClientEvents {
             return;
         }
         ExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         AutoExport.tick();
         VoidEntityCapture.INSTANCE.onClientTick();
     }
@@ -75,6 +83,21 @@ public final class ForgeClientEvents {
         }).then(Commands.literal("entity").executes(context -> {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
             return 1;
-        })));
+        })).then(Commands.literal("structure")
+                .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(context -> {
+                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                    .getString(context, "namespace");
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().start(ns);
+                            if (err != null) {
+                                context.getSource().sendFailure(net.minecraft.network.chat
+                                        .Component.literal(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> net.minecraft.network.chat
+                                    .Component.literal("已开始结构导出：" + ns), false);
+                            return 1;
+                        }))));
     }
 }

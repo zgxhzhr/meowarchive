@@ -35,8 +35,15 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
             ExportService.get().tick();
             AutoExport.tick();
             VoidEntityCapture.INSTANCE.onClientTick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         });
-        HudRenderCallback.EVENT.register(tickDelta -> ExportService.get().onHudRender());
+        HudRenderCallback.EVENT.register(tickDelta -> {
+            ExportService.get().onHudRender();
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().onHudRender();
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().onHudRender();
+            SelectionMode.render();
+        });
         ExportCommand.register();
         ExporterLog.LOG.info("Meow Archive Exporter ready");
     }

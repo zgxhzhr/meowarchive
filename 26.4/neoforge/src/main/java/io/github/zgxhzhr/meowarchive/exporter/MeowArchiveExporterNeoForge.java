@@ -68,6 +68,8 @@ public final class MeowArchiveExporterNeoForge {
         io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .installStarterWithMods((ns, mods) -> requestRecipeExport(ns));
         ExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         triggerReiExportIfRequested();
         AutoExport.tick();
         VoidEntityCapture.INSTANCE.onClientTick();
@@ -113,6 +115,11 @@ public final class MeowArchiveExporterNeoForge {
 
     private void renderGui(RenderGuiEvent.Post event) {
         ExportService.get().onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                .onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                .onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(event.getGuiGraphics());
         if (pendingExport && forceVanillaDelay > 0) {
             forceVanillaDelay--;
             return;
@@ -158,13 +165,31 @@ public final class MeowArchiveExporterNeoForge {
     }
 
     private void registerClientCommands(RegisterClientCommandsEvent event) {
-        event.getDispatcher().register(Commands.literal("meowarchive").executes(context -> {
+        var root = Commands.literal("meowarchive").executes(context -> {
             Minecraft.getInstance().gui.setScreen(new ExporterScreen());
             return 1;
-        }).then(Commands.literal("entity").executes(context -> {
+        });
+        root.then(Commands.literal("entity").executes(context -> {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
             return 1;
-        })).then(Commands.literal("rei")
+        }));
+        root.then(Commands.literal("structure")
+                .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(context -> {
+                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                    .getString(context, "namespace");
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().start(ns);
+                            if (err != null) {
+                                context.getSource().sendFailure(net.minecraft.network.chat
+                                        .Component.literal(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> net.minecraft.network.chat
+                                    .Component.literal("已开始结构导出：" + ns), false);
+                            return 1;
+                        })));
+        root.then(Commands.literal("rei")
                 .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
                         .executes(context -> {
                             String ns = com.mojang.brigadier.arguments.StringArgumentType
@@ -178,7 +203,8 @@ public final class MeowArchiveExporterNeoForge {
                                         .Component.literal("没有可用的配方导出提供方"));
                             }
                             return 1;
-                        }))));
+                        })));
+        event.getDispatcher().register(root);
     }
 
     private static boolean pendingExport;

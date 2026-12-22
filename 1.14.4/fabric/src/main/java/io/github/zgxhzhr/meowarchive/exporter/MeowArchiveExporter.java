@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
+import io.github.zgxhzhr.meowarchive.exporter.command.ExportCommand;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
@@ -34,7 +35,10 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
             ExportService.get().tick();
             AutoExport.tick();
             VoidEntityCapture.INSTANCE.onClientTick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         });
+        ExportCommand.register();
         // HUD 阶段渲染由 GuiMixin 触发（1.14.4 的 Fabric API 没有 HudRenderCallback）
         ExporterLog.LOG.info("Meow Archive Exporter ready");
     }

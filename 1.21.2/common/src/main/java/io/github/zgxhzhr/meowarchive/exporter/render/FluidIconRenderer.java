@@ -34,6 +34,11 @@ public final class FluidIconRenderer {
         return null;
     }
 
+    /** 结构里直接取流体静止贴图（只取首帧，不着色），用于非桶装流体方块。 */
+    public static BufferedImage loadStillIcon(ResourceLocation texture, int tint, int size) {
+        return loadTexture(texture, tint, size);
+    }
+
     /** 读取贴图：补全资源路径 → 取动画首帧 → 缩放到目标尺寸 → 着色。 */
     private static BufferedImage loadTexture(ResourceLocation texture, int tint, int size) {
         if (texture == null) {

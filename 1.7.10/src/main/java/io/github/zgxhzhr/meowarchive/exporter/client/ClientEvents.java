@@ -1,14 +1,19 @@
 package io.github.zgxhzhr.meowarchive.exporter.client;
 
+import io.github.zgxhzhr.meowarchive.exporter.SelectionMode;
 import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud;
 import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService;
+import io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
+import net.minecraft.client.Minecraft;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
@@ -31,12 +36,18 @@ public final class ClientEvents {
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.START) {
+            // 选区模式优先接管中键/右键，避免同时打开单方块预览或换掉手持物品
+            if (SelectionMode.tick(Minecraft.getMinecraft())) {
+                return;
+            }
             // 必须在原版处理鼠标点击（含中键选取方块）之前执行
             SingleEntityPicker.tick();
             VoidEntityCapture.INSTANCE.onClientTick();
             return;
         }
         AutoExport.tick();
+        StructureExportService.get().tick();
+        SelectionExportService.get().tick();
     }
 
     /** 虚空拍照需要服务端生成/清理实体，老版本没有统一调度 API，用 tick 队列执行。 */
@@ -63,5 +74,23 @@ public final class ClientEvents {
             return;
         }
         ExportService.get().onHudRender();
+        Minecraft mc = Minecraft.getMinecraft();
+        int scaledW = event.resolution.getScaledWidth();
+        int scaledH = event.resolution.getScaledHeight();
+        SelectionMode.render(mc, scaledW, scaledH);
+        if (mc.currentScreen == null) {
+            if (StructureExportService.get().isRunning()) {
+                StructureExportService structure = StructureExportService.get();
+                double fraction = structure.progressFraction();
+                ExportHud.draw(mc.fontRenderer, 4, 4, 260,
+                        "导出中：" + structure.currentLabel(), fraction,
+                        ExportHud.detail(structure.done(), structure.total(), fraction,
+                                structure.phaseText()));
+            } else if (SelectionExportService.get().isRunning()) {
+                SelectionExportService selection = SelectionExportService.get();
+                ExportHud.draw(mc.fontRenderer, 4, 4, 260, "选区导出中",
+                        selection.progressFraction(), selection.message());
+            }
+        }
     }
 }

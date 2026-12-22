@@ -1,0 +1,11 @@
+{
+  "type": "meowarchive:meow_terrain_nether",
+  "generator": {
+    "type": "minecraft:noise",
+    "biome_source": {
+      "type": "minecraft:multi_noise",
+      "preset": "minecraft:nether"
+    },
+    "settings": "minecraft:nether"
+  }
+}

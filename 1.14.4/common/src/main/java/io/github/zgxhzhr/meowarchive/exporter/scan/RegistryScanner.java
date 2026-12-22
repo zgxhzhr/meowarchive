@@ -53,17 +53,28 @@ public final class RegistryScanner {
                     continue;
                 }
                 ItemStack stack = new ItemStack(item);
-                Target t = Target.item(id, stack);
-                fillNames(t, lang, item.getDescriptionId(), stack::getHoverName);
-                if (t.nameZh.trim().isEmpty() && t.nameEn.trim().isEmpty()) {
-                    // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
-                    String locKey = item.getDescriptionId();
-                    t.nameZh = locKey;
-                    t.nameEn = locKey;
+                // 同一注册 ID 的不同 NBT 外观（杖端、药水、CustomModelData 等）各算一个物品
+                List<ItemVariants.Variant> variants = ItemVariants.expand(stack);
+                if (variants.size() > 1) {
+                    ExporterLog.LOG.info("NBT 变体 {}: {} 个", id, variants.size());
                 }
-                t.creativeTab = creativeTab(item, mc, lang);
-                t.tags = itemTags(item);
-                out.add(t);
+                for (ItemVariants.Variant variant : variants) {
+                    ItemStack variantStack = variant.stack();
+                    ResourceLocation variantId = variant.label().isEmpty()
+                            ? id
+                            : new ResourceLocation(id.getNamespace(), id.getPath() + "_" + variant.label());
+                    Target t = Target.item(variantId, variantStack);
+                    fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
+                    if (t.nameZh.trim().isEmpty() && t.nameEn.trim().isEmpty()) {
+                        // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                        String locKey = item.getDescriptionId();
+                        t.nameZh = locKey;
+                        t.nameEn = locKey;
+                    }
+                    t.creativeTab = creativeTab(item, mc, lang);
+                    t.tags = itemTags(item);
+                    out.add(t);
+                }
             }
         }
         if (request.kinds.contains(Target.Kind.EFFECT)) {

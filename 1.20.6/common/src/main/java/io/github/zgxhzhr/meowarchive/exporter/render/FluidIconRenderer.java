@@ -34,6 +34,11 @@ public final class FluidIconRenderer {
         return null;
     }
 
+    /** 读取流体贴图的首帧（带染色），供结构预览复用。 */
+    public static BufferedImage loadStillIcon(ResourceLocation texture, int tint, int size) {
+        return loadTexture(texture, tint, size);
+    }
+
     /** 读取贴图：补全资源路径 → 取动画首帧 → 缩放到目标尺寸 → 着色。 */
     private static BufferedImage loadTexture(ResourceLocation texture, int tint, int size) {
         if (texture == null) {

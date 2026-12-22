@@ -56,20 +56,45 @@ public final class MeowArchiveExporterNeoForge {
 
     private void clientTick(ClientTickEvent.Post event) {
         ExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         AutoExport.tick();
     }
 
     private void renderGui(RenderGuiEvent.Post event) {
         ExportService.get().onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                .onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                .onHudRender(event.getGuiGraphics());
+        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(event.getGuiGraphics());
     }
 
     private void registerClientCommands(RegisterClientCommandsEvent event) {
-        event.getDispatcher().register(Commands.literal("meowarchive").executes(context -> {
+        var root = Commands.literal("meowarchive").executes(context -> {
             Minecraft.getInstance().setScreen(new ExporterScreen());
             return 1;
-        }).then(Commands.literal("entity").executes(context -> {
+        });
+        root.then(Commands.literal("entity").executes(context -> {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
             return 1;
-        })));
+        }));
+        root.then(Commands.literal("structure")
+                .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(context -> {
+                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                    .getString(context, "namespace");
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().start(ns);
+                            if (err != null) {
+                                context.getSource().sendFailure(net.minecraft.network.chat
+                                        .Component.literal(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> net.minecraft.network.chat
+                                    .Component.literal("已开始结构导出：" + ns), false);
+                            return 1;
+                        })));
+        event.getDispatcher().register(root);
     }
 }

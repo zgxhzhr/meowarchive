@@ -17,7 +17,7 @@ public final class FluidIconRenderer {
     }
 
     /**
-     * 平面图标：优先静止贴图。1.21.11 的物品渲染只有异步管线（回读依赖后续帧提交），
+     * 平面图标：优先静止贴图。物品渲染只有异步管线（回读依赖后续帧提交），
      * 无法在这里同步回退到桶物品，缺贴图时返回 null，由调用方记为无可见模型。
      */
     public static BufferedImage renderFlat(Target target, int size) {
@@ -28,6 +28,11 @@ public final class FluidIconRenderer {
         }
         target.fluidStillIconSource = "";
         return null;
+    }
+
+    /** 结构预览用：直接取静止贴图首帧并按流体色着色，读不到返回 null。 */
+    public static BufferedImage loadStillIcon(Identifier texture, int tint, int size) {
+        return loadTexture(texture, tint, size);
     }
 
     /** 读取贴图：补全资源路径 → 取动画首帧 → 缩放到目标尺寸 → 着色。 */

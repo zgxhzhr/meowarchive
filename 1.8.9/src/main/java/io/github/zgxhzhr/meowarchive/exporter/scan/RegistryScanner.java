@@ -154,6 +154,7 @@ public final class RegistryScanner {
 
     private static void scanItems(ExportRequest request, LanguagePair lang, List<Target> out) {
         int startIndex = out.size();
+        Map<Target, String> suffixes = new java.util.IdentityHashMap<>();
         try {
             net.minecraftforge.fml.common.registry.FMLControlledNamespacedRegistry<Item> registry =
                     net.minecraftforge.fml.common.registry.GameData.getItemRegistry();
@@ -172,14 +173,25 @@ public final class RegistryScanner {
                     if (stack == null || stack.getItem() == null) {
                         continue;
                     }
-                    Target t = Target.item(id, stack);
-                    // 保留注册表原始大小写键，避免 ResourceLocation 把 domain 转小写后
-                    // 写出的 registerName 与游戏注册表（大小写敏感）不一致
-                    t.idKey = key;
-                    fillNames(t, lang, stack.getUnlocalizedName() + ".name");
-                    t.creativeTab = creativeTab(item);
-                    t.tags = oreDictNames(item);
-                    out.add(t);
+                    // 每条元数据子类型再扩展物品类里以静态/实例字段声明的 NBT 预设变体
+                    for (ItemVariants.Variant variant : ItemVariants.expand(stack)) {
+                        ItemStack variantStack = variant.stack();
+                        String label = variant.label();
+                        ResourceLocation variantId = label.isEmpty() ? id
+                                : new ResourceLocation(id.getResourceDomain(),
+                                        id.getResourcePath() + "_" + label);
+                        Target t = Target.item(variantId, variantStack);
+                        // 保留注册表原始大小写键，避免 ResourceLocation 把 domain 转小写后
+                        // 写出的 registerName 与游戏注册表（大小写敏感）不一致
+                        t.idKey = label.isEmpty() ? key : key + "_" + label;
+                        fillNames(t, lang, variantStack.getUnlocalizedName() + ".name");
+                        if (!label.isEmpty()) {
+                            suffixes.put(t, label);
+                        }
+                        t.creativeTab = creativeTab(item);
+                        t.tags = oreDictNames(item);
+                        out.add(t);
+                    }
                 }
             }
         } catch (Throwable e) {
@@ -193,6 +205,11 @@ public final class RegistryScanner {
                 String locKey = t.stack.getUnlocalizedName();
                 t.nameZh = locKey;
                 t.nameEn = locKey;
+            }
+            String label = suffixes.get(t);
+            if (label != null && !label.isEmpty()) {
+                t.nameZh = (t.nameZh + " (" + label + ")").trim();
+                t.nameEn = (t.nameEn + " (" + label + ")").trim();
             }
         }
     }

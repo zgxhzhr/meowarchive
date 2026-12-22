@@ -49,26 +49,40 @@ public final class RegistryScanner {
         LanguagePair lang = loadLanguages();
         List<Target> out = new ArrayList<>();
         if (request.kinds.contains(Target.Kind.ITEM)) {
+            if (mc.level == null) {
+                ExporterLog.LOG.info("[变体] 当前没有世界，无法读取模组注册表，跳过 NBT 变体");
+            }
             for (Item item : Registry.ITEM) {
                 ResourceLocation id = Registry.ITEM.getKey(item);
                 if (item == Items.AIR || !request.namespaces.contains(id.getNamespace())) {
                     continue;
                 }
                 ItemStack stack = new ItemStack(item);
-                Target t = Target.item(id, stack);
-                fillNames(t, lang, item.getDescriptionId(), stack::getHoverName);
-                if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
-                    // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
-                    String locKey = item.getDescriptionId();
-                    t.nameZh = locKey;
-                    t.nameEn = locKey;
+                List<ItemVariants.Variant> variants = ItemVariants.expand(stack,
+                        mc.level == null ? null : mc.level.registryAccess());
+                if (variants.size() > 1) {
+                    ExporterLog.LOG.info("NBT 变体 {}: {} 个", id, variants.size());
                 }
-                t.creativeTab = creativeTab(item, mc);
-                t.tags = stack.getTags()
-                        .map(TagKey::location)
-                        .map(ResourceLocation::toString)
-                        .collect(Collectors.joining(",", "[", "]"));
-                out.add(t);
+                for (ItemVariants.Variant variant : variants) {
+                    ItemStack variantStack = variant.stack();
+                    ResourceLocation variantId = variant.label().isEmpty() ? id
+                            : new ResourceLocation(id.getNamespace(),
+                                    id.getPath() + "_" + variant.label());
+                    Target t = Target.item(variantId, variantStack);
+                    fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
+                    if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
+                        // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                        String locKey = item.getDescriptionId();
+                        t.nameZh = locKey;
+                        t.nameEn = locKey;
+                    }
+                    t.creativeTab = creativeTab(item, mc);
+                    t.tags = variantStack.getTags()
+                            .map(TagKey::location)
+                            .map(ResourceLocation::toString)
+                            .collect(Collectors.joining(",", "[", "]"));
+                    out.add(t);
+                }
             }
         }
         if (request.kinds.contains(Target.Kind.EFFECT)) {

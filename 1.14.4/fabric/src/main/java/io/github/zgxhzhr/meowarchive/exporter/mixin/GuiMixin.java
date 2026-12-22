@@ -17,5 +17,8 @@ public class GuiMixin {
     @Inject(method = "render", at = @At("TAIL"))
     private void meowarchive$onHudRender(float partialTicks, CallbackInfo ci) {
         ExportService.get().onHudRender();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().onHudRender();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().onHudRender();
+        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render();
     }
 }

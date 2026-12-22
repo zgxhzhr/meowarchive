@@ -67,20 +67,31 @@ public final class RegistryScanner {
                 if (item == Items.AIR || id == null || !request.namespaces.contains(id.getNamespace())) {
                     continue;
                 }
-                // 1.13 的变体（药水、附魔书等）靠 NBT 区分，按创造栏逐条展开
+                // 1.13 的变体（药水、附魔书等）靠 NBT 区分，按创造栏逐条展开；
+                // 每条再扩展物品类里以静态字段声明的 NBT 预设变体
                 for (ItemStack stack : variants(item)) {
-                    Target t = Target.item(id, stack);
-                    fillNames(t, lang, stack.getTranslationKey(), stack::getDisplayName);
-                    if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
-                        // 中英文翻译都缺失时退化为本地化 key（item.namespace.path），避免 JSON 里名称为空
-                        String locKey = localizationKey(id, stack);
-                        t.nameZh = locKey;
-                        t.nameEn = locKey;
+                    for (ItemVariants.Variant variant : ItemVariants.expand(stack)) {
+                        ItemStack variantStack = variant.stack();
+                        ResourceLocation variantId = variant.label().isEmpty() ? id
+                                : new ResourceLocation(id.getNamespace(),
+                                        id.getPath() + "_" + variant.label());
+                        Target t = Target.item(variantId, variantStack);
+                        fillNames(t, lang, variantStack.getTranslationKey(), variantStack::getDisplayName);
+                        if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
+                            // 中英文翻译都缺失时退化为本地化 key（item.namespace.path），避免 JSON 里名称为空
+                            String locKey = localizationKey(variantId, variantStack);
+                            t.nameZh = locKey;
+                            t.nameEn = locKey;
+                        }
+                        if (!variant.label().isEmpty()) {
+                            t.nameZh = (t.nameZh + " (" + variant.label() + ")").trim();
+                            t.nameEn = (t.nameEn + " (" + variant.label() + ")").trim();
+                        }
+                        t.creativeTab = creativeTab(item);
+                        // 1.13 移除了矿物词典，改用标签体系；这里保持空列表以维持输出结构
+                        t.tags = "[]";
+                        out.add(t);
                     }
-                    t.creativeTab = creativeTab(item);
-                    // 1.13 移除了矿物词典，改用标签体系；这里保持空列表以维持输出结构
-                    t.tags = "[]";
-                    out.add(t);
                 }
             }
         }

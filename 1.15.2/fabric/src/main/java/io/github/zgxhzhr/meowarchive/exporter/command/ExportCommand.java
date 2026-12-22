@@ -1,10 +1,13 @@
 package io.github.zgxhzhr.meowarchive.exporter.command;
 
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.SelectionMode;
 import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.gui.ExporterScreen;
 import net.fabricmc.fabric.api.command.v1.CommandRegistrationCallback;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.TextComponent;
 
 /**
  * /meowarchive 与 /meowarchive entity。
@@ -27,6 +30,32 @@ public final class ExportCommand {
                         })
                         .then(Commands.literal("entity").executes(context -> {
                             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
+                            return 1;
+                        }))
+                        .then(Commands.literal("structure")
+                                .then(Commands.argument("namespace",
+                                                com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .executes(context -> {
+                                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                                    .getString(context, "namespace");
+                                            Minecraft.getInstance().execute(() -> {
+                                                String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                                        .StructureExportService.get().start(ns);
+                                                if (err != null) {
+                                                    ExporterLog.LOG.warn("结构导出启动失败：{}", err);
+                                                    Minecraft mc = Minecraft.getInstance();
+                                                    if (mc.player != null) {
+                                                        mc.player.displayClientMessage(
+                                                                new TextComponent(err), false);
+                                                    }
+                                                }
+                                            });
+                                            context.getSource().sendSuccess(
+                                                    new TextComponent("已开始结构导出：" + ns), false);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("selection").executes(context -> {
+                            Minecraft.getInstance().execute(SelectionMode::begin);
                             return 1;
                         }))));
     }

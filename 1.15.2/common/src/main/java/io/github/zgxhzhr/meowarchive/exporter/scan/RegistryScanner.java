@@ -63,11 +63,20 @@ public final class RegistryScanner {
                     continue;
                 }
                 ItemStack stack = new ItemStack(item);
-                Target t = Target.item(id, stack);
-                nameJobs.add(new NameJob(t, item.getDescriptionId(), stack::getHoverName));
-                t.creativeTab = creativeTab(item, mc, lang);
-                t.tags = itemTags(item);
-                out.add(t);
+                List<ItemVariants.Variant> variants = ItemVariants.expand(stack);
+                if (variants.size() > 1) {
+                    ExporterLog.LOG.info("NBT 变体 {}: {} 个", id, variants.size());
+                }
+                for (ItemVariants.Variant variant : variants) {
+                    ItemStack variantStack = variant.stack();
+                    ResourceLocation variantId = variant.label().isEmpty() ? id
+                            : new ResourceLocation(id.getNamespace(), id.getPath() + "_" + variant.label());
+                    Target t = Target.item(variantId, variantStack);
+                    nameJobs.add(new NameJob(t, item.getDescriptionId(), variantStack::getHoverName));
+                    t.creativeTab = creativeTab(item, mc, lang);
+                    t.tags = itemTags(item);
+                    out.add(t);
+                }
             }
         }
         if (request.kinds.contains(Target.Kind.EFFECT)) {

@@ -92,6 +92,73 @@ public final class BlockIconRenderer {
         }
     }
 
+    /**
+     * 六个正投影面之一：固定比例把方块铺满画布，供结构预览把六张图贴回同一个立方体。
+     *
+     * <p>与 {@link #render} 的差别是不做探测缩放：方块边界必须正好压在画布边界上，
+     * 否则六个面贴回去会露缝。朝向也不额外加 {@code frontYaw}，要的就是世界坐标轴对齐。
+     */
+    public static BufferedImage renderCubeFace(BlockState state, BlockPos pos, CompoundTag blockEntityTag,
+                                               int size, Direction face) {
+        if (state == null || face == null || size <= 0) {
+            return null;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return null;
+        }
+        BlockEntity blockEntity = createBlockEntity(state, blockEntityTag);
+        float yaw = 0.0F;
+        float pitch = 0.0F;
+        switch (face) {
+            case UP -> pitch = 90.0F;
+            case DOWN -> pitch = -90.0F;
+            case SOUTH -> yaw = 0.0F;
+            case WEST -> yaw = 90.0F;
+            case EAST -> yaw = -90.0F;
+            case NORTH -> yaw = 180.0F;
+        }
+        try {
+            return draw(state, pos, blockEntity, size, size / 2.0F, size / 2.0F, size, yaw, pitch,
+                    1.0F);
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("方块面渲染异常: " + state, t);
+            return null;
+        }
+    }
+
+    /**
+     * 立体饼图的单面（用于头像、旗帜这类不规则模型）：取景框是「方块 + 上方一格」，
+     * 因为旗帜的布料本身就是两格高，按一格取景会被裁成半截。
+     *
+     * <p>水平方向同样放宽到两格：方块占画面正中一半，方便反推坐标。
+     */
+    public static BufferedImage renderBillboardFace(BlockState state, BlockPos pos,
+                                                    CompoundTag blockEntityTag, int size, Direction face) {
+        if (state == null || face == null || size <= 0) {
+            return null;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return null;
+        }
+        BlockEntity blockEntity = createBlockEntity(state, blockEntityTag);
+        float yaw = switch (face) {
+            case SOUTH -> 0.0F;
+            case WEST -> 90.0F;
+            case EAST -> -90.0F;
+            case NORTH -> 180.0F;
+            default -> 0.0F;
+        };
+        try {
+            return draw(state, pos, blockEntity, size, size / 2.0F, size * 0.75F, size / 2.0F,
+                    yaw, 0.0F, 1.0F);
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("方块面渲染异常: " + state, t);
+            return null;
+        }
+    }
+
     private static BufferedImage draw(BlockState state, BlockPos pos, BlockEntity blockEntity,
                                       int size, float tx, float ty, float scale, float yaw,
                                       float pitch, float brightness) {
@@ -131,7 +198,10 @@ public final class BlockIconRenderer {
             pose.mulPose(Axis.XP.rotationDegrees(pitch));
             pose.translate(-0.5F, -0.5F, -0.5F);
 
-            if (state.getRenderShape() == RenderShape.MODEL) {
+            // 告示牌、箱子、床、旗帜这类方块的完整模型由方块实体渲染器负责，
+            // 这里再画一遍方块模型就会叠成两个方块
+            if (!isSpecialFullBlock(state) && !berDrawsWholeModel(state, blockEntity, mc)
+                    && state.getRenderShape() == RenderShape.MODEL) {
                 renderBlockModel(state, pos, pose, buffers, mc);
             }
             renderBlockEntity(blockEntity, pose, buffers, mc);
@@ -166,6 +236,47 @@ public final class BlockIconRenderer {
             }
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         }
+    }
+
+    /** 这些方块的完整模型由方块实体渲染器绘制，方块模型只应作为空占位。 */
+    private static boolean isSpecialFullBlock(BlockState state) {
+        return state.getBlock() instanceof net.minecraft.world.level.block.SignBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.AbstractBannerBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.BedBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.BellBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.AbstractChestBlock<?>
+                || state.getBlock() instanceof net.minecraft.world.level.block.ShulkerBoxBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.ConduitBlock
+                || state.getBlock() instanceof net.minecraft.world.level.block.AbstractSkullBlock;
+    }
+
+    /**
+     * 模组方块如果模型为空、又有方块实体渲染器，说明模型只是占位，
+     * 真正的外观由实体渲染器画。此时再走方块模型渲染会画重。
+     */
+    private static boolean berDrawsWholeModel(BlockState state, BlockEntity blockEntity,
+                                              Minecraft mc) {
+        if (blockEntity == null) {
+            return false;
+        }
+        if (mc.getBlockEntityRenderDispatcher().getRenderer(blockEntity) == null) {
+            return false;
+        }
+        BakedModel model = mc.getBlockRenderer().getBlockModel(state);
+        net.minecraft.util.RandomSource random = net.minecraft.util.RandomSource.create(42L);
+        if (hasQuads(model.getQuads(state, null, random))) {
+            return false;
+        }
+        for (Direction direction : Direction.values()) {
+            if (hasQuads(model.getQuads(state, direction, random))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasQuads(java.util.List<net.minecraft.client.renderer.block.model.BakedQuad> quads) {
+        return quads != null && !quads.isEmpty();
     }
 
     /**
@@ -213,7 +324,7 @@ public final class BlockIconRenderer {
     }
 
     /** 按方块状态找到对应的方块实体类型并复制一份，再把现场 NBT 灌进去。 */
-    private static BlockEntity createBlockEntity(BlockState state, CompoundTag tag) {
+    public static BlockEntity createBlockEntity(BlockState state, CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
             return null;

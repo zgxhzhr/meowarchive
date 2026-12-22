@@ -74,19 +74,30 @@ public final class RegistryScanner {
                 if (item == Items.AIR || id == null || !request.namespaces.contains(id.getResourceDomain())) {
                     continue;
                 }
-                // 1.12 的元数据子类型（羊毛颜色等）按创造栏逐条展开
+                // 1.12 的元数据子类型（羊毛颜色等）按创造栏逐条展开；
+                // 每条再扩展物品类里以静态字段声明的 NBT 预设变体（1.12 没有组件系统）
                 for (ItemStack stack : variants(item)) {
-                    Target t = Target.item(id, stack);
-                    fillNames(t, lang, item.getUnlocalizedName(), stack::getDisplayName);
-                    if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
-                        // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
-                        String locKey = item.getUnlocalizedName();
-                        t.nameZh = locKey;
-                        t.nameEn = locKey;
+                    for (ItemVariants.Variant variant : ItemVariants.expand(stack)) {
+                        ItemStack variantStack = variant.stack();
+                        ResourceLocation variantId = variant.label().isEmpty() ? id
+                                : new ResourceLocation(id.getResourceDomain(),
+                                        id.getResourcePath() + "_" + variant.label());
+                        Target t = Target.item(variantId, variantStack);
+                        fillNames(t, lang, item.getUnlocalizedName(), variantStack::getDisplayName);
+                        if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
+                            // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                            String locKey = item.getUnlocalizedName();
+                            t.nameZh = locKey;
+                            t.nameEn = locKey;
+                        }
+                        if (!variant.label().isEmpty()) {
+                            t.nameZh = (t.nameZh + " (" + variant.label() + ")").trim();
+                            t.nameEn = (t.nameEn + " (" + variant.label() + ")").trim();
+                        }
+                        t.creativeTab = creativeTab(item);
+                        t.tags = oreDictNames(item);
+                        out.add(t);
                     }
-                    t.creativeTab = creativeTab(item);
-                    t.tags = oreDictNames(item);
-                    out.add(t);
                 }
             }
         }

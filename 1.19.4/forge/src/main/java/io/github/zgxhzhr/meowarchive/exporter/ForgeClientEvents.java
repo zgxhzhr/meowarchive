@@ -87,6 +87,8 @@ public final class ForgeClientEvents {
         io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi
                 .installStarterWithMods((ns, mods) -> requestRecipeExport(ns));
         ExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         triggerRecipeExportIfRequested();
         AutoExport.tick();
         VoidEntityCapture.INSTANCE.onClientTick();
@@ -94,6 +96,11 @@ public final class ForgeClientEvents {
 
     private static void renderGui(RenderGuiEvent.Post event) {
         ExportService.get().onHudRender(event.getPoseStack());
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                .onHudRender(event.getPoseStack());
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                .onHudRender(event.getPoseStack());
+        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(event.getPoseStack());
         if (pendingExport && forceVanillaDelay > 0) {
             forceVanillaDelay--;
             return;
@@ -142,7 +149,28 @@ public final class ForgeClientEvents {
         }).then(Commands.literal("entity").executes(context -> {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
             return 1;
-        })).then(Commands.literal("recipes")
+        })).then(Commands.literal("structure")
+                .then(Commands.argument("namespace",
+                                com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(context -> {
+                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                    .getString(context, "namespace");
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().start(ns);
+                            if (err != null) {
+                                context.getSource().sendFailure(net.minecraft.network.chat
+                                        .Component.literal(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(net.minecraft.network.chat
+                                    .Component.literal("已开始结构导出：" + ns), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("selection").executes(context -> {
+                    io.github.zgxhzhr.meowarchive.exporter.SelectionMode.begin();
+                    return 1;
+                }))
+                .then(Commands.literal("recipes")
                 .then(Commands.argument("namespace",
                                 com.mojang.brigadier.arguments.StringArgumentType.word())
                         .executes(context -> {

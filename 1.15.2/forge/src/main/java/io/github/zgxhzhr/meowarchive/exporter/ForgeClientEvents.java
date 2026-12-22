@@ -47,6 +47,8 @@ public final class ForgeClientEvents {
         ExportService.get().tick();
         AutoExport.tick();
         VoidEntityCapture.INSTANCE.onClientTick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
     }
 
     /** 只检查“导出界面能列出的模组”；目标是这些之外的一律不管。 */
@@ -102,6 +104,9 @@ public final class ForgeClientEvents {
             return;
         }
         ExportService.get().onHudRender();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().onHudRender();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().onHudRender();
+        SelectionMode.render();
         if (forceVanillaDelay > 0) {
             // 约 3 秒等资源包重载完成，再开始导出
             forceVanillaDelay--;
@@ -201,6 +206,22 @@ public final class ForgeClientEvents {
         } else if ("/meowarchive entity".equals(text)) {
             event.setCanceled(true);
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
+        } else if ("/meowarchive selection".equals(text)) {
+            event.setCanceled(true);
+            Minecraft.getInstance().execute(SelectionMode::begin);
+        } else if (text.startsWith("/meowarchive structure ")) {
+            event.setCanceled(true);
+            String ns = text.substring("/meowarchive structure ".length()).trim();
+            if (ns.isEmpty()) {
+                return;
+            }
+            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                    .StructureExportService.get().start(ns);
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) {
+                mc.player.displayClientMessage(new StringTextComponent(
+                        err != null ? err : "已开始结构导出：" + ns), false);
+            }
         }
     }
 }

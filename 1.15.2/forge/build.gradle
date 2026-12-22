@@ -29,23 +29,34 @@ def transformCommon = tasks.register('transformCommonSources') {
                 simple << [parts[0], parts[1]]
             }
         }
-        fqn.sort { a, b -> b[0].length() <=> a[0].length() }
+        // 全名与简单名合成一条正则一趟替换，按长度从长到短排：
+        // 替换结果不会再被其它规则二次改写（StructureFeatureManager 与 StructureManager 这类不会串），
+        // 也不再依赖 Properties 的遍历顺序。
+        def replacements = new LinkedHashMap<String, String>()
+        fqn.sort { a, b -> b[0].length() <=> a[0].length() }.each { pair ->
+            replacements[pair[0]] = pair[1]
+        }
+        simple.sort { a, b -> b[0].length() <=> a[0].length() }.each { pair ->
+            replacements[pair[0]] = pair[1]
+        }
+        def alternatives = replacements.keySet().collect { java.util.regex.Pattern.quote(it) }.join('|')
+        // 边界卡住：否则 TextureAtlas 会误伤 TextureAtlasSprite
+        def pattern = java.util.regex.Pattern.compile('(?<![A-Za-z0-9_.])(?:' + alternatives + ')(?![A-Za-z0-9_])')
         def outDir = generatedCommon.get().asFile
         delete outDir
         def srcRoot = file('../common/src/main/java').toPath()
         fileTree('../common/src/main/java') { include '**/*.java' }.each { src ->
             def rel = srcRoot.relativize(src.toPath()).toString()
             def text = src.getText('UTF-8')
-            // 全名替换也要卡边界：否则 TextureAtlas 会误伤 TextureAtlasSprite
-            fqn.each { pair ->
-                text = text.replaceAll('(?<![A-Za-z0-9_.])' + java.util.regex.Pattern.quote(pair[0]) + '(?![A-Za-z0-9_])', pair[1])
+            def matcher = pattern.matcher(text)
+            def out = new StringBuilder()
+            while (matcher.find()) {
+                matcher.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(replacements[matcher.group()]))
             }
-            simple.each { pair ->
-                text = text.replaceAll('(?<![A-Za-z0-9_])' + java.util.regex.Pattern.quote(pair[0]) + '(?![A-Za-z0-9_])', pair[1])
-            }
+            matcher.appendTail(out)
             def target = new File(outDir, rel)
             target.parentFile.mkdirs()
-            target.setText(text, 'UTF-8')
+            target.setText(out.toString(), 'UTF-8')
         }
     }
 }

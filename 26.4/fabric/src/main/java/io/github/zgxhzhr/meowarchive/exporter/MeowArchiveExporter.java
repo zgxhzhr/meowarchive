@@ -33,6 +33,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
             ExportService.get().tick();
             AutoExport.tick();
             VoidEntityCapture.INSTANCE.onClientTick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
             FabricRecipeExport.onClientTick(client);
         });
         EntityCapture.install(VoidEntityCapture.INSTANCE);
@@ -41,6 +43,11 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
                 Identifier.fromNamespaceAndPath(ModItems.MOD_ID, "export_hud"),
                 graphics -> {
                     ExportService.get().onHudRender(graphics);
+                    io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                            .onHudRender(graphics);
+                    io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                            .onHudRender(graphics);
+                    io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(graphics);
                     FabricRecipeExport.onHudRender(graphics);
                 });
         ExportCommand.register();

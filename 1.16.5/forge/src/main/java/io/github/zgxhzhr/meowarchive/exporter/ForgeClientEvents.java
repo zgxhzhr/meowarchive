@@ -8,6 +8,7 @@ import io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.command.Commands;
 import net.minecraft.util.text.StringTextComponent;
+import net.minecraftforge.client.event.ClientChatEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
@@ -26,6 +27,7 @@ public final class ForgeClientEvents {
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientTick);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::renderGui);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::registerClientCommands);
+        MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientChat);
         // 虚空实体拍照后端：安装后实体图标导出走游戏内完整渲染
         io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture
                 .install(io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture.INSTANCE);
@@ -48,6 +50,8 @@ public final class ForgeClientEvents {
         ExportService.get().tick();
         AutoExport.tick();
         io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture.INSTANCE.onClientTick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
     }
 
     /** 只检查“导出界面能列出的模组”；目标是这些之外的一律不管。 */
@@ -94,6 +98,11 @@ public final class ForgeClientEvents {
             return;
         }
         ExportService.get().onHudRender(event.getMatrixStack());
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                .onHudRender(event.getMatrixStack());
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get()
+                .onHudRender(event.getMatrixStack());
+        SelectionMode.render(event.getMatrixStack());
         if (forceVanillaDelay > 0) {
             // 约 3 秒等资源包重载完成，再开始导出
             forceVanillaDelay--;
@@ -189,5 +198,29 @@ public final class ForgeClientEvents {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
             return 1;
         })));
+    }
+
+    private static void clientChat(ClientChatEvent event) {
+        String message = event.getMessage().trim();
+        if ("/meowarchive selection".equals(message)) {
+            event.setCanceled(true);
+            SelectionMode.begin();
+            return;
+        }
+        if (message.startsWith("/meowarchive structure ")) {
+            event.setCanceled(true);
+            String ns = message.substring("/meowarchive structure ".length()).trim();
+            if (ns.isEmpty()) {
+                return;
+            }
+            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                    .StructureExportService.get().start(ns);
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) {
+                mc.player.displayClientMessage(new StringTextComponent(
+                        err != null ? err : "已开始结构导出：" + ns), false);
+            }
+            return;
+        }
     }
 }

@@ -163,25 +163,41 @@ public final class RegistryScanner {
                     if (stack == null || stack.getItem() == null) {
                         continue;
                     }
-                    Target t = Target.item(id, stack);
-                    // 保留注册表原始大小写键，避免 ResourceLocation 把 domain 转小写后
-                    // 写出的 registerName 与游戏注册表（大小写敏感）不一致
-                    t.idKey = key;
-                    fillItemNames(t, lang, stack.getUnlocalizedName() + ".name", stack);
-                    if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
-                        // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
-                        String locKey = stack.getUnlocalizedName();
-                        t.nameZh = locKey;
-                        t.nameEn = locKey;
+                    // 每条元数据子类型再扩展物品类里以静态字段声明的 NBT 预设变体
+                    for (ItemVariants.Variant variant : ItemVariants.expand(stack)) {
+                        ItemStack variantStack = variant.stack();
+                        ResourceLocation variantId = variant.label().isEmpty() ? id
+                                : new ResourceLocation(id.getResourceDomain(),
+                                        id.getResourcePath() + "_" + variant.label());
+                        Target t = Target.item(variantId, variantStack);
+                        // 保留注册表原始大小写键，避免 ResourceLocation 把 domain 转小写后
+                        // 写出的 registerName 与游戏注册表（大小写敏感）不一致
+                        t.idKey = variant.label().isEmpty() ? key : variantKey(key, variant.label());
+                        fillItemNames(t, lang, variantStack.getUnlocalizedName() + ".name", variantStack);
+                        if (t.nameZh.isEmpty() && t.nameEn.isEmpty()) {
+                            // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
+                            String locKey = variantStack.getUnlocalizedName();
+                            t.nameZh = locKey;
+                            t.nameEn = locKey;
+                        }
+                        if (!variant.label().isEmpty()) {
+                            t.nameZh = (t.nameZh + " (" + variant.label() + ")").trim();
+                            t.nameEn = (t.nameEn + " (" + variant.label() + ")").trim();
+                        }
+                        t.creativeTab = creativeTab(item);
+                        t.tags = oreDictNames(item);
+                        out.add(t);
                     }
-                    t.creativeTab = creativeTab(item);
-                    t.tags = oreDictNames(item);
-                    out.add(t);
                 }
             }
         } catch (Throwable e) {
             ExporterLog.LOG.warn("扫描物品注册表失败: {}", e.toString());
         }
+    }
+
+    /** 变体的注册键：在原始大小写键的路径尾部追加 _<label>，保留 domain 原始大小写。 */
+    private static String variantKey(String key, String label) {
+        return key + "_" + label;
     }
 
     /**

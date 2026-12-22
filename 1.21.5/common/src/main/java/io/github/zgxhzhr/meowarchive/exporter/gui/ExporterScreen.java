@@ -13,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -47,6 +48,12 @@ public final class ExporterScreen extends Screen {
     private boolean entities = true;
     private boolean effects = true;
     private boolean fluids = true;
+    /** 结构导出：和四类图标并列的复选框，勾选后图标导完自动接着导结构。 */
+    private boolean structures;
+    /** 群系导出（含地形切片）。 */
+    private boolean biomes;
+    /** 维度导出（含地形切片）。 */
+    private boolean dimensions;
     private boolean size32 = true;
     private boolean size128 = true;
     private EntityRenderMode entityRenderMode = EntityRenderMode.CAPTURE;
@@ -58,6 +65,9 @@ public final class ExporterScreen extends Screen {
     private WoodButton entitiesButton;
     private WoodButton effectsButton;
     private WoodButton fluidsButton;
+    private WoodButton structuresButton;
+    private WoodButton biomesButton;
+    private WoodButton dimensionsButton;
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton captureButton;
@@ -179,15 +189,15 @@ public final class ExporterScreen extends Screen {
         voidQuality = ExporterConfig.get().voidCaptureQuality;
 
         // 右侧选项按可用高度压缩：大 GUI 缩放下固定 20px 行高会和底部状态/操作区重叠。
-        // 亮度滑条固定 22px，其余 9 行按剩余空间取 13~20px。
+        // 亮度滑条固定 22px，其余 10 行按剩余空间取 13~20px。
         int rowGap = height >= 340 ? 5 : 2;
         int sliderH = 22;
         int labelH = 10;
         int rowTop = contentTop + 13;
         int rowAvail = statusY - 6 - rowTop;
         int rowH = Math.max(10, Math.min(20,
-                (rowAvail - sliderH - labelH - 10 * rowGap) / 9));
-        tooSmall = rowAvail < 10 * 10 + 10 * 2 + sliderH + labelH;
+                (rowAvail - sliderH - labelH - 11 * rowGap) / 10));
+        tooSmall = rowAvail < 11 * 10 + 11 * 2 + sliderH + labelH;
         if (!tooSmall) {
             int y = rowTop;
             modeButton = addRenderableWidget(new WoodButton(rightX, y, rightW, rowH, modeLabel(), () -> {
@@ -265,6 +275,30 @@ public final class ExporterScreen extends Screen {
                     Minecraft.getInstance().setScreen(new TargetPickerScreen(this, pickerRequest()))));
             y += rowH + rowGap;
 
+            // 结构 / 群系 / 维度：三类内容导出，图标跑完依次执行
+            int third = (rightW - 16) / 3;
+            structuresButton = addRenderableWidget(new WoodButton(rightX, y, third, rowH,
+                    Component.literal("结构"), () -> {
+                structures = !structures;
+                structuresButton.setChecked(structures);
+            }).withCheckBox(structures));
+            biomesButton = addRenderableWidget(new WoodButton(rightX + third + 8, y, third, rowH,
+                    Component.literal("群系"), () -> {
+                biomes = !biomes;
+                biomesButton.setChecked(biomes);
+            }).withCheckBox(biomes));
+            dimensionsButton = addRenderableWidget(
+                    new WoodButton(rightX + (third + 8) * 2, y, third, rowH,
+                            Component.literal("维度"), () -> {
+                        dimensions = !dimensions;
+                        dimensionsButton.setChecked(dimensions);
+                    }).withCheckBox(dimensions));
+            biomesButton.setTooltip(Tooltip.create(Component.literal(
+                    "导出群系定义 + 一块真实地形切片（2×2 区块）")));
+            dimensionsButton.setTooltip(Tooltip.create(Component.literal(
+                    "导出维度定义 + 一块真实地形切片（2×2 区块）")));
+            y += rowH + rowGap;
+
             int resetW = 40;
             brightnessSlider = addRenderableWidget(new WoodSlider(rightX, y, rightW - resetW - 4,
                     Component.literal("图标亮度"), 0.5F, 3.0F, ExporterConfig.get().iconBrightness,
@@ -311,6 +345,16 @@ public final class ExporterScreen extends Screen {
                     Component.literal("质量优先"), () -> setVoidQuality(true))
                     .withCheckBox(voidQuality));
         }
+
+        // 选区导出：进游戏用喵呜机中键点两个角点，导出那块区域（多方块机器）
+        WoodButton selectionButton = addRenderableWidget(new WoodButton(
+                contentRight - 96, panelY + 7, 96, 15,
+                Component.literal("选区导出…"), () -> {
+            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.begin();
+            Minecraft.getInstance().setScreen(null);
+        }));
+        selectionButton.setTooltip(Tooltip.create(Component.literal(
+                "手持喵呜机中键点两个角点，右键确认；直接读取存档区域，可导出模组多方块机器")));
 
         int gap = 8;
         int closeW = 72;
@@ -367,11 +411,18 @@ public final class ExporterScreen extends Screen {
     }
 
     private void cancelExport() {
-        if (!ExportService.get().isRunning()) {
+        boolean structure = io.github.zgxhzhr.meowarchive.exporter.structure
+                .StructureExportService.get().isRunning();
+        if (!ExportService.get().isRunning() && !structure) {
             message = "当前没有进行中的导出";
             return;
         }
-        ExportService.get().cancel();
+        if (ExportService.get().isRunning()) {
+            ExportService.get().cancel();
+        }
+        if (structure) {
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().cancel();
+        }
         message = "正在中断导出…";
     }
 
@@ -415,20 +466,37 @@ public final class ExporterScreen extends Screen {
             message = "至少选择一个命名空间";
             return;
         }
-        if (!items && !entities && !effects && !fluids) {
+        if (!items && !entities && !effects && !fluids && !structures && !biomes && !dimensions) {
             message = "至少选择一种类型";
             return;
         }
         message = "";
         ExporterConfig.save();
-        String err = ExportService.get().start(baseRequest(mode));
-        if (err != null) {
-            message = err;
+        java.util.List<io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job> jobs =
+                new java.util.ArrayList<>();
+        if (structures) {
+            jobs.add(io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job.STRUCTURE);
+        }
+        if (biomes) {
+            jobs.add(io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job.BIOME);
+        }
+        if (dimensions) {
+            jobs.add(io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job.DIMENSION);
+        }
+        if (!jobs.isEmpty()) {
+            // 图标导出还在跑时会排队，跑完再依次开始
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                    .queueAfterIcons(selected, jobs);
+        }
+        if (items || entities || effects || fluids) {
+            String err = ExportService.get().start(baseRequest(mode));
+            if (err != null) {
+                message = err;
+            }
         }
     }
 
-    private ExportRequest baseRequest(ExportMode exportMode) {
-        ExportRequest request = new ExportRequest(exportMode);
+    private ExportRequest baseRequest(ExportMode exportMode) {        ExportRequest request = new ExportRequest(exportMode);
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
         request.namespaces.addAll(selected);
@@ -670,17 +738,21 @@ public final class ExporterScreen extends Screen {
 
     private void renderStatus(GuiGraphics graphics) {
         Font font = this.font;
+        int statusW = contentRight - contentLeft;
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService structure =
+                io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get();
+        if (structure.isRunning()) {
+            double fraction = structure.progressFraction();
+            ExportHud.draw(graphics, contentLeft, statusY, statusW,
+                    "导出中：" + structure.currentLabel(), fraction,
+                    ExportHud.detail(structure.done(), structure.total(), fraction, structure.phaseText()));
+            return;
+        }
         ExportService service = ExportService.get();
         if (service.isRunning()) {
-            String label = MeowArchiveStyle.clamp(font, "导出中：" + service.currentLabel(),
-                    contentRight - contentLeft);
-            graphics.drawString(font, label, contentLeft, statusY, MeowArchiveStyle.ACCENT, false);
-            int barW = contentRight - contentLeft;
-            graphics.fill(contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = (int) (barW * service.progressFraction());
-            graphics.fill(contentLeft, statusY + 11, contentLeft + filled, statusY + 17, 0xFFD0A060);
+            double fraction = service.progressFraction();
             String detail = service.done() + " / " + service.total()
-                    + "  " + String.format("%.2f%%", service.progressFraction() * 100.0);
+                    + "  " + String.format("%.2f%%", fraction * 100.0);
             String phase = io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport
                     .phaseLabel();
             if (!phase.isEmpty()) {
@@ -690,8 +762,8 @@ public final class ExporterScreen extends Screen {
             if (!log.isEmpty()) {
                 detail += " · " + log.get(log.size() - 1);
             }
-            graphics.drawString(font, MeowArchiveStyle.clamp(font, detail, contentRight - contentLeft),
-                    contentLeft, statusY + 20, MeowArchiveStyle.SUBTEXT_COLOR, false);
+            ExportHud.draw(graphics, contentLeft, statusY, statusW,
+                    "导出中：" + service.currentLabel(), fraction, detail);
             return;
         }
         String line;

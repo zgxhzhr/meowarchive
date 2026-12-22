@@ -52,6 +52,10 @@ public final class SingleEntityPicker {
         if (mc.getWindow() == null) {
             return;
         }
+        // 选区模式优先：中键选角点、右键确认，此时不进入单方块/实体预览
+        if (SelectionMode.tick(mc)) {
+            return;
+        }
         boolean down = middleDown();
         boolean edge = down && !wasDown;
         wasDown = down;

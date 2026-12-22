@@ -28,6 +28,17 @@ neoForge {
     }
 }
 
+// NeoForge 的 unsafe 依赖声明了 log4j 动态版本 2.11.+，离线环境没有版本列表缓存，
+// 固定到本地已缓存的 2.11.2，避免解析失败。
+configurations.configureEach {
+    resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == 'org.apache.logging.log4j'
+                && details.requested.version == '2.11.+') {
+            details.useVersion '2.11.2'
+        }
+    }
+}
+
 // WebP 编码支持（与 fabric/forge 一致）
 configurations { webpEmbed }
 dependencies {

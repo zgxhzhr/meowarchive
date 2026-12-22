@@ -1,0 +1,577 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.TextComponent;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+
+import java.io.BufferedWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * 结构导出编排：枚举模板 → 服务端放置/读取 → 客户端烘焙模型 → 落 HTML。
+ *
+ * <p>服务端工作通过 {@code server.submit} 异步跑，客户端每个 tick 检查一次结果，
+ * 不阻塞主线程；每个结构一帧，界面始终可用。
+ */
+public final class StructureExportService {
+    private static final StructureExportService INSTANCE = new StructureExportService();
+
+    private enum Phase {
+        IDLE, LIST, CAPTURE, BUILD
+    }
+
+    /** 三类导出任务：共用同一套抓取→烘焙→落盘流程，只是枚举源与输出目录不同。 */
+    public enum Job {
+        STRUCTURE("结构", "structures", "_structures"),
+        BIOME("群系", "biomes", "_biomes"),
+        DIMENSION("维度", "dimensions", "_dimensions");
+
+        public final String label;
+        /** 预览页与 json 落的子目录。 */
+        final String folder;
+        /** 汇总 jsonl 的后缀：<命名空间>_biomes.jsonl 之类。 */
+        final String suffix;
+
+        Job(String label, String folder, String suffix) {
+            this.label = label;
+            this.folder = folder;
+            this.suffix = suffix;
+        }
+    }
+
+    private static final class Task {
+        private final Job job;
+        private final String namespace;
+
+        Task(Job job, String namespace) {
+            this.job = job;
+            this.namespace = namespace;
+        }
+
+        Job job() {
+            return job;
+        }
+
+        String namespace() {
+            return namespace;
+        }
+    }
+
+    private Phase phase = Phase.IDLE;
+    private boolean running;
+    private boolean cancelRequested;
+    private Job job = Job.STRUCTURE;
+    private String namespace = "";
+    private CompletableFuture<List<ResourceLocation>> listFuture;
+    private CompletableFuture<StructureData> captureFuture;
+    private List<ResourceLocation> ids = new ArrayList<>();
+    /** true = 整体结构（worldgen/structure 展开），false = 裸模板（structures/*.nbt）。 */
+    private boolean wholeStructure = true;
+    private boolean fallbackTried;
+    /** 整体结构跑完后接着导出的「被追加进现有池子」的部件。 */
+    private final List<InjectedParts.Injection> injected = new ArrayList<>();
+    private boolean partMode;
+    private boolean partsTried;
+    private int index;
+    private String current = "";
+    private String message = "";
+    private final List<String> failures = new ArrayList<>();
+    private final List<String[]> written = new ArrayList<>();
+    private int doneCount;
+    private long startedAt;
+    private Path output;
+    private StructureData data;
+    /** 勾选结构/群系/维度导出时，等图标导出跑完再依次开始的任务队列。 */
+    private final ArrayDeque<Task> pending = new ArrayDeque<>();
+    /** 汇总 jsonl：逐条追加，不把整份结构表攒在内存里。 */
+    private BufferedWriter jsonl;
+    private static final com.google.gson.Gson GSON =
+            new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
+
+    private StructureExportService() {
+    }
+
+    public static StructureExportService get() {
+        return INSTANCE;
+    }
+
+    public synchronized boolean isRunning() {
+        return running;
+    }
+
+    public synchronized void cancel() {
+        cancelRequested = true;
+    }
+
+    /** 启动一次结构导出；返回错误信息，成功返回 null。 */
+    public synchronized String start(String ns) {
+        return start(Job.STRUCTURE, ns);
+    }
+
+    /** 启动一次指定类型的导出（结构 / 群系 / 维度）。 */
+    public synchronized String start(Job type, String ns) {
+        if (running) {
+            return "已有导出任务在运行";
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) {
+            return "请先进入一个世界";
+        }
+        if (mc.getSingleplayerServer() == null) {
+            return "结构导出需要单人游戏（借助集成服务器放置结构）";
+        }
+        if (ns == null || ns.trim().isEmpty()) {
+            return "请指定要导出的命名空间";
+        }
+        job = type;
+        namespace = ns;
+        running = true;
+        closeSummary();
+        cancelRequested = false;
+        phase = Phase.LIST;
+        listFuture = null;
+        captureFuture = null;
+        ids = new ArrayList<>();
+        wholeStructure = true;
+        fallbackTried = false;
+        injected.clear();
+        partMode = false;
+        partsTried = false;
+        written.clear();
+        failures.clear();
+        index = 0;
+        doneCount = 0;
+        current = "";
+        message = "正在枚举" + job.label + "…";
+        startedAt = System.currentTimeMillis();
+        output = ExporterConfig.get().outputPath();
+        ExporterLog.LOG.info("{}导出开始：{}", job.label, namespace);
+        return null;
+    }
+
+    /** 排队：图标导出结束后，按 jobs 的顺序把这些命名空间排成任务依次执行。 */
+    public synchronized void queueAfterIcons(Collection<String> namespaces, Collection<Job> jobs) {
+        pending.clear();
+        for (Job type : jobs) {
+            for (String ns : namespaces) {
+                pending.add(new Task(type, ns));
+            }
+        }
+    }
+
+    public synchronized void tick() {
+        if (!running) {
+            // 图标导出还在跑就等它跑完，再接着导结构
+            if (!pending.isEmpty() && !ExportService.get().isRunning()) {
+                Task next = pending.poll();
+                if (next != null) {
+                    String error = start(next.job(), next.namespace());
+                    if (error != null) {
+                        ExporterLog.LOG.warn("{}导出启动失败 {}: {}", next.job().label,
+                                next.namespace(), error);
+                    }
+                }
+            }
+            return;
+        }
+        if (cancelRequested) {
+            finish(job.label + "导出已中断（已完成 " + doneCount + " 个）");
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            finish("服务器已停止，结构导出中止");
+            return;
+        }
+        try {
+            if (phase == Phase.LIST) {
+                tickList(server);
+            } else if (phase == Phase.CAPTURE) {
+                tickCapture(server);
+            }
+            // BUILD 需要离屏渲染，挪到渲染阶段（onHudRender）做
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("{}导出异常", job.label, t);
+            finish(job.label + "导出失败：" + t.getMessage());
+        }
+    }
+
+    private void tickList(MinecraftServer server) {
+        if (listFuture == null) {
+            listFuture = server.submit(() -> {
+                List<ResourceLocation> listed;
+                if (job == Job.STRUCTURE) {
+                    listed = wholeStructure
+                            ? StructureCapture.listStructures(server, namespace)
+                            : StructureCapture.listTemplates(server, namespace);
+                } else if (job == Job.BIOME) {
+                    listed = WorldCapture.listBiomes(server, namespace);
+                } else {
+                    listed = WorldCapture.listDimensions(server, namespace);
+                }
+                if (job != Job.STRUCTURE) {
+                    return listed;
+                }
+                List<InjectedParts.Injection> found = InjectedParts.scan(server, namespace);
+                synchronized (injected) {
+                    injected.clear();
+                    injected.addAll(found);
+                }
+                for (InjectedParts.Injection injection : found) {
+                    ExporterLog.LOG.info("追加部件：{} +{} {}", injection.pool(),
+                            injection.count(), injection.template());
+                }
+                return listed;
+            });
+            return;
+        }
+        if (!listFuture.isDone()) {
+            return;
+        }
+        ids = listFuture.join();
+        listFuture = null;
+        if (ids.isEmpty()) {
+            if (job == Job.STRUCTURE && wholeStructure && !fallbackTried) {
+                // 没有 worldgen 定义的模组只能退回到裸模板
+                fallbackTried = true;
+                wholeStructure = false;
+                message = "没有整体结构定义，改用裸模板";
+                return;
+            }
+            finish("命名空间 " + namespace + " 里没有可导出的" + job.label);
+            return;
+        }
+        if (job == Job.STRUCTURE) {
+            message = wholeStructure ? "共 " + ids.size() + " 个整体结构"
+                    : "共 " + ids.size() + " 个裸模板";
+        } else if (job == Job.BIOME) {
+            message = "共 " + ids.size() + " 个群系";
+        } else {
+            message = "共 " + ids.size() + " 个维度";
+        }
+        phase = Phase.CAPTURE;
+    }
+
+    private void tickCapture(MinecraftServer server) {
+        if (index >= ids.size()) {
+            if (job != Job.STRUCTURE) {
+                finish(job.label + "导出完成：" + doneCount + " 个 → " + output);
+                return;
+            }
+            if (!partsTried) {
+                partsTried = true;
+                List<ResourceLocation> parts = new ArrayList<>();
+                synchronized (injected) {
+                    for (InjectedParts.Injection injection : injected) {
+                        if (!parts.contains(injection.template())) {
+                            parts.add(injection.template());
+                        }
+                    }
+                }
+                if (!parts.isEmpty()) {
+                    // 整体结构不动，追加件单独成页
+                    partMode = true;
+                    ids = parts;
+                    index = 0;
+                    message = "共 " + parts.size() + " 个追加部件";
+                    phase = Phase.CAPTURE;
+                    return;
+                }
+            }
+            finish(job.label + "导出完成：" + doneCount + " 个 → " + output);
+            return;
+        }
+        if (captureFuture == null) {
+            current = ids.get(index).toString();
+            ResourceLocation id = ids.get(index);
+            boolean whole = wholeStructure && !partMode;
+            captureFuture = server.submit(() -> {
+                if (job == Job.STRUCTURE) {
+                    return whole
+                            ? StructureCapture.captureStructure(server, id)
+                            : StructureCapture.captureTemplate(server, id);
+                }
+                if (job == Job.BIOME) {
+                    return WorldCapture.captureBiome(server, id);
+                }
+                return WorldCapture.captureDimension(server, id);
+            });
+            return;
+        }
+        if (!captureFuture.isDone()) {
+            return;
+        }
+        try {
+            data = captureFuture.join();
+            captureFuture = null;
+            phase = Phase.BUILD;
+        } catch (Throwable t) {
+            captureFuture = null;
+            failures.add(current + "：" + rootMessage(t));
+            ExporterLog.LOG.warn("{}抓取失败 {}: {}", job.label, current, rootMessage(t));
+            index++;
+            phase = Phase.CAPTURE;
+        }
+    }
+
+    private void tickBuild() throws Exception {
+        if (data == null) {
+            phase = Phase.CAPTURE;
+            return;
+        }
+        StructureData snapshot = data;
+        data = null;
+        try {
+            Path dir = output.resolve(namespace).resolve(job.folder);
+            Files.createDirectories(dir);
+            String rel = partMode
+                    ? "parts/" + snapshot.id.getNamespace() + "/"
+                            + snapshot.id.getPath().replace('/', '_') + ".html"
+                    : snapshot.id.getPath().replace('/', '_') + ".html";
+            String name = rel.substring(0, rel.length() - ".html".length());
+            Path html = dir.resolve(rel);
+            Files.createDirectories(html.getParent());
+            StructureModelBuilder.Result result = StructureModelBuilder.build(snapshot);
+            StructureHtmlWriter.write(html, dir.resolve(name + ".json"), result);
+            writeSummaryLine(snapshot, result);
+            // 图集单独落一份，贴图异常时可以直接看是哪几张
+            javax.imageio.ImageIO.write(result.atlas, "png",
+                    dir.resolve(name + "_atlas.png").toFile());
+            written.add(new String[]{rel, snapshot.id.toString(),
+                    snapshot.terrainMissing
+                            ? job.label + "定义（无地形样本）"
+                            : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
+                                    + " · " + snapshot.nonAirCount + " 方块"});
+            doneCount++;
+        } catch (Throwable t) {
+            failures.add(current + "：" + rootMessage(t));
+            ExporterLog.LOG.warn("{}写入失败 {}: {}", job.label, current, rootMessage(t));
+        }
+        index++;
+        phase = Phase.CAPTURE;
+        progressHint();
+    }
+
+    /**
+     * 追加一行汇总 jsonl：名称、英文名、注册名、类别，外加这份内容自身的 json。
+     *
+     * <p>逐条写盘，不缓存整张表；单条含内联图集，结构大时可能几 MB，
+     * 边生成边写能避免峰值内存翻倍。
+     */
+    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) {
+        try {
+            if (jsonl == null) {
+                // 和 _items.json / _entities.json 放在同一层，方便按命名空间整体取用
+                Path file = output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl");
+                Files.createDirectories(file.getParent());
+                jsonl = Files.newBufferedWriter(file, StandardCharsets.UTF_8);
+            }
+            com.google.gson.JsonObject line = new com.google.gson.JsonObject();
+            line.addProperty("name", localizedName(snapshot.id));
+            line.addProperty("Englishname", snapshot.id.getPath());
+            line.addProperty("registerName", snapshot.id.toString());
+            // 区分来源：整体结构 / 拼图结构 / 裸模板 / 附加部件 / 群系 / 维度
+            String kind = kindOf(snapshot);
+            line.addProperty("kind", kind);
+            line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
+            // 结构沿用 structure 键，群系与维度用 data，避免和方块体素混淆
+            line.add(job == Job.STRUCTURE ? "structure" : "data", result.json);
+            GSON.toJson(line, jsonl);
+            jsonl.write('\n');
+            jsonl.flush();
+        } catch (Exception e) {
+            ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
+        }
+    }
+
+    /** kind 的中文可读名，机器筛选用 kind，人看用 kindName。 */
+    private static final java.util.Map<String, String> KIND_NAMES = new java.util.HashMap<>();
+
+    static {
+        KIND_NAMES.put("structure", "结构");
+        KIND_NAMES.put("jigsaw", "拼图结构");
+        KIND_NAMES.put("template", "模板");
+        KIND_NAMES.put("part", "附加部件");
+        KIND_NAMES.put("biome", "群系");
+        KIND_NAMES.put("dimension", "维度");
+    }
+
+    /** 判定这一条属于哪一类：拼图结构、普通结构、裸模板、附加部件、群系、维度。 */
+    private String kindOf(StructureData snapshot) {
+        if (job == Job.BIOME) {
+            return "biome";
+        }
+        if (job == Job.DIMENSION) {
+            return "dimension";
+        }
+        if (partMode) {
+            return "part";
+        }
+        if (!wholeStructure) {
+            return "template";
+        }
+        // 1.15.2 没有带配置的结构注册表，按结构类判断拼图类结构
+        net.minecraft.world.level.levelgen.feature.StructureFeature<?> structure =
+                net.minecraft.core.Registry.STRUCTURE_FEATURE.get(snapshot.id);
+        if (structure != null) {
+            String name = structure.getClass().getSimpleName();
+            if (name.contains("Village") || name.contains("Outpost") || name.contains("Jigsaw")) {
+                return "jigsaw";
+            }
+        }
+        return "structure";
+    }
+
+    /**
+     * 官方译名：结构查 `structure.<路径>`，群系查 `biome.<命名空间>.<路径>`，
+     * 维度查 `dimension.<命名空间>.<路径>`；查不到退回路径。
+     */
+    private String localizedName(ResourceLocation id) {
+        String path = id.getPath();
+        String key;
+        if (job == Job.STRUCTURE) {
+            key = "structure." + path.replace('/', '.');
+        } else if (job == Job.BIOME) {
+            key = "biome." + id.getNamespace() + "." + path.replace('/', '.');
+        } else {
+            key = "dimension." + id.getNamespace() + "." + path.replace('/', '.');
+        }
+        try {
+            net.minecraft.locale.Language language = net.minecraft.locale.Language.getInstance();
+            if (!language.exists(key)) {
+                return path;
+            }
+            String value = language.getElement(key);
+            return value == null || value.equals(key) ? path : value;
+        } catch (Throwable t) {
+            return path;
+        }
+    }
+
+    private void closeSummary() {
+        if (jsonl == null) {
+            return;
+        }
+        try {
+            jsonl.close();
+        } catch (Exception e) {
+            ExporterLog.LOG.warn("汇总 jsonl 关闭失败: {}", e.toString());
+        }
+        jsonl = null;
+    }
+
+    /** 底栏/动作栏提示当前进度。 */
+    private void progressHint() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) {
+            return;
+        }
+        mc.player.displayClientMessage(new TextComponent(
+                job.label + "导出 " + doneCount + "/" + ids.size() + "：" + current), true);
+    }
+
+    private void finish(String text) {
+        closeSummary();
+        if (!written.isEmpty()) {
+            try {
+                Path dir = output.resolve(namespace).resolve(job.folder);
+                Files.createDirectories(dir);
+                StructureHtmlWriter.writeIndex(dir.resolve("index.html"), namespace,
+                        job.label, written);
+            } catch (Exception e) {
+                ExporterLog.LOG.warn("{}索引页写入失败: {}", job.label, e.toString());
+            }
+        }
+        message = text;
+        running = false;
+        phase = Phase.IDLE;
+        listFuture = null;
+        captureFuture = null;
+        ids = new ArrayList<>();
+        index = 0;
+        ExporterLog.LOG.info("{}导出结束：{}，失败 {} 个，耗时 {} ms", job.label, text,
+                failures.size(), System.currentTimeMillis() - startedAt);
+        for (String failure : failures) {
+            ExporterLog.LOG.warn("{}失败：{}", job.label, failure);
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) {
+            String suffix = failures.isEmpty() ? "" : "，失败 " + failures.size() + " 个";
+            mc.player.displayClientMessage(new TextComponent(text + suffix), false);
+        }
+    }
+
+    private static String rootMessage(Throwable t) {
+        Throwable cause = t;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause.getMessage() == null ? cause.toString() : cause.getMessage();
+    }
+
+    /** 进度 0~1，供界面状态栏与 HUD 共用。 */
+    public synchronized double progressFraction() {
+        int total = ids.size();
+        return total <= 0 ? 0 : Math.min(1.0, (double) index / total);
+    }
+
+    public synchronized int done() {
+        return doneCount;
+    }
+
+    public synchronized int total() {
+        return ids.size();
+    }
+
+    /** 当前正在处理的结构；还没轮到具体结构时退回阶段说明。 */
+    public synchronized String currentLabel() {
+        return current.isEmpty() ? message : current;
+    }
+
+    /** 状态栏里「· 」后面的阶段说明。 */
+    public synchronized String phaseText() {
+        return message;
+    }
+
+    /**
+     * 结构烘焙放在渲染阶段：方块实体渲染器要真的走一遍离屏绘制，
+     * 而在 tick 阶段读回的 framebuffer 是空的，只能在这一帧里做。
+     */
+    public synchronized void onHudRender() {
+        if (!running) {
+            return;
+        }
+        if (phase == Phase.BUILD) {
+            try {
+                tickBuild();
+            } catch (Throwable t) {
+                ExporterLog.LOG.error("结构导出异常", t);
+                finish("结构导出失败：" + t.getMessage());
+                return;
+            }
+            if (!running) {
+                return;
+            }
+        }
+        // 界面里已经画了同一条状态栏，别再叠一层 HUD
+        if (Minecraft.getInstance().screen != null) {
+            return;
+        }
+        double fraction = progressFraction();
+        ExportHud.draw(10, 10, 320, "导出中：" + currentLabel(), fraction,
+                ExportHud.detail(doneCount, ids.size(), fraction, message));
+    }
+}

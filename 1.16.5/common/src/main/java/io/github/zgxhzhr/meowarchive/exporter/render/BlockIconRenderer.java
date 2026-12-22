@@ -97,6 +97,104 @@ public final class BlockIconRenderer {
         }
     }
 
+    /**
+     * 六个正投影面之一：固定比例把方块铺满画布，供结构预览把六张图贴回同一个立方体。
+     *
+     * <p>与 {@link #render} 的差别是不做探测缩放：方块边界必须正好压在画布边界上，
+     * 否则六个面贴回去会露缝。朝向也不额外加 {@code frontYaw}，要的就是世界坐标轴对齐。
+     */
+    public static BufferedImage renderCubeFace(BlockState state, BlockPos pos, CompoundTag blockEntityTag,
+                                               int size, Direction face) {
+        if (state == null || face == null || size <= 0) {
+            return null;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return null;
+        }
+        BlockEntity blockEntity = createBlockEntity(state, pos, blockEntityTag);
+        float yaw = 0.0F;
+        float pitch = 0.0F;
+        switch (face) {
+            case UP:
+                pitch = 90.0F;
+                break;
+            case DOWN:
+                pitch = -90.0F;
+                break;
+            case SOUTH:
+                yaw = 0.0F;
+                break;
+            case WEST:
+                yaw = 90.0F;
+                break;
+            case EAST:
+                yaw = -90.0F;
+                break;
+            case NORTH:
+                yaw = 180.0F;
+                break;
+            default:
+                break;
+        }
+        try {
+            return draw(state, pos, blockEntity, size, size / 2.0F, size / 2.0F, size, yaw, pitch,
+                    1.0F);
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("方块面渲染异常: " + state, t);
+            return null;
+        }
+    }
+
+    /**
+     * 立体饼图的单面（用于头像、旗帜这类不规则模型）：取景框是「方块 + 上方一格」，
+     * 因为旗帜的布料本身就是两格高，按一格取景会被裁成半截。
+     *
+     * <p>水平方向同样放宽到两格：方块占画面正中一半，方便反推坐标。
+     */
+    public static BufferedImage renderBillboardFace(BlockState state, BlockPos pos,
+                                                    CompoundTag blockEntityTag, int size, Direction face) {
+        if (state == null || face == null || size <= 0) {
+            return null;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return null;
+        }
+        BlockEntity blockEntity = createBlockEntity(state, pos, blockEntityTag);
+        float yaw;
+        switch (face) {
+            case SOUTH:
+                yaw = 0.0F;
+                break;
+            case WEST:
+                yaw = 90.0F;
+                break;
+            case EAST:
+                yaw = -90.0F;
+                break;
+            case NORTH:
+                yaw = 180.0F;
+                break;
+            default:
+                yaw = 0.0F;
+                break;
+        }
+        try {
+            // 1.16.5 的 draw 里 ty 是 y 向上的坐标（等价于 1.17+ 的 size - ty）
+            return draw(state, pos, blockEntity, size, size / 2.0F, size * 0.25F, size / 2.0F,
+                    yaw, 0.0F, 1.0F);
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("方块面渲染异常: " + state, t);
+            return null;
+        }
+    }
+
+    /** 供其它渲染器按方块状态创建独立的方块实体（位置固定在原点，NBT 可选）。 */
+    public static BlockEntity createBlockEntity(BlockState state, CompoundTag tag) {
+        return createBlockEntity(state, BlockPos.ZERO, tag);
+    }
+
     private static BufferedImage draw(BlockState state, BlockPos pos, BlockEntity blockEntity,
                                       int size, float tx, float ty, float scale, float yaw,
                                       float pitch, float brightness) {

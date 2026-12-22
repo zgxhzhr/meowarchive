@@ -2,11 +2,16 @@ package io.github.zgxhzhr.meowarchive.exporter.client;
 
 import io.github.zgxhzhr.meowarchive.exporter.MeowArchive;
 import io.github.zgxhzhr.meowarchive.exporter.ModItems;
+import io.github.zgxhzhr.meowarchive.exporter.SelectionMode;
 import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
+import io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture;
+import io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService;
+import io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.model.ModelResourceLocation;
 import net.minecraftforge.client.event.ModelRegistryEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
@@ -41,11 +46,17 @@ public final class ClientEvents {
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.START) {
+            // 选区模式优先接管中键/右键，避免同时打开单方块预览或换掉手持物品
+            if (SelectionMode.tick(Minecraft.getMinecraft())) {
+                return;
+            }
             // 必须在原版处理中键选取方块之前，才能拦住创造模式的刷怪蛋
             SingleEntityPicker.tick();
             return;
         }
         AutoExport.tick();
+        StructureExportService.get().tick();
+        SelectionExportService.get().tick();
         VoidEntityCapture.INSTANCE.onClientTick();
     }
 
@@ -65,5 +76,23 @@ public final class ClientEvents {
             return;
         }
         ExportService.get().onHudRender();
+        Minecraft mc = Minecraft.getMinecraft();
+        int scaledW = event.getResolution().getScaledWidth();
+        int scaledH = event.getResolution().getScaledHeight();
+        SelectionMode.render(mc, scaledW, scaledH);
+        if (mc.currentScreen == null) {
+            if (StructureExportService.get().isRunning()) {
+                StructureExportService structure = StructureExportService.get();
+                double fraction = structure.progressFraction();
+                ExportHud.draw(mc.fontRenderer, 4, 4, 260,
+                        "导出中：" + structure.currentLabel(), fraction,
+                        ExportHud.detail(structure.done(), structure.total(), fraction,
+                                structure.phaseText()));
+            } else if (SelectionExportService.get().isRunning()) {
+                SelectionExportService selection = SelectionExportService.get();
+                ExportHud.draw(mc.fontRenderer, 4, 4, 260, "选区导出中",
+                        selection.progressFraction(), selection.message());
+            }
+        }
     }
 }

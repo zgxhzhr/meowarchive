@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.SelectionMode;
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientPlatform;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport;
@@ -11,6 +12,8 @@ import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi;
+import io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService;
+import io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.fluid.Fluid;
@@ -55,6 +58,9 @@ public final class ExporterScreen extends GuiScreen {
     private boolean entities = true;
     private boolean effects = true;
     private boolean fluids = true;
+    private boolean structures;
+    private boolean biomes;
+    private boolean dimensions;
     private boolean size32 = true;
     private boolean size128 = true;
     private int scroll;
@@ -64,6 +70,9 @@ public final class ExporterScreen extends GuiScreen {
     private WoodButton entitiesButton;
     private WoodButton effectsButton;
     private WoodButton fluidsButton;
+    private WoodButton structuresButton;
+    private WoodButton biomesButton;
+    private WoodButton dimensionsButton;
     private WoodButton size32Button;
     private WoodButton size128Button;
     private WoodButton vanillaItemButton;
@@ -277,6 +286,32 @@ public final class ExporterScreen extends GuiScreen {
         }).withCheckBox(voidQuality);
         addButton(qualityButton);
 
+        // 结构 / 群系 / 维度：三类内容导出，图标跑完依次执行
+        int third = (rightW - 16) / 3;
+        int structureY = voidModeY + 25;
+        structuresButton = new WoodButton(22, rightX, structureY, third, 20, "结构", () -> {
+            structures = !structures;
+            structuresButton.setChecked(structures);
+        }).withCheckBox(structures);
+        addButton(structuresButton);
+        biomesButton = new WoodButton(23, rightX + third + 8, structureY, third, 20, "群系", () -> {
+            biomes = !biomes;
+            biomesButton.setChecked(biomes);
+        }).withCheckBox(biomes);
+        addButton(biomesButton);
+        dimensionsButton = new WoodButton(24, rightX + (third + 8) * 2, structureY, third, 20,
+                "维度", () -> {
+            dimensions = !dimensions;
+            dimensionsButton.setChecked(dimensions);
+        }).withCheckBox(dimensions);
+        addButton(dimensionsButton);
+
+        // 选区导出：进游戏用喵呜机中键点两个角点，导出那块区域（多方块机器）
+        addButton(new WoodButton(25, contentRight - 96, panelY + 7, 96, 15, "选区导出…", () -> {
+            SelectionMode.begin();
+            mc.displayGuiScreen(null);
+        }));
+
         int gap = 8;
         int closeW = 72;
         int openW = 92;
@@ -360,14 +395,23 @@ public final class ExporterScreen extends GuiScreen {
     }
 
     private void cancelExport() {
+        boolean structure = StructureExportService.get().isRunning();
+        boolean selection = SelectionExportService.get().isRunning();
+        if (!ExportService.get().isRunning() && !structure && !selection) {
+            message = "当前没有进行中的导出";
+            return;
+        }
         if (ExportService.get().isRunning()) {
             ExportService.get().cancel();
-            message = "正在中断导出…";
         }
+        if (structure) {
+            StructureExportService.get().cancel();
+        }
+        message = "正在中断导出…";
     }
 
     private void start() {
-        if (ExportService.get().isRunning()) {
+        if (ExportService.get().isRunning() || StructureExportService.get().isRunning()) {
             message = "已有任务在运行";
             return;
         }
@@ -375,15 +419,32 @@ public final class ExporterScreen extends GuiScreen {
             message = "至少选择一个命名空间";
             return;
         }
-        if (!items && !entities && !effects && !fluids) {
+        if (!items && !entities && !effects && !fluids
+                && !structures && !biomes && !dimensions) {
             message = "至少选择一种类型";
             return;
         }
         message = "";
         ExporterConfig.save();
-        String err = ExportService.get().start(baseRequest(mode));
-        if (err != null) {
-            message = err;
+        List<StructureExportService.Job> jobs = new ArrayList<>();
+        if (structures) {
+            jobs.add(StructureExportService.Job.STRUCTURE);
+        }
+        if (biomes) {
+            jobs.add(StructureExportService.Job.BIOME);
+        }
+        if (dimensions) {
+            jobs.add(StructureExportService.Job.DIMENSION);
+        }
+        if (!jobs.isEmpty()) {
+            // 图标导出还在跑时会排队，跑完再依次开始
+            StructureExportService.get().queueAfterIcons(selected, jobs);
+        }
+        if (items || entities || effects || fluids) {
+            String err = ExportService.get().start(baseRequest(mode));
+            if (err != null) {
+                message = err;
+            }
         }
     }
 
@@ -696,6 +757,21 @@ public final class ExporterScreen extends GuiScreen {
 
     private void renderStatus() {
         ExportService service = ExportService.get();
+        StructureExportService structure = StructureExportService.get();
+        if (!service.isRunning() && structure.isRunning()) {
+            double fraction = structure.progressFraction();
+            ExportHud.draw(fontRenderer, contentLeft, statusY, contentRight - contentLeft,
+                    "导出中：" + structure.currentLabel(), fraction,
+                    ExportHud.detail(structure.done(), structure.total(), fraction,
+                            structure.phaseText()));
+            return;
+        }
+        if (!service.isRunning() && SelectionExportService.get().isRunning()) {
+            SelectionExportService selection = SelectionExportService.get();
+            ExportHud.draw(fontRenderer, contentLeft, statusY, contentRight - contentLeft,
+                    "选区导出中", selection.progressFraction(), selection.message());
+            return;
+        }
         if (service.isRunning()) {
             String label = MeowArchiveStyle.clamp(fontRenderer, "导出中：" + service.currentLabel(),
                     contentRight - contentLeft);

@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.client.itemgroup.FabricItemGroupBuilder;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
@@ -39,6 +40,8 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
             ExportService.get().tick();
             AutoExport.tick();
             VoidEntityCapture.INSTANCE.onClientTick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         });
         WorldRenderEvents.BEFORE_ENTITIES.register(context ->
                 VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.BEFORE_ENTITIES));
@@ -46,7 +49,12 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
                 VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_ENTITIES));
         WorldRenderEvents.LAST.register(context -> VoidEntityCapture.INSTANCE.onRenderStage(
                 VoidEntityCapture.Stage.AFTER_LEVEL, context.matrixStack(), context.tickDelta()));
-        HudRenderCallback.EVENT.register((pose, tickDelta) -> ExportService.get().onHudRender(pose));
+        HudRenderCallback.EVENT.register((pose, tickDelta) -> {
+            ExportService.get().onHudRender(pose);
+            io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().onHudRender(pose);
+            io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().onHudRender(pose);
+            SelectionMode.render(pose);
+        });
         ExporterLog.LOG.info("Meow Archive Exporter ready");
     }
 
@@ -69,7 +77,27 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
                                     .executes(context -> {
                                         SingleEntityPicker.openForCrosshair();
                                         return 1;
-                                    })));
+                                    }))
+                            .then(ClientCommandManager.literal("structure")
+                                    .then(ClientCommandManager.argument("namespace",
+                                                    com.mojang.brigadier.arguments.StringArgumentType.word())
+                                            .executes(context -> {
+                                                String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                                        .getString(context, "namespace");
+                                                String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                                        .StructureExportService.get().start(ns);
+                                                if (err != null) {
+                                                    context.getSource().sendError(new TextComponent(err));
+                                                    return 0;
+                                                }
+                                                context.getSource().sendFeedback(
+                                                        new TextComponent("已开始结构导出：" + ns));
+                                                return 1;
+                                            })))
+                            .then(ClientCommandManager.literal("selection").executes(context -> {
+                                SelectionMode.begin();
+                                return 1;
+                            })));
         } catch (Throwable t) {
             ExporterLog.LOG.warn("注册 /meowarchive 命令失败: {}", t.toString());
         }

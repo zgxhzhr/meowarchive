@@ -91,6 +91,8 @@ public final class ForgeClientEvents {
         triggerRecipeExportIfRequested();
         AutoExport.tick();
         VoidEntityCapture.INSTANCE.onClientTick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
     }
 
     private static void renderLevelStage(RenderLevelStageEvent event) {
@@ -115,6 +117,9 @@ public final class ForgeClientEvents {
         }
         PoseStack pose = event.getMatrixStack();
         ExportService.get().onHudRender(pose);
+        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().onHudRender(pose);
+        io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().onHudRender(pose);
+        SelectionMode.render(pose);
         if (pendingExport && forceVanillaDelay > 0) {
             forceVanillaDelay--;
             return;
@@ -160,6 +165,24 @@ public final class ForgeClientEvents {
             return 1;
         }).then(Commands.literal("entity").executes(context -> {
             Minecraft.getInstance().execute(SingleEntityPicker::openForCrosshair);
+            return 1;
+        })).then(Commands.literal("structure")
+                .then(Commands.argument("namespace",
+                                com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(context -> {
+                            String ns = com.mojang.brigadier.arguments.StringArgumentType
+                                    .getString(context, "namespace");
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().start(ns);
+                            if (err != null) {
+                                context.getSource().sendFailure(new TextComponent(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(
+                                    new TextComponent("已开始结构导出：" + ns), false);
+                            return 1;
+                        }))).then(Commands.literal("selection").executes(context -> {
+            SelectionMode.begin();
             return 1;
         })).then(Commands.literal("recipes")
                 .then(Commands.argument("namespace",
