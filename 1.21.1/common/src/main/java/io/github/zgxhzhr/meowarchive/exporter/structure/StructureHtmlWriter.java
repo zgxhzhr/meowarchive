@@ -154,21 +154,55 @@ public final class StructureHtmlWriter {
               #ent { position: fixed; right: 16px; bottom: 20px; max-width: 300px; padding: 8px 12px;
                      background: rgba(20, 24, 29, .9); border: 1px solid #2a323b; border-radius: 8px;
                      font-size: 11px; color: #9fb0c0; line-height: 1.6; display: none; }
+              #ent summary { cursor: pointer; color: #8ec2ff; font-weight: 600;
+                             list-style: none; outline: none; }
+              #ent summary::-webkit-details-marker { display: none; }
+              #ent summary::after { content: ' ▸'; color: #78828d; }
+              #ent[open] summary::after { content: ' ▾'; }
+              #ent #entList { margin-top: 4px; max-height: 150px; overflow: auto; }
+              #stick { position: fixed; left: 20px; bottom: calc(24px + env(safe-area-inset-bottom));
+                       width: 112px; height: 112px; border-radius: 50%; display: none;
+                       background: rgba(20, 24, 29, .5); border: 2px solid rgba(142, 194, 255, .35);
+                       touch-action: none; z-index: 2; }
+              #knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px;
+                      margin: -23px 0 0 -23px; border-radius: 50%; pointer-events: none;
+                      background: rgba(142, 194, 255, .55);
+                      border: 2px solid rgba(223, 230, 238, .75); }
               @media (max-width: 720px), (max-height: 520px) {
                 #hud { left: 8px; top: 8px; padding: 8px 10px; max-width: calc(100% - 16px);
-                       max-height: 36%; font-size: 12px; }
+                       max-height: 34%; font-size: 12px; }
                 #hud b { font-size: 13px; }
                 #panel { left: 8px; right: 8px; top: auto; width: auto; padding: 10px 12px;
-                         bottom: calc(96px + env(safe-area-inset-bottom)); max-height: 40%; }
-                #ent { left: 8px; right: 8px; bottom: calc(96px + env(safe-area-inset-bottom));
-                       max-width: none; max-height: 40%; overflow: auto; }
+                         bottom: calc(108px + env(safe-area-inset-bottom)); max-height: 40%; }
+                #ent { left: auto; right: 8px; bottom: calc(108px + env(safe-area-inset-bottom));
+                       max-width: 58%; max-height: 34%; overflow: auto; }
+                #ent #entList { max-height: 20vh; }
                 #bar { left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom));
                        transform: none; flex-wrap: wrap; justify-content: center; gap: 6px 10px;
                        padding: 8px 10px; border-radius: 16px; max-height: 38%; overflow: auto; }
                 #bar input[type=range] { width: min(36vw, 170px); min-height: 28px; }
                 #bar button { min-height: 34px; padding: 6px 12px; font-size: 13px;
                               border-radius: 17px; }
+                #stick { left: 12px; bottom: calc(108px + env(safe-area-inset-bottom)); }
                 #hud, #panel, #ent { touch-action: auto; -webkit-overflow-scrolling: touch; }
+              }
+              @media (orientation: landscape) and (max-height: 520px) {
+                #hud { max-width: 42%; max-height: 34%; font-size: 11px; line-height: 1.45;
+                       padding: 6px 9px; }
+                #hud b { font-size: 12px; }
+                #bar { left: auto; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
+                       transform: none; flex-wrap: nowrap; max-width: calc(100% - 132px);
+                       overflow-x: auto; padding: 6px 10px; gap: 6px 8px; border-radius: 14px; }
+                #bar input[type=range] { width: min(22vw, 120px); }
+                #bar button { min-height: 32px; padding: 5px 10px; font-size: 12px; }
+                #panel { left: auto; right: 8px; top: 8px; bottom: auto;
+                         width: min(300px, 42%); max-height: 42%; }
+                #ent { left: auto; right: 8px; top: auto;
+                       bottom: calc(58px + env(safe-area-inset-bottom));
+                       max-width: 44%; max-height: 32%; }
+                #stick { left: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
+                         width: 100px; height: 100px; }
+                #knob { width: 42px; height: 42px; margin: -21px 0 0 -21px; }
               }
             </style>
             </head>
@@ -176,7 +210,7 @@ public final class StructureHtmlWriter {
             <canvas id="view"></canvas>
             <div id="hud"></div>
             <div id="panel"><h2>方块</h2><pre id="panelBody"></pre></div>
-            <div id="ent"></div>
+            <details id="ent"><summary id="entHead"></summary><div id="entList"></div></details>
             <div id="bar">
               <button id="mode">轨道视角</button>
               <button id="xray" title="所有方块半透明显示，方便看穿建筑（不影响相机移动）">透视：关</button>
@@ -187,6 +221,7 @@ public final class StructureHtmlWriter {
               <label id="cutLabel">全部</label>
               <span id="stat" style="color:#78828d"></span>
             </div>
+            <div id="stick"><div id="knob"></div></div>
             <script>
             const DATA = __DATA__;
             const ATLAS_URL = DATA.atlasImage;
@@ -365,6 +400,8 @@ public final class StructureHtmlWriter {
             const keys = new Set();
             // 自由视角飞行速度倍率，滚轮调节
             let flySpeed = 1.0;
+            // 移动端自由视角虚拟摇杆
+            let joyId = null, joyActive = false, joyX = 0, joyY = 0;
 
             function mat4() { return new Float32Array(16); }
             function perspective(out, fovy, aspect, near, far) {
@@ -435,9 +472,9 @@ public final class StructureHtmlWriter {
                 fp = Math.asin(Math.max(-1, Math.min(1, dy)));
                 fy = Math.atan2(-dx, -dz);
                 mode = 'free';
-                modeBtn.textContent = '自由视角 · Esc 退出';
-                modeBtn.title = 'WASD 移动，空格/Shift 升降，鼠标环视，滚轮调速，Esc 回到轨道视角';
-                speedLabel.style.display = 'inline';
+                modeBtn.textContent = isTouch ? '自由视角' : '自由视角 · Esc 退出';
+                modeBtn.title = isTouch ? '拖动屏幕环视，左下摇杆移动' : 'WASD 移动，空格/Shift 升降，鼠标环视，滚轮调速，Esc 回到轨道视角';
+                speedLabel.style.display = isTouch ? 'none' : 'inline';
                 updateSpeedLabel();
               } else {
                 mode = 'orbit';
@@ -447,6 +484,7 @@ public final class StructureHtmlWriter {
                 modeBtn.title = '点击切换自由飞行视角';
                 speedLabel.style.display = 'none';
               }
+              updateStick();
               draw();
             }
 
@@ -462,8 +500,16 @@ public final class StructureHtmlWriter {
               if (keys.has('KeyA') || keys.has('ArrowLeft')) { mx -= rx; mz -= rz; }
               if (keys.has('Space')) my += 1;
               if (keys.has('ShiftLeft') || keys.has('ShiftRight')) my -= 1;
+              // 摇杆：向上推沿视线方向前进（抬头/低头时自然升降），左右为平移
+              if (joyActive) {
+                mx += d[0] * -joyY + rx * joyX;
+                my += d[1] * -joyY;
+                mz += d[2] * -joyY + rz * joyX;
+              }
               const len = Math.hypot(mx, my, mz);
               if (len < 1e-4) return;
+              const analog = joyActive ? Math.min(1, len) : 1;
+              speed *= analog;
               const step = [mx / len * speed, my / len * speed, mz / len * speed];
               if (noclip) {
                 eye[0] += step[0]; eye[1] += step[1]; eye[2] += step[2];
@@ -510,7 +556,7 @@ public final class StructureHtmlWriter {
               if (mode !== 'free') return;
               moveFree(dt);
               draw();
-              if (keys.size > 0) {
+              if (keys.size > 0 || joyActive) {
                 rafId = requestAnimationFrame(frame);
               } else {
                 lastT = 0;
@@ -653,8 +699,14 @@ public final class StructureHtmlWriter {
             // ===== 触摸交互（移动端） =====
             let touchCount = 0, tLastX = 0, tLastY = 0, tMoved = 0, tStartT = 0;
             let tPinchDist = 0, tMidX = 0, tMidY = 0, tTapOkay = false;
-            function pinchInfo(e) {
-              const a = e.touches[0], b = e.touches[1];
+            // 只统计落在画布上的触点，避免左下摇杆的手指干扰视角手势
+            function canvasTouches(e) {
+              const out = [];
+              for (const t of e.touches) if (t.target === canvas) out.push(t);
+              return out;
+            }
+            function pinchInfo(list) {
+              const a = list[0], b = list[1];
               return {
                 dist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY) || 1,
                 mx: (a.clientX + b.clientX) / 2,
@@ -677,26 +729,28 @@ public final class StructureHtmlWriter {
             canvas.addEventListener('touchstart', e => {
               e.preventDefault();
               lastTouchTime = Date.now();
-              if (e.touches.length === 1) {
-                const t = e.touches[0];
+              const own = canvasTouches(e);
+              if (own.length === 1) {
+                const t = own[0];
                 touchCount = 1;
                 tLastX = t.clientX; tLastY = t.clientY;
                 tMoved = 0;
                 tStartT = performance.now();
                 tTapOkay = mode === 'orbit';
-              } else if (e.touches.length >= 2) {
+              } else if (own.length >= 2) {
                 touchCount = 2;
                 tTapOkay = false;
                 tMoved = 100;
-                const p = pinchInfo(e);
+                const p = pinchInfo(own);
                 tPinchDist = p.dist; tMidX = p.mx; tMidY = p.my;
               }
             }, {passive: false});
             canvas.addEventListener('touchmove', e => {
               e.preventDefault();
               lastTouchTime = Date.now();
-              if (e.touches.length === 1 && touchCount === 1) {
-                const t = e.touches[0];
+              const own = canvasTouches(e);
+              if (own.length === 1 && touchCount === 1) {
+                const t = own[0];
                 const dx = t.clientX - tLastX, dy = t.clientY - tLastY;
                 tMoved += Math.abs(dx) + Math.abs(dy);
                 tLastX = t.clientX; tLastY = t.clientY;
@@ -708,8 +762,8 @@ public final class StructureHtmlWriter {
                   pitch = Math.max(-1.5, Math.min(1.5, pitch + dy * 0.008));
                 }
                 draw();
-              } else if (e.touches.length >= 2 && mode === 'orbit') {
-                const p = pinchInfo(e);
+              } else if (own.length >= 2 && mode === 'orbit') {
+                const p = pinchInfo(own);
                 if (tPinchDist > 0) {
                   dist = Math.max(maxDim * 0.25, Math.min(maxDim * 8, dist * (tPinchDist / p.dist)));
                 }
@@ -722,17 +776,20 @@ public final class StructureHtmlWriter {
             canvas.addEventListener('touchend', e => {
               e.preventDefault();
               lastTouchTime = Date.now();
-              if (e.touches.length === 0) {
+              const own = canvasTouches(e);
+              if (own.length === 0) {
                 // 单指轻点：拾取方块
                 if (tTapOkay && touchCount === 1 && tMoved < 12
-                        && performance.now() - tStartT < 500 && e.changedTouches.length > 0) {
-                  pick(e.changedTouches[0]);
+                        && performance.now() - tStartT < 500) {
+                  for (const t of e.changedTouches) {
+                    if (t.target === canvas) { pick(t); break; }
+                  }
                 }
                 touchCount = 0;
                 tTapOkay = false;
-              } else if (e.touches.length === 1) {
+              } else if (own.length === 1) {
                 // 双指松开一指：继续用单指旋转，避免视角跳变
-                const t = e.touches[0];
+                const t = own[0];
                 touchCount = 1;
                 tLastX = t.clientX; tLastY = t.clientY;
                 tMoved = 100;
@@ -743,6 +800,53 @@ public final class StructureHtmlWriter {
               touchCount = 0;
               tTapOkay = false;
             });
+
+            // ===== 自由视角虚拟摇杆 =====
+            const stick = document.getElementById('stick');
+            const knob = document.getElementById('knob');
+            function resetJoy() {
+              joyId = null; joyActive = false; joyX = 0; joyY = 0;
+              knob.style.transform = '';
+            }
+            function updateStick() {
+              const show = isTouch && mode === 'free';
+              stick.style.display = show ? 'block' : 'none';
+              if (!show) resetJoy();
+            }
+            function setJoy(cx, cy) {
+              const rect = stick.getBoundingClientRect();
+              const ox = rect.left + rect.width / 2, oy = rect.top + rect.height / 2;
+              let dx = cx - ox, dy = cy - oy;
+              const max = rect.width * 0.34;
+              const len = Math.hypot(dx, dy);
+              if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+              joyX = dx / max; joyY = dy / max;
+              knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+            }
+            stick.addEventListener('touchstart', e => {
+              e.preventDefault();
+              if (joyId !== null) return;
+              const t = e.changedTouches[0];
+              joyId = t.identifier;
+              joyActive = true;
+              setJoy(t.clientX, t.clientY);
+              startMoveLoop();
+            }, {passive: false});
+            stick.addEventListener('touchmove', e => {
+              e.preventDefault();
+              for (const t of e.changedTouches) {
+                if (t.identifier === joyId) { setJoy(t.clientX, t.clientY); break; }
+              }
+              if (joyActive) startMoveLoop();
+            }, {passive: false});
+            function endJoy(e) {
+              e.preventDefault();
+              for (const t of e.changedTouches) {
+                if (t.identifier === joyId) { resetJoy(); break; }
+              }
+            }
+            stick.addEventListener('touchend', endJoy, {passive: false});
+            stick.addEventListener('touchcancel', endJoy, {passive: false});
             window.addEventListener('resize', () => draw());
 
             // ===== 自由视角切换 =====
@@ -767,10 +871,6 @@ public final class StructureHtmlWriter {
               noclip = !noclip;
               noclipBtn.textContent = noclip ? '穿墙：开' : '穿墙：关';
             });
-            if (isTouch) {
-              modeBtn.style.display = 'none';
-              noclipBtn.style.display = 'none';
-            }
             const speedLabel = document.getElementById('speedLabel');
             function updateSpeedLabel() {
               speedLabel.textContent = '速度 ' + flySpeed.toFixed(2) + '×（滚轮调节）';
@@ -781,7 +881,7 @@ public final class StructureHtmlWriter {
                 setMode('orbit');
               } else {
                 setMode('free');
-                lockPointer();
+                if (!isTouch) lockPointer();
               }
             });
             document.addEventListener('pointerlockchange', () => {
@@ -951,17 +1051,22 @@ public final class StructureHtmlWriter {
               const ent = DATA.entities || [];
               if (ent.length) {
                 const box = document.getElementById('ent');
-                let html = '<b style="color:#8ec2ff">结构内实体 ' + ent.length + '</b><br>';
+                const head = document.getElementById('entHead');
+                const list = document.getElementById('entList');
+                head.textContent = '结构内实体 ' + ent.length;
+                let html = '';
                 for (const e of ent.slice(0, 12)) {
-                  html += e.type + ' @ (' + e.pos[0] + ', ' + e.pos[1] + ', ' + e.pos[2] + ')<br>';
+                  html += escapeHtml(String(e.type)) + ' @ (' + e.pos[0] + ', ' + e.pos[1] + ', ' + e.pos[2] + ')<br>';
                 }
                 if (ent.length > 12) html += '…';
-                box.innerHTML = html;
+                list.innerHTML = html;
+                box.open = !isTouch;
                 box.style.display = 'block';
               }
             })();
 
             window.addEventListener('resize', draw);
+            updateStick();
             draw();
             </script>
             </body>
