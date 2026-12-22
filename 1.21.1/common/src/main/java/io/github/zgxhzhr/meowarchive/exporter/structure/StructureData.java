@@ -35,6 +35,18 @@ public final class StructureData {
     public com.google.gson.JsonObject colors;
     /** true = 没取到地形切片，只有元数据。 */
     public boolean terrainMissing;
+    /**
+     * 选区六个面紧邻外侧的非空气方块，去重后最多留几项就够提示用了。
+     *
+     * <p>多方块机器常常比肉眼选的框大一圈：顶盖、管道、贴墙的接口都在选框外面。
+     * 这些方块的位置只要不是空气，导出的外观就必然和游戏里不一样，
+     * 所以读选区时顺手记一下，导出结束时直接告诉用户该往哪个方向扩。
+     */
+    public final java.util.List<BlockState> borderStates = new java.util.ArrayList<>();
+    /** 六个面外侧的非空气方块总数。 */
+    public int borderCount;
+    /** 哪些面贴着方块：0..5 对应 {@code Direction.values()} 的顺序。 */
+    public final java.util.Set<Integer> borderFaces = new java.util.LinkedHashSet<>();
 
     public StructureData(ResourceLocation id, int sizeX, int sizeY, int sizeZ) {
         this.id = id;

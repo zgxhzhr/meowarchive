@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.state.BlockState;
 
 import javax.imageio.ImageIO;
 import java.nio.charset.StandardCharsets;
@@ -166,7 +167,46 @@ public final class SelectionExportService {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
             mc.player.displayClientMessage(Component.literal(message), false);
+            String hint = borderHint(snapshot);
+            if (hint != null) {
+                mc.player.displayClientMessage(Component.literal(hint), false);
+            }
         }
+    }
+
+    /**
+     * 选框外紧贴方块时的提示。
+     *
+     * <p>多方块机器常有一圈部件伸到选框外（顶盖、管道、接口），导出结果只含框内部分；
+     * 用户看不出来是「没选中」还是「没导出来」，所以这里明确说清方向。
+     */
+    private String borderHint(StructureData snapshot) {
+        if (snapshot.borderCount <= 0 || snapshot.borderFaces.isEmpty()) {
+            return null;
+        }
+        StringBuilder faces = new StringBuilder();
+        for (int face : snapshot.borderFaces) {
+            String label = switch (face) {
+                case 0 -> "西";
+                case 1 -> "东";
+                case 2 -> "下";
+                case 3 -> "上";
+                case 4 -> "北";
+                default -> "南";
+            };
+            if (faces.indexOf(label) < 0) {
+                faces.append(faces.isEmpty() ? "" : "/").append(label);
+            }
+        }
+        StringBuilder names = new StringBuilder();
+        for (BlockState state : snapshot.borderStates) {
+            if (names.length() > 0) {
+                names.append("、");
+            }
+            names.append(state.getBlock().getName().getString());
+        }
+        return "提示：选框" + faces + "侧紧贴 " + snapshot.borderCount + " 个框外方块（" + names
+                + "），机器外观可能不完整——需要的话把选区向" + faces + "各扩一格再导一次";
     }
 
     /** 追加汇总行：和结构 jsonl 同结构，kind 用 machine 区分。 */

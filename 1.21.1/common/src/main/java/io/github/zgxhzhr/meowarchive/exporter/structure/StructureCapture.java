@@ -674,7 +674,67 @@ public final class StructureCapture {
         // readRegion 会把这些实体登记成“可清理”，选区是真实世界，不能清理，所以只丢弃这份列表
         List<Entity> present = new ArrayList<>();
         readRegion(level, origin, sx, sy, sz, data, present);
+        scanBorder(level, origin, sx, sy, sz, data);
         return data;
+    }
+
+    /**
+     * 扫描选区六个面外侧一层，记录贴着选区的方块。
+     *
+     * <p>机器顶盖、管道、接口常伸到肉眼所选的框外面，导出时就「少一块」；
+     * 这里只做统计，不改变导出内容，供界面上提示用户扩一格。
+     */
+    private static void scanBorder(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                                   StructureData data) {
+        for (int face = 0; face < 6; face++) {
+            boolean found = false;
+            for (int i = 0; i < Math.max(1, planeSize(face, sx, sy, sz)); i++) {
+                int[] local = planeCell(face, i, sx, sy, sz);
+                BlockPos pos = origin.offset(local[0], local[1], local[2]);
+                BlockState state = level.getBlockState(pos);
+                if (!isMeaningful(state)) {
+                    continue;
+                }
+                found = true;
+                data.borderCount++;
+                if (data.borderStates.size() < 8 && !data.borderStates.contains(state)) {
+                    data.borderStates.add(state);
+                }
+            }
+            if (found) {
+                data.borderFaces.add(face);
+            }
+        }
+    }
+
+    /** 第 {@code face} 个面（Direction 顺序）外侧那一层的格子数。 */
+    private static int planeSize(int face, int sx, int sy, int sz) {
+        return switch (face / 2) {
+            case 0 -> sy * sz;
+            case 1 -> sx * sz;
+            default -> sx * sy;
+        };
+    }
+
+    /** 把平面内序号换算成相对原点的坐标：第 {@code face} 个面外侧偏移一格。 */
+    private static int[] planeCell(int face, int i, int sx, int sy, int sz) {
+        int axis = face / 2;
+        int offset = face % 2 == 0 ? -1 : switch (axis) {
+            case 0 -> sx;
+            case 1 -> sy;
+            default -> sz;
+        };
+        return switch (axis) {
+            case 0 -> new int[]{offset, i / sz, i % sz};
+            case 1 -> new int[]{i % sx, offset, i / sx};
+            default -> new int[]{i % sx, i / sx, offset};
+        };
+    }
+
+    private static boolean isMeaningful(BlockState state) {
+        return !state.isAir() && !state.is(Blocks.STRUCTURE_VOID) && !state.is(Blocks.BARRIER)
+                && !state.is(Blocks.LIGHT) && !state.is(Blocks.JIGSAW)
+                && !state.is(Blocks.STRUCTURE_BLOCK);
     }
 
     /** 读回放置区域：方块、方块实体、实体。 */
