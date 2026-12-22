@@ -1,0 +1,72 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 一个结构被放置进虚空维度后读回来的快照。
+ *
+ * <p>方块状态不序列化成字符串：结构放置与读取都在同一个 JVM 里，
+ * 客户端可以直接拿 {@link BlockState} 去烘焙模型。
+ */
+public final class StructureData {
+    public final ResourceLocation id;
+    public final int sizeX;
+    public final int sizeY;
+    public final int sizeZ;
+    /** 去重后的方块状态表，cells 里存的就是它的下标。 */
+    public final List<BlockState> states = new ArrayList<>();
+    /** 体素：下标 = (y * sizeZ + z) * sizeX + x，-1 表示空气。 */
+    public final int[] cells;
+    /** 方块实体 NBT，key 与 cells 的下标相同。 */
+    public final Map<Integer, CompoundTag> blockEntities = new LinkedHashMap<>();
+    /** 结构自带的实体。 */
+    public final List<EntitySnap> entities = new ArrayList<>();
+    public int nonAirCount;
+    /** 群系/维度的定义 JSON，普通结构为 null。 */
+    public com.google.gson.JsonObject meta;
+    /** 群系色卡（名称 → #RRGGBB），普通结构为 null。 */
+    public com.google.gson.JsonObject colors;
+    /** true = 没取到地形切片，只有元数据。 */
+    public boolean terrainMissing;
+
+    public StructureData(ResourceLocation id, int sizeX, int sizeY, int sizeZ) {
+        this.id = id;
+        this.sizeX = sizeX;
+        this.sizeY = sizeY;
+        this.sizeZ = sizeZ;
+        this.cells = new int[sizeX * sizeY * sizeZ];
+        java.util.Arrays.fill(this.cells, -1);
+    }
+
+    public int index(int x, int y, int z) {
+        return (y * sizeZ + z) * sizeX + x;
+    }
+
+    public int cellCount() {
+        return cells.length;
+    }
+
+    /** 结构里的一个实体：类型、相对结构原点的位置、SNBT。 */
+    public static final class EntitySnap {
+        public final ResourceLocation type;
+        public final double x;
+        public final double y;
+        public final double z;
+        public final String nbt;
+
+        public EntitySnap(ResourceLocation type, double x, double y, double z, String nbt) {
+            this.type = type;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.nbt = nbt;
+        }
+    }
+}

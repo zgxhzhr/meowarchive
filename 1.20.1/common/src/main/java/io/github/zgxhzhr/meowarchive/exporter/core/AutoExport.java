@@ -60,6 +60,15 @@ public final class AutoExport {
     private static boolean exitWhenDone;
     /** 预检可选的硬性要求；requiredMods 为空、loader 为空、minMemoryMb 为 0 时跳过对应检查。 */
     private static String[] requiredMods = new String[0];
+    /** job/auto 里的 structures 字段：要顺带导出的结构命名空间，图标导出跑完后依次执行。 */
+    private static String[] structureNamespaces = new String[0];
+    /** job/auto 里的 biomes / dimensions 字段：同理，排在结构之后。 */
+    private static String[] biomeNamespaces = new String[0];
+    private static String[] dimensionNamespaces = new String[0];
+    /** 三类任务按顺序摊平后的队列，元素为 {类型, 命名空间}。 */
+    private static final java.util.List<String[]> structureTasks = new ArrayList<>();
+    private static int structureIndex;
+    private static boolean structureFailed;
     private static String expectedLoader = "";
     private static int minMemoryMb = 1024;
     private static boolean preflightOk = true;
@@ -90,7 +99,8 @@ public final class AutoExport {
             load();
         }
         AutoConfirmScreens.onClientTick(Minecraft.getInstance());
-        if (namespace.isBlank() && world.isBlank() && datapack.isBlank()) {
+        if (namespace.isBlank() && world.isBlank() && datapack.isBlank()
+                && structureTasks.isEmpty()) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -123,9 +133,10 @@ public final class AutoExport {
                 return;
             }
             if (namespace.isBlank() && datapack.isBlank()) {
-                // 只配置了 world 时只负责进世界，不做导出
+                // 只配置了 world（或只配了结构/群系/维度）时先只负责进世界，
+                // 结构任务由下面的收尾分支依次启动，不会被这里提前结束掉
                 started = true;
-                finish(EXIT_OK);
+                maybeExit(mc);
                 return;
             }
             started = true;
@@ -172,8 +183,40 @@ public final class AutoExport {
             }
             return;
         }
-        if (!finished && !ExportService.get().isRunning()) {
-            finish(ExportService.get().error().isEmpty() ? EXIT_OK : EXIT_EXPORT_FAILED);
+        if (!finished && !ExportService.get().isRunning()
+                && !io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                        .isRunning()) {
+            if (structureIndex < structureTasks.size()) {
+                // 图标导出跑完接着导结构/群系/维度，一个命名空间一个任务
+                String[] task = structureTasks.get(structureIndex++);
+                String ns = task[1];
+                io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job job =
+                        switch (task[0]) {
+                            case "biome" ->
+                                    io.github.zgxhzhr.meowarchive.exporter.structure
+                                            .StructureExportService.Job.BIOME;
+                            case "dimension" ->
+                                    io.github.zgxhzhr.meowarchive.exporter.structure
+                                            .StructureExportService.Job.DIMENSION;
+                            default ->
+                                    io.github.zgxhzhr.meowarchive.exporter.structure
+                                            .StructureExportService.Job.STRUCTURE;
+                        };
+                String error = io.github.zgxhzhr.meowarchive.exporter.structure
+                        .StructureExportService.get().start(job, ns);
+                if (error != null) {
+                    structureFailed = true;
+                    ExporterLog.LOG.error("自动{}导出启动失败 {}: {}", job.label, ns, error);
+                } else {
+                    JsonObject detail = new JsonObject();
+                    detail.addProperty("namespace", ns);
+                    detail.addProperty("kind", task[0]);
+                    event("structure_start", detail);
+                }
+            } else {
+                boolean iconFailed = !ExportService.get().error().isEmpty();
+                finish(iconFailed || structureFailed ? EXIT_EXPORT_FAILED : EXIT_OK);
+            }
         }
         maybeExit(mc);
     }
@@ -435,7 +478,8 @@ public final class AutoExport {
             return;
         }
 
-        if (!namespace.isBlank() || !world.isBlank() || !datapack.isBlank()) {
+        if (!namespace.isBlank() || !world.isBlank() || !datapack.isBlank()
+                || !structureTasks.isEmpty()) {
             runStartedAt = System.currentTimeMillis();
             lastHeartbeatAt = runStartedAt;
             ExporterLog.LOG.info("自动导出已配置：namespace={}, world={}, exit={}, source={}",
@@ -477,6 +521,19 @@ public final class AutoExport {
         applyExportOverrides(json);
         exitWhenDone = json.has("exitWhenDone") ? json.get("exitWhenDone").getAsBoolean() : jobMode;
         requiredMods = stringsFrom(json, "requiredMods");
+        structureNamespaces = stringsFrom(json, "structures");
+        biomeNamespaces = stringsFrom(json, "biomes");
+        dimensionNamespaces = stringsFrom(json, "dimensions");
+        structureTasks.clear();
+        for (String ns : structureNamespaces) {
+            structureTasks.add(new String[]{"structure", ns});
+        }
+        for (String ns : biomeNamespaces) {
+            structureTasks.add(new String[]{"biome", ns});
+        }
+        for (String ns : dimensionNamespaces) {
+            structureTasks.add(new String[]{"dimension", ns});
+        }
         expectedLoader = json.has("loader") ? json.get("loader").getAsString().trim() : "";
         if (json.has("minMemoryMb")) {
             minMemoryMb = Math.max(0, json.get("minMemoryMb").getAsInt());
