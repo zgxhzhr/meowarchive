@@ -7,6 +7,7 @@ import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockEntityModelCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
+import io.github.zgxhzhr.meowarchive.exporter.render.ModelContextQuads;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.renderer.BiomeColors;
@@ -411,6 +412,11 @@ public final class StructureModelBuilder {
             statesJson.add(stateJson);
         }
 
+        // 连接纹理/覆盖率这类外观取决于邻居，按状态共享的几何画不出来，逐格补录
+        if (worldOrigin != null) {
+            captureWorldModels(data, worldOrigin, atlas, blockColors, stateQuads, extraQuads, hiddenCells);
+        }
+
         BufferedImage atlasImage = packAtlas(atlas.sprites);
         ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
                 data.states.size(), atlas.sprites.size(), atlasImage.getWidth(), atlasImage.getHeight(),
@@ -599,6 +605,132 @@ public final class StructureModelBuilder {
         if (quads != null && !quads.isEmpty()) {
             out.addAll(quads);
         }
+    }
+
+    /**
+     * 选区导出：按格子重新取一遍方块模型，带上真实世界坐标的模型数据。
+     *
+     * <p>连接纹理、覆盖率这类外观由 {@code BakedModel#getQuads(state, side, rand, modelData, renderType)}
+     * 按邻居算出来，和「按状态共享」的旧几何不同。这里先抽几个样本格子比较，
+     * 只有确实和状态几何不一致的状态才展开成绝对坐标几何，普通方块仍然按状态共享，
+     * 免得把预览文件撑大。
+     */
+    private static void captureWorldModels(StructureData data, BlockPos origin, Atlas atlas,
+                                           BlockColors blockColors, List<List<Quad>> stateQuads,
+                                           List<Quad> out, java.util.Set<Integer> hidden) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return;
+        }
+        BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
+        List<List<Integer>> cellsByState = new ArrayList<>();
+        for (int i = 0; i < data.states.size(); i++) {
+            cellsByState.add(new ArrayList<>());
+        }
+        for (int cell = 0; cell < data.cells.length; cell++) {
+            int state = data.cells[cell];
+            if (state >= 0 && !hidden.contains(cell)) {
+                cellsByState.get(state).add(cell);
+            }
+        }
+        int expanded = 0;
+        for (int si = 0; si < data.states.size(); si++) {
+            List<Integer> cells = cellsByState.get(si);
+            if (cells.isEmpty()) {
+                continue;
+            }
+            BlockState state = data.states.get(si);
+            boolean contextual = false;
+            for (int i = 0; i < Math.min(3, cells.size()); i++) {
+                List<Quad> sample = captureCell(mc, dispatcher, blockColors, data, origin, state,
+                        cells.get(i), atlas);
+                if (sample != null && !sameGeometry(stateQuads.get(si), sample)) {
+                    contextual = true;
+                    break;
+                }
+            }
+            if (!contextual) {
+                continue;
+            }
+            boolean all = true;
+            for (int cell : cells) {
+                List<Quad> quads = captureCell(mc, dispatcher, blockColors, data, origin, state, cell, atlas);
+                if (quads == null) {
+                    all = false;
+                    continue;
+                }
+                out.addAll(quads);
+                hidden.add(cell);
+            }
+            if (all) {
+                // 全部格子都录到了才丢掉状态几何，否则没录到的格子会整个消失
+                stateQuads.get(si).clear();
+            }
+            expanded++;
+        }
+        if (expanded > 0) {
+            ExporterLog.LOG.info("选区连接纹理：{} 个状态按格烘焙，追加 {} 条面片", expanded, out.size());
+        }
+    }
+
+    /** @return 这一格的绝对坐标四边形；取不到模型时返回 null */
+    private static List<Quad> captureCell(Minecraft mc, BlockRenderDispatcher dispatcher,
+                                          BlockColors blockColors, StructureData data, BlockPos origin,
+                                          BlockState state, int cell, Atlas atlas) {
+        int x = cell % data.sizeX;
+        int z = (cell / data.sizeX) % data.sizeZ;
+        int y = cell / (data.sizeX * data.sizeZ);
+        BlockPos pos = origin.offset(x, y, z);
+        List<Quad> quads = new ArrayList<>();
+        try {
+            BakedModel model = dispatcher.getBlockModel(state);
+            List<BakedQuad> all = ModelContextQuads.capture(model, state, pos);
+            if (all == null) {
+                // 这个加载器没有邻居上下文入口，交给调用方按状态共享
+                return null;
+            }
+            for (BakedQuad quad : all) {
+                int before = quads.size();
+                appendQuad(quads, quad, state, blockColors, mc, pos, atlas);
+                for (int i = before; i < quads.size(); i++) {
+                    Quad built = quads.get(i);
+                    for (int v = 0; v < 4; v++) {
+                        built.xyz[v * 3] += x;
+                        built.xyz[v * 3 + 1] += y;
+                        built.xyz[v * 3 + 2] += z;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("选区方块模型烘焙失败 {}: {}", pos, t.toString());
+            return null;
+        }
+        return quads;
+    }
+
+    /** 只比几何本身（顶点、UV、贴图），颜色可能随坐标变化，不算差异。 */
+    private static boolean sameGeometry(List<Quad> a, List<Quad> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            Quad p = a.get(i);
+            Quad q = b.get(i);
+            if (p.sprite != q.sprite) {
+                return false;
+            }
+            for (int k = 0; k < 12; k++) {
+                if (Math.abs(p.xyz[k] - q.xyz[k]) > 1.0E-3F) {
+                    return false;
+                }
+            }
+            for (int k = 0; k < 8; k++) {
+                if (Math.abs(p.uv[k] - q.uv[k]) > 1.0E-3F) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static void appendQuad(List<Quad> out, BakedQuad quad, BlockState state, BlockColors blockColors,
