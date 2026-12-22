@@ -513,7 +513,9 @@ public final class StructureHtmlWriter {
               const view = lookAt(mat4(), cam.eye, cam.at, [0, 1, 0]);
               const vp = multiply(mat4(), proj, view);
               gl.uniformMatrix4fv(loc.vp, false, vp);
-              gl.uniform1f(loc.cut, size[1] * cutFraction);
+              // 满层时不裁切：模型覆盖层常比方块高一点点（如 y=4.0006），
+              // 直接用 size[1] 当切面会把最顶上那层贴图整片丢掉
+              gl.uniform1f(loc.cut, cutFraction >= 1 ? 1.0e9 : size[1] * cutFraction + 0.05);
               gl.uniform1i(loc.tex, 0);
               gl.activeTexture(gl.TEXTURE0);
               gl.bindTexture(gl.TEXTURE_2D, texture);
