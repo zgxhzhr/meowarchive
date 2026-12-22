@@ -13,6 +13,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
@@ -732,10 +733,30 @@ public final class StructureCapture {
         };
     }
 
+    /**
+     * 框外方块是否值得提示。
+     *
+     * <p>忽略空气、液体和技术方块，也忽略石头、泥土、沙砾这类普通地形——
+     * 选框底下通常就是地面，把这些算进去每次导出都会蹦出假提示。
+     * 只有像机器部件、容器、非完整方块这样可能是机器一部分的方块才统计。
+     */
     private static boolean isMeaningful(BlockState state) {
-        return !state.isAir() && !state.is(Blocks.STRUCTURE_VOID) && !state.is(Blocks.BARRIER)
-                && !state.is(Blocks.LIGHT) && !state.is(Blocks.JIGSAW)
-                && !state.is(Blocks.STRUCTURE_BLOCK);
+        if (state.isAir() || !state.getFluidState().isEmpty()
+                || state.is(Blocks.STRUCTURE_VOID) || state.is(Blocks.BARRIER)
+                || state.is(Blocks.LIGHT) || state.is(Blocks.JIGSAW)
+                || state.is(Blocks.STRUCTURE_BLOCK)) {
+            return false;
+        }
+        if (state.is(BlockTags.DIRT) || state.is(BlockTags.SAND)
+                || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
+                || state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return block != Blocks.GRAVEL && block != Blocks.COBBLESTONE
+                && block != Blocks.MOSSY_COBBLESTONE && block != Blocks.CLAY
+                && block != Blocks.TERRACOTTA && block != Blocks.SNOW
+                && block != Blocks.SNOW_BLOCK && block != Blocks.POWDER_SNOW;
     }
 
     /** 读回放置区域：方块、方块实体、实体。 */
