@@ -9,6 +9,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -273,13 +274,12 @@ public final class BlockEntityModelCapture {
             if (vertices.size() < stride) {
                 return;
             }
-            Optional<ResourceLocation> texture = textureOf(type);
-            if (texture.isEmpty()) {
-                return;
-            }
+            // 格雷科技这类模组的机器外观用 cutout/translucent 这种「不带贴图状态」的渲染类型绘制，
+            // 真正采样的是方块图集；取不到贴图就退回方块图集，靠 UV 反查精灵
+            ResourceLocation texture = textureOf(type).orElse(TextureAtlas.LOCATION_BLOCKS);
             for (int start = 0; start + stride <= vertices.size(); start += stride) {
                 Quad quad = new Quad();
-                quad.texture = texture.get();
+                quad.texture = texture;
                 float[] first = vertices.get(start);
                 for (int i = 0; i < 4; i++) {
                     // 三角形用第三个顶点补齐成退化四边形，前端索引固定按四顶点走
