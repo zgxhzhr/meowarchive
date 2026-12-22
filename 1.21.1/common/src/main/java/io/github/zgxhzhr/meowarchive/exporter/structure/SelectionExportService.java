@@ -24,8 +24,8 @@ import java.util.concurrent.CompletableFuture;
  *
  * <p>和 {@link StructureExportService} 的差别只在数据来源：不枚举注册表、不往虚空维度放置，
  * 直接读玩家所在维度里选中的那块区域，因此模组多方块机器、组合模型都能原样导出。
- * 输出放在 {@code <输出目录>/selection/machines/}，并在
- * {@code <输出目录>/selection/selection_machines.jsonl} 追加汇总行。
+ * 最终 jsonl 放在 {@code <输出目录>/多方块结构_<自定义名称>.jsonl}（与物品/方块产物同级），
+ * 预览 HTML/JSON/图集分离放在 {@code <输出目录>/多方块结构_<自定义名称>/}。
  */
 public final class SelectionExportService {
     private static final SelectionExportService INSTANCE = new SelectionExportService();
@@ -35,7 +35,8 @@ public final class SelectionExportService {
     private static final long MAX_VOLUME = 6_000_000L;
     /** 选区没有命名空间归属，统一放在这个伪命名空间下。 */
     private static final String NAMESPACE = "selection";
-    private static final String FOLDER = "machines";
+    /** 多方块产物统一使用的前缀：最终 jsonl 与预览目录都按这个命名。 */
+    private static final String PREFIX = "多方块结构_";
 
     private enum Phase {
         IDLE, CAPTURE, BUILD
@@ -153,7 +154,7 @@ public final class SelectionExportService {
             phase = Phase.IDLE;
             return;
         }
-        Path dir = output.resolve(NAMESPACE).resolve(FOLDER);
+        Path dir = output.resolve(PREFIX + name);
         Files.createDirectories(dir);
         Path html = dir.resolve(name + ".html");
         StructureModelBuilder.Result result = StructureModelBuilder.build(snapshot, origin);
@@ -209,10 +210,10 @@ public final class SelectionExportService {
                 + "），机器外观可能不完整——需要的话把选区向" + faces + "各扩一格再导一次";
     }
 
-    /** 追加汇总行：和结构 jsonl 同结构，kind 用 machine 区分。 */
+    /** 写最终 jsonl：每个多方块结构独立一个文件，和物品/方块产物同级，kind 用 machine 区分。 */
     private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) {
         try {
-            Path file = output.resolve(NAMESPACE).resolve(NAMESPACE + "_machines.jsonl");
+            Path file = output.resolve(PREFIX + name + ".jsonl");
             Files.createDirectories(file.getParent());
             com.google.gson.JsonObject line = new com.google.gson.JsonObject();
             line.addProperty("name", name);
@@ -221,14 +222,12 @@ public final class SelectionExportService {
             line.addProperty("kind", "machine");
             line.addProperty("kindName", "多方块机器");
             line.add("structure", result.json);
-            try (java.io.BufferedWriter writer = Files.newBufferedWriter(file,
-                    StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE,
-                    java.nio.file.StandardOpenOption.APPEND)) {
+            try (java.io.BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
                 GSON.toJson(line, writer);
                 writer.write('\n');
             }
         } catch (Exception e) {
-            ExporterLog.LOG.warn("选区汇总 jsonl 写入失败 {}: {}", name, e.toString());
+            ExporterLog.LOG.warn("多方块结构 jsonl 写入失败 {}: {}", name, e.toString());
         }
     }
 
