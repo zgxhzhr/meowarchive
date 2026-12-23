@@ -47,7 +47,7 @@ public final class InjectedParts {
      * 扫描所有模板池，返回与命名空间相关的追加件（池在原命名空间，或模板属于该命名空间）。
      */
     public static List<Injection> scan(MinecraftServer server, String namespace) {
-        ExporterLog.LOG.info("追加部件扫描：1.15.2 没有可枚举的模板池注册表，跳过");
+        ExporterLog.LOG.info("追加部件扫描：1.14.4 没有可枚举的模板池注册表，跳过");
         return new ArrayList<>();
     }
 }

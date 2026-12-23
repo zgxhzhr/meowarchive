@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.platform;
 
 import io.github.zgxhzhr.meowarchive.exporter.platform.services.IPlatformHelper;
+import io.github.zgxhzhr.meowarchive.exporter.world.TerrainDimension;
 import io.github.zgxhzhr.meowarchive.exporter.world.VoidDimension;
 import net.minecraft.fluid.Fluid;
 import net.minecraft.server.MinecraftServer;
@@ -109,5 +110,11 @@ public class ForgePlatformHelper implements IPlatformHelper {
     @Override
     public boolean isVoidLevel(World level) {
         return VoidDimension.isVoidLevel(level);
+    }
+
+    /** 群系地形采样维度：固定默认主世界生成器。 */
+    @Override
+    public ServerWorld terrainLevel(MinecraftServer server) {
+        return TerrainDimension.level(server);
     }
 }

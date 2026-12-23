@@ -16,12 +16,16 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.biome.FixedBiomeSourceSettings;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorType;
 import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.levelgen.OverworldGeneratorSettings;
 import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
@@ -93,13 +97,6 @@ public final class StructureCapture {
         }
     }
 
-    /** 首次展开没有部件时，换这些原版群系兜底重试（主路径优先用结构自己声明的群系）。 */
-    private static final String[] FALLBACK_BIOMES = {
-            "plains", "beach", "snowy_beach", "stone_shore", "dark_forest", "deep_ocean", "ocean",
-            "warm_ocean", "frozen_ocean", "desert", "savanna", "taiga", "jungle", "swamp",
-            "badlands", "mushroom_fields", "snowy_tundra", "mountains", "forest", "birch_forest",
-            "snowy_taiga", "wooded_mountains"
-    };
     private static final int MAX_VOLUME = 6_000_000;
     private static final int MAX_HEIGHT = 250;
 
@@ -148,6 +145,30 @@ public final class StructureCapture {
         }
     }
 
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static boolean isValidStart(Biome biome, StructureFeature<?> structure) {
+        try {
+            return biome.isValidStart((StructureFeature) structure);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 结构展开用的生成器：默认主世界设置 + 只产出目标群系的群系源。
+     *
+     * <p>不能直接用工作维度（虚空维度）或存档主世界的生成器：1.14.4 的平坦生成器
+     * 做群系校验/取结构配置时只看自己写死的单一群系，传入其它群系会一律判无效，
+     * 原版结构因此一个部件都展不开。
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static ChunkGenerator<?> sampleGenerator(ServerLevel level, Biome biome) {
+        FixedBiomeSourceSettings sourceSettings = new FixedBiomeSourceSettings();
+        sourceSettings.setBiome(biome);
+        BiomeSource source = new FixedBiomeSource(sourceSettings);
+        return ChunkGeneratorType.SURFACE.create(level, source, new OverworldGeneratorSettings());
+    }
+
     /**
      * 整体抓取一个 worldgen 结构：先展开，再把所有部件合成到一个坐标空间里读回来。
      *
@@ -155,15 +176,15 @@ public final class StructureCapture {
      * 所有部件统一走原版 {@code StructurePiece.postProcess}：拼图件用自己那份模板/处理器，
      * 矿洞、要塞这类自己画方块，因此不再只认拼图结构。
      *
-     * <p>1.15.2 的 StructureStart 由 {@code getStartFactory().create} 构造后调
+     * <p>1.14.4 的 StructureStart 由 {@code getStartFactory().create} 构造后调
      * {@code generatePieces(生成器, 模板管理器, chunkX, chunkZ, 群系)} 展开。
      */
-    private static StructureStart tryGenerate(MinecraftServer server, StructureFeature<?> structure,
-                                              ChunkGenerator generator,
+    private static StructureStart tryGenerate(StructureFeature<?> structure,
                                               StructureManager manager,
                                               ServerLevel level, ChunkPos chunkPos,
                                               Biome biome) {
         try {
+            ChunkGenerator<?> generator = sampleGenerator(level, biome);
             if (!canStart(generator, biome, structure)) {
                 return null;
             }
@@ -182,11 +203,10 @@ public final class StructureCapture {
     }
 
     /**
-     * 换群系重试展开：先按地形在原点处的群系，再兜底一批常见原版群系。
-     * 命中第一个能出部件的就返回。
+     * 换群系重试展开：先按地形在原点处的群系，再把注册表里所有该结构合法的群系
+     * （包括下界、末地群系）逐个试一遍；命中第一个能出部件的就返回。
      */
-    private static StructureStart retryGeneration(MinecraftServer server, StructureFeature<?> structure,
-                                                  ChunkGenerator generator,
+    private static StructureStart retryGeneration(StructureFeature<?> structure,
                                                   StructureManager manager, ServerLevel level,
                                                   ChunkPos chunkPos,
                                                   BiomeSource biomeSource) {
@@ -196,26 +216,24 @@ public final class StructureCapture {
             // 1.14.4 的群系源只做二维采样（按 quart 坐标）
             originBiome = biomeSource.getNoiseBiome(ORIGIN_X >> 2, ORIGIN_Z >> 2);
         } catch (Throwable ignored) {
-            // 取不到就只走兜底列表
+            // 取不到就只走注册表筛选
         }
         if (originBiome != null) {
-            StructureStart retry = tryGenerate(server, structure, generator, manager,
-                    level, chunkPos, originBiome);
+            StructureStart retry = tryGenerate(structure, manager, level, chunkPos, originBiome);
             if (retry != null && retry.isValid() && !retry.getPieces().isEmpty()) {
                 return retry;
             }
         }
         int tries = 0;
-        for (String name : FALLBACK_BIOMES) {
+        for (ResourceLocation key : biomeRegistry.keySet()) {
+            Biome biome = biomeRegistry.get(key);
+            if (biome == null || !isValidStart(biome, structure)) {
+                continue;
+            }
             if (++tries > MAX_BIOME_TRIES) {
                 break;
             }
-            Biome biome = biomeRegistry.get(new ResourceLocation("minecraft", name));
-            if (biome == null) {
-                continue;
-            }
-            StructureStart retry = tryGenerate(server, structure, generator, manager,
-                    level, chunkPos, biome);
+            StructureStart retry = tryGenerate(structure, manager, level, chunkPos, biome);
             if (retry != null && retry.isValid() && !retry.getPieces().isEmpty()) {
                 return retry;
             }
@@ -240,12 +258,12 @@ public final class StructureCapture {
         } catch (Throwable ignored) {
             // 取不到群系时走重试列表
         }
-        StructureStart start = originBiome == null ? null : tryGenerate(server, structure, generator, manager,
+        StructureStart start = originBiome == null ? null : tryGenerate(structure, manager,
                 level, chunkPos, originBiome);
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
             // 有些结构自己会查群系（海底神殿要深海环绕、林地府邸要黑森林），
             // 专用维度的单一群系过不了这关，就换群系再生成一次
-            start = retryGeneration(server, structure, generator, manager, level, chunkPos, biomeSource);
+            start = retryGeneration(structure, manager, level, chunkPos, biomeSource);
         }
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
             throw new IllegalStateException("结构没有展开出任何部件：" + id);
