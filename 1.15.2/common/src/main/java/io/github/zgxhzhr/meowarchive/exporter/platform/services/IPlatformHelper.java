@@ -78,4 +78,9 @@ public interface IPlatformHelper {
     default boolean supportsDimensionExport() {
         return true;
     }
+
+    /** 默认主世界地形采样维度（不受存档超平坦/单一群系影响）；平台不支持时返回 null。 */
+    default ServerLevel terrainLevel(MinecraftServer server) {
+        return null;
+    }
 }

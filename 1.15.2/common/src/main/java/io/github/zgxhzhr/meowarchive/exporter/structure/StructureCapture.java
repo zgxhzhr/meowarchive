@@ -16,12 +16,16 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.biome.FixedBiomeSourceSettings;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorType;
 import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.levelgen.OverworldGeneratorSettings;
 import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
@@ -145,6 +149,27 @@ public final class StructureCapture {
         }
     }
 
+    private static boolean isValidStart(Biome biome, StructureFeature<?> structure) {
+        try {
+            return biome.isValidStart((StructureFeature) structure);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 结构展开用的生成器：默认主世界设置 + 只产出目标群系的群系源。
+     * 不能直接用工作维度（虚空维度）的平坦生成器：它会用自身单一群系做校验，
+     * 传入其它群系会一律判无效，原版结构因此一个部件都展不开。
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static ChunkGenerator<?> sampleGenerator(ServerLevel level, Biome biome) {
+        FixedBiomeSourceSettings sourceSettings = new FixedBiomeSourceSettings(level.getLevelData());
+        sourceSettings.setBiome(biome);
+        BiomeSource source = new FixedBiomeSource(sourceSettings);
+        return ChunkGeneratorType.SURFACE.create(level, source, new OverworldGeneratorSettings());
+    }
+
     /**
      * 整体抓取一个 worldgen 结构：先展开，再把所有部件合成到一个坐标空间里读回来。
      *
@@ -161,7 +186,8 @@ public final class StructureCapture {
                                               ServerLevel level, ChunkPos chunkPos,
                                               Biome biome) {
         try {
-            if (!canStart(generator, biome, structure)) {
+            ChunkGenerator<?> sampleGenerator = sampleGenerator(level, biome);
+            if (!canStart(sampleGenerator, biome, structure)) {
                 return null;
             }
             StructureStart start = structure.getStartFactory().create(structure,
@@ -169,7 +195,7 @@ public final class StructureCapture {
             if (start == null) {
                 return null;
             }
-            start.generatePieces(generator, manager, chunkPos.x, chunkPos.z, biome);
+            start.generatePieces(sampleGenerator, manager, chunkPos.x, chunkPos.z, biome);
             return start;
         } catch (Throwable t) {
             ExporterLog.LOG.debug("结构展开尝试失败: {}", t.toString());
@@ -201,6 +227,20 @@ public final class StructureCapture {
             }
         }
         int tries = 0;
+        for (ResourceLocation key : biomeRegistry.keySet()) {
+            Biome biome = biomeRegistry.get(key);
+            if (biome == null || !isValidStart(biome, structure)) {
+                continue;
+            }
+            if (++tries > MAX_BIOME_TRIES) {
+                break;
+            }
+            StructureStart retry = tryGenerate(server, structure, generator, manager,
+                    level, chunkPos, biome);
+            if (retry != null && retry.isValid() && !retry.getPieces().isEmpty()) {
+                return retry;
+            }
+        }
         for (String name : FALLBACK_BIOMES) {
             if (++tries > MAX_BIOME_TRIES) {
                 break;

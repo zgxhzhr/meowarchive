@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
@@ -250,18 +251,52 @@ public final class WorldCapture {
         return null;
     }
 
-    /** 需要扫描的维度：服务器当前所有真实维度，跳过本模组自己的维度。 */
+    /**
+     * 需要扫描的维度：主世界地形优先用平台提供的默认生成维度，
+     * 再补上真实的下界与末地；服务器当前只加载了主世界时也能扫全三个维度的群系。
+     *
+     * <p>不能直接扫真实主世界：存档可能是超平坦或单一群系世界，群系源里只有一种群系，
+     * 其余群系全部找不到地形样本。
+     */
     private static List<ServerLevel> sampleDimensions(MinecraftServer server) {
         List<ServerLevel> levels = new ArrayList<>();
-        for (ServerLevel level : server.getAllLevels()) {
-            DimensionType type = level.getDimension().getType();
-            ResourceLocation id = DimensionType.getName(type);
-            if (id == null || id.getNamespace().equals("meowarchive")) {
+        Set<ResourceLocation> seen = new HashSet<>();
+        ServerLevel terrain = Services.PLATFORM.terrainLevel(server);
+        if (terrain != null) {
+            addLevel(levels, seen, terrain);
+        }
+        DimensionType[] types = {
+                DimensionType.OVERWORLD, DimensionType.NETHER, DimensionType.THE_END
+        };
+        for (DimensionType type : types) {
+            if (terrain != null && type == DimensionType.OVERWORLD) {
                 continue;
             }
-            levels.add(level);
+            ServerLevel level;
+            try {
+                level = server.getLevel(type);
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("地形采样维度不可用 {}: {}",
+                        DimensionType.getName(type), t.toString());
+                continue;
+            }
+            if (level != null) {
+                addLevel(levels, seen, level);
+            }
         }
         return levels;
+    }
+
+    private static void addLevel(List<ServerLevel> levels, Set<ResourceLocation> seen, ServerLevel level) {
+        if (Services.PLATFORM.isVoidLevel(level)) {
+            return;
+        }
+        DimensionType type = level.getDimension().getType();
+        ResourceLocation id = DimensionType.getName(type);
+        if (id == null || !seen.add(id)) {
+            return;
+        }
+        levels.add(level);
     }
 
     /** 扫一遍该维度的多噪声采样器，记录每个群系第一次出现的位置。 */

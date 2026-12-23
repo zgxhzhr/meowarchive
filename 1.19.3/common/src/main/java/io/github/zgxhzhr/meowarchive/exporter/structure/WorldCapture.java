@@ -137,7 +137,7 @@ public final class WorldCapture {
             meta.addProperty("terrain", "未在采样维度里找到该群系");
             ExporterLog.LOG.info("群系 {}：没找到地形样本，只导出元数据", id);
         } else {
-            ServerLevel level = server.getLevel(spot.dimension());
+            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, spot.dimension());
             if (level == null) {
                 throw new IllegalStateException("采样维度不可用：" + spot.dimension().location());
             }
@@ -161,7 +161,7 @@ public final class WorldCapture {
 
         ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, id);
         // 维度切片直接用真实维度：地形、群系分布、模组对生成器的改动都和游戏里一致
-        ServerLevel level = server.getLevel(key);
+        ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, key);
         if (level == null) {
             level = server.overworld();
         }
@@ -237,7 +237,7 @@ public final class WorldCapture {
             return known;
         }
         for (ResourceKey<Level> key : sampleDimensions(server)) {
-            ServerLevel level = server.getLevel(key);
+            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, key);
             if (level == null) {
                 continue;
             }

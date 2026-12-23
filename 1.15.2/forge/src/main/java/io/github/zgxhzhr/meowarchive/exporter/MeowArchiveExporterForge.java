@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
+import io.github.zgxhzhr.meowarchive.exporter.world.TerrainDimension;
 import io.github.zgxhzhr.meowarchive.exporter.world.VoidDimension;
 import net.minecraft.util.NonNullList;
 import net.minecraft.item.ItemGroup;
@@ -44,8 +45,11 @@ public final class MeowArchiveExporterForge {
         ITEMS.register(bus);
         // 虚空拍照维度：1.15 没有数据包维度，用 Forge ModDimension 注册
         DIMENSIONS.register("meow_world", VoidDimension::create);
+        // 群系地形采样维度：固定默认主世界生成器，超平坦存档也能采到全部群系地形
+        DIMENSIONS.register("meow_terrain", TerrainDimension::create);
         DIMENSIONS.register(bus);
         MinecraftForge.EVENT_BUS.addListener(VoidDimension::onRegisterDimensions);
+        MinecraftForge.EVENT_BUS.addListener(TerrainDimension::onRegisterDimensions);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ForgeClientEvents.register(bus);
         }

@@ -103,7 +103,16 @@ public final class StructureModelBuilder {
             if (existing != null) {
                 return existing;
             }
-            BufferedImage image = spriteImage(icon);
+            String iconName = null;
+            try {
+                iconName = icon.getIconName();
+            } catch (Throwable ignored) {
+                // 取不到图标名时退回图集帧数据
+            }
+            BufferedImage image = readSpriteResource(Minecraft.getMinecraft(), iconName);
+            if (image == null) {
+                image = spriteImage(icon);
+            }
             if (image == null) {
                 failed++;
                 return -1;
@@ -127,6 +136,61 @@ public final class StructureModelBuilder {
     }
 
     private StructureModelBuilder() {
+    }
+
+
+    /** 上传图集后非动画贴图帧数据会被清空，优先按图标名从资源包读原始 PNG，只取第一帧。 */
+    private static BufferedImage readSpriteResource(Minecraft mc, String name) {
+        if (mc == null || name == null || name.isEmpty()) {
+            return null;
+        }
+        try {
+            ResourceLocation raw = new ResourceLocation(name);
+            String path = raw.getResourcePath();
+            if (path.endsWith(".png")) {
+                path = path.substring(0, path.length() - 4);
+            }
+            if (!path.startsWith("textures/")) {
+                path = "textures/blocks/" + path;
+            }
+            ResourceLocation location = new ResourceLocation(raw.getResourceDomain(), path + ".png");
+            net.minecraft.client.resources.IResourceManager manager = mc.getResourceManager();
+            if (manager == null) {
+                return null;
+            }
+            net.minecraft.client.resources.IResource resource = manager.getResource(location);
+            if (resource == null) {
+                return null;
+            }
+            java.io.InputStream in = resource.getInputStream();
+            BufferedImage source;
+            try {
+                source = javax.imageio.ImageIO.read(in);
+            } finally {
+                in.close();
+            }
+            if (source == null) {
+                return null;
+            }
+            int width = source.getWidth();
+            int height = source.getHeight();
+            if (height > width && height % width == 0) {
+                source = source.getSubimage(0, 0, width, width);
+            } else if (width > height && width % height == 0) {
+                source = source.getSubimage(0, 0, height, height);
+            }
+            BufferedImage image = new BufferedImage(source.getWidth(), source.getHeight(),
+                    BufferedImage.TYPE_INT_ARGB);
+            java.awt.Graphics2D g = image.createGraphics();
+            try {
+                g.drawImage(source, 0, 0, null);
+            } finally {
+                g.dispose();
+            }
+            return image;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static BufferedImage spriteImage(TextureAtlasSprite icon) {

@@ -265,7 +265,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             fail(type, "no server/level/player");
             return;
         }
-        if (server.getLevel(VOID_KEY) == null) {
+        if (io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY) == null) {
             // 新建世界首次加载时，datapack 注册表在数据包启用前就已构建并冻结，
             // 该维度要到下一次加载世界才存在，因此这里提示用户退出重进而不是当作配置错误。
             fail(type, "void dimension missing (quit to title and re-enter this world, then retry)");
@@ -335,7 +335,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         final boolean needTeleport = !sceneReady;
         server.execute(() -> {
             try {
-                ServerLevel voidLevel = server.getLevel(VOID_KEY);
+                ServerLevel voidLevel = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
                 if (voidLevel == null) {
                     return;
                 }
@@ -498,7 +498,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         final UUID playerId = mc.player.getUUID();
         server.execute(() -> {
             try {
-                ServerLevel voidLevel = server.getLevel(VOID_KEY);
+                ServerLevel voidLevel = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
                 ServerPlayer sp = server.getPlayerList().getPlayer(playerId);
                 if (voidLevel == null || sp == null) {
                     return;
@@ -870,7 +870,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         }
         final Vec3 pos = spawnPos;
         server.execute(() -> {
-            ServerLevel level = server.getLevel(VOID_KEY);
+            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
             if (level == null) {
                 return;
             }
@@ -910,7 +910,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 if (!pendingDisposals.remove(d)) {
                     continue;
                 }
-                ServerLevel level = server.getLevel(VOID_KEY);
+                ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
                 if (level != null) {
                     Entity e = level.getEntity(d.id);
                     if (e != null) {
@@ -937,7 +937,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return;
         }
         server.execute(() -> {
-            ServerLevel level = server.getLevel(VOID_KEY);
+            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
             if (level == null) {
                 return;
             }
@@ -987,7 +987,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             }
             final Vec3 at = center;
             server.execute(() -> {
-                ServerLevel level = server.getLevel(VOID_KEY);
+                ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
                 if (level != null) {
                     purgeNear(level, at, CLEAN_RADIUS);
                     purgeVoidScene(level);
@@ -1331,7 +1331,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return;
         }
         server.execute(() -> {
-            ServerLevel level = server.getLevel(VOID_KEY);
+            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
             if (level == null) {
                 return;
             }
@@ -1354,7 +1354,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return;
         }
         server.execute(() -> {
-            ServerLevel level = server.getLevel(VOID_KEY);
+            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
             if (level != null) {
                 purgeVoidScene(level);
             }
@@ -1443,7 +1443,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         server.execute(() -> {
             boolean cleared = false;
             try {
-                ServerLevel lvl = server.getLevel(VOID_KEY);
+                ServerLevel lvl = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
                 if (lvl != null) {
                     Entity e = lvl.getEntity(id);
                     if (e != null) {
@@ -1482,7 +1482,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         }
         server.execute(() -> {
             try {
-                ServerLevel level = server.getLevel(VOID_KEY);
+                ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
                 if (level != null) {
                     level.setDayTime(prev);
                 }
