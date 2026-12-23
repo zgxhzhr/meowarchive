@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -97,12 +98,6 @@ public final class StructureCapture {
         }
     }
 
-    /** 首次展开没有部件时，换这些原版群系兜底重试（主路径优先用结构自己声明的群系）。 */
-    private static final String[] FALLBACK_BIOMES = {
-            "plains", "beach", "snowy_beach", "stony_shore", "dark_forest", "deep_ocean", "ocean",
-            "warm_ocean", "frozen_ocean", "desert", "savanna", "taiga", "jungle", "swamp",
-            "badlands", "mushroom_fields", "snowy_plains", "grove"
-    };
     private static final int MAX_VOLUME = 6_000_000;
     private static final int MAX_HEIGHT = 250;
 
@@ -161,6 +156,9 @@ public final class StructureCapture {
             if (config == null) {
                 config = new StructureFeatureConfiguration(32, 8, 0);
             }
+            // 1.16.5 的 ConfiguredStructureFeature.generate 要求传入的区块就是结构按间距算出的
+            // 候选区块，否则直接返回 INVALID_START；同时群系源固定成目标群系，避免周围群系校验失败。
+            biomeSource = new net.minecraft.world.level.biome.FixedBiomeSource(biome);
             return structure.generate(server.registryAccess(), generator, biomeSource,
                     manager, level.getSeed(), chunkPos, biome, level.getSeaLevel(), config);
         } catch (Throwable t) {
@@ -193,13 +191,22 @@ public final class StructureCapture {
             }
         }
         int tries = 0;
-        for (String name : FALLBACK_BIOMES) {
-            if (++tries > MAX_BIOME_TRIES) {
-                break;
-            }
-            Biome biome = biomeRegistry.get(new ResourceLocation("minecraft", name));
+        for (ResourceLocation key : biomeRegistry.keySet()) {
+            Biome biome = biomeRegistry.get(key);
             if (biome == null) {
                 continue;
+            }
+            boolean valid;
+            try {
+                valid = biome.getGenerationSettings().isValidStart(structure.feature);
+            } catch (Throwable t) {
+                valid = false;
+            }
+            if (!valid) {
+                continue;
+            }
+            if (++tries > MAX_BIOME_TRIES) {
+                break;
             }
             StructureStart<?> retry = tryGenerate(server, structure, generator, manager,
                     level, chunkPos, new net.minecraft.world.level.biome.FixedBiomeSource(biome), biome);
@@ -220,9 +227,15 @@ public final class StructureCapture {
         ServerLevel level = voidLevel(server);
         StructureManager manager = server.getStructureManager();
 
-        ChunkPos chunkPos = new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4);
         ChunkGenerator generator = level.getChunkSource().getGenerator();
         net.minecraft.world.level.biome.BiomeSource biomeSource = generator.getBiomeSource();
+        StructureFeatureConfiguration placementConfig = generator.getSettings().getConfig(structure.feature);
+        if (placementConfig == null) {
+            placementConfig = new StructureFeatureConfiguration(32, 8, 0);
+        }
+        // 1.16.5 只会在地表间距算出来的候选区块里展开结构，先把原点所在区域的候选区块算出来
+        ChunkPos chunkPos = structure.feature.getPotentialFeatureChunk(placementConfig,
+                level.getSeed(), new WorldgenRandom(), ORIGIN_X >> 4, ORIGIN_Z >> 4);
         Biome originBiome = null;
         try {
             originBiome = biomeSource.getNoiseBiome(ORIGIN_X >> 2, GENERATE_Y >> 2, ORIGIN_Z >> 2);
@@ -863,6 +876,10 @@ public final class StructureCapture {
 
     private static ServerLevel voidLevel(MinecraftServer server) {
         ServerLevel level = server.getLevel(VOID_KEY);
+        if (level == null) {
+            // 旧存档可能没有记录后加的数据包维度，按 JSON 现场补建
+            level = AuxiliaryLevels.ensure(server, VOID_KEY);
+        }
         if (level == null) {
             throw new IllegalStateException("虚空维度不可用：" + VOID_KEY.location());
         }

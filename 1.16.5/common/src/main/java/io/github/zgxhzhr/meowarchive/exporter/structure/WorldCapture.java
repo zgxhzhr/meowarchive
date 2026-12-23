@@ -109,9 +109,20 @@ public final class WorldCapture {
 
     /** 列出命名空间里的维度；本模组自己的采样维度不算玩家可见内容，跳过。 */
     public static List<ResourceLocation> listDimensions(MinecraftServer server, String namespace) {
-        Registry<LevelStem> registry = server.registryAccess().registryOrThrow(Registry.LEVEL_STEM_REGISTRY);
+        // 1.16.5 的 LevelStem 不在 server.registryAccess() 里，而是存在 WorldGenSettings.dimensions；
+        // 旧存档还缺少之后新增的模组数据包维度，所以再补上数据包 dimension/*.json 里的定义。
+        java.util.Set<ResourceLocation> ids = new java.util.LinkedHashSet<>();
+        ids.addAll(AuxiliaryLevels.dataPackDimensionIds(server));
+        try {
+            for (java.util.Map.Entry<ResourceKey<LevelStem>, LevelStem> entry :
+                    server.getWorldData().worldGenSettings().dimensions().entrySet()) {
+                ids.add(entry.getKey().location());
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("枚举存档维度失败: {}", t.toString());
+        }
         List<ResourceLocation> out = new ArrayList<>();
-        for (ResourceLocation id : registry.keySet()) {
+        for (ResourceLocation id : ids) {
             if (id.getNamespace().equals("meowarchive")) {
                 continue;
             }
@@ -144,6 +155,9 @@ public final class WorldCapture {
         } else {
             ServerLevel level = server.getLevel(spot.dimension);
             if (level == null) {
+                level = AuxiliaryLevels.ensure(server, spot.dimension);
+            }
+            if (level == null) {
                 throw new IllegalStateException("采样维度不可用：" + spot.dimension.location());
             }
             data = slice(level, id, new BlockPos(spot.x, 0, spot.z));
@@ -154,8 +168,7 @@ public final class WorldCapture {
     }
 
     public static StructureData captureDimension(MinecraftServer server, ResourceLocation id) {
-        Registry<LevelStem> registry = server.registryAccess().registryOrThrow(Registry.LEVEL_STEM_REGISTRY);
-        LevelStem stem = registry.get(id);
+        LevelStem stem = AuxiliaryLevels.stem(server, id);
         if (stem == null) {
             throw new IllegalStateException("维度不存在：" + id);
         }
@@ -165,8 +178,9 @@ public final class WorldCapture {
         encode(meta, "dimensionType", DimensionType.CODEC, stem.typeSupplier(), ops);
 
         ResourceKey<Level> key = ResourceKey.create(Registry.DIMENSION_REGISTRY, id);
-        // 维度切片直接用真实维度：地形、群系分布、模组对生成器的改动都和游戏里一致
-        ServerLevel level = server.getLevel(key);
+        // 维度切片直接用真实维度：地形、群系分布、模组对生成器的改动都和游戏里一致；
+        // 旧存档缺少的模组数据包维度按 JSON 现场补建
+        ServerLevel level = AuxiliaryLevels.ensure(server, key);
         if (level == null) {
             level = server.overworld();
         }
@@ -242,6 +256,9 @@ public final class WorldCapture {
         for (ResourceKey<Level> key : sampleDimensions(server)) {
             ServerLevel level = server.getLevel(key);
             if (level == null) {
+                level = AuxiliaryLevels.ensure(server, key);
+            }
+            if (level == null) {
                 continue;
             }
             scan(level);
@@ -258,10 +275,14 @@ public final class WorldCapture {
      * 原版三维度用镜像维度采样，避免在玩家存档里生成区块；模组维度只能用它自己。
      */
     private static List<ResourceKey<Level>> sampleDimensions(MinecraftServer server) {
-        List<ResourceKey<Level>> keys = new ArrayList<>(java.util.Arrays.asList(TERRAIN, TERRAIN_NETHER, TERRAIN_END));
+        java.util.Set<ResourceKey<Level>> keys = new java.util.LinkedHashSet<>();
+        keys.add(TERRAIN);
+        keys.add(TERRAIN_NETHER);
+        keys.add(TERRAIN_END);
         try {
-            for (ResourceLocation id : server.registryAccess()
-                    .registryOrThrow(Registry.LEVEL_STEM_REGISTRY).keySet()) {
+            for (java.util.Map.Entry<ResourceKey<LevelStem>, LevelStem> entry :
+                    server.getWorldData().worldGenSettings().dimensions().entrySet()) {
+                ResourceLocation id = entry.getKey().location();
                 if (id.getNamespace().equals("meowarchive")) {
                     continue;
                 }
@@ -272,9 +293,23 @@ public final class WorldCapture {
                 keys.add(ResourceKey.create(Registry.DIMENSION_REGISTRY, id));
             }
         } catch (Throwable t) {
-            ExporterLog.LOG.warn("枚举采样维度失败: {}", t.toString());
+            ExporterLog.LOG.warn("枚举存档采样维度失败: {}", t.toString());
         }
-        return keys;
+        try {
+            for (ResourceLocation id : AuxiliaryLevels.dataPackDimensionIds(server)) {
+                if (id.getNamespace().equals("meowarchive")) {
+                    continue;
+                }
+                if (id.equals(OVERWORLD.location()) || id.equals(NETHER.location())
+                        || id.equals(END.location())) {
+                    continue;
+                }
+                keys.add(ResourceKey.create(Registry.DIMENSION_REGISTRY, id));
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("枚举数据包采样维度失败: {}", t.toString());
+        }
+        return new ArrayList<>(keys);
     }
 
     /** 扫一遍该采样维度的多噪声采样器，记录每个群系第一次出现的位置。 */

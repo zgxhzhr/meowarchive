@@ -48,9 +48,6 @@ public final class MeowArchiveExporterForge {
         MinecraftForge.EVENT_BUS.addListener(VoidDimension::onRegisterDimensions);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ForgeClientEvents.register(bus);
-            // 配方导出提供方：本版本只枚举配方数据，界面上的入口按可用性显示
-            io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi.register(
-                    new io.github.zgxhzhr.meowarchive.exporter.recipe.ForgeRecipeExportProvider());
         }
     }
 }
