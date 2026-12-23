@@ -8,13 +8,18 @@ import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.resources.IResource;
+import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.init.Blocks;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.IIcon;
+import net.minecraft.util.ResourceLocation;
 
 import javax.imageio.ImageIO;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -362,8 +367,13 @@ public final class StructureModelBuilder {
             return -1;
         }
         String name = icon.getIconName();
-        TextureAtlasSprite sprite = lookupSprite(mc, name);
-        return atlas.indexOf(name, spriteImage(sprite));
+        // 1.7.10 上传图集后会把非动画贴图的帧数据清空（getFrameTextureData 读不到像素），
+        // 优先按图标名从资源包读取原始 PNG；读不到再退回图集帧数据。
+        BufferedImage image = readSpriteResource(mc, name);
+        if (image == null) {
+            image = spriteImage(lookupSprite(mc, name));
+        }
+        return atlas.indexOf(name, image);
     }
 
     private static int missingSpriteId(Minecraft mc, Atlas atlas) {
@@ -409,6 +419,58 @@ public final class StructureModelBuilder {
             }
             BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
             image.setRGB(0, 0, width, height, frames[0], 0, width);
+            return image;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 按图标名（如 grass_side 或 modid:block_name）从资源包读取方块贴图原图，只取第一帧。 */
+    private static BufferedImage readSpriteResource(Minecraft mc, String name) {
+        if (mc == null || name == null || name.isEmpty()) {
+            return null;
+        }
+        try {
+            ResourceLocation raw = new ResourceLocation(name);
+            String path = raw.getResourcePath();
+            if (path.endsWith(".png")) {
+                path = path.substring(0, path.length() - 4);
+            }
+            if (!path.startsWith("textures/")) {
+                path = "textures/blocks/" + path;
+            }
+            ResourceLocation location = new ResourceLocation(raw.getResourceDomain(), path + ".png");
+            IResourceManager manager = mc.getResourceManager();
+            IResource resource = manager.getResource(location);
+            if (resource == null) {
+                return null;
+            }
+            InputStream in = resource.getInputStream();
+            BufferedImage source;
+            try {
+                source = ImageIO.read(in);
+            } finally {
+                in.close();
+            }
+            if (source == null) {
+                return null;
+            }
+            // 动画贴图是竖向多帧长条，只取第一帧
+            int width = source.getWidth();
+            int height = source.getHeight();
+            if (height > width && height % width == 0) {
+                source = source.getSubimage(0, 0, width, width);
+            } else if (width > height && width % height == 0) {
+                source = source.getSubimage(0, 0, height, height);
+            }
+            BufferedImage image = new BufferedImage(source.getWidth(), source.getHeight(),
+                    BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = image.createGraphics();
+            try {
+                g.drawImage(source, 0, 0, null);
+            } finally {
+                g.dispose();
+            }
             return image;
         } catch (Throwable t) {
             return null;
