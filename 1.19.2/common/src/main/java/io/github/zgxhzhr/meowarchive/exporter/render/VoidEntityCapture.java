@@ -268,7 +268,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             fail(type, "no server/level/player");
             return;
         }
-        if (server.getLevel(VOID_KEY) == null) {
+        if (io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY) == null) {
             fail(type, "void dimension missing");
             return;
         }

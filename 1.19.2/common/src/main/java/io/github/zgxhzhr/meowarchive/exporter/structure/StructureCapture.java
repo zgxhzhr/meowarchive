@@ -859,7 +859,7 @@ public final class StructureCapture {
     }
 
     private static ServerLevel voidLevel(MinecraftServer server) {
-        ServerLevel level = server.getLevel(VOID_KEY);
+        ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, VOID_KEY);
         if (level == null) {
             throw new IllegalStateException("虚空维度不可用：" + VOID_KEY.location());
         }
