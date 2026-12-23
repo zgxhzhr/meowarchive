@@ -324,7 +324,7 @@ public final class StructureCapture {
             // 2 = 模板件兜底：直接贴它自己的模板
             for (int strategy = 0; strategy < 3 && data == null; strategy++) {
                 clear(level, origin, px, py, pz);
-                layPlatform(level, placeBox, pieces);
+                List<BlockPos> footholds = layPlatform(level, placeBox, pieces);
                 discard(placedEntities);
                 placedEntities.clear();
                 try {
@@ -334,6 +334,7 @@ public final class StructureCapture {
                     placed = 0;
                     ExporterLog.LOG.warn("结构放置失败 {}（方式 {}）: {}", id, strategy, t.toString());
                 }
+                removeFootholds(level, footholds);
                 StructureData attempt = new StructureData(id, px, py, pz);
                 readRegion(level, origin, px, py, pz, attempt, placedEntities);
                 if (attempt.nonAirCount == 0 && strategy == 0) {
@@ -434,7 +435,8 @@ public final class StructureCapture {
      * 往下挪，脚下是空气时它们会一路挪到世界底部（甚至直接不写）。
      * 用屏障当地面：它算实体方块、能撑住高度图，而读回时会被过滤掉，不会混进导出结果。
      */
-    private static void layPlatform(ServerLevel level, BoundingBox area, List<StructurePiece> pieces) {
+    private static List<BlockPos> layPlatform(ServerLevel level, BoundingBox area, List<StructurePiece> pieces) {
+        List<BlockPos> footholds = new ArrayList<>();
         BlockState barrier = Blocks.BARRIER.defaultBlockState();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int x = area.x0; x <= area.x1; x++) {
@@ -455,7 +457,19 @@ public final class StructureCapture {
             for (int x = bb.x0; x <= bb.x1; x++) {
                 for (int z = bb.z0; z <= bb.z1; z++) {
                     level.setBlock(cursor.set(x, PLATFORM_Y + 3, z), stone, 2);
+                    footholds.add(cursor.immutable());
                 }
+            }
+        }
+        return footholds;
+    }
+
+    /** 移除 layPlatform 铺的石头落脚点，避免它们混进结构导出结果。 */
+    private static void removeFootholds(ServerLevel level, List<BlockPos> footholds) {
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        for (BlockPos pos : footholds) {
+            if (level.getBlockState(pos) == stone) {
+                level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
             }
         }
     }
