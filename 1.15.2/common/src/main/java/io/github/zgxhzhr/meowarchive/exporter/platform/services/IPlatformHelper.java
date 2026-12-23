@@ -73,4 +73,9 @@ public interface IPlatformHelper {
     default boolean isVoidLevel(Level level) {
         return false;
     }
+
+    /** 是否支持导出维度（Fabric 旧版没有可枚举的模组维度注册体系，隐藏维度入口）。 */
+    default boolean supportsDimensionExport() {
+        return true;
+    }
 }

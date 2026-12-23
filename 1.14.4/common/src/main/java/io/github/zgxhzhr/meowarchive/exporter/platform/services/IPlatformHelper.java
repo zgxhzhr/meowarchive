@@ -74,6 +74,11 @@ public interface IPlatformHelper {
         return false;
     }
 
+    /** 是否支持导出维度（Fabric 旧版没有可枚举的模组维度注册体系，隐藏维度入口）。 */
+    default boolean supportsDimensionExport() {
+        return true;
+    }
+
     /** 默认主世界地形采样维度（不受存档超平坦/单一群系影响）；平台不支持时返回 null。 */
     default ServerLevel terrainLevel(MinecraftServer server) {
         return null;

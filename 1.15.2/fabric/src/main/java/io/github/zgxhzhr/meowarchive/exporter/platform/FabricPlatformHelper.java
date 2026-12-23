@@ -144,4 +144,10 @@ public class FabricPlatformHelper implements IPlatformHelper {
             return -1;
         }
     }
+
+    /** Fabric 侧 1.14/1.15 没有统一的模组维度注册体系，不提供维度导出入口。 */
+    @Override
+    public boolean supportsDimensionExport() {
+        return false;
+    }
 }
