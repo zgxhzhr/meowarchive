@@ -171,13 +171,69 @@ public final class StructureModelBuilder {
         }
 
         private TextureAtlas textureAtlas(Identifier location) {
+            Minecraft mc = Minecraft.getInstance();
             try {
-                if (Minecraft.getInstance().getTextureManager().getTexture(location)
-                        instanceof TextureAtlas atlas) {
+                if (mc.getTextureManager().getTexture(location) instanceof TextureAtlas atlas) {
                     return atlas;
                 }
             } catch (Throwable ignored) {
-                // 取不到就按失败处理
+                // 继续尝试模型管理器与图集管理器
+            }
+            try {
+                Object modelManager = mc.getModelManager();
+                if (modelManager != null) {
+                    for (java.lang.reflect.Method method : modelManager.getClass().getMethods()) {
+                        if (!"getAtlas".equals(method.getName()) || method.getParameterCount() != 1
+                                || !TextureAtlas.class.isAssignableFrom(method.getReturnType())) {
+                            continue;
+                        }
+                        try {
+                            Object atlas = method.invoke(modelManager, location);
+                            if (atlas instanceof TextureAtlas found) {
+                                return found;
+                            }
+                        } catch (Throwable ignored) {
+                            // 换下一个候选方法
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 没有模型管理器图集入口
+            }
+            try {
+                java.lang.reflect.Method getter = mc.getClass().getMethod("getAtlasManager");
+                Object manager = getter.invoke(mc);
+                if (manager != null) {
+                    for (java.lang.reflect.Field field : manager.getClass().getDeclaredFields()) {
+                        if (!java.util.Map.class.isAssignableFrom(field.getType())) {
+                            continue;
+                        }
+                        field.setAccessible(true);
+                        Object raw = field.get(manager);
+                        if (!(raw instanceof java.util.Map<?, ?> map)) {
+                            continue;
+                        }
+                        Object entry = map.get(location);
+                        if (entry == null) {
+                            continue;
+                        }
+                        if (entry instanceof TextureAtlas atlas) {
+                            return atlas;
+                        }
+                        for (java.lang.reflect.Method method : entry.getClass().getDeclaredMethods()) {
+                            if (method.getParameterCount() == 0
+                                    && TextureAtlas.class.isAssignableFrom(method.getReturnType())) {
+                                method.setAccessible(true);
+                                Object atlas = method.invoke(entry);
+                                if (atlas instanceof TextureAtlas found) {
+                                    return found;
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 没有 AtlasManager 或图集尚未加载
             }
             return null;
         }

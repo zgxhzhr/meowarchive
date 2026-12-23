@@ -289,7 +289,8 @@ public final class BlockEntityModelCapture {
                 return;
             }
             try {
-                Buffer buffer = bufferFor(renderType);
+                Buffer buffer = uvMapping instanceof TextureAtlasSprite sprite
+                        ? bufferForSprite(renderType, sprite) : bufferFor(renderType);
                 VertexConsumer consumer = uvMapping == null ? buffer : uvMapping.wrap(buffer);
                 poseStack.pushPose();
                 model.setupAnim(state);
