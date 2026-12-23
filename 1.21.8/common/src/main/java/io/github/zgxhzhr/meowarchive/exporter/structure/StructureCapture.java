@@ -82,7 +82,7 @@ public final class StructureCapture {
     private static final int PAD_Y = 32;
 
     /** 工作地面的高度（和结构维度的平台同一层）。 */
-    private static final int PLATFORM_Y = 60;
+    private static final int PLATFORM_Y = 80;
 
     /** 模板件的受保护字段：兜底直贴模板时要用（原版没提供读取入口）。 */
     private static final java.lang.reflect.Field F_TEMPLATE = templateField("template");
@@ -106,7 +106,7 @@ public final class StructureCapture {
             "warm_ocean", "frozen_ocean", "desert", "savanna", "taiga", "jungle", "swamp",
             "badlands", "mushroom_fields", "snowy_plains", "grove"
     };
-    private static final int MAX_VOLUME = 6_000_000;
+    private static final int MAX_VOLUME = 10_000_000;
     private static final int MAX_HEIGHT = 250;
 
     private StructureCapture() {

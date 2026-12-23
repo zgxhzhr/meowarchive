@@ -103,7 +103,7 @@ public final class StructureCapture {
             "warm_ocean", "frozen_ocean", "desert", "savanna", "taiga", "jungle", "swamp",
             "badlands", "mushroom_fields", "snowy_plains", "grove"
     };
-    private static final int MAX_VOLUME = 6_000_000;
+    private static final int MAX_VOLUME = 10_000_000;
     private static final int MAX_HEIGHT = 250;
 
     private StructureCapture() {

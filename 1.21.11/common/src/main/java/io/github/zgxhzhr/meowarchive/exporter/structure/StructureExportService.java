@@ -343,6 +343,9 @@ public final class StructureExportService {
             captureFuture = null;
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}抓取失败 {}: {}", job.label, current, rootMessage(t));
+            if (job == Job.STRUCTURE) {
+                writeFailedSummaryLine(ids.get(index));
+            }
             index++;
             phase = Phase.CAPTURE;
         }
@@ -447,6 +450,30 @@ public final class StructureExportService {
             jsonl.flush();
         } catch (Exception e) {
             ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
+        }
+    }
+
+    /** 结构抓取或展开失败时也占一行汇总，保留名称与注册名，后续字段留空。 */
+    private void writeFailedSummaryLine(Identifier id) {
+        try {
+            if (jsonl == null) {
+                Path file = output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl");
+                Files.createDirectories(file.getParent());
+                jsonl = Files.newBufferedWriter(file, StandardCharsets.UTF_8);
+            }
+            com.google.gson.JsonObject line = new com.google.gson.JsonObject();
+            line.addProperty("name", localizedName(id));
+            line.addProperty("Englishname", id.getPath());
+            line.addProperty("registerName", id.toString());
+            line.addProperty("kind", "");
+            line.addProperty("kindName", "");
+            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
+            line.add("structure", new com.google.gson.JsonObject());
+            GSON.toJson(line, jsonl);
+            jsonl.write('\n');
+            jsonl.flush();
+        } catch (Exception e) {
+            ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, id, e.toString());
         }
     }
 

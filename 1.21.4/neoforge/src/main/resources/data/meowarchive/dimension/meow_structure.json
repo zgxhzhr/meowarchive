@@ -9,7 +9,7 @@
       "layers": [
         {
           "block": "minecraft:air",
-          "height": 124
+          "height": 144
         },
         {
           "block": "minecraft:stone",
