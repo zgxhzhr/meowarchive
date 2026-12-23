@@ -425,6 +425,7 @@ public final class StructureExportService {
             line.addProperty("kind", kind);
             line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
             // 结构沿用 structure 键，群系与维度用 data，避免和方块体素混淆
+            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
             line.add(job == Job.STRUCTURE ? "structure" : "data", result.json);
             GSON.toJson(line, jsonl);
             jsonl.write('\n');

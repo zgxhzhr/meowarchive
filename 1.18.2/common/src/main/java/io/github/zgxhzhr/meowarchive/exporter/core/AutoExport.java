@@ -215,6 +215,7 @@ public final class AutoExport {
         line.addProperty("ts", Instant.now().toString());
         line.addProperty("run", RUN_ID);
         line.addProperty("event", name);
+        line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
         if (detail != null) {
             for (java.util.Map.Entry<String, JsonElement> entry : detail.entrySet()) {
                 line.add(entry.getKey(), entry.getValue());
@@ -410,6 +411,7 @@ public final class AutoExport {
             o.addProperty("started", started);
             Path dir = io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig.get().outputPath();
             Files.createDirectories(dir);
+            io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(o);
             Files.write(dir.resolve("status.json"), GSON.toJson(o).getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             ExporterLog.LOG.warn("写入超时状态失败: {}", e.toString());

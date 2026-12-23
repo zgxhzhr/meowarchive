@@ -190,7 +190,7 @@ public final class RecipeArchiveWriter {
         List<String> recipeLines = new ArrayList<>(normalized.size());
         if (!guisOnly) {
             for (RecipeRecord record : normalized) {
-                recipeLines.add(RecipeJson.line(RecipeJson.recipe(record, layout, assets)));
+                recipeLines.add(RecipeJson.line(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(RecipeJson.recipe(record, layout, assets))));
             }
         }
 
@@ -284,7 +284,7 @@ public final class RecipeArchiveWriter {
             if (variants.size() > 0) {
                 gui.add("variants", variants);
             }
-            guiLines.add(gui.toString());
+            guiLines.add(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(gui).toString());
         }
 
         // 动图报告：便于人工挑选要强制采集的底图
@@ -306,7 +306,7 @@ public final class RecipeArchiveWriter {
         List<JsonObject> assetObjects = new ArrayList<>();
         if (layout != Layout.INLINE) {
             for (RecipeAsset asset : assets.sorted()) {
-                assetObjects.add(asset.toJson());
+                assetObjects.add(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(asset.toJson()));
             }
         }
 

@@ -27,6 +27,7 @@ public final class StructureHtmlWriter {
         String atlas = dataUrl(result.atlas);
         // 图集直接内联进 JSON，这样单独一份 json 就自带贴图
         result.json.addProperty("atlasImage", atlas);
+        result.json.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
         String dataJson = GSON.toJson(result.json);
         // 内联进 <script> 时把 </ 拆开，避免字符串里出现 </script 提前结束脚本
         String htmlText = TEMPLATE.replace("__DATA__", dataJson.replace("</", "<\\/"));

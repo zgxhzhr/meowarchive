@@ -168,6 +168,7 @@ public final class SingleBlockExporter {
     private static void writeJson(Path file, Block block, int metadata,
                                   NBTTagCompound blockEntityTag) throws Exception {
         JsonObject root = new JsonObject();
+        root.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
         root.addProperty("id", blockId(block));
         root.addProperty("metadata", metadata);
         if (blockEntityTag != null && !blockEntityTag.hasNoTags()) {

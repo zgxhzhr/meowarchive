@@ -178,6 +178,7 @@ public final class SingleBlockExporter {
     private static void writeJson(Path file, IBlockState state, NBTTagCompound blockEntityTag)
             throws Exception {
         JsonObject root = new JsonObject();
+        root.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
         root.addProperty("id", blockId(state));
         JsonObject properties = new JsonObject();
         for (IProperty<?> property : state.getProperties()) {

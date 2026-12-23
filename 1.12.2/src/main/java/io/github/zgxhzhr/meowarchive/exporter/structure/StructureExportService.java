@@ -301,6 +301,7 @@ public final class StructureExportService {
             String kind = kindOf();
             line.addProperty("kind", kind);
             line.addProperty("kindName", KIND_NAMES.containsKey(kind) ? KIND_NAMES.get(kind) : kind);
+            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
             line.add(job == Job.STRUCTURE ? "structure" : "data", result.json);
             GSON.toJson(line, jsonl);
             jsonl.write('\n');

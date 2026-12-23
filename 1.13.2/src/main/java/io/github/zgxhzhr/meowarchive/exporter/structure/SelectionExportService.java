@@ -238,6 +238,7 @@ public final class SelectionExportService {
             line.addProperty("registerName", snapshot.id.toString());
             line.addProperty("kind", "machine");
             line.addProperty("kindName", "多方块机器");
+            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
             line.add("structure", result.json);
             try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
                 GSON.toJson(line, writer);

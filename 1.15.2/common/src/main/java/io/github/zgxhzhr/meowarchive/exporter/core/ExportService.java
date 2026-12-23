@@ -645,6 +645,7 @@ public final class ExportService {
         o.addProperty("output", output.toString());
         o.addProperty("startedAt", Instant.ofEpochMilli(startedAt).toString());
         o.addProperty("updatedAt", Instant.now().toString());
+        io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(o);
         Files.write(output.resolve("status.json"), GSON.toJson(o).getBytes(StandardCharsets.UTF_8));
     }
 

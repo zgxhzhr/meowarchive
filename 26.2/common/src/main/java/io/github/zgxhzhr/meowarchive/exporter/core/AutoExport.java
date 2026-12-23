@@ -267,6 +267,7 @@ public final class AutoExport {
         line.addProperty("ts", Instant.now().toString());
         line.addProperty("run", RUN_ID);
         line.addProperty("event", name);
+        line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
         if (detail != null) {
             for (String key : detail.keySet()) {
                 line.add(key, detail.get(key));

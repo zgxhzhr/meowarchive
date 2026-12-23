@@ -291,6 +291,7 @@ public final class ArchiveWriter {
         Files.createDirectories(file.getParent());
         StringBuilder sb = new StringBuilder();
         for (JsonObject line : lines) {
+            io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(line);
             sb.append(GSON.toJson(line)).append('\n');
         }
         Files.write(file, sb.toString().getBytes(StandardCharsets.UTF_8));
@@ -301,7 +302,7 @@ public final class ArchiveWriter {
         Files.createDirectories(file.getParent());
         JsonArray array = new JsonArray();
         for (JsonObject entry : entries) {
-            array.add(entry);
+            array.add(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(entry));
         }
         Files.write(file,
                 new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(array)
