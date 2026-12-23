@@ -676,9 +676,9 @@ public final class StructureModelBuilder {
                 break;
             case 1: // UP
                 setVertex(quad, 0, 0, 1, 0, 0, 1);
-                setVertex(quad, 1, 1, 1, 0, 0, 1);
-                setVertex(quad, 2, 1, 1, 1, 1, 1);
-                setVertex(quad, 3, 0, 1, 1, 1, 0);
+                setVertex(quad, 1, 1, 1, 0, 1, 1);
+                setVertex(quad, 2, 1, 1, 1, 1, 0);
+                setVertex(quad, 3, 0, 1, 1, 0, 0);
                 break;
             case 2: // NORTH
                 setVertex(quad, 0, 1, 0, 0, 0, 1);
