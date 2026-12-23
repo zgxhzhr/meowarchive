@@ -39,8 +39,10 @@ public final class SelectionMode {
     private static boolean wasMiddle;
     private static boolean wasRight;
     /** 选区期间临时解绑右键使用与中键拾取，避免选点顺带放置方块或换掉手持物品。 */
-    private static int useBackup = -1;
-    private static int pickBackup = -1;
+    private static int useBackup;
+    private static int pickBackup;
+    private static boolean hasUseBackup;
+    private static boolean hasPickBackup;
     private static boolean useSuppressed;
     private static boolean useUnavailable;
 
@@ -339,16 +341,19 @@ public final class SelectionMode {
             if (suppress) {
                 useBackup = use.getKeyCode();
                 pickBackup = pick.getKeyCode();
+                hasUseBackup = true;
+                hasPickBackup = true;
                 use.setKeyCode(0);
                 pick.setKeyCode(0);
             } else {
-                if (useBackup >= 0) {
+                // 鼠标按键在旧版 getKeyCode() 里是负数（右键通常 -99），不能用 >= 0 判断备份
+                if (hasUseBackup) {
                     use.setKeyCode(useBackup);
-                    useBackup = -1;
+                    hasUseBackup = false;
                 }
-                if (pickBackup >= 0) {
+                if (hasPickBackup) {
                     pick.setKeyCode(pickBackup);
-                    pickBackup = -1;
+                    hasPickBackup = false;
                 }
             }
             useSuppressed = suppress;

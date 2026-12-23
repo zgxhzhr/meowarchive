@@ -111,10 +111,14 @@ function Save-ProgressPage([switch]$Force) {
 "@)
     }
     $now = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    $allFinished = ($totalCount -gt 0 -and $doneCount -ge $totalCount)
+    $refreshMeta = if ($allFinished) { '' } else { '<meta http-equiv="refresh" content="2">' }
+    $refreshNote = if ($allFinished) { "构建已结束 · 更新于 $now" } else { "自动刷新（2 秒）· 更新于 $now" }
+    $footNote = if ($allFinished) { "构建已结束，本页不再自动刷新。" } else { "每 2 秒自动刷新本页。" }
     $html = @"
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="refresh" content="2">
+$refreshMeta
 <title>MeowArchive 构建进度</title>
 <style>
 *{box-sizing:border-box}
@@ -146,7 +150,7 @@ h1{margin:0 0 4px;font-size:22px;letter-spacing:.5px;color:#c7d2fe}
 </style></head>
 <body>
 <h1>MeowArchive 构建进度</h1>
-<div class="sub">自动刷新（2 秒）· 更新于 $now</div>
+<div class="sub">$refreshNote</div>
 <div class="top">
   <div class="stat"><b>$doneCount / $totalCount</b><span>已完成</span></div>
   <div class="stat"><b>$runCount</b><span>构建中</span></div>
@@ -157,7 +161,7 @@ h1{margin:0 0 4px;font-size:22px;letter-spacing:.5px;color:#c7d2fe}
 <div class="grid">
 $($cards.ToString())
 </div>
-<div class="foot">总耗时 $('{0:00}:{1:00}' -f [int]($script:pageClock.Elapsed.TotalMinutes), $script:pageClock.Elapsed.Seconds) · 日志目录：$(Format-Html $logDir)<br>由 build-offline.ps1 生成，每 2 秒自动刷新本页。</div>
+<div class="foot">总耗时 $('{0:00}:{1:00}' -f [int]($script:pageClock.Elapsed.TotalMinutes), $script:pageClock.Elapsed.Seconds) · 日志目录：$(Format-Html $logDir)<br>由 build-offline.ps1 生成，$footNote</div>
 </body></html>
 "@
     $tmp = "$progressHtml.tmp"

@@ -97,9 +97,13 @@ public final class BlockIconRenderer {
                                       int size, float tx, float ty, float scale, float yaw,
                                       float pitch, float brightness) {
         OffscreenTarget target = null;
+        boolean cullEnabled = GL11.glIsEnabled(GL11.GL_CULL_FACE);
         try {
             target = new OffscreenTarget(size);
             target.begin();
+            // 外层为了竖直翻转做了 scale(-Y)，绕序被反过来；1.7.10 的 GUI 阶段可能还开着背面剔除，
+            // 不关掉的话方块六面全被当背面剔掉，离屏读回就是全透明。
+            GL11.glDisable(GL11.GL_CULL_FACE);
 
             GL11.glEnable(GL11.GL_TEXTURE_2D);
             GL11.glEnable(GL11.GL_BLEND);
@@ -152,6 +156,9 @@ public final class BlockIconRenderer {
                 target.close();
             }
             RenderUtil.restoreGuiState();
+            if (cullEnabled) {
+                GL11.glEnable(GL11.GL_CULL_FACE);
+            }
         }
     }
 
