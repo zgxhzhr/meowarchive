@@ -126,6 +126,7 @@ public final class WorldCapture {
                 .orElseThrow(() -> new IllegalStateException("群系不存在：" + id));
         JsonObject meta = new JsonObject();
         RegistryOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, server.registryAccess());
+        encode(meta, "definition", Biome.DIRECT_CODEC, holder.value(), ops);
 
         StructureData data;
         Spot spot = spotFor(server, id);

@@ -64,8 +64,8 @@ public final class ExporterScreen extends Screen {
     private boolean effects = true;
     private boolean fluids = true;
     private boolean structures = true;
-    private boolean biomes = true;
-    private boolean dimensions = Services.PLATFORM.supportsDimensionExport();
+    private boolean biomes = false;
+    private boolean dimensions = false;
     private boolean size32 = true;
     private boolean size128 = true;
     private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
@@ -990,24 +990,13 @@ public final class ExporterScreen extends Screen {
         // 2. 导出内容 + 图标尺寸
         {
             int c0 = controls.size(), t0 = texts.size(), l0 = lines.size();
-            String[][] defs = Services.PLATFORM.supportsDimensionExport()
-                    ? new String[][]{
-                            {"物品 / 方块", "items", "导出物品与方块图标"},
-                            {"实体", "entities", "导出实体图标"},
-                            {"效果", "effects", "导出状态效果图标"},
-                            {"流体", "fluids", "导出流体图标"},
-                            {"结构", "structures", "导出结构定义与模型；按来源区分模组或纯数据包，图标导完后自动接着导出"},
-                            {"群系", "biomes", "导出群系定义 + 一块真实地形切片（2×2 区块）；按来源区分模组或纯数据包"},
-                            {"维度", "dimensions", "导出维度定义 + 一块真实地形切片（2×2 区块）；按来源区分模组或纯数据包"}
-                    }
-                    : new String[][]{
-                            {"物品 / 方块", "items", "导出物品与方块图标"},
-                            {"实体", "entities", "导出实体图标"},
-                            {"效果", "effects", "导出状态效果图标"},
-                            {"流体", "fluids", "导出流体图标"},
-                            {"结构", "structures", "导出结构定义与模型；按来源区分模组或纯数据包，图标导完后自动接着导出"},
-                            {"群系", "biomes", "导出群系定义 + 一块真实地形切片（2×2 区块）；按来源区分模组或纯数据包"}
-                    };
+            String[][] defs = {
+                    {"物品 / 方块", "items", "导出物品与方块图标"},
+                    {"实体", "entities", "导出实体图标"},
+                    {"效果", "effects", "导出状态效果图标"},
+                    {"流体", "fluids", "导出流体图标"},
+                    {"结构", "structures", "导出结构定义与模型；按来源区分模组或纯数据包，图标导完后自动接着导出"}
+            };
             int cols = innerW >= 300 ? 3 : (innerW >= 130 ? 2 : 1);
             int gap = 4;
             int cw = Math.max(20, (innerW - (cols - 1) * gap) / cols);
