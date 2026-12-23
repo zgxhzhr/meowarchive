@@ -177,6 +177,17 @@ public final class StructureModelBuilder {
                     return (TextureAtlas) texture;
                 }
             } catch (Throwable ignored) {
+                // 继续尝试模型管理器的图集表
+            }
+            try {
+                // 1.14.4 的 ModelManager 没有公开 getAtlas，按方法名反射尝试；没有就继续用 TextureManager 的结果
+                Object models = Minecraft.getInstance().getModelManager();
+                java.lang.reflect.Method method = models.getClass().getMethod("getAtlas", ResourceLocation.class);
+                Object atlas = method.invoke(models, location);
+                if (atlas instanceof TextureAtlas) {
+                    return (TextureAtlas) atlas;
+                }
+            } catch (Throwable ignored) {
                 // 取不到就按失败处理
             }
             return null;
@@ -241,9 +252,44 @@ public final class StructureModelBuilder {
                     break;
                 }
             }
+            if (list.isEmpty()) {
+                // 新版 TextureAtlas 没有公开返回精灵集合的方法，直接读内部字段
+                collectFieldSprites(atlas, list);
+            }
             ATLAS_SPRITES.put(texture, list);
             return list;
         }
+
+        private static void collectFieldSprites(TextureAtlas atlas, List<TextureAtlasSprite> out) {
+            for (Class<?> type = atlas.getClass(); type != null && type != Object.class;
+                 type = type.getSuperclass()) {
+                for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(atlas);
+                        if (value instanceof Map<?, ?>) {
+                            for (Object element : ((Map<?, ?>) value).values()) {
+                                if (element instanceof TextureAtlasSprite) {
+                                    out.add((TextureAtlasSprite) element);
+                                }
+                            }
+                        } else if (value instanceof Iterable<?>) {
+                            for (Object element : (Iterable<?>) value) {
+                                if (element instanceof TextureAtlasSprite) {
+                                    out.add((TextureAtlasSprite) element);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        // 换下一个字段
+                    }
+                    if (!out.isEmpty()) {
+                        return;
+                    }
+                }
+            }
+        }
+
 
         /** 图集坐标 → 精灵内 0~1；方块图集那条路用的是同一套换算。 */
         private static void remapLocal(TextureAtlasSprite sprite, float[] uv) {
