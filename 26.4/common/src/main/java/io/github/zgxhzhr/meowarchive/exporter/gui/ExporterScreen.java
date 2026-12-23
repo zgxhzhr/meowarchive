@@ -1510,8 +1510,7 @@ public final class ExporterScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mouseX = event.x();
         double mouseY = event.y();
-        int button = event.button();
-        if (button != 0) {
+        if (!event.isLeftMouse()) {
             return super.mouseClicked(event, doubleClick);
         }
         int mx = (int) Math.floor(toVX(mouseX));

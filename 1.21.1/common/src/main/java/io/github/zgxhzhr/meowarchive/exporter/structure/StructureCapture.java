@@ -186,6 +186,52 @@ public final class StructureCapture {
                 return retry;
             }
         }
+        return searchNearbyChunks(server, structure, generator, randomState, manager, level, chunkPos);
+    }
+
+    /**
+     * 通用兜底：自带特殊候选区块规则的模组结构不在原点区块展开；
+     * 从原点附近逐圈搜索区块，直接调用结构自己的生成逻辑判断。
+     */
+    private static StructureStart searchNearbyChunks(MinecraftServer server, Structure structure,
+                                                     net.minecraft.world.level.chunk.ChunkGenerator generator,
+                                                     RandomState randomState, StructureTemplateManager manager,
+                                                     ServerLevel level, ChunkPos around) {
+        List<Holder<Biome>> holders = new ArrayList<>();
+        int tries = 0;
+        for (Holder<Biome> holder : structure.biomes()) {
+            if (++tries > MAX_BIOME_TRIES) {
+                break;
+            }
+            holders.add(holder);
+        }
+        for (String name : FALLBACK_BIOMES) {
+            Holder<Biome> holder = server.registryAccess().registryOrThrow(Registries.BIOME)
+                .getHolder(ResourceLocation.fromNamespaceAndPath("minecraft", name)).orElse(null);
+            if (holder != null) {
+                holders.add(holder);
+            }
+        }
+        if (holders.isEmpty()) {
+            return null;
+        }
+        for (int radius = 0; radius <= 32; radius++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+                        continue;
+                    }
+                    ChunkPos candidate = new ChunkPos(around.x + dx, around.z + dz);
+                    for (Holder<Biome> holder : holders) {
+                        StructureStart start = tryGenerate(server, structure, generator, randomState, manager,
+                                level, candidate, new FixedBiomeSource(holder));
+                        if (start != null && start.isValid() && !start.getPieces().isEmpty()) {
+                            return start;
+                        }
+                    }
+                }
+            }
+        }
         return null;
     }
 
@@ -242,6 +288,8 @@ public final class StructureCapture {
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
             throw new IllegalStateException("结构没有展开出任何部件：" + id);
         }
+        // 兜底搜索可能在别的区块展开，放置阶段必须使用结构实际所在的区块
+        chunkPos = start.getChunkPos();
 
         BoundingBox raw = start.getBoundingBox();
         // 虚空维度只有 0..255，生成时上下展开可能越界，越界部分直接裁掉

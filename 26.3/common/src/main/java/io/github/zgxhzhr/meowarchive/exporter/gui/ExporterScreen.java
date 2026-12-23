@@ -1508,8 +1508,8 @@ public final class ExporterScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mouseX = event.x();
         double mouseY = event.y();
-        int button = event.button();
-        if (button != 0) {
+        // 26.3 起使用 SDL 鼠标按键编号，左键为 1（GLFW 旧编号为 0）
+        if (event.button() != 1) {
             return super.mouseClicked(event, doubleClick);
         }
         int mx = (int) Math.floor(toVX(mouseX));

@@ -57,7 +57,7 @@ class WoodSlider extends AbstractWidget {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && isMouseOver(event.x(), event.y())) {
+        if (event.button() == 1 && isMouseOver(event.x(), event.y())) {
             dragging = true;
             applyMouse(event.x());
             return true;

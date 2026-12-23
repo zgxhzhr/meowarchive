@@ -28,6 +28,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.ConfiguredStructureFeature;
+import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.feature.configurations.StructureFeatureConfiguration;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -206,7 +207,85 @@ public final class StructureCapture {
                 return retry;
             }
         }
+        return searchNearbyChunks(server, structure, generator, manager, level, chunkPos);
+    }
+
+    /**
+     * 通用兜底：自带特殊候选区块规则的模组结构不在原点区块展开；
+     * 从原点附近逐圈搜索区块，直接调用结构自己的生成逻辑判断。
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static StructureStart<?> searchNearbyChunks(MinecraftServer server,
+                                                        ConfiguredStructureFeature<?, ?> structure,
+                                                        ChunkGenerator generator,
+                                                        StructureManager manager, ServerLevel level,
+                                                        ChunkPos around) {
+        Registry<Biome> biomeRegistry = server.registryAccess().registryOrThrow(Registry.BIOME_REGISTRY);
+        List<Biome> biomes = new ArrayList<>();
+        for (ResourceLocation key : biomeRegistry.keySet()) {
+            Biome biome = biomeRegistry.get(key);
+            if (biome == null) {
+                continue;
+            }
+            try {
+                if (biome.getGenerationSettings().isValidStart((StructureFeature) structure.feature)) {
+                    biomes.add(biome);
+                }
+            } catch (Throwable ignored) {
+                // 跳过读取失败的群系
+            }
+        }
+        if (biomes.isEmpty()) {
+            for (String name : FALLBACK_BIOMES) {
+                Biome biome = biomeRegistry.get(new ResourceLocation("minecraft", name));
+                if (biome != null) {
+                    biomes.add(biome);
+                }
+            }
+        }
+        if (biomes.isEmpty()) {
+            return null;
+        }
+        for (int radius = 0; radius <= 32; radius++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+                        continue;
+                    }
+                    ChunkPos candidate = new ChunkPos(around.x + dx, around.z + dz);
+                    for (Biome biome : biomes) {
+                        StructureStart<?> start = tryGenerateDirect(server, structure, generator, manager,
+                                level, candidate, biome);
+                        if (start != null && start.isValid() && !start.getPieces().isEmpty()) {
+                            return start;
+                        }
+                    }
+                }
+            }
+        }
         return null;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static StructureStart<?> tryGenerateDirect(MinecraftServer server,
+                                                       ConfiguredStructureFeature<?, ?> structure,
+                                                       ChunkGenerator generator,
+                                                       StructureManager manager, ServerLevel level,
+                                                       ChunkPos chunkPos, Biome biome) {
+        try {
+            StructureFeatureConfiguration config = generator.getSettings().getConfig(structure.feature);
+            if (config == null) {
+                config = new StructureFeatureConfiguration(32, 8, 0);
+            }
+            net.minecraft.world.level.levelgen.WorldgenRandom random =
+                    new net.minecraft.world.level.levelgen.WorldgenRandom();
+            random.setLargeFeatureSeed(level.getSeed(), chunkPos.x, chunkPos.z);
+            return ((StructureFeature) structure.feature).generate(server.registryAccess(), generator,
+                    new net.minecraft.world.level.biome.FixedBiomeSource(biome), manager, level.getSeed(),
+                    chunkPos, biome, level.getSeaLevel(), random, config, structure.config, level);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     public static StructureData captureStructure(MinecraftServer server, ResourceLocation id) {
@@ -238,6 +317,8 @@ public final class StructureCapture {
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
             throw new IllegalStateException("结构没有展开出任何部件：" + id);
         }
+        // 兜底搜索可能在别的区块展开，放置阶段必须使用结构实际所在的区块
+        chunkPos = start.getChunkPos();
 
         BoundingBox raw = start.getBoundingBox();
         // 虚空维度只有 0..255，生成时上下展开可能越界，越界部分直接裁掉

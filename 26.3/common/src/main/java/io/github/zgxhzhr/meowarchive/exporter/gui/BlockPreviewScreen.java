@@ -366,7 +366,7 @@ public final class BlockPreviewScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         double mouseX = event.x();
         double mouseY = event.y();
-        if (event.button() == 0 && MeowArchiveStyle.inRect(previewX, previewY, previewBox, previewBox,
+        if (event.button() == 1 && MeowArchiveStyle.inRect(previewX, previewY, previewBox, previewBox,
                 mouseX, mouseY)) {
             draggingPreview = true;
             dragStartX = mouseX;
