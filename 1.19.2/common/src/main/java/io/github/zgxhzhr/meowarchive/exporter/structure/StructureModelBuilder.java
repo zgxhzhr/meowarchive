@@ -176,6 +176,15 @@ public final class StructureModelBuilder {
                     return atlas;
                 }
             } catch (Throwable ignored) {
+                // 继续尝试模型管理器的图集表
+            }
+            try {
+                // 1.19.2 的箱子/床/旗帜等图集归 ModelManager 管理，没有注册进 TextureManager
+                TextureAtlas atlas = Minecraft.getInstance().getModelManager().getAtlas(location);
+                if (atlas != null) {
+                    return atlas;
+                }
+            } catch (Throwable ignored) {
                 // 取不到就按失败处理
             }
             return null;
@@ -240,8 +249,42 @@ public final class StructureModelBuilder {
                     break;
                 }
             }
+            if (list.isEmpty()) {
+                // 1.19.2 的 TextureAtlas 没有公开返回精灵集合的方法，直接读内部字段
+                collectFieldSprites(atlas, list);
+            }
             ATLAS_SPRITES.put(texture, list);
             return list;
+        }
+
+        private static void collectFieldSprites(TextureAtlas atlas, List<TextureAtlasSprite> out) {
+            for (Class<?> type = atlas.getClass(); type != null && type != Object.class;
+                 type = type.getSuperclass()) {
+                for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(atlas);
+                        if (value instanceof Map<?, ?> map) {
+                            for (Object element : map.values()) {
+                                if (element instanceof TextureAtlasSprite sprite) {
+                                    out.add(sprite);
+                                }
+                            }
+                        } else if (value instanceof Iterable<?> iterable) {
+                            for (Object element : iterable) {
+                                if (element instanceof TextureAtlasSprite sprite) {
+                                    out.add(sprite);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        // 换下一个字段
+                    }
+                    if (!out.isEmpty()) {
+                        return;
+                    }
+                }
+            }
         }
 
         /** 图集坐标 → 精灵内 0~1；方块图集那条路用的是同一套换算。 */
