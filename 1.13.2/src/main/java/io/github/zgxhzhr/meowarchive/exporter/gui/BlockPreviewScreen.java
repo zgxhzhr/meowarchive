@@ -7,19 +7,22 @@ import io.github.zgxhzhr.meowarchive.exporter.render.BlockIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockRenderOptions;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.gui.Gui;
+import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 /**
  * 单方块渲染界面：左边实时预览，右边提供视角/外观/导出配置，底部一键出图。
  *
  * <p>入口：手持喵呜机中键点中方块；也可以用 /meowarchive entity 对准方块打开（方块优先于实体）。
- * 1.13.2 的 GUI 没有 PoseStack，绘制全部走固定管线。
+ * 预览与导出都会读取方块状态和方块实体 NBT，因此告示牌文字、箱子朝向等都能还原。
  */
 public final class BlockPreviewScreen extends GuiScreen {
     private static final int PAD = 12;
@@ -35,8 +38,6 @@ public final class BlockPreviewScreen extends GuiScreen {
 
     private int tab;
     private boolean dirty = true;
-    /** 按钮回调里直接重建控件会破坏 GuiScreen 正在遍历的 children，延迟到下一帧开始处。 */
-    private boolean rebuildPending;
     private int previewFailures;
     private boolean exportPending;
     private String message = "拖动右侧滑条调整，满意后点“导出”";
@@ -62,7 +63,7 @@ public final class BlockPreviewScreen extends GuiScreen {
     private int contentTop;
     private int statusY;
     private int actionY;
-    private int nextId;
+    private int rowStep = 24;
 
     public BlockPreviewScreen(IBlockState state, BlockPos pos, NBTTagCompound blockEntityTag) {
         super();
@@ -73,22 +74,27 @@ public final class BlockPreviewScreen extends GuiScreen {
     }
 
     @Override
-    protected void initGui() {
-        panelW = Math.min(620, Math.max(280, width - 20));
-        panelH = Math.min(330, Math.max(190, height - 20));
+    public void initGui() {
+        panelW = Math.min(620, Math.max(260, width - 12));
+        panelH = Math.min(360, Math.max(170, height - 8));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
-        previewBox = Math.max(84, Math.min(200, Math.min(panelH - 96, (int) (panelW * 0.38F))));
         previewX = panelX + PAD;
-        previewY = panelY + 30;
+        previewY = panelY + 21;
+        tabsY = panelY + 20;
+        contentTop = tabsY + 14 + 3;
+        actionY = panelY + panelH - 5 - 16;
+        statusY = actionY - 11;
+        int contentBottom = statusY - 3;
+        // 视角页最多 5 行滑条，按可用高度在 18~24px 之间收缩行距
+        rowStep = Math.max(18, Math.min(24, Math.max(18, contentBottom - contentTop) / 5));
+        int previewAvail = Math.max(56, statusY - 32 - previewY);
+        previewBox = Math.max(56, Math.min(200,
+                Math.min(previewAvail, (int) (panelW * 0.38F))));
 
         rightX = previewX + previewBox + 14;
         rightW = Math.max(120, panelX + panelW - PAD - rightX);
-        tabsY = panelY + 30;
-        contentTop = tabsY + 24;
-        statusY = panelY + panelH - 42;
-        actionY = panelY + panelH - 24;
 
         buildWidgets();
         dirty = true;
@@ -104,179 +110,89 @@ public final class BlockPreviewScreen extends GuiScreen {
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
             String label = (tab == i ? "▸ " : "") + TABS[i];
-            addButton(new WoodButton(nextId++, rightX + i * (tabW + 4), tabsY, tabW, 18,
-                    label, new Runnable() {
-                @Override
-                public void run() {
-                    tab = index;
-                    requestRebuild();
-                }
+            addButton(new WoodButton(100 + i, rightX + i * (tabW + 4), tabsY, tabW, 14,
+                    label, () -> {
+                tab = index;
+                buildWidgets();
             }));
         }
 
         int y = contentTop;
         if (tab == 0) {
-            addRowSlider(y, "水平角度", -180.0F, 180.0F, cfg.options.yaw,
-                    new Fmt() {
-                        public String format(float v) {
-                            return String.format(Locale.ROOT, "%.0f°", v);
-                        }
-                    },
-                    new Apply() {
-                        public void apply(float v) {
-                            cfg.options.yaw = v;
-                        }
-                    });
-            y += ROW_STEP;
-            addRowSlider(y, "俯仰", -90.0F, 90.0F, cfg.options.pitch,
-                    new Fmt() {
-                        public String format(float v) {
-                            return String.format(Locale.ROOT, "%.0f°", v);
-                        }
-                    },
-                    new Apply() {
-                        public void apply(float v) {
-                            cfg.options.pitch = v;
-                        }
-                    });
-            y += ROW_STEP;
-            addRowSlider(y, "缩放", 0.4F, 2.5F, cfg.options.zoom,
-                    new Fmt() {
-                        public String format(float v) {
-                            return String.format(Locale.ROOT, "%.2fx", v);
-                        }
-                    },
-                    new Apply() {
-                        public void apply(float v) {
-                            cfg.options.zoom = v;
-                        }
-                    });
-            y += ROW_STEP;
-            offsetXSlider = addRowSlider(y, "横向偏移", -0.4F, 0.4F, cfg.options.offsetX,
-                    new Fmt() {
-                        public String format(float v) {
-                            return String.format(Locale.ROOT, "%+.2f", v);
-                        }
-                    },
-                    new Apply() {
-                        public void apply(float v) {
-                            cfg.options.offsetX = v;
-                        }
-                    });
-            y += ROW_STEP;
-            offsetYSlider = addRowSlider(y, "纵向偏移", -0.4F, 0.4F, cfg.options.offsetY,
-                    new Fmt() {
-                        public String format(float v) {
-                            return String.format(Locale.ROOT, "%+.2f", v);
-                        }
-                    },
-                    new Apply() {
-                        public void apply(float v) {
-                            cfg.options.offsetY = v;
-                        }
-                    });
+            addRowSlider(200, y, "水平角度", -180.0F, 180.0F, cfg.options.yaw,
+                    v -> String.format(Locale.ROOT, "%.0f°", v),
+                    v -> cfg.options.yaw = v);
+            y += rowStep;
+            addRowSlider(201, y, "俯仰", -90.0F, 90.0F, cfg.options.pitch,
+                    v -> String.format(Locale.ROOT, "%.0f°", v),
+                    v -> cfg.options.pitch = v);
+            y += rowStep;
+            addRowSlider(202, y, "缩放", 0.4F, 2.5F, cfg.options.zoom,
+                    v -> String.format(Locale.ROOT, "%.2fx", v),
+                    v -> cfg.options.zoom = v);
+            y += rowStep;
+            offsetXSlider = addRowSlider(203, y, "横向偏移", -0.4F, 0.4F, cfg.options.offsetX,
+                    v -> String.format(Locale.ROOT, "%+.2f", v),
+                    v -> cfg.options.offsetX = v);
+            y += rowStep;
+            offsetYSlider = addRowSlider(204, y, "纵向偏移", -0.4F, 0.4F, cfg.options.offsetY,
+                    v -> String.format(Locale.ROOT, "%+.2f", v),
+                    v -> cfg.options.offsetY = v);
         } else if (tab == 1) {
-            addRowSlider(y, "亮度", 0.3F, 1.6F, cfg.options.brightness,
-                    new Fmt() {
-                        public String format(float v) {
-                            return String.format(Locale.ROOT, "%.2fx", v);
-                        }
-                    },
-                    new Apply() {
-                        public void apply(float v) {
-                            cfg.options.brightness = v;
-                        }
-                    });
-            y += ROW_STEP;
-            addButton(new WoodButton(nextId++, rightX, y, rightW, 20,
-                    "背景：" + backgroundLabel(), new Runnable() {
-                @Override
-                public void run() {
-                    cycleBackground();
-                    requestRebuild();
-                }
+            addRowSlider(210, y, "亮度", 0.3F, 1.6F, cfg.options.brightness,
+                    v -> String.format(Locale.ROOT, "%.2fx", v),
+                    v -> cfg.options.brightness = v);
+            y += rowStep;
+            addButton(new WoodButton(211, rightX, y, rightW, 18,
+                    "背景：" + backgroundLabel(), () -> {
+                cycleBackground();
+                buildWidgets();
             }));
         } else {
             int half = (rightW - 8) / 2;
-            addSizeToggle(y, "32×32", 32, rightX, half);
-            addSizeToggle(y, "128×128", 128, rightX + rightW - half, half);
-            addSizeToggle(y + ROW_STEP, "256×256", 256, rightX, half);
-            addSizeToggle(y + ROW_STEP, "512×512", 512, rightX + rightW - half, half);
-            addButton(new WoodButton(nextId++, rightX, y + ROW_STEP * 2, rightW, 20,
-                    "复制 SNBT（不含 id/x/y/z）", new Runnable() {
-                @Override
-                public void run() {
-                    copySnbt();
-                }
-            }));
+            addToggle(300, y, "32×32", cfg.sizes.contains(32), on -> toggleSize(32, on), rightX, half);
+            addToggle(301, y, "128×128", cfg.sizes.contains(128), on -> toggleSize(128, on),
+                    rightX + rightW - half, half);
+            addToggle(302, y + rowStep, "256×256", cfg.sizes.contains(256), on -> toggleSize(256, on),
+                    rightX, half);
+            addToggle(303, y + rowStep, "512×512", cfg.sizes.contains(512), on -> toggleSize(512, on),
+                    rightX + rightW - half, half);
+            addButton(new WoodButton(304, rightX, y + rowStep * 2, rightW, 18,
+                    "复制 SNBT（不含 id/x/y/z）", this::copySnbt));
         }
 
         int gap = 6;
         int bw = Math.max(44, (panelW - PAD * 2 - gap * 3) / 4);
-        addButton(new WoodButton(nextId++, panelX + PAD, actionY, bw, 20, "导出", new Runnable() {
-            @Override
-            public void run() {
-                export();
-            }
-        }));
-        addButton(new WoodButton(nextId++, panelX + PAD + bw + gap, actionY, bw, 20, "复制参数", new Runnable() {
-            @Override
-            public void run() {
-                copyCommand();
-            }
-        }));
-        addButton(new WoodButton(nextId++, panelX + PAD + (bw + gap) * 2, actionY, bw, 20, "重置参数", new Runnable() {
-            @Override
-            public void run() {
-                reset();
-            }
-        }));
-        addButton(new WoodButton(nextId++, panelX + PAD + (bw + gap) * 3, actionY, bw, 20, "关闭", new Runnable() {
-            @Override
-            public void run() {
-                mc.displayGuiScreen(null);
-            }
-        }));
+        addButton(new WoodButton(400, panelX + PAD, actionY, bw, 16, "导出", this::export));
+        addButton(new WoodButton(401, panelX + PAD + (bw + gap), actionY, bw, 16,
+                "复制参数", this::copyCommand));
+        addButton(new WoodButton(402, panelX + PAD + (bw + gap) * 2, actionY, bw, 16,
+                "重置参数", this::reset));
+        addButton(new WoodButton(403, panelX + PAD + (bw + gap) * 3, actionY, bw, 16,
+                "关闭", () -> mc.displayGuiScreen(null)));
     }
 
-    private WoodSlider addRowSlider(int y, String label, float min, float max, float value,
-                                    final Fmt format, final Apply apply) {
-        WoodSlider slider = new WoodSlider(rightX, y, rightW, label, min, max, value,
-                new java.util.function.Function<Float, String>() {
-                    @Override
-                    public String apply(Float v) {
-                        return format.format(v);
-                    }
-                }, new java.util.function.Consumer<Float>() {
-            @Override
-            public void accept(Float v) {
-                apply.apply(v);
-                dirty = true;
-            }
+    private WoodSlider addRowSlider(int id, int y, String label, float min, float max, float value,
+                                    java.util.function.Function<Float, String> format,
+                                    Consumer<Float> apply) {
+        WoodSlider slider = new WoodSlider(id, rightX, y, rightW, label, min, max, value,
+                format, v -> {
+            apply.accept(v);
+            dirty = true;
         });
         addButton(slider);
         return slider;
     }
 
-    private void addSizeToggle(int y, String label, final int size, int x, int w) {
-        addToggle(y, label, cfg.sizes.contains(size), new BoolApply() {
-            public void accept(boolean on) {
-                toggleSize(size, on);
-            }
-        }, x, w);
-    }
-
-    private void addToggle(int y, String label, boolean on, final BoolApply apply, int x, int w) {
-        final boolean[] state = {on};
-        final WoodButton[] holder = new WoodButton[1];
-        WoodButton button = new WoodButton(nextId++, x, y, w, 20, label, new Runnable() {
-            @Override
-            public void run() {
-                state[0] = !state[0];
-                holder[0].setChecked(state[0]);
-                apply.accept(state[0]);
-                dirty = true;
-            }
+    private void addToggle(int id, int y, String label, boolean on, Consumer<Boolean> apply,
+                           int x, int w) {
+        boolean[] state = {on};
+        WoodButton[] holder = new WoodButton[1];
+        WoodButton button = new WoodButton(id, x, y, w, 18, label, () -> {
+            state[0] = !state[0];
+            holder[0].setChecked(state[0]);
+            apply.accept(state[0]);
+            dirty = true;
         }).withCheckBox(on);
         holder[0] = button;
         addButton(button);
@@ -290,7 +206,7 @@ public final class BlockPreviewScreen extends GuiScreen {
         } else {
             cfg.sizes.remove(Integer.valueOf(size));
         }
-        requestRebuild();
+        buildWidgets();
     }
 
     private String backgroundLabel() {
@@ -325,31 +241,25 @@ public final class BlockPreviewScreen extends GuiScreen {
         dirty = true;
     }
 
-    private void requestRebuild() {
-        rebuildPending = true;
-        dirty = true;
-    }
-
     private void reset() {
         cfg.options = new BlockRenderOptions();
         dirty = true;
         message = "已恢复默认参数";
-        requestRebuild();
+        buildWidgets();
     }
 
     private void export() {
         if (exportPending) {
             return;
         }
-        // 离屏渲染只能在渲染帧内做：这里只排队，等下一次 render 时再执行
+        // 离屏渲染只能在渲染帧内做：这里只排队，等下一次 drawScreen 时再执行
         exportPending = true;
         message = "正在导出…";
     }
 
     private void copyCommand() {
-        mc.keyboardListener.setClipboardString(
-                SingleBlockExporter.commandBlock(state, blockEntityTag));
-        message = "已复制方块参数，可直接粘贴到 /setblock 或 /fill";
+        mc.keyboardListener.setClipboardString(SingleBlockExporter.commandBlock(state, blockEntityTag));
+        message = "已复制 setblock 参数；fill 请写成「id 元数据 replace {NBT}」";
     }
 
     private void copySnbt() {
@@ -360,22 +270,19 @@ public final class BlockPreviewScreen extends GuiScreen {
 
     @Override
     public void render(int mouseX, int mouseY, float partialTicks) {
-        if (rebuildPending) {
-            rebuildPending = false;
-            buildWidgets();
-        }
         MeowArchiveStyle.fill(0, 0, width, height, MeowArchiveStyle.SCREEN_BG);
         MeowArchiveStyle.panel(panelX, panelY, panelW, panelH);
 
         String title = "方块：" + MeowArchiveStyle.clamp(fontRenderer,
-                state.getBlock().getNameTextComponent().getUnformattedComponentText(), panelW - 80);
-        MeowArchiveStyle.centered(fontRenderer, title, panelX + panelW / 2, panelY + 9,
+                net.minecraft.client.resources.I18n.format(state.getBlock().getTranslationKey()), panelW - 80);
+        MeowArchiveStyle.centered(fontRenderer, title, panelX + panelW / 2, panelY + 5,
                 MeowArchiveStyle.HEADER_COLOR);
-        MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 24);
+        MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 18);
 
+        MeowArchiveStyle.fill(previewX - 1, previewY - 1, previewX + previewBox + 1,
+                previewY + previewBox + 1, MeowArchiveStyle.LIST_BORDER);
         MeowArchiveStyle.fill(previewX, previewY, previewX + previewBox, previewY + previewBox,
                 MeowArchiveStyle.LIST_BG);
-        MeowArchiveStyle.outline(previewX, previewY, previewBox, previewBox, 0x558B5A2B);
         if (dirty && refreshPreview()) {
             dirty = false;
         }
@@ -386,6 +293,7 @@ public final class BlockPreviewScreen extends GuiScreen {
         }
         if (preview.ready()) {
             int tex = preview.size();
+            mc.getTextureManager().bindTexture(preview.id());
             Gui.drawModalRectWithCustomSizedTexture(previewX, previewY, 0.0F, 0.0F,
                     previewBox, previewBox, (float) tex, (float) tex);
         } else {
@@ -394,19 +302,21 @@ public final class BlockPreviewScreen extends GuiScreen {
         }
 
         fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, blockId(), previewBox),
-                previewX, previewY + previewBox + 5, MeowArchiveStyle.SUBTEXT_COLOR);
+                previewX, previewY + previewBox + 3, MeowArchiveStyle.SUBTEXT_COLOR);
         String nbt = blockEntityTag == null || blockEntityTag.isEmpty()
                 ? "方块实体：无"
                 : "方块实体：有（" + blockEntityTag.size() + " 项 NBT）";
-        fontRenderer.drawString(nbt, previewX, previewY + previewBox + 16,
-                MeowArchiveStyle.SUBTEXT_COLOR);
+        fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, nbt, previewBox), previewX,
+                previewY + previewBox + 12, MeowArchiveStyle.SUBTEXT_COLOR);
         String coord = "坐标：" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
         fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, coord, previewBox),
-                previewX, previewY + previewBox + 27, MeowArchiveStyle.SUBTEXT_COLOR);
+                previewX, previewY + previewBox + 21, MeowArchiveStyle.SUBTEXT_COLOR);
 
         if (tab == 2) {
-            fontRenderer.drawString("导出 PNG + NBT；复制的参数可直接用于 /fill",
-                    rightX, contentTop + ROW_STEP * 3 + 6, MeowArchiveStyle.SUBTEXT_COLOR);
+            int hintW = Math.max(40, panelX + panelW - PAD - rightX);
+            fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer,
+                            "1.12 指令用数字元数据；fill 需在 NBT 前加 replace", hintW),
+                    rightX, contentTop + rowStep * 3 + 4, MeowArchiveStyle.SUBTEXT_COLOR);
         }
 
         fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, message, panelW - PAD * 2),
@@ -448,9 +358,15 @@ public final class BlockPreviewScreen extends GuiScreen {
     }
 
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button == 0 && MeowArchiveStyle.inRect(previewX, previewY, previewBox, previewBox,
-                mouseX, mouseY)) {
+    public boolean mouseClicked(double dmx, double dmy, int mouseButton) {
+        int mouseX = (int) dmx;
+        int mouseY = (int) dmy;
+        // 中键快捷入口打开界面时，同一个鼠标事件还会派发到这里；
+        // 非左键一律不处理，避免误触按钮。
+        if (mouseButton != 0) {
+            return super.mouseClicked(dmx, dmy, mouseButton);
+        }
+        if (MeowArchiveStyle.inRect(previewX, previewY, previewBox, previewBox, mouseX, mouseY)) {
             draggingPreview = true;
             dragStartX = mouseX;
             dragStartY = mouseY;
@@ -458,22 +374,19 @@ public final class BlockPreviewScreen extends GuiScreen {
             dragStartOffsetY = cfg.options.offsetY;
             return true;
         }
-        // 1.13.2 的 GuiScreen 不一定把拖动事件派发给按钮，这里接管滑条
-        if (button == 0) {
-            if (offsetXSlider != null && offsetXSlider.contains(mouseX, mouseY)) {
-                offsetXSlider.beginDrag(mouseX);
-                return true;
-            }
-            if (offsetYSlider != null && offsetYSlider.contains(mouseX, mouseY)) {
-                offsetYSlider.beginDrag(mouseX);
-                return true;
-            }
-        }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return super.mouseClicked(dmx, dmy, mouseButton);
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+    public boolean mouseDragged(double dmx, double dmy, int clickedMouseButton, double dragX, double dragY) {
+        int mouseX = (int) dmx;
+        int mouseY = (int) dmy;
+        if (offsetXSlider != null && offsetXSlider.dragTo(mouseX)) {
+            return true;
+        }
+        if (offsetYSlider != null && offsetYSlider.dragTo(mouseX)) {
+            return true;
+        }
         if (draggingPreview) {
             double box = Math.max(1, previewBox);
             float dx = (float) ((mouseX - dragStartX) / box);
@@ -489,25 +402,13 @@ public final class BlockPreviewScreen extends GuiScreen {
             dirty = true;
             return true;
         }
-        if (offsetXSlider != null && offsetXSlider.dragTo(mouseX)) {
-            return true;
-        }
-        if (offsetYSlider != null && offsetYSlider.dragTo(mouseX)) {
-            return true;
-        }
-        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        return super.mouseDragged(dmx, dmy, clickedMouseButton, dragX, dragY);
     }
 
     @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+    public boolean mouseReleased(double dmx, double dmy, int state) {
         draggingPreview = false;
-        if (offsetXSlider != null) {
-            offsetXSlider.mouseReleased(mouseX, mouseY, button);
-        }
-        if (offsetYSlider != null) {
-            offsetYSlider.mouseReleased(mouseX, mouseY, button);
-        }
-        return super.mouseReleased(mouseX, mouseY, button);
+        return super.mouseReleased(dmx, dmy, state);
     }
 
     private static float clamp(float value, float min, float max) {
@@ -524,17 +425,5 @@ public final class BlockPreviewScreen extends GuiScreen {
         SingleBlockConfig.save();
         preview.close();
         super.onGuiClosed();
-    }
-
-    private interface Fmt {
-        String format(float value);
-    }
-
-    private interface Apply {
-        void apply(float value);
-    }
-
-    private interface BoolApply {
-        void accept(boolean value);
     }
 }

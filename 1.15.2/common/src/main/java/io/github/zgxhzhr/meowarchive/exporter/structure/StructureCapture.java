@@ -663,6 +663,13 @@ public final class StructureCapture {
      */
     public static StructureData captureRegion(ServerLevel level, ResourceLocation id,
                                               BlockPos origin, int sx, int sy, int sz) {
+        return captureRegion(level, id, origin, sx, sy, sz, true);
+    }
+
+    /** @param includeEntities 是否把选区内的非玩家实体一并记入导出数据 */
+    public static StructureData captureRegion(ServerLevel level, ResourceLocation id,
+                                              BlockPos origin, int sx, int sy, int sz,
+                                              boolean includeEntities) {
         if (sx <= 0 || sy <= 0 || sz <= 0) {
             throw new IllegalStateException("选区尺寸非法：" + sx + "x" + sy + "x" + sz);
         }
@@ -672,7 +679,7 @@ public final class StructureCapture {
         StructureData data = new StructureData(id, sx, sy, sz);
         // readRegion 会把这些实体登记成“可清理”，选区是真实世界，不能清理，所以只丢弃这份列表
         List<Entity> present = new ArrayList<>();
-        readRegion(level, origin, sx, sy, sz, data, present);
+        readRegion(level, origin, sx, sy, sz, data, present, includeEntities);
         scanBorder(level, origin, sx, sy, sz, data);
         return data;
     }
@@ -761,6 +768,12 @@ public final class StructureCapture {
     /** 读回放置区域：方块、方块实体、实体。 */
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities) {
+        readRegion(level, origin, sx, sy, sz, data, placedEntities, true);
+    }
+
+    static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                           StructureData data, List<Entity> placedEntities,
+                           boolean includeEntities) {
         java.util.Map<BlockState, Integer> palette = new java.util.IdentityHashMap<>();
         for (int y = 0; y < sy; y++) {
             for (int z = 0; z < sz; z++) {
@@ -793,6 +806,9 @@ public final class StructureCapture {
                     }
                 }
             }
+        }
+        if (!includeEntities) {
+            return;
         }
         AABB box = new AABB(origin.getX(), origin.getY(), origin.getZ(),
                 origin.getX() + sx, origin.getY() + sy, origin.getZ() + sz);

@@ -10,9 +10,9 @@ import net.minecraft.client.gui.GuiGraphics;
  * <p>界面里的状态栏和游戏内 HUD 都走这里，避免每个任务各画一版产生色差。
  */
 public final class ExportHud {
-    private static final int LABEL_COLOR = 0xFFD0A060;
-    private static final int TRACK_COLOR = 0x66000000;
-    private static final int TEXT_COLOR = 0xFFB0B0B0;
+    private static final int LABEL_COLOR = MeowArchiveStyle.ACCENT;
+    private static final int TRACK_COLOR = MeowArchiveStyle.PROGRESS_TRACK;
+    private static final int TEXT_COLOR = MeowArchiveStyle.SUBTEXT_COLOR;
 
     private ExportHud() {
     }

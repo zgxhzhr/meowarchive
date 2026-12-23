@@ -95,6 +95,20 @@ public final class ForgeClientEvents {
     }
 
     private static void renderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
+                return;
+            }
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc.screen != null) {
+                return;
+            }
+            var buffers = mc.renderBuffers().bufferSource();
+            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
+                    event.getPoseStack(), buffers, event.getCamera().getPosition());
+            buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
+            return;
+        }
         VoidEntityCapture.Stage stage;
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             stage = VoidEntityCapture.Stage.BEFORE_ENTITIES;

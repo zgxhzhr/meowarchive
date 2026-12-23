@@ -47,6 +47,7 @@ public final class SelectionExportService {
     /** 由名字派生的 ASCII 路径，只用于 registerName。 */
     private String idPath = "machine";
     private String message = "";
+    private boolean includeEntities = true;
     private long startedAt;
     private Path output;
     /** 选区在真实世界里的最小角，录制真实方块实体时用来还原世界坐标。 */
@@ -83,6 +84,11 @@ public final class SelectionExportService {
 
     /** 启动一次选区导出；返回错误信息，成功返回 null。 */
     public synchronized String start(String rawName, BlockPos a, BlockPos b) {
+        return start(rawName, a, b, true);
+    }
+
+    /** @param includeEntities 是否把选区内的非玩家实体一并写入导出结果 */
+    public synchronized String start(String rawName, BlockPos a, BlockPos b, boolean includeEntities) {
         if (phase != Phase.IDLE) {
             return "已有选区导出在运行";
         }
@@ -99,6 +105,7 @@ public final class SelectionExportService {
         if ((long) sizeX * sizeY * sizeZ > MAX_VOLUME) {
             return "选区过大（" + sizeX + "×" + sizeY + "×" + sizeZ + "）";
         }
+        this.includeEntities = includeEntities;
         name = displayName(rawName);
         idPath = sanitize(rawName);
         output = ExporterConfig.get().outputPath();
@@ -125,7 +132,7 @@ public final class SelectionExportService {
             try {
                 World world = mc.world;
                 ResourceLocation id = new ResourceLocation(NAMESPACE, idPath);
-                data = StructureCapture.captureRegion(world, id, origin, sizeX, sizeY, sizeZ);
+                data = StructureCapture.captureRegion(world, id, origin, sizeX, sizeY, sizeZ, this.includeEntities);
                 phase = Phase.BUILD;
                 message = "正在烘焙模型…";
             } catch (Throwable t) {

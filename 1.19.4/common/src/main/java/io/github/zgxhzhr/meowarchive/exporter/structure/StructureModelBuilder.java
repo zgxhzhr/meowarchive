@@ -6,6 +6,8 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockEntityModelCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockIconRenderer;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
+import io.github.zgxhzhr.meowarchive.exporter.render.EntityRenderOptions;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ModelContextQuads;
 import net.minecraft.client.Minecraft;
@@ -23,12 +25,15 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.AbstractSkullBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
 
 import javax.imageio.ImageIO;
 
@@ -85,17 +90,21 @@ public final class StructureModelBuilder {
          * 其余全是不透明；只要有一个半透明像素就整批丢进「不写深度」的混合通道，
          * 前后遮挡顺序全乱，会看到莫名其妙的黑洞和穿插。
          */
-        final boolean blended;
+        boolean blended;
         int x;
         int y;
 
         Sprite(BufferedImage image) {
+            this(image, false);
+        }
+
+        Sprite(BufferedImage image, boolean forceBlended) {
             this.image = image;
             this.w = image.getWidth();
             this.h = image.getHeight();
             int[] counts = scanAlpha(image);
             this.semiTransparent = counts[0] > 0;
-            this.blended = counts[0] * 8 >= counts[1];
+            this.blended = forceBlended || counts[0] * 8 >= counts[1];
         }
 
         /** @return {半透明像素数, 可见像素数} */
@@ -128,6 +137,12 @@ public final class StructureModelBuilder {
         /** 直接塞一张已经画好的图（方块实体六面渲染的结果）。 */
         int add(BufferedImage image) {
             sprites.add(new Sprite(image));
+            return sprites.size() - 1;
+        }
+
+        /** 透明背景贴片（实体图标），强制走混合通道，避免透明区变成黑块。 */
+        int addBlended(BufferedImage image) {
+            sprites.add(new Sprite(image, true));
             return sprites.size() - 1;
         }
 
@@ -355,6 +370,7 @@ public final class StructureModelBuilder {
         java.util.Set<Integer> hiddenCells = new java.util.HashSet<>();
         if (worldOrigin != null) {
             captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
+            appendLiveEntityModels(data, worldOrigin, atlas, extraQuads);
         }
         JsonArray statesJson = new JsonArray();
         for (int si = 0; si < data.states.size(); si++) {
@@ -447,7 +463,8 @@ public final class StructureModelBuilder {
             if (sprite == null) {
                 continue;
             }
-            JsonArray target = sprite.blended ? extraAlphaJson : extraJson;
+            JsonArray target = sprite.blended && quadBlended(sprite, quad.uv, atlasImage)
+                    ? extraAlphaJson : extraJson;
             for (int v = 0; v < 4; v++) {
                 target.add(round(quad.xyz[v * 3]));
                 target.add(round(quad.xyz[v * 3 + 1]));
@@ -535,6 +552,103 @@ public final class StructureModelBuilder {
             root.addProperty("terrainMissing", true);
         }
         return new Result(root, atlasImage);
+    }
+
+    /**
+     * 选区导出时把选区内实体真实还原进预览：按服务端保存的实体 NBT 复原实体，
+     * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
+     */
+    private static void appendLiveEntityModels(StructureData data, BlockPos origin, Atlas atlas,
+                                               List<Quad> out) {
+        if (data.entities.isEmpty()) {
+            return;
+        }
+        var level = Minecraft.getInstance().level;
+        if (level == null) {
+            return;
+        }
+        AABB area = new AABB(origin.getX(), origin.getY(), origin.getZ(),
+                origin.getX() + data.sizeX, origin.getY() + data.sizeY, origin.getZ() + data.sizeZ);
+        List<Entity> live = level.getEntities((Entity) null, area,
+                e -> !(e instanceof Player));
+        boolean[] claimed = new boolean[live.size()];
+        int rendered = 0;
+        int failed = 0;
+        for (StructureData.EntitySnap snap : data.entities) {
+            double wx = origin.getX() + snap.x;
+            double wy = origin.getY() + snap.y;
+            double wz = origin.getZ() + snap.z;
+            int best = -1;
+            double bestDist = 9.0;
+            for (int i = 0; i < live.size(); i++) {
+                if (claimed[i]) {
+                    continue;
+                }
+                Entity candidate = live.get(i);
+                ResourceLocation type = BuiltInRegistries.ENTITY_TYPE.getKey(candidate.getType());
+                if (!snap.type.equals(type)) {
+                    continue;
+                }
+                double dx = candidate.getX() - wx;
+                double dy = candidate.getY() - wy;
+                double dz = candidate.getZ() - wz;
+                double dist = dx * dx + dy * dy + dz * dz;
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = i;
+                }
+            }
+            if (best >= 0) {
+                claimed[best] = true;
+            }
+            Entity entity = null;
+            try {
+                CompoundTag tag = net.minecraft.nbt.TagParser.parseTag(snap.nbt);
+                entity = net.minecraft.world.entity.EntityType.create(tag, level).orElse(null);
+            } catch (Throwable ignored) {
+                // NBT 复原失败时退回现场的客户端实体
+            }
+            if (entity == null && best >= 0) {
+                entity = live.get(best);
+            }
+            if (entity == null) {
+                failed++;
+                continue;
+            }
+            List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.captureEntity(entity);
+            if (quads.isEmpty() && best >= 0 && entity != live.get(best)) {
+                quads = BlockEntityModelCapture.captureEntity(live.get(best));
+            }
+            if (quads.isEmpty()) {
+                failed++;
+                continue;
+            }
+            float ox = (float) snap.x;
+            float oy = (float) snap.y;
+            float oz = (float) snap.z;
+            for (BlockEntityModelCapture.Quad source : quads) {
+                Quad quad = new Quad();
+                for (int v = 0; v < 4; v++) {
+                    quad.xyz[v * 3] = source.xyz[v * 3] + ox;
+                    quad.xyz[v * 3 + 1] = source.xyz[v * 3 + 1] + oy;
+                    quad.xyz[v * 3 + 2] = source.xyz[v * 3 + 2] + oz;
+                }
+                System.arraycopy(source.uv, 0, quad.uv, 0, quad.uv.length);
+                int sprite = atlas.resolve(source.texture, quad.uv);
+                if (sprite < 0) {
+                    continue;
+                }
+                quad.r = source.r;
+                quad.g = source.g;
+                quad.b = source.b;
+                quad.sprite = sprite;
+                out.add(quad);
+            }
+            rendered++;
+        }
+        if (rendered > 0 || failed > 0) {
+            ExporterLog.LOG.info("选区实体预览：{} 个实体录制成功，{} 个失败", rendered, failed);
+        }
     }
 
     /**
@@ -1290,6 +1404,42 @@ public final class StructureModelBuilder {
             case NORTH, SOUTH -> 0.8F;
             case EAST, WEST -> 0.6F;
         };
+    }
+
+    /**
+     * 逐 quad 判断是否真的需要走半透明通道：只检查该面 UV 覆盖的区域。
+     * 同一张实体贴图常同时包含不透明主体与半透明外层（史莱姆、恶魂等），
+     * 按整张贴图判定会把不透明主体也丢进不写深度的混合通道，内外层互相穿插。
+     */
+    private static boolean quadBlended(Sprite sprite, float[] uv, BufferedImage atlas) {
+        if (sprite == null || atlas == null) {
+            return false;
+        }
+        float minU = Math.min(Math.min(uv[0], uv[2]), Math.min(uv[4], uv[6]));
+        float maxU = Math.max(Math.max(uv[0], uv[2]), Math.max(uv[4], uv[6]));
+        float minV = Math.min(Math.min(uv[1], uv[3]), Math.min(uv[5], uv[7]));
+        float maxV = Math.max(Math.max(uv[1], uv[3]), Math.max(uv[5], uv[7]));
+        int w = atlas.getWidth();
+        int h = atlas.getHeight();
+        int x0 = Math.max(0, Math.min(w - 1, (int) Math.floor(minU * w)));
+        int x1 = Math.max(x0, Math.min(w - 1, (int) Math.ceil(maxU * w) - 1));
+        int y0 = Math.max(0, Math.min(h - 1, (int) Math.floor(minV * h)));
+        int y1 = Math.max(y0, Math.min(h - 1, (int) Math.ceil(maxV * h) - 1));
+        int partial = 0;
+        int visible = 0;
+        for (int y = y0; y <= y1; y++) {
+            for (int x = x0; x <= x1; x++) {
+                int alpha = (atlas.getRGB(x, y) >>> 24) & 0xFF;
+                if (alpha == 0) {
+                    continue;
+                }
+                visible++;
+                if (alpha < 250) {
+                    partial++;
+                }
+            }
+        }
+        return partial > 0 && partial * 8 >= visible;
     }
 
     private static float round(float value) {

@@ -82,8 +82,16 @@ public final class ItemVariants {
         return stack == null || stack.getItem() == null || stack.stackSize <= 0;
     }
 
+    /** 类 → 候选字段列表缓存：每个物品类只反射一次。 */
+    private static final java.util.Map<Class<?>, List<Field>> CANDIDATE_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     /** 只收 ItemStack 类型的字段，跳过基本类型和集合，避免无谓触碰。 */
     private static List<Field> candidateFields(Class<?> itemClass) {
+        List<Field> cached = CANDIDATE_CACHE.get(itemClass);
+        if (cached != null) {
+            return cached;
+        }
         List<Field> fields = new ArrayList<>();
         for (Class<?> type = itemClass; type != null && type != Object.class
                 && type != Item.class; type = type.getSuperclass()) {
@@ -99,6 +107,7 @@ public final class ItemVariants {
                 }
             }
         }
+        CANDIDATE_CACHE.put(itemClass, fields);
         return fields;
     }
 

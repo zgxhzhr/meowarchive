@@ -78,6 +78,7 @@ public final class ClientEvents {
             return;
         }
         AutoExport.tick();
+        ExportService.get().tick();
         StructureExportService.get().tick();
         SelectionExportService.get().tick();
         VoidEntityCapture.INSTANCE.onClientTick();
@@ -86,6 +87,7 @@ public final class ClientEvents {
     /** 世界渲染最后阶段：此时帧缓冲里已有天空/雾，需要清屏后重绘目标实体再读回。 */
     @SubscribeEvent
     public void onRenderWorldLast(RenderWorldLastEvent event) {
+        SelectionMode.renderWorld(Minecraft.getInstance(), event.getPartialTicks());
         VoidEntityCapture.INSTANCE.onRenderWorldLast(event.getPartialTicks());
     }
 

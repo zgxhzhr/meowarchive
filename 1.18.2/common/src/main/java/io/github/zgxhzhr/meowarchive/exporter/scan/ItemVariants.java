@@ -39,8 +39,11 @@ import java.util.jar.JarFile;
 public final class ItemVariants {
     /** 变体数量上限，防止某些模组的大量常量把导出量撑爆。 */
     private static final int MAX_VARIANTS = 256;
-    /** 按模组 jar 缓存扫描结果。 */
-    private static final Map<String, List<Candidate>> JAR_CACHE = new HashMap<>();
+    /** 按模组 jar 缓存扫描结果：每个 jar 只扫一次，内部按物品分组。 */
+    private static final Map<String, Map<Item, List<Candidate>>> JAR_CACHE = new HashMap<>();
+    /** 只加载常量池里真的出现 ItemStack 描述的类，减少首次打开选择器的卡顿。 */
+    private static final byte[] ITEM_STACK_DESCRIPTOR =
+            "Lnet/minecraft/world/item/ItemStack;".getBytes(StandardCharsets.UTF_8);
 
     public record Variant(ItemStack stack, String label) {
     }
@@ -134,7 +137,10 @@ public final class ItemVariants {
         if (file == null) {
             return List.of();
         }
-        return JAR_CACHE.computeIfAbsent(file.getPath(), key -> scanJar(item, file));
+        Map<Item, List<Candidate>> byItem =
+                JAR_CACHE.computeIfAbsent(file.getPath(), key -> scanJar(item, file));
+        List<Candidate> hit = byItem.get(item);
+        return hit == null ? List.of() : hit;
     }
 
     /** 模组类可能跑在 jar:/union:/ 这类虚拟文件系统里，先剥出真实的 jar 路径。 */
@@ -170,10 +176,11 @@ public final class ItemVariants {
         return null;
     }
 
-    /** 扫 jar 里所有静态 ItemStack（含供应器）常量，只留同一个物品的。 */
-    private static List<Candidate> scanJar(Item item, File file) {
-        List<Candidate> out = new ArrayList<>();
+    /** 扫 jar 里所有静态 ItemStack（含供应器）常量，按物品分组缓存。 */
+    private static Map<Item, List<Candidate>> scanJar(Item item, File file) {
+        Map<Item, List<Candidate>> out = new HashMap<>();
         int skipped = 0;
+        int total = 0;
         try (JarFile jar = new JarFile(file)) {
             ClassLoader loader = item.getClass().getClassLoader();
             for (JarEntry entry : java.util.Collections.list(jar.entries())) {
@@ -182,6 +189,17 @@ public final class ItemVariants {
                     continue;
                 }
                 String className = name.substring(0, name.length() - 6).replace('/', '.');
+                // 先看原始字节里有没有 ItemStack 描述符，绝大多数类直接跳过，不触发类加载
+                byte[] raw;
+                try (var in = jar.getInputStream(entry)) {
+                    raw = in.readAllBytes();
+                } catch (Throwable t) {
+                    skipped++;
+                    continue;
+                }
+                if (!containsBytes(raw, ITEM_STACK_DESCRIPTOR)) {
+                    continue;
+                }
                 Class<?> clazz;
                 try {
                     clazz = Class.forName(className, false, loader);
@@ -216,13 +234,14 @@ public final class ItemVariants {
                         if (value instanceof Supplier<?> supplier) {
                             value = supplier.get();
                         }
-                        if (!(value instanceof ItemStack stack) || stack.isEmpty()
-                                || stack.getItem() != item) {
+                        if (!(value instanceof ItemStack stack) || stack.isEmpty()) {
                             continue;
                         }
                         CompoundTag tag = stack.getTag();
                         CompoundTag copy = tag == null ? new CompoundTag() : tag.copy();
-                        out.add(new Candidate(labelOf(copy, field.getName()), copy));
+                        out.computeIfAbsent(stack.getItem(), k -> new ArrayList<>())
+                                .add(new Candidate(labelOf(copy, field.getName()), copy));
+                        total++;
                     } catch (Throwable ignored) {
                     }
                 }
@@ -230,7 +249,23 @@ public final class ItemVariants {
         } catch (Throwable t) {
             ExporterLog.LOG.info("[变体] NBT 变体扫描失败 {}: {}", file, t.toString());
         }
-        ExporterLog.LOG.info("[变体] 扫描 {} 得到 {} 个 NBT 变体候选（跳过 {} 个类）", file, out.size(), skipped);
+        ExporterLog.LOG.info("[变体] 扫描 {} 得到 {} 个 NBT 变体候选（跳过 {} 个类）", file, total, skipped);
         return out;
+    }
+
+    private static boolean containsBytes(byte[] data, byte[] needle) {
+        if (needle.length == 0 || data.length < needle.length) {
+            return false;
+        }
+        outer:
+        for (int i = 0; i <= data.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (data[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 }

@@ -7,6 +7,8 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.TextComponent;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 
 /**
  * 选区导出确认页：显示选区尺寸、坐标与方块数，命名后导出。
@@ -40,6 +42,11 @@ public class SelectionExportScreen extends Screen {
     private int nonAir = -1;
     /** 选区里的主要方块，选错位置时用来一眼发现。 */
     private String summary = "";
+    /** 是否把选区里的非玩家实体一并写入导出结果（默认包含）。 */
+    private boolean includeEntities = true;
+    private WoodButton entityToggle;
+    /** 选区内实体数，-1 表示选区过大没有统计。 */
+    private int entityCount = -1;
 
     public SelectionExportScreen(BlockPos a, BlockPos b) {
         super(new TextComponent("选区导出"));
@@ -59,6 +66,7 @@ public class SelectionExportScreen extends Screen {
         sy = maxY - minY + 1;
         sz = maxZ - minZ + 1;
         countBlocks();
+        countEntities();
 
         panelW = Math.min(width - 20, 380);
         panelH = Math.min(height - 20, 226);
@@ -73,6 +81,12 @@ public class SelectionExportScreen extends Screen {
         nameBox.setFocus(true);
         nameBox.setCursorPosition(0);
         nameBox.setHighlightPos(nameBox.getValue().length());
+
+        entityToggle = addButton(new WoodButton(panelX + 12, panelY + 130,
+                Math.min(140, panelW - 24), 18, "包含实体", () -> {
+            includeEntities = !includeEntities;
+            entityToggle.setChecked(includeEntities);
+        }).withCheckBox(includeEntities));
 
         int gap = 8;
         int buttonsY = panelY + panelH - 28;
@@ -98,8 +112,7 @@ public class SelectionExportScreen extends Screen {
         for (int y = minY; y <= maxY; y++) {
             for (int z = minZ; z <= maxZ; z++) {
                 for (int x = minX; x <= maxX; x++) {
-                    net.minecraft.world.level.block.state.BlockState state =
-                            Minecraft.getInstance().level.getBlockState(new BlockPos(x, y, z));
+                    net.minecraft.world.level.block.state.BlockState state = Minecraft.getInstance().level.getBlockState(new BlockPos(x, y, z));
                     if (state.isAir()) {
                         continue;
                     }
@@ -126,13 +139,30 @@ public class SelectionExportScreen extends Screen {
         summary = sb.toString();
     }
 
+    /** 统计选区内的非玩家实体，用来提示导出会不会带上它们。 */
+    private void countEntities() {
+        long volume = (long) sx * sy * sz;
+        Minecraft mc = Minecraft.getInstance();
+        if (volume > COUNT_LIMIT || mc.level == null) {
+            return;
+        }
+        try {
+            net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(
+                    minX, minY, minZ, maxX + 1, maxY + 1, maxZ + 1);
+            entityCount = mc.level.getEntities((Entity) null, box,
+                    e -> !(e instanceof Player)).size();
+        } catch (Throwable ignored) {
+            entityCount = -1;
+        }
+    }
+
     private void export() {
         String name = nameBox == null ? "" : nameBox.getValue().trim();
         if (name.isEmpty()) {
             error = "请先填写导出名称";
             return;
         }
-        String err = SelectionExportService.get().start(name, a, b);
+        String err = SelectionExportService.get().start(name, a, b, includeEntities);
         if (err != null) {
             error = err;
             return;
@@ -153,38 +183,55 @@ public class SelectionExportScreen extends Screen {
     }
 
     @Override
+    public void renderBackground() {
+        // 纯色底，避免世界画面透上来
+    }
+
+    @Override
+    public void renderBackground(int tint) {
+        // 同上
+    }
+
+    @Override
     public void render(int mouseX, int mouseY, float partialTick) {
-        MeowArchiveStyle.fill(0, 0, width, height, MeowArchiveStyle.SCREEN_BG);
+        GuiGraphics graphics = new GuiGraphics(width, height);
+        graphics.fill(0, 0, width, height, MeowArchiveStyle.SCREEN_BG);
         // 面板底必须先铺：铺在 super.render 之后会把按钮和输入框整个盖住。
-        MeowArchiveStyle.panel(panelX, panelY, panelW, panelH);
+        MeowArchiveStyle.panel(graphics, panelX, panelY, panelW, panelH);
         super.render(mouseX, mouseY, partialTick);
 
-        MeowArchiveStyle.centered(font, "选区导出 · 多方块机器",
+        MeowArchiveStyle.centered(graphics, font, "选区导出 · 多方块机器",
                 panelX + panelW / 2, panelY + 10, MeowArchiveStyle.HEADER_COLOR);
 
         int textX = panelX + 12;
         int y = panelY + 30;
-        font.draw("尺寸：" + sx + " × " + sy + " × " + sz
-                + "（" + (long) sx * sy * sz + " 格）", textX, y, MeowArchiveStyle.TEXT_COLOR);
-        font.draw("范围：" + minX + ", " + minY + ", " + minZ
+        graphics.drawString(font, "尺寸：" + sx + " × " + sy + " × " + sz
+                + "（" + (long) sx * sy * sz + " 格）", textX, y, MeowArchiveStyle.TEXT_COLOR, false);
+        graphics.drawString(font, "范围：" + minX + ", " + minY + ", " + minZ
                 + "  →  " + maxX + ", " + maxY + ", " + maxZ,
-                textX, y + 12, MeowArchiveStyle.SUBTEXT_COLOR);
+                textX, y + 12, MeowArchiveStyle.SUBTEXT_COLOR, false);
         String count = nonAir < 0
                 ? "非空气方块：未统计（选区过大）"
                 : "非空气方块：" + nonAir + (nonAir == 0 ? "（整块选区都是空气，导出会是空的）" : "");
-        font.draw(MeowArchiveStyle.clamp(font, count, panelW - 24),
-                textX, y + 24, nonAir == 0 ? MeowArchiveStyle.DANGER : MeowArchiveStyle.SUBTEXT_COLOR);
-        font.draw("导出后会读入真实存档区域，组合模型与方块实体按实际渲染烘焙",
-                textX, y + 40, MeowArchiveStyle.SUBTEXT_COLOR);
+        graphics.drawString(font, MeowArchiveStyle.clamp(font, count, panelW - 24),
+                textX, y + 24, nonAir == 0 ? MeowArchiveStyle.DANGER : MeowArchiveStyle.SUBTEXT_COLOR, false);
+        graphics.drawString(font, "导出后会读入真实存档区域，组合模型与方块实体按实际渲染烘焙",
+                textX, y + 40, MeowArchiveStyle.SUBTEXT_COLOR, false);
         if (!summary.isEmpty()) {
-            font.draw(MeowArchiveStyle.clamp(font, "内容：" + summary, panelW - 24),
-                    textX, y + 52, MeowArchiveStyle.ACCENT);
+            graphics.drawString(font, MeowArchiveStyle.clamp(font, "内容：" + summary, panelW - 24),
+                    textX, y + 52, MeowArchiveStyle.ACCENT, false);
         }
-        font.draw("名称", textX, panelY + 94, MeowArchiveStyle.SUBTEXT_COLOR);
+        graphics.drawString(font, "名称", textX, panelY + 94, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        String entText = entityCount < 0
+                ? "选区内实体：未统计（选区过大）"
+                : "选区内实体：" + entityCount + " 个"
+                        + (includeEntities ? "（导出时包含）" : "（导出时不包含）");
+        graphics.drawString(font, MeowArchiveStyle.clamp(font, entText, panelW - 24),
+                textX, panelY + 152, MeowArchiveStyle.SUBTEXT_COLOR, false);
 
         if (!error.isEmpty()) {
-            font.draw(MeowArchiveStyle.clamp(font, error, panelW - 24),
-                    textX, panelY + panelH - 44, MeowArchiveStyle.DANGER);
+            graphics.drawString(font, MeowArchiveStyle.clamp(font, error, panelW - 24),
+                    textX, panelY + panelH - 44, MeowArchiveStyle.DANGER, false);
         }
     }
 

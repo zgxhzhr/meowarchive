@@ -11,6 +11,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -76,6 +77,7 @@ public final class EntityPreviewScreen extends Screen {
     private int contentTop;
     private int statusY;
     private int actionY;
+    private int rowStep = 24;
 
     public EntityPreviewScreen(Entity source) {
         super(Component.literal("实体单独渲染"));
@@ -87,22 +89,26 @@ public final class EntityPreviewScreen extends Screen {
 
     @Override
     protected void init() {
-        panelW = Math.min(620, Math.max(280, width - 20));
-        panelH = Math.min(330, Math.max(190, height - 20));
+        panelW = Math.min(620, Math.max(260, width - 12));
+        panelH = Math.min(360, Math.max(170, height - 8));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
-        previewBox = Math.max(84, Math.min(200, Math.min(panelH - 96, (int) (panelW * 0.38F))));
         previewX = panelX + PAD;
-        previewY = panelY + 30;
+        previewY = panelY + 21;
+        toolsY = panelY + 20;
+        tabsY = toolsY + 16 + 3;
+        contentTop = tabsY + 14 + 3;
+        actionY = panelY + panelH - 5 - 16;
+        statusY = actionY - 11;
+        int contentBottom = statusY - 3;
+        rowStep = Math.max(18, Math.min(24, Math.max(18, contentBottom - contentTop) / 6));
+        int previewAvail = Math.max(56, statusY - 32 - previewY);
+        previewBox = Math.max(56, Math.min(200,
+                Math.min(previewAvail, (int) (panelW * 0.38F))));
 
         rightX = previewX + previewBox + 14;
         rightW = Math.max(120, panelX + panelW - PAD - rightX);
-        toolsY = panelY + 30;
-        tabsY = toolsY + 26;
-        contentTop = tabsY + 24;
-        statusY = panelY + panelH - 42;
-        actionY = panelY + panelH - 24;
 
         buildWidgets();
         dirty = true;
@@ -115,16 +121,16 @@ public final class EntityPreviewScreen extends Screen {
 
         // 工具行：直接作用于现场真实实体，与下面三个分页不是同级
         int toolW = (rightW - 8) / 2;
-        addRenderableWidget(new WoodButton(rightX, toolsY, toolW, 20,
+        addRenderableWidget(new WoodButton(rightX, toolsY, toolW, 16,
                 Component.literal("清理生物AI"), this::clearLiveAi));
-        addRenderableWidget(new WoodButton(rightX + toolW + 8, toolsY, toolW, 20,
+        addRenderableWidget(new WoodButton(rightX + toolW + 8, toolsY, toolW, 16,
                 Component.literal("复制生物NBT"), this::copyEntityNbt));
 
         int tabW = (rightW - 8) / 3;
         for (int i = 0; i < TABS.length; i++) {
             int index = i;
             String label = (tab == i ? "▸ " : "") + TABS[i];
-            addRenderableWidget(new WoodButton(rightX + i * (tabW + 4), tabsY, tabW, 18,
+            addRenderableWidget(new WoodButton(rightX + i * (tabW + 4), tabsY, tabW, 14,
                     Component.literal(label), () -> {
                 tab = index;
                 buildWidgets();
@@ -137,26 +143,26 @@ public final class EntityPreviewScreen extends Screen {
                     cfg.options.yaw == null ? 30.0F : cfg.options.yaw,
                     v -> String.format(Locale.ROOT, "%.0f°", v),
                     v -> cfg.options.yaw = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(y, "头部角度", -180.0F, 180.0F,
                     cfg.options.headYaw == null
                             ? (cfg.options.yaw == null ? 30.0F : cfg.options.yaw)
                             : cfg.options.headYaw,
                     v -> String.format(Locale.ROOT, "%.0f°", v),
                     v -> cfg.options.headYaw = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(y, "俯仰", -60.0F, 60.0F, cfg.options.pitch,
                     v -> String.format(Locale.ROOT, "%.0f°", v),
                     v -> cfg.options.pitch = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(y, "缩放", 0.4F, 2.5F, cfg.options.zoom,
                     v -> String.format(Locale.ROOT, "%.2fx", v),
                     v -> cfg.options.zoom = v);
-            y += ROW_STEP;
+            y += rowStep;
             offsetXSlider = addRowSlider(y, "横向偏移", -0.4F, 0.4F, cfg.options.offsetX,
                     v -> String.format(Locale.ROOT, "%+.2f", v),
                     v -> cfg.options.offsetX = v);
-            y += ROW_STEP;
+            y += rowStep;
             offsetYSlider = addRowSlider(y, "纵向偏移", -0.4F, 0.4F, cfg.options.offsetY,
                     v -> String.format(Locale.ROOT, "%+.2f", v),
                     v -> cfg.options.offsetY = v);
@@ -164,13 +170,13 @@ public final class EntityPreviewScreen extends Screen {
             addRowSlider(y, "亮度", 0.3F, 1.6F, cfg.options.brightness,
                     v -> String.format(Locale.ROOT, "%.2fx", v),
                     v -> cfg.options.brightness = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(y, "姿态帧", 0.0F, 80.0F, cfg.options.tick,
                     v -> String.format(Locale.ROOT, "%.0f", v),
                     v -> cfg.options.tick = Math.round(v));
-            y += ROW_STEP;
+            y += rowStep;
             addToggle(y, "脚下阴影", cfg.options.shadow, on -> cfg.options.shadow = on);
-            y += ROW_STEP;
+            y += rowStep;
             addRenderableWidget(new WoodButton(rightX, y, rightW, 20,
                     Component.literal("背景：" + backgroundLabel()), () -> {
                 cycleBackground();
@@ -181,19 +187,19 @@ public final class EntityPreviewScreen extends Screen {
             addToggle(y, "32×32", cfg.sizes.contains(32), on -> toggleSize(32, on), rightX, half);
             addToggle(y, "128×128", cfg.sizes.contains(128), on -> toggleSize(128, on),
                     rightX + rightW - half, half);
-            addToggle(y + ROW_STEP, "256×256", cfg.sizes.contains(256), on -> toggleSize(256, on),
+            addToggle(y + rowStep, "256×256", cfg.sizes.contains(256), on -> toggleSize(256, on),
                     rightX, half);
-            addToggle(y + ROW_STEP, "512×512", cfg.sizes.contains(512), on -> toggleSize(512, on),
+            addToggle(y + rowStep, "512×512", cfg.sizes.contains(512), on -> toggleSize(512, on),
                     rightX + rightW - half, half);
         }
 
         int gap = 6;
         int bw = Math.max(48, (panelW - PAD * 2 - gap * 2) / 3);
-        addRenderableWidget(new WoodButton(panelX + PAD, actionY, bw, 20,
+        addRenderableWidget(new WoodButton(panelX + PAD, actionY, bw, 16,
                 Component.literal("导出 PNG"), this::export));
-        addRenderableWidget(new WoodButton(panelX + PAD + bw + gap, actionY, bw, 20,
+        addRenderableWidget(new WoodButton(panelX + PAD + bw + gap, actionY, bw, 16,
                 Component.literal("重置参数"), this::reset));
-        addRenderableWidget(new WoodButton(panelX + PAD + (bw + gap) * 2, actionY, bw, 20,
+        addRenderableWidget(new WoodButton(panelX + PAD + (bw + gap) * 2, actionY, bw, 16,
                 Component.literal("关闭"), this::onClose));
     }
 
@@ -277,6 +283,7 @@ public final class EntityPreviewScreen extends Screen {
         if (exportPending) {
             return;
         }
+        // 离屏渲染只能在渲染帧内做：这里只排队，等下一次 render 时再执行
         exportPending = true;
         message = "正在导出…";
     }
@@ -291,9 +298,9 @@ public final class EntityPreviewScreen extends Screen {
             return live;
         }
         // 现场实体已被移除时才退回裸建，至少还能出一张默认姿势
-        if (posed == null && Minecraft.getInstance().level != null) {
+        if (posed == null && minecraft != null && minecraft.level != null) {
             try {
-                posed = type.create(Minecraft.getInstance().level, EntitySpawnReason.COMMAND);
+                posed = type.create(minecraft.level, EntitySpawnReason.COMMAND);
             } catch (Throwable ignored) {
                 posed = null;
             }
@@ -338,9 +345,9 @@ public final class EntityPreviewScreen extends Screen {
     /** 把现场实体的 NBT（SNBT 文本）复制到剪贴板，便于排查模型不显形之类的问题。 */
     private void copyEntityNbt() {
         try {
-            TagValueOutput out = TagValueOutput.createWithoutContext(ProblemReporter.DISCARDING);
-            live.saveWithoutId(out);
-            String snbt = out.buildResult().toString();
+            TagValueOutput output = TagValueOutput.createWithoutContext(ProblemReporter.DISCARDING);
+            live.saveWithoutId(output);
+            String snbt = output.buildResult().toString();
             Minecraft.getInstance().keyboardHandler.setClipboard(snbt);
             message = "已复制实体 NBT（" + snbt.length() + " 字符）";
         } catch (Throwable t) {
@@ -360,14 +367,14 @@ public final class EntityPreviewScreen extends Screen {
 
         Font font = this.font;
         String title = "实体：" + MeowArchiveStyle.clamp(font, entityName.getString(), panelW - 80);
-        MeowArchiveStyle.centered(graphics, font, title, panelX + panelW / 2, panelY + 9,
+        MeowArchiveStyle.centered(graphics, font, title, panelX + panelW / 2, panelY + 5,
                 MeowArchiveStyle.HEADER_COLOR);
-        MeowArchiveStyle.separator(graphics, panelX + 10, panelX + panelW - 10, panelY + 24);
+        MeowArchiveStyle.separator(graphics, panelX + 10, panelX + panelW - 10, panelY + 18);
 
+        graphics.fill(previewX - 1, previewY - 1, previewX + previewBox + 1,
+                previewY + previewBox + 1, MeowArchiveStyle.LIST_BORDER);
         graphics.fill(previewX, previewY, previewX + previewBox, previewY + previewBox,
                 MeowArchiveStyle.LIST_BG);
-        graphics.outline(previewX, previewY, previewBox, previewBox, 0x558B5A2B);
-
         if (pendingImage != null) {
             preview.update(pendingImage);
             pendingImage = null;
@@ -379,10 +386,12 @@ public final class EntityPreviewScreen extends Screen {
             exportPending = false;
             SingleEntityConfig.save();
             Entity entity = currentEntity();
-            SingleEntityExporter.exportAsync(entity, cfg.options, cfg.sizes, result -> message = result);
+            if (entity != null) {
+                SingleEntityExporter.exportAsync(entity, cfg.options, cfg.sizes,
+                        result -> message = result);
+            }
         }
         if (preview.ready()) {
-            // 26.x 的 blit 用归一化 UV：(x0, y0, x1, y1, u0, u1, v0, v1)
             graphics.blit(preview.id(), previewX, previewY, previewX + previewBox, previewY + previewBox,
                     0.0F, 1.0F, 0.0F, 1.0F);
         } else {
@@ -392,11 +401,11 @@ public final class EntityPreviewScreen extends Screen {
 
         String typeId = BuiltInRegistries.ENTITY_TYPE.getKey(type).toString();
         graphics.text(font, MeowArchiveStyle.clamp(font, typeId, previewBox),
-                previewX, previewY + previewBox + 5, MeowArchiveStyle.SUBTEXT_COLOR, false);
+                previewX, previewY + previewBox + 3, MeowArchiveStyle.SUBTEXT_COLOR, false);
         String source = "来源：现场真实实体";
-        graphics.text(font, source, previewX, previewY + previewBox + 16,
-                MeowArchiveStyle.SUBTEXT_COLOR, false);
-        graphics.text(font, "拖动预览可调整偏移", previewX, previewY + previewBox + 27,
+        graphics.text(font, MeowArchiveStyle.clamp(font, source, previewBox), previewX,
+                previewY + previewBox + 12, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        graphics.text(font, "拖动预览可调整偏移", previewX, previewY + previewBox + 21,
                 MeowArchiveStyle.SUBTEXT_COLOR, false);
 
         graphics.text(font, MeowArchiveStyle.clamp(font, message, panelW - PAD * 2),
@@ -405,11 +414,15 @@ public final class EntityPreviewScreen extends Screen {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
     }
 
+    /**
+     * 返回 true 表示这一轮刷新已经结束；返回 false 时保持 dirty，下一帧继续重试。
+     * 打开界面的第一帧离屏缓冲偶尔还没准备好，只试一次会让预览一直停在透明状态。
+     */
     private void refreshPreview() {
         if (renderPending) {
             return;
         }
-        // 上一次连续失败已经放弃，这次是用户改了参数重新触发，给一轮新的重试预算
+        // 上次连续失败已经放弃，这次是用户改了参数重新触发，给一轮新的重试预算
         if (previewFailures >= 40) {
             previewFailures = 0;
         }
@@ -426,7 +439,6 @@ public final class EntityPreviewScreen extends Screen {
                 pendingImage = image;
                 previewFailures = 0;
             } else if (++previewFailures < 40) {
-                // 打开界面的第一帧离屏缓冲偶尔还没准备好，下一帧再试，避免预览一直停在透明状态
                 message = "预览渲染中…";
                 dirty = true;
             } else {
@@ -438,11 +450,13 @@ public final class EntityPreviewScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        double mouseX = event.x();
+        double mouseY = event.y();
         if (event.button() == 0 && MeowArchiveStyle.inRect(previewX, previewY, previewBox, previewBox,
-                event.x(), event.y())) {
+                mouseX, mouseY)) {
             draggingPreview = true;
-            dragStartX = event.x();
-            dragStartY = event.y();
+            dragStartX = mouseX;
+            dragStartY = mouseY;
             dragStartOffsetX = cfg.options.offsetX;
             dragStartOffsetY = cfg.options.offsetY;
             return true;
@@ -452,10 +466,12 @@ public final class EntityPreviewScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        double mouseX = event.x();
+        double mouseY = event.y();
         if (draggingPreview) {
             double box = Math.max(1, previewBox);
-            float dx = (float) ((event.x() - dragStartX) / box);
-            float dy = (float) ((event.y() - dragStartY) / box);
+            float dx = (float) ((mouseX - dragStartX) / box);
+            float dy = (float) ((mouseY - dragStartY) / box);
             cfg.options.offsetX = clamp(dragStartOffsetX + dx, -0.4F, 0.4F);
             cfg.options.offsetY = clamp(dragStartOffsetY - dy, -0.4F, 0.4F);
             if (offsetXSlider != null) {

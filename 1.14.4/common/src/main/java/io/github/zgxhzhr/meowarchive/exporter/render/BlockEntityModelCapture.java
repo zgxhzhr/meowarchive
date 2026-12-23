@@ -48,4 +48,16 @@ public final class BlockEntityModelCapture {
     public static List<Quad> capture(BlockEntity blockEntity) {
         return new ArrayList<>();
     }
+
+    /**
+     * 录制实体的真实模型几何。1.14.4 的 {@code EntityRenderer#render} 直接把顶点交给固定管线，
+     * 没有可替换的顶点缓冲，无法在 Java 层截获，因此恒返回空表；结构与选区预览里
+     * 实体模型贴片会按失败计数跳过（保留实体元数据输出）。
+     *
+     * @param entity 要录制的实体，可为 null
+     * @return 恒为空表
+     */
+    public static List<Quad> captureEntity(net.minecraft.world.entity.Entity entity) {
+        return new ArrayList<>();
+    }
 }

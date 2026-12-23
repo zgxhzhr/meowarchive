@@ -71,6 +71,7 @@ public final class EntityPreviewScreen extends GuiScreen {
     private int contentTop;
     private int statusY;
     private int actionY;
+    private int rowStep = 24;
 
     public EntityPreviewScreen(Entity source) {
         this.live = source;
@@ -79,22 +80,26 @@ public final class EntityPreviewScreen extends GuiScreen {
 
     @Override
     public void initGui() {
-        panelW = Math.min(620, Math.max(280, width - 20));
-        panelH = Math.min(330, Math.max(190, height - 20));
+        panelW = Math.min(620, Math.max(260, width - 12));
+        panelH = Math.min(360, Math.max(170, height - 8));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
-        previewBox = Math.max(84, Math.min(200, Math.min(panelH - 96, (int) (panelW * 0.38F))));
         previewX = panelX + PAD;
-        previewY = panelY + 30;
+        previewY = panelY + 21;
+        toolsY = panelY + 20;
+        tabsY = toolsY + 16 + 3;
+        contentTop = tabsY + 14 + 3;
+        actionY = panelY + panelH - 5 - 16;
+        statusY = actionY - 11;
+        int contentBottom = statusY - 3;
+        rowStep = Math.max(18, Math.min(24, Math.max(18, contentBottom - contentTop) / 6));
+        int previewAvail = Math.max(56, statusY - 32 - previewY);
+        previewBox = Math.max(56, Math.min(200,
+                Math.min(previewAvail, (int) (panelW * 0.38F))));
 
         rightX = previewX + previewBox + 14;
         rightW = Math.max(120, panelX + panelW - PAD - rightX);
-        toolsY = panelY + 30;
-        tabsY = toolsY + 26;
-        contentTop = tabsY + 24;
-        statusY = panelY + panelH - 42;
-        actionY = panelY + panelH - 24;
 
         buildWidgets();
         dirty = true;
@@ -107,15 +112,15 @@ public final class EntityPreviewScreen extends GuiScreen {
 
         // 工具行：直接作用于现场真实实体，与下面三个分页不是同级
         int toolW = (rightW - 8) / 2;
-        addButton(new WoodButton(90, rightX, toolsY, toolW, 20, "清理生物AI", this::clearLiveAi));
-        addButton(new WoodButton(91, rightX + toolW + 8, toolsY, toolW, 20,
+        addButton(new WoodButton(90, rightX, toolsY, toolW, 16, "清理生物AI", this::clearLiveAi));
+        addButton(new WoodButton(91, rightX + toolW + 8, toolsY, toolW, 16,
                 "复制生物NBT", this::copyEntityNbt));
 
         int tabW = (rightW - 8) / 3;
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
             String label = (tab == i ? "▸ " : "") + TABS[i];
-            addButton(new WoodButton(100 + i, rightX + i * (tabW + 4), tabsY, tabW, 18,
+            addButton(new WoodButton(100 + i, rightX + i * (tabW + 4), tabsY, tabW, 14,
                     label, () -> {
                 tab = index;
                 buildWidgets();
@@ -128,26 +133,26 @@ public final class EntityPreviewScreen extends GuiScreen {
                     cfg.options.yaw == null ? 30.0F : cfg.options.yaw,
                     v -> String.format(Locale.ROOT, "%.0f°", v),
                     v -> cfg.options.yaw = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(201, y, "头部角度", -180.0F, 180.0F,
                     cfg.options.headYaw == null
                             ? (cfg.options.yaw == null ? 30.0F : cfg.options.yaw)
                             : cfg.options.headYaw,
                     v -> String.format(Locale.ROOT, "%.0f°", v),
                     v -> cfg.options.headYaw = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(202, y, "俯仰", -60.0F, 60.0F, cfg.options.pitch,
                     v -> String.format(Locale.ROOT, "%.0f°", v),
                     v -> cfg.options.pitch = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(203, y, "缩放", 0.4F, 2.5F, cfg.options.zoom,
                     v -> String.format(Locale.ROOT, "%.2fx", v),
                     v -> cfg.options.zoom = v);
-            y += ROW_STEP;
+            y += rowStep;
             offsetXSlider = addRowSlider(204, y, "横向偏移", -0.4F, 0.4F, cfg.options.offsetX,
                     v -> String.format(Locale.ROOT, "%+.2f", v),
                     v -> cfg.options.offsetX = v);
-            y += ROW_STEP;
+            y += rowStep;
             offsetYSlider = addRowSlider(205, y, "纵向偏移", -0.4F, 0.4F, cfg.options.offsetY,
                     v -> String.format(Locale.ROOT, "%+.2f", v),
                     v -> cfg.options.offsetY = v);
@@ -155,15 +160,15 @@ public final class EntityPreviewScreen extends GuiScreen {
             addRowSlider(210, y, "亮度", 0.3F, 1.6F, cfg.options.brightness,
                     v -> String.format(Locale.ROOT, "%.2fx", v),
                     v -> cfg.options.brightness = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(211, y, "姿态帧", 0.0F, 80.0F, cfg.options.tick,
                     v -> String.format(Locale.ROOT, "%.0f", v),
                     v -> cfg.options.tick = Math.round(v));
-            y += ROW_STEP;
+            y += rowStep;
             addToggle(300, y, "脚下阴影", cfg.options.shadow, on -> cfg.options.shadow = on,
                     rightX, rightW);
-            y += ROW_STEP;
-            addButton(new WoodButton(301, rightX, y, rightW, 20,
+            y += rowStep;
+            addButton(new WoodButton(301, rightX, y, rightW, 18,
                     "背景：" + backgroundLabel(), () -> {
                 cycleBackground();
                 buildWidgets();
@@ -173,17 +178,17 @@ public final class EntityPreviewScreen extends GuiScreen {
             addToggle(310, y, "32×32", cfg.sizes.contains(32), on -> toggleSize(32, on), rightX, half);
             addToggle(311, y, "128×128", cfg.sizes.contains(128), on -> toggleSize(128, on),
                     rightX + rightW - half, half);
-            addToggle(312, y + ROW_STEP, "256×256", cfg.sizes.contains(256), on -> toggleSize(256, on),
+            addToggle(312, y + rowStep, "256×256", cfg.sizes.contains(256), on -> toggleSize(256, on),
                     rightX, half);
-            addToggle(313, y + ROW_STEP, "512×512", cfg.sizes.contains(512), on -> toggleSize(512, on),
+            addToggle(313, y + rowStep, "512×512", cfg.sizes.contains(512), on -> toggleSize(512, on),
                     rightX + rightW - half, half);
         }
 
         int gap = 6;
         int bw = Math.max(48, (panelW - PAD * 2 - gap * 2) / 3);
-        addButton(new WoodButton(400, panelX + PAD, actionY, bw, 20, "导出 PNG", this::export));
-        addButton(new WoodButton(401, panelX + PAD + bw + gap, actionY, bw, 20, "重置参数", this::reset));
-        addButton(new WoodButton(402, panelX + PAD + (bw + gap) * 2, actionY, bw, 20, "关闭",
+        addButton(new WoodButton(400, panelX + PAD, actionY, bw, 16, "导出 PNG", this::export));
+        addButton(new WoodButton(401, panelX + PAD + bw + gap, actionY, bw, 16, "重置参数", this::reset));
+        addButton(new WoodButton(402, panelX + PAD + (bw + gap) * 2, actionY, bw, 16, "关闭",
                 () -> mc.displayGuiScreen(null)));
     }
 
@@ -203,7 +208,7 @@ public final class EntityPreviewScreen extends GuiScreen {
                            int x, int w) {
         boolean[] state = {on};
         WoodButton[] holder = new WoodButton[1];
-        WoodButton button = new WoodButton(id, x, y, w, 20, label, () -> {
+        WoodButton button = new WoodButton(id, x, y, w, 18, label, () -> {
             state[0] = !state[0];
             holder[0].setChecked(state[0]);
             apply.accept(state[0]);
@@ -356,13 +361,14 @@ public final class EntityPreviewScreen extends GuiScreen {
 
         String entityName = live.getDisplayName().getUnformattedText();
         String title = "实体：" + MeowArchiveStyle.clamp(fontRenderer, entityName, panelW - 80);
-        MeowArchiveStyle.centered(fontRenderer, title, panelX + panelW / 2, panelY + 9,
+        MeowArchiveStyle.centered(fontRenderer, title, panelX + panelW / 2, panelY + 5,
                 MeowArchiveStyle.HEADER_COLOR);
-        MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 24);
+        MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 18);
 
+        MeowArchiveStyle.fill(previewX - 1, previewY - 1, previewX + previewBox + 1,
+                previewY + previewBox + 1, MeowArchiveStyle.LIST_BORDER);
         MeowArchiveStyle.fill(previewX, previewY, previewX + previewBox, previewY + previewBox,
                 MeowArchiveStyle.LIST_BG);
-        MeowArchiveStyle.outline(previewX, previewY, previewBox, previewBox, 0x558B5A2B);
         if (dirty && refreshPreview()) {
             dirty = false;
         }
@@ -391,11 +397,11 @@ public final class EntityPreviewScreen extends GuiScreen {
             typeId = key.toString();
         }
         fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, typeId, previewBox),
-                previewX, previewY + previewBox + 5, MeowArchiveStyle.SUBTEXT_COLOR, false);
+                previewX, previewY + previewBox + 3, MeowArchiveStyle.SUBTEXT_COLOR, false);
         String source = "来源：现场真实实体";
-        fontRenderer.drawString(source, previewX, previewY + previewBox + 16,
-                MeowArchiveStyle.SUBTEXT_COLOR, false);
-        fontRenderer.drawString("拖动预览可调整偏移", previewX, previewY + previewBox + 27,
+        fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, source, previewBox), previewX,
+                previewY + previewBox + 12, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        fontRenderer.drawString("拖动预览可调整偏移", previewX, previewY + previewBox + 21,
                 MeowArchiveStyle.SUBTEXT_COLOR, false);
 
         fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, message, panelW - PAD * 2),

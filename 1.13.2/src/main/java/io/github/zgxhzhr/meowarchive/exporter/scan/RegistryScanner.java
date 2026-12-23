@@ -52,13 +52,15 @@ public final class RegistryScanner {
     private static Map<Item, List<ItemStack>> creativeVariants;
     /** 创造栏名的解析依赖扫描时构建的语言表，避免依赖客户端 I18n（部分环境读不到模组语言）。 */
     private static LanguagePair scanLang;
+    private static LanguagePair cachedLanguages;
+    private static long cachedLanguagesAt;
 
     private RegistryScanner() {
     }
 
     public static List<Target> scan(ExportRequest request) throws Exception {
         Minecraft mc = Minecraft.getInstance();
-        LanguagePair lang = loadLanguages();
+        LanguagePair lang = loadLanguagesCached();
         scanLang = lang;
         List<Target> out = new ArrayList<>();
         if (request.kinds.contains(Target.Kind.ITEM)) {
@@ -562,6 +564,18 @@ public final class RegistryScanner {
         }
         return new String[]{zh, en};
     }
+    /** 语言文件 60 秒内复用：目标选择器反复打开时不用每次都扫一遍所有模组的 lang。 */
+    private static LanguagePair loadLanguagesCached() {
+        long now = System.currentTimeMillis();
+        if (cachedLanguages != null && now - cachedLanguagesAt < 60_000L) {
+            return cachedLanguages;
+        }
+        LanguagePair pair = loadLanguages();
+        cachedLanguages = pair;
+        cachedLanguagesAt = now;
+        return pair;
+    }
+
     private static LanguagePair loadLanguages() {
         LanguagePair pair = new LanguagePair();
         pair.zh = loadLanguage("zh_cn");

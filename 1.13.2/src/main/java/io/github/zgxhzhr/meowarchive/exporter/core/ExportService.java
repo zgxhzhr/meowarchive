@@ -58,6 +58,7 @@ public final class ExportService {
     private String error = "";
     private String currentLabel = "";
     private String lastResult = "";
+    private long lastResultAt;
     private final Deque<String> log = new ArrayDeque<>();
     private Path output;
     private long startedAt;
@@ -626,7 +627,9 @@ public final class ExportService {
             }
             writeFailureReport();
             writeStatus("DONE", message);
-            int success = Math.max(0, targets.size() - failures.size() - noVisualTargets.size());
+            // 中断时只统计真正处理过的条目，不能用总数减失败数
+            int processed = Math.max(0, Math.min(index, targets.size()));
+            int success = Math.max(0, processed - failures.size() - noVisualTargets.size());
             lastResult = message + " · 成功 " + success + "，失败 " + failures.size()
                     + (noVisualTargets.isEmpty() ? "" : "，无可见模型 " + noVisualTargets.size())
                     + (suspectTargets.isEmpty() ? "" : "，可疑 " + suspectTargets.size());
@@ -635,6 +638,7 @@ public final class ExportService {
                         + (failures.size() > 3 ? "，见 failures.txt" : "") + "）";
             }
             log.add(lastResult);
+            lastResultAt = System.currentTimeMillis();
         } catch (IOException e) {
             fail("写 JSON 失败：" + e.getMessage());
             return;
@@ -648,6 +652,7 @@ public final class ExportService {
         resetCaptureBackend();
         error = message;
         lastResult = "失败：" + message;
+        lastResultAt = System.currentTimeMillis();
         try {
             writeStatus("FAILED", message);
         } catch (IOException ignored) {
@@ -734,7 +739,12 @@ public final class ExportService {
     }
 
     /** 请求中断当前导出：下一帧收尾并还原虚空拍照现场。 */
+    public void tick() {
+        DatapackItemExport.tickPending();
+    }
+
     public void cancel() {
+        DatapackItemExport.clearQueue();
         if (running) {
             cancelRequested = true;
         }
@@ -834,6 +844,10 @@ public final class ExportService {
     /** 最近一次导出的结果摘要（成功/失败条数），供界面在空闲时展示。 */
     public String lastResult() {
         return lastResult;
+    }
+
+    public long lastResultAt() {
+        return lastResultAt;
     }
 
     public int done() {

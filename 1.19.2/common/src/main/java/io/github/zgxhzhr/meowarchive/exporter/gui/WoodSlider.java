@@ -24,7 +24,7 @@ class WoodSlider extends AbstractWidget {
 
     WoodSlider(int x, int y, int width, Component label, float min, float max, float value,
                Function<Float, String> format, Consumer<Float> onChange) {
-        super(x, y, width, 22, label);
+        super(x, y, width, 20, label);
         this.min = min;
         this.max = max;
         this.value = clamp(value);
@@ -37,18 +37,22 @@ class WoodSlider extends AbstractWidget {
         Font font = Minecraft.getInstance().font;
         font.draw(pose, getMessage(), this.x, this.y, MeowArchiveStyle.TEXT_COLOR);
         String text = format.apply(value);
-        font.draw(pose, text, this.x + width - font.width(text), this.y, MeowArchiveStyle.SUBTEXT_COLOR);
+        font.draw(pose, text, this.x + width - font.width(text), this.y,
+                MeowArchiveStyle.SUBTEXT_COLOR);
 
         int trackY = this.y + 12;
         int trackH = 6;
         int trackW = width;
-        MeowArchiveStyle.fill(pose, this.x, trackY, this.x + trackW, trackY + trackH, 0xFF1A1510);
-        MeowArchiveStyle.outline(pose, this.x, trackY, trackW, trackH, 0x558B5A2B);
+        MeowArchiveStyle.box(pose, this.x, trackY, trackW, trackH, 2,
+                MeowArchiveStyle.TRACK_BG, MeowArchiveStyle.TRACK_BORDER);
         float t = (value - min) / (max - min);
         int handleX = this.x + Math.round(t * (trackW - 1));
-        MeowArchiveStyle.fill(pose, this.x, trackY, handleX + 1, trackY + trackH, MeowArchiveStyle.ACCENT);
-        int handleColor = isHoveredOrFocused() || dragging ? 0xFFFFE082 : MeowArchiveStyle.PANEL_BORDER;
-        MeowArchiveStyle.fill(pose, handleX - 1, trackY - 1, handleX + 2, trackY + trackH + 1, handleColor);
+        MeowArchiveStyle.fill(pose, this.x + 1, trackY + 1, handleX + 1, trackY + trackH - 1,
+                MeowArchiveStyle.ACCENT);
+        boolean hot = isHoveredOrFocused() || dragging;
+        MeowArchiveStyle.box(pose, handleX - 2, trackY - 2, 5, trackH + 4, 2,
+                hot ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.ACCENT,
+                MeowArchiveStyle.PRIMARY_BORDER);
     }
 
     @Override

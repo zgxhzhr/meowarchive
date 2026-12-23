@@ -30,6 +30,7 @@ public final class MeowArchiveExporterNeoForge {
         NeoForge.EVENT_BUS.addListener(this::clientTickPre);
         NeoForge.EVENT_BUS.addListener(this::clientTick);
         NeoForge.EVENT_BUS.addListener(this::renderGui);
+        NeoForge.EVENT_BUS.addListener(this::renderLevel);
         NeoForge.EVENT_BUS.addListener(this::registerClientCommands);
         // 虚空实体拍照后端：安装后实体图标导出走游戏内完整渲染
         EntityCapture.install(VoidEntityCapture.INSTANCE);
@@ -59,6 +60,24 @@ public final class MeowArchiveExporterNeoForge {
         io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
         io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         AutoExport.tick();
+    }
+
+    /** 选区模式的世界空间框线：准星指向格、已选角点与整体包围盒。 */
+    private void renderLevel(net.neoforged.neoforge.client.event.RenderLevelStageEvent event) {
+        if (event.getStage() != net.neoforged.neoforge.client.event.RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            return;
+        }
+        if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null) {
+            return;
+        }
+        var buffers = mc.renderBuffers().bufferSource();
+        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
+                event.getPoseStack(), buffers, event.getCamera().getPosition());
+        buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
     }
 
     private void renderGui(RenderGuiEvent.Post event) {

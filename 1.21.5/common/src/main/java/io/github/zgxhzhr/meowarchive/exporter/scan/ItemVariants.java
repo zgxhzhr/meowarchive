@@ -52,6 +52,12 @@ public final class ItemVariants {
     private static final int MAX_VARIANTS = 256;
     /** 按模组 jar 缓存扫描到的组件候选。 */
     private static final Map<String, List<Candidate>> JAR_CACHE = new HashMap<>();
+    /** 按物品类缓存与该物品相关的组件候选，避免每个物品都对整包候选做反射过滤。 */
+    private static final Map<Class<?>, List<Candidate>> RELEVANT_CACHE = new HashMap<>();
+    /** 只加载常量池里真的出现 DataComponentType 字段描述符的类，减少首次打开选择器的卡顿。 */
+    private static final byte[] COMPONENT_DESCRIPTOR =
+            ("L" + DataComponentType.class.getName().replace('.', '/') + ";")
+                    .getBytes(StandardCharsets.UTF_8);
 
     public record Variant(ItemStack stack, String label) {
     }
@@ -86,9 +92,9 @@ public final class ItemVariants {
             }
         }
         Item item = base.getItem();
-        List<Candidate> candidates = candidates(item);
+        List<Candidate> candidates = relevantCandidates(item);
         for (Candidate candidate : candidates) {
-            if (!referencesType(item.getClass(), candidate.valueClass) || !seen.add(candidate.type)) {
+            if (!seen.add(candidate.type)) {
                 continue;
             }
             relevantTypes.add(candidate.valueClass.getSimpleName());
@@ -425,6 +431,23 @@ public final class ItemVariants {
         return false;
     }
 
+    private static List<Candidate> relevantCandidates(Item item) {
+        Class<?> cls = item.getClass();
+        List<Candidate> cached = RELEVANT_CACHE.get(cls);
+        if (cached != null) {
+            return cached;
+        }
+        List<Candidate> all = candidates(item);
+        List<Candidate> filtered = new ArrayList<>();
+        for (Candidate candidate : all) {
+            if (referencesType(cls, candidate.valueClass)) {
+                filtered.add(candidate);
+            }
+        }
+        RELEVANT_CACHE.put(cls, filtered);
+        return filtered;
+    }
+
     private static List<Candidate> candidates(Item item) {
         if ("minecraft".equals(BuiltInRegistries.ITEM.getKey(item).getNamespace())) {
             return List.of();
@@ -496,6 +519,17 @@ public final class ItemVariants {
                     continue;
                 }
                 String className = name.substring(0, name.length() - 6).replace('/', '.');
+                // 先看原始字节里有没有 DataComponentType 描述符，绝大多数类直接跳过，不触发类加载
+                byte[] raw;
+                try (var in = jar.getInputStream(entry)) {
+                    raw = in.readAllBytes();
+                } catch (Throwable t) {
+                    skipped++;
+                    continue;
+                }
+                if (!containsBytes(raw, COMPONENT_DESCRIPTOR)) {
+                    continue;
+                }
                 Class<?> clazz;
                 try {
                     clazz = Class.forName(className, false, loader);
@@ -537,6 +571,22 @@ public final class ItemVariants {
         }
         ExporterLog.LOG.info("[变体] 扫描 {} 得到 {} 个组件候选（跳过 {} 个类）", file, out.size(), skipped);
         return out;
+    }
+
+    private static boolean containsBytes(byte[] data, byte[] needle) {
+        if (needle.length == 0 || data.length < needle.length) {
+            return false;
+        }
+        outer:
+        for (int i = 0; i <= data.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (data[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     /** 从字段泛型里找 DataComponentType&lt;T&gt; 的 T。 */

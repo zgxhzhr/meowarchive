@@ -4,7 +4,9 @@
     "package": "io.github.zgxhzhr.meowarchive.exporter.mixin",
     "compatibilityLevel": "JAVA_21",
     "refmap": "meowarchive.refmap.json",
-    "client": [],
+    "client": [
+        "SelectionWorldMixin"
+    ],
     "injectors": {
         "defaultRequire": 1
     }

@@ -35,6 +35,24 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
         });
         EntityCapture.install(VoidEntityCapture.INSTANCE);
         WorldRenderEvents.END_MAIN.register(context -> VoidEntityCapture.INSTANCE.onLevelRendered());
+        WorldRenderEvents.AFTER_ENTITIES.register(context -> {
+            if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
+                return;
+            }
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc.screen != null) {
+                return;
+            }
+            var consumers = context.consumers();
+            if (consumers == null || context.matrices() == null) {
+                return;
+            }
+            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
+                    context.matrices(), consumers, mc.gameRenderer.getMainCamera().getPosition());
+            if (consumers instanceof net.minecraft.client.renderer.MultiBufferSource.BufferSource buffers) {
+                buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
+            }
+        });
         HudElementRegistry.addLast(
                 ResourceLocation.fromNamespaceAndPath(ModItems.MOD_ID, "export_hud"),
                 (graphics, deltaTracker) -> {

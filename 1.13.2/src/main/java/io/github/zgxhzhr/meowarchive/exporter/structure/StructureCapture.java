@@ -389,6 +389,12 @@ public final class StructureCapture {
     /** 从当前世界读取一个区域（选区导出）。 */
     public static StructureData captureRegion(World world, ResourceLocation id, BlockPos origin,
                                               int sx, int sy, int sz) {
+        return captureRegion(world, id, origin, sx, sy, sz, true);
+    }
+
+    /** @param includeEntities 是否把选区内的非玩家实体一并记入导出数据 */
+    public static StructureData captureRegion(World world, ResourceLocation id, BlockPos origin,
+                                              int sx, int sy, int sz, boolean includeEntities) {
         StructureData data = new StructureData(id, sx, sy, sz);
         for (int y = 0; y < sy; y++) {
             for (int z = 0; z < sz; z++) {
@@ -418,7 +424,9 @@ public final class StructureCapture {
                 }
             }
         }
-        collectEntities(world, data, origin, sx, sy, sz, 0.0, 0.0, 0.0);
+        if (includeEntities) {
+            collectEntities(world, data, origin, sx, sy, sz, 0.0, 0.0, 0.0);
+        }
         return data;
     }
 
@@ -429,7 +437,7 @@ public final class StructureCapture {
                     origin.getX() + sx, origin.getY() + sy, origin.getZ() + sz);
             List<Entity> entities = world.getEntitiesWithinAABB(Entity.class, box);
             for (Entity entity : entities) {
-                if (entity == null) {
+                if (entity == null || entity instanceof net.minecraft.entity.player.EntityPlayer) {
                     continue;
                 }
                 NBTTagCompound nbt = new NBTTagCompound();

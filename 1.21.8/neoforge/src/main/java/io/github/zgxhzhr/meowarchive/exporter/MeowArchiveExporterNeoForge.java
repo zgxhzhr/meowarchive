@@ -36,6 +36,7 @@ public final class MeowArchiveExporterNeoForge {
         NeoForge.EVENT_BUS.addListener(this::afterSky);
         NeoForge.EVENT_BUS.addListener(this::afterEntities);
         NeoForge.EVENT_BUS.addListener(this::afterLevel);
+        NeoForge.EVENT_BUS.addListener(this::afterTranslucentBlocks);
         NeoForge.EVENT_BUS.addListener(this::registerClientCommands);
     }
 
@@ -49,6 +50,21 @@ public final class MeowArchiveExporterNeoForge {
 
     private void afterLevel(RenderLevelStageEvent.AfterLevel event) {
         VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL);
+    }
+
+    /** 选区模式的世界空间框线：准星指向格、已选角点与整体包围盒。 */
+    private void afterTranslucentBlocks(RenderLevelStageEvent.AfterTranslucentBlocks event) {
+        if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null) {
+            return;
+        }
+        var buffers = mc.renderBuffers().bufferSource();
+        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
+                event.getPoseStack(), buffers, event.getCamera().getPosition());
+        buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
     }
 
     private void register(RegisterEvent event) {

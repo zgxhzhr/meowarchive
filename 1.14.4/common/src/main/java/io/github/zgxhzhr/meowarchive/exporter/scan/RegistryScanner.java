@@ -357,7 +357,6 @@ public final class RegistryScanner {
         }
         return new String[]{zh, en};
     }
-
     /** 按语言表展开翻译组件；不是翻译组件或缺翻译时返回空串，交给调用方退回显示名。 */
     private static String translateFor(Supplier<Component> name, Map<String, String> language) {
         if (language == null || language.isEmpty()) {
@@ -392,10 +391,19 @@ public final class RegistryScanner {
             return "";
         }
     }
+    private static LanguagePair cachedLanguages;
+    private static long cachedLanguagesAt;
+
     private static LanguagePair loadLanguages() {
+        long now = System.currentTimeMillis();
+        if (cachedLanguages != null && now - cachedLanguagesAt < 60_000L) {
+            return cachedLanguages;
+        }
         LanguagePair pair = new LanguagePair();
         pair.zh = loadLanguage("zh_cn");
         pair.en = loadLanguage("en_us");
+        cachedLanguages = pair;
+        cachedLanguagesAt = now;
         return pair;
     }
 

@@ -460,6 +460,14 @@ public final class StructureCapture {
     public static StructureData captureRegion(World world, ResourceLocation id,
                                               int x0, int y0, int z0,
                                               int sx, int sy, int sz, boolean trim) {
+        return captureRegion(world, id, x0, y0, z0, sx, sy, sz, trim, true);
+    }
+
+    /** 从当前世界里抓取一块矩形区域，可指定是否连实体一起采集。 */
+    public static StructureData captureRegion(World world, ResourceLocation id,
+                                              int x0, int y0, int z0,
+                                              int sx, int sy, int sz, boolean trim,
+                                              boolean includeEntities) {
         world.getBlock(x0, y0, z0);
         StructureData raw = new StructureData(id, sx, sy, sz);
         for (int y = 0; y < sy; y++) {
@@ -496,39 +504,41 @@ public final class StructureCapture {
             }
         }
         // 实体
-        try {
-            double x1 = x0 + sx;
-            double y1 = y0 + sy;
-            double z1 = z0 + sz;
-            AxisAlignedBB box = AxisAlignedBB.getBoundingBox(x0, y0, z0, x1, y1, z1);
-            @SuppressWarnings("unchecked")
-            List<Entity> found = world.getEntitiesWithinAABB(Entity.class, box);
-            for (Entity entity : found) {
-                if (entity == null || entity.isDead || entity instanceof EntityPlayer) {
-                    continue;
+        if (includeEntities) {
+            try {
+                double x1 = x0 + sx;
+                double y1 = y0 + sy;
+                double z1 = z0 + sz;
+                AxisAlignedBB box = AxisAlignedBB.getBoundingBox(x0, y0, z0, x1, y1, z1);
+                @SuppressWarnings("unchecked")
+                List<Entity> found = world.getEntitiesWithinAABB(Entity.class, box);
+                for (Entity entity : found) {
+                    if (entity == null || entity.isDead || entity instanceof EntityPlayer) {
+                        continue;
+                    }
+                    NBTTagCompound tag = new NBTTagCompound();
+                    try {
+                        entity.writeToNBTOptional(tag);
+                    } catch (Throwable ignored) {
+                        // 忽略写不出的实体
+                    }
+                    tag.removeTag("Pos");
+                    tag.removeTag("Rotation");
+                    tag.removeTag("Motion");
+                    String typeName = EntityList.getEntityString(entity);
+                    if (typeName == null || typeName.isEmpty()) {
+                        typeName = tag.getString("id");
+                    }
+                    if (typeName == null || typeName.isEmpty()) {
+                        continue;
+                    }
+                    ResourceLocation type = parseEntityId(typeName);
+                    raw.entities.add(new StructureData.EntitySnap(type,
+                            entity.posX - x0, entity.posY - y0, entity.posZ - z0, tag.toString()));
                 }
-                NBTTagCompound tag = new NBTTagCompound();
-                try {
-                    entity.writeToNBTOptional(tag);
-                } catch (Throwable ignored) {
-                    // 忽略写不出的实体
-                }
-                tag.removeTag("Pos");
-                tag.removeTag("Rotation");
-                tag.removeTag("Motion");
-                String typeName = EntityList.getEntityString(entity);
-                if (typeName == null || typeName.isEmpty()) {
-                    typeName = tag.getString("id");
-                }
-                if (typeName == null || typeName.isEmpty()) {
-                    continue;
-                }
-                ResourceLocation type = parseEntityId(typeName);
-                raw.entities.add(new StructureData.EntitySnap(type,
-                        entity.posX - x0, entity.posY - y0, entity.posZ - z0, tag.toString()));
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("读取区域实体失败：{}", t.toString());
             }
-        } catch (Throwable t) {
-            ExporterLog.LOG.warn("读取区域实体失败：{}", t.toString());
         }
         if (!trim) {
             scanBorder(world, raw, x0, y0, z0, sx, sy, sz);

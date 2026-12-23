@@ -72,8 +72,14 @@ public final class SelectionExportService {
         return message;
     }
 
-    /** 启动一次选区导出；返回错误信息，成功返回 null。 */
+    /** 启动一次选区导出；返回错误信息，成功返回 null。包含选区内的实体。 */
     public synchronized String start(String rawName, BlockPos a, BlockPos b) {
+        return start(rawName, a, b, true);
+    }
+
+    /** @param includeEntities 是否把选区内的非玩家实体一并写入导出结果 */
+    public synchronized String start(String rawName, BlockPos a, BlockPos b,
+                                     boolean includeEntities) {
         if (phase != Phase.IDLE) {
             return "已有选区导出在运行";
         }
@@ -106,7 +112,8 @@ public final class SelectionExportService {
         BlockPos origin = new BlockPos(minX, minY, minZ);
         this.origin = origin;
         Identifier id = Identifier.fromNamespaceAndPath(NAMESPACE, idPath);
-        future = server.submit(() -> StructureCapture.captureRegion(level, id, origin, sx, sy, sz));
+        future = server.submit(() -> StructureCapture.captureRegion(
+                level, id, origin, sx, sy, sz, includeEntities));
         build = null;
         data = null;
         phase = Phase.CAPTURE;

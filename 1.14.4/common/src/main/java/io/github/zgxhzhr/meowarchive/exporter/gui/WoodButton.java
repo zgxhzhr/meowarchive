@@ -5,7 +5,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.AbstractButton;
 
 /**
- * 木色按钮：深棕底 + 木色描边 + 白字（无阴影），可选在左侧带一个手绘复选框。
+ * 按钮：白底 + 靛蓝描边 + 深色字（无阴影），可选在左侧带一个手绘复选框。
  */
 class WoodButton extends AbstractButton {
 
@@ -35,23 +35,28 @@ class WoodButton extends AbstractButton {
 
     @Override
     public void renderButton(int mouseX, int mouseY, float partialTick) {
-        boolean hovered = this.isHovered() || this.isFocused();
-        MeowArchiveStyle.fill(this.x, this.y, this.x + width, this.y + height,
-                hovered ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG);
-        MeowArchiveStyle.outline(this.x, this.y, width, height, MeowArchiveStyle.PANEL_BORDER);
+        GuiGraphics graphics = new GuiGraphics(0, 0);
+        boolean hovered = isHovered() || isFocused();
+        MeowArchiveStyle.box(graphics, x, y, width, height, 3,
+                hovered ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG,
+                hovered ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER);
 
         Font font = Minecraft.getInstance().font;
         int color = active ? MeowArchiveStyle.TEXT_COLOR : MeowArchiveStyle.SUBTEXT_COLOR;
-        int textLeft = this.x;
-        int textRight = this.x + width;
+        if (checkBox && checked) {
+            color = MeowArchiveStyle.ACCENT;
+        }
+        int textLeft = x;
+        int textRight = x + width;
         if (checkBox) {
             int size = MeowArchiveStyle.checkSize();
-            MeowArchiveStyle.checkBox(this.x + 6, this.y + (height - size) / 2, checked);
-            textLeft += 6 + size + 4;
+            MeowArchiveStyle.checkBox(graphics, x + 5, y + (height - size) / 2, checked);
+            textLeft += 5 + size + 4;
         }
         int textWidth = font.width(getMessage());
         int tx = textLeft + (textRight - textLeft - textWidth) / 2;
-        int ty = this.y + (height - 8) / 2;
-        font.draw(getMessage(), tx, ty, color);
+        int ty = y + (height - 8) / 2;
+        graphics.drawString(font, getMessage(), tx, ty, color, false);
     }
+
 }

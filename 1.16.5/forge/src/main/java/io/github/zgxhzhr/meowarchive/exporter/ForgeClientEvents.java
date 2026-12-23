@@ -26,6 +26,7 @@ public final class ForgeClientEvents {
         bus.addListener(ForgeClientEvents::clientSetup);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientTick);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::renderGui);
+        MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::renderWorldLast);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::registerClientCommands);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientChat);
         // 虚空实体拍照后端：安装后实体图标导出走游戏内完整渲染
@@ -90,6 +91,20 @@ public final class ForgeClientEvents {
         });
         // 界面点“导出配方”时先切原版资源包，等重载完成后跑同一段同步导出
         RecipeExportApi.installStarter(ForgeClientEvents::requestRecipeExport);
+    }
+
+    private static void renderWorldLast(net.minecraftforge.client.event.RenderWorldLastEvent event) {
+        if (!SelectionMode.isActive()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null && mc.level != null) {
+            net.minecraft.client.renderer.IRenderTypeBuffer.Impl buffers =
+                    mc.renderBuffers().bufferSource();
+            SelectionMode.renderWorld(event.getMatrixStack(), buffers,
+                    mc.gameRenderer.getMainCamera().getPosition());
+            buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
+        }
     }
 
     private static void renderGui(RenderGameOverlayEvent.Post event) {

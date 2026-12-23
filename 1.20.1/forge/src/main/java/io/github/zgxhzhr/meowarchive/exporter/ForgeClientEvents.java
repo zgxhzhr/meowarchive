@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.commands.Commands;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -25,6 +26,7 @@ public final class ForgeClientEvents {
         bus.addListener(ForgeClientEvents::clientSetup);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::clientTick);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::renderGui);
+        MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::renderLevelStage);
         MinecraftForge.EVENT_BUS.addListener(ForgeClientEvents::registerClientCommands);
         // 虚空实体拍照后端：安装后实体图标导出走游戏内完整渲染
         EntityCapture.install(VoidEntityCapture.INSTANCE);
@@ -63,6 +65,23 @@ public final class ForgeClientEvents {
                 .onHudRender(event.getGuiGraphics());
         io.github.zgxhzhr.meowarchive.exporter.SelectionMode.render(event.getGuiGraphics());
         renderRecipeOverlay(event.getGuiGraphics());
+    }
+
+    /** 选区模式的世界空间框线：准星指向格、已选角点与整体包围盒。 */
+    private static void renderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            return;
+        }
+        if (!SelectionMode.isActive()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null) {
+            return;
+        }
+        var buffers = mc.renderBuffers().bufferSource();
+        SelectionMode.renderWorld(event.getPoseStack(), buffers, event.getCamera().getPosition());
+        buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
     }
 
     private static void registerClientCommands(RegisterClientCommandsEvent event) {

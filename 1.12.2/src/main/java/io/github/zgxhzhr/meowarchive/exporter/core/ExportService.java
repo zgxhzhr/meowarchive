@@ -58,10 +58,11 @@ public final class ExportService {
     private String error = "";
     private String currentLabel = "";
     private String lastResult = "";
+    private long lastResultAt;
     private final Deque<String> log = new ArrayDeque<>();
     private Path output;
     private long startedAt;
-    private boolean cancelRequested;
+    private volatile boolean cancelRequested;
 
     /** 强制原版纹理：导出期间临时停用所有资源包，结束后恢复。 */
     private static List<String> savedPacks;
@@ -136,6 +137,66 @@ public final class ExportService {
         return null;
     }
 
+    /**
+     * 用调用方给出的 Target 列表直接开始导出（数据包物品等无法通过注册表扫描得到的条目）。
+     *
+     * @param explicit 已经构建好的条目
+     * @param namespace 输出目录使用的命名空间
+     */
+    public synchronized String startWithTargets(List<Target> explicit, String namespace) {
+        if (running) {
+            return "已有导出任务在运行";
+        }
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.world == null || mc.player == null) {
+            return "请先进入一个世界";
+        }
+        targets = explicit == null ? new ArrayList<>() : new ArrayList<>(explicit);
+        if (targets.isEmpty()) {
+            return "所选命名空间没有可导出的内容";
+        }
+        ExportRequest req = new ExportRequest(ExportMode.FULL);
+        req.entityRenderMode = EntityRenderMode.CAPTURE;
+        req.itemRenderMode = ItemRenderMode.VANILLA;
+        request = req;
+        running = true;
+        index = 0;
+        cancelRequested = false;
+        failures.clear();
+        noVisualTargets.clear();
+        suspectTargets.clear();
+        error = "";
+        lastResult = "";
+        startedAt = System.currentTimeMillis();
+        output = ExporterConfig.get().outputPath();
+        log.clear();
+        try {
+            Files.createDirectories(output);
+        } catch (IOException e) {
+            running = false;
+            return "无法创建输出目录：" + e.getMessage();
+        }
+        if (ExporterConfig.get().resume) {
+            int reused = resumeExisting(targets);
+            if (reused > 0) {
+                log.add("断点续跑：复用 " + reused + " 个条目的已有图标");
+            }
+        }
+        log.add("数据包导出 " + targets.size() + " 条 → " + output);
+        Set<String> nsSet = new HashSet<>();
+        if (namespace != null) {
+            nsSet.add(namespace);
+        }
+        warnExtraMods(nsSet);
+        applyForceVanilla();
+        return null;
+    }
+
+    /** 每帧驱动数据包物品队列。 */
+    public void tick() {
+        DatapackItemExport.tickPending();
+    }
+
     public void onHudRender() {
         if (!running || request == null || targetDone()) {
             return;
@@ -147,7 +208,7 @@ public final class ExportService {
         }
         if (cancelRequested) {
             cancelRequested = false;
-            finish("导出已中断");
+            finish("导出已中断（已完成 " + index + "/" + targets.size() + "）");
             return;
         }
         Target target = targets.get(index);
@@ -592,7 +653,9 @@ public final class ExportService {
             }
             writeFailureReport();
             writeStatus("DONE", message);
-            int success = Math.max(0, targets.size() - failures.size() - noVisualTargets.size());
+            // 中断时只统计真正处理过的条目，不能用总数减失败数（否则会显示成功 1504）
+            int processed = Math.max(0, Math.min(index, targets.size()));
+            int success = Math.max(0, processed - failures.size() - noVisualTargets.size());
             lastResult = message + " · 成功 " + success + "，失败 " + failures.size()
                     + (noVisualTargets.isEmpty() ? "" : "，无可见模型 " + noVisualTargets.size())
                     + (suspectTargets.isEmpty() ? "" : "，可疑 " + suspectTargets.size());
@@ -600,6 +663,7 @@ public final class ExportService {
                 lastResult += "（" + sampleIds(failures)
                         + (failures.size() > 3 ? "，见 failures.txt" : "") + "）";
             }
+            lastResultAt = System.currentTimeMillis();
             log.add(lastResult);
         } catch (IOException e) {
             fail("写 JSON 失败：" + e.getMessage());
@@ -614,6 +678,7 @@ public final class ExportService {
         resetCaptureBackend();
         error = message;
         lastResult = "失败：" + message;
+        lastResultAt = System.currentTimeMillis();
         try {
             writeStatus("FAILED", message);
         } catch (IOException ignored) {
@@ -800,6 +865,10 @@ public final class ExportService {
     /** 最近一次导出的结果摘要（成功/失败条数），供界面在空闲时展示。 */
     public String lastResult() {
         return lastResult;
+    }
+
+    public long lastResultAt() {
+        return lastResultAt;
     }
 
     public int done() {

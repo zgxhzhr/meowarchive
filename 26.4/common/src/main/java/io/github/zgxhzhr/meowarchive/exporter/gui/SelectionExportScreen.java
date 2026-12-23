@@ -1,12 +1,13 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.zgxhzhr.meowarchive.exporter.SelectionMode;
 import io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
@@ -42,6 +43,11 @@ public class SelectionExportScreen extends Screen {
     private int nonAir = -1;
     /** 选区里的主要方块，选错位置时用来一眼发现。 */
     private String summary = "";
+    /** 是否把选区里的非玩家实体一并写入导出结果（默认包含）。 */
+    private boolean includeEntities = true;
+    private WoodButton entityToggle;
+    /** 选区内实体数，-1 表示选区过大没有统计。 */
+    private int entityCount = -1;
 
     public SelectionExportScreen(BlockPos a, BlockPos b) {
         super(Component.literal("选区导出"));
@@ -61,6 +67,7 @@ public class SelectionExportScreen extends Screen {
         sy = maxY - minY + 1;
         sz = maxZ - minZ + 1;
         countBlocks();
+        countEntities();
 
         panelW = Math.min(width - 20, 380);
         panelH = Math.min(height - 20, 226);
@@ -76,6 +83,12 @@ public class SelectionExportScreen extends Screen {
         nameBox.setFocused(true);
         nameBox.setCursorPosition(0);
         nameBox.setHighlightPos(nameBox.getValue().length());
+
+        entityToggle = addRenderableWidget(new WoodButton(panelX + 12, panelY + 130,
+                Math.min(140, panelW - 24), 18, Component.literal("包含实体"), () -> {
+            includeEntities = !includeEntities;
+            entityToggle.setChecked(includeEntities);
+        }).withCheckBox(includeEntities));
 
         int gap = 8;
         int buttonsY = panelY + panelH - 28;
@@ -128,13 +141,30 @@ public class SelectionExportScreen extends Screen {
         summary = sb.toString();
     }
 
+    /** 统计选区内的非玩家实体，用来提示导出会不会带上它们。 */
+    private void countEntities() {
+        long volume = (long) sx * sy * sz;
+        Minecraft mc = Minecraft.getInstance();
+        if (volume > COUNT_LIMIT || mc.level == null) {
+            return;
+        }
+        try {
+            net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(
+                    minX, minY, minZ, maxX + 1, maxY + 1, maxZ + 1);
+            entityCount = mc.level.getEntities((net.minecraft.world.entity.Entity) null, box,
+                    e -> !(e instanceof net.minecraft.world.entity.player.Player)).size();
+        } catch (Throwable ignored) {
+            entityCount = -1;
+        }
+    }
+
     private void export() {
         String name = nameBox == null ? "" : nameBox.getValue().trim();
         if (name.isEmpty()) {
             error = "请先填写导出名称";
             return;
         }
-        String err = SelectionExportService.get().start(name, a, b);
+        String err = SelectionExportService.get().start(name, a, b, includeEntities);
         if (err != null) {
             error = err;
             return;
@@ -156,6 +186,8 @@ public class SelectionExportScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics) {
+        int mouseX = graphics.mouseX();
+        int mouseY = graphics.mouseY();
         graphics.fill(0, 0, width, height, MeowArchiveStyle.SCREEN_BG);
         // 面板底必须先铺：铺在 super.render 之后会把按钮和输入框整个盖住。
         MeowArchiveStyle.panel(graphics, panelX, panelY, panelW, panelH);
@@ -183,6 +215,12 @@ public class SelectionExportScreen extends Screen {
                     textX, y + 52, MeowArchiveStyle.ACCENT, false);
         }
         graphics.text(font, "名称", textX, panelY + 94, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        String entText = entityCount < 0
+                ? "选区内实体：未统计（选区过大）"
+                : "选区内实体：" + entityCount + " 个"
+                        + (includeEntities ? "（导出时包含）" : "（导出时不包含）");
+        graphics.text(font, MeowArchiveStyle.clamp(font, entText, panelW - 24),
+                textX, panelY + 152, MeowArchiveStyle.SUBTEXT_COLOR, false);
 
         if (!error.isEmpty()) {
             graphics.text(font, MeowArchiveStyle.clamp(font, error, panelW - 24),
@@ -191,9 +229,9 @@ public class SelectionExportScreen extends Screen {
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
+    public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
         // 输入名字时直接回车导出
-        if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_RETURN
+        if (event.key() == InputConstants.KEY_RETURN
                 || event.key() == 335) {
             export();
             return true;

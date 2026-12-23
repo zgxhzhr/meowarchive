@@ -54,6 +54,7 @@ public final class ExportService {
     private String error = "";
     private String currentLabel = "";
     private String lastResult = "";
+    private long lastResultAt;
     private final Deque<String> log = new ArrayDeque<>();
     private Path output;
     private long startedAt;
@@ -167,6 +168,7 @@ public final class ExportService {
     }
 
     public void tick() {
+        DatapackItemExport.tickPending();
     }
 
     public void onHudRender(PoseStack pose) {
@@ -589,7 +591,9 @@ public final class ExportService {
             }
             writeFailureReport();
             writeStatus("DONE", message);
-            int success = Math.max(0, targets.size() - failures.size() - noVisualTargets.size());
+            // 中断时只统计真正处理过的条目，不能用总数减失败数（否则会显示成功 1504）
+            int processed = Math.max(0, Math.min(index, targets.size()));
+            int success = Math.max(0, processed - failures.size() - noVisualTargets.size());
             lastResult = message + " · 成功 " + success + "，失败 " + failures.size()
                     + (noVisualTargets.isEmpty() ? "" : "，无可见模型 " + noVisualTargets.size())
                     + (suspectTargets.isEmpty() ? "" : "，可疑 " + suspectTargets.size());
@@ -597,6 +601,7 @@ public final class ExportService {
                 lastResult += "（" + sampleIds(failures)
                         + (failures.size() > 3 ? "，见 failures.txt" : "") + "）";
             }
+            lastResultAt = System.currentTimeMillis();
             log.add(lastResult);
         } catch (IOException e) {
             fail("写 JSON 失败：" + e.getMessage());
@@ -618,6 +623,7 @@ public final class ExportService {
     private void fail(String message) {
         error = message;
         lastResult = "失败：" + message;
+        lastResultAt = System.currentTimeMillis();
         try {
             writeStatus("FAILED", message);
         } catch (IOException ignored) {
@@ -713,6 +719,10 @@ public final class ExportService {
     /** 最近一次导出的结果摘要（成功/失败条数），供界面在空闲时展示。 */
     public String lastResult() {
         return lastResult;
+    }
+
+    public long lastResultAt() {
+        return lastResultAt;
     }
 
     /** 0..1 总体进度；配方导出期间由配方阶段提供（含动画采集耗时）。 */

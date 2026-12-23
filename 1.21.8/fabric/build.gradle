@@ -31,6 +31,7 @@ sourceSets.main.resources.srcDir rootProject.file('common/src/main/resources')
 loom {
     mixin {
         defaultRefmapName = 'meowarchive.refmap.json'
+        useLegacyMixinAp = true
     }
     runs {
         client {

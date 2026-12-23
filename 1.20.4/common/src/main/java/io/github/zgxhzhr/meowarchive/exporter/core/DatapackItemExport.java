@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 
 import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -18,12 +19,19 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * 数据包物品导出。
@@ -37,6 +45,15 @@ public final class DatapackItemExport {
 
     /** 战利品表 JSON 缓存（解析引用时避免反复读盘）。 */
     private static final Map<String, JsonObject> CACHE = new LinkedHashMap<>();
+
+    /** 1.20.x 数据包目录名（1.21 起才改成单数 loot_table / recipe / function）。 */
+    private static final String[] RECIPE_ROOTS = {"recipes", "recipe"};
+    private static final String[] LOOT_ROOTS = {"loot_tables", "loot_table"};
+    private static final String[] FUNCTION_ROOTS = {"functions", "function"};
+
+    /** 与模组图标混选时，图标任务跑完后再依次启动的数据包物品导出队列。 */
+    private static final java.util.Deque<String> PENDING = new java.util.ArrayDeque<>();
+    private static String queueError = "";
 
     private DatapackItemExport() {
     }
@@ -78,20 +95,173 @@ public final class DatapackItemExport {
         return Minecraft.getInstance().getResourceManager();
     }
 
+    /** 外部数据包中某个文件对应的键：命名空间|类型(R 配方 / L 战利品表 / F 函数)|路径。 */
+    private static String packFileKey(String ns, String type, String path) {
+        return ns + "|" + type + "|" + path;
+    }
+
+    /**
+     * 收集当前世界 + 全局 datapacks 目录里所有外部数据包的文件索引。
+     * 只有真正放在数据包目录里的配方 / 战利品表 / 函数才算数据包物品；
+     * 模组 jar 自带的 data 资源不参与，避免把模组内部数据误判成数据包。
+     */
+    private static Set<String> externalPackFiles() {
+        Set<String> out = new HashSet<>();
+        List<Path> dirs = new ArrayList<>();
+        try {
+            Path gameDir = Services.PLATFORM.gameDir();
+            if (gameDir != null) {
+                dirs.add(gameDir.resolve("datapacks"));
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            var server = Minecraft.getInstance().getSingleplayerServer();
+            if (server != null) {
+                dirs.add(server.getWorldPath(net.minecraft.world.level.storage.LevelResource.DATAPACK_DIR));
+            }
+        } catch (Throwable ignored) {
+        }
+        for (Path dir : dirs) {
+            if (!Files.isDirectory(dir)) {
+                continue;
+            }
+            try (Stream<Path> packs = Files.list(dir)) {
+                packs.forEach(pack -> scanExternalPack(pack, out));
+            } catch (Throwable ignored) {
+            }
+        }
+        // 放在 mods 目录里的纯数据包包装 jar（Modrinth 包装）也算外部数据包来源
+        try {
+            java.util.Set<Path> seen = new java.util.HashSet<>();
+            for (List<Path> roots : Services.PLATFORM.modSourcePaths().values()) {
+                for (Path root : roots) {
+                    if (root != null && seen.add(root.toAbsolutePath())
+                            && io.github.zgxhzhr.meowarchive.exporter.scan.NamespaceIndex
+                                    .isDatapackRoot(root)) {
+                        scanExternalPack(root, out);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static void scanExternalPack(Path pack, Set<String> out) {
+        try {
+            if (Files.isDirectory(pack)) {
+                Path data = pack.resolve("data");
+                if (!Files.isDirectory(data)) {
+                    return;
+                }
+                try (Stream<Path> walk = Files.walk(data, 8)) {
+                    walk.filter(Files::isRegularFile).forEach(file -> {
+                        Path rel = data.relativize(file);
+                        if (rel.getNameCount() < 2) {
+                            return;
+                        }
+                        String ns = rel.getName(0).toString();
+                        String rest = rel.subpath(1, rel.getNameCount()).toString().replace('\\', '/');
+                        recordExternalFile(ns, rest, out);
+                    });
+                }
+            } else if (Files.isRegularFile(pack)) {
+                try (ZipFile zip = new ZipFile(pack.toFile())) {
+                    var entries = zip.entries();
+                    while (entries.hasMoreElements()) {
+                        ZipEntry entry = entries.nextElement();
+                        String name = entry.getName();
+                        if (entry.isDirectory() || !name.startsWith("data/")) {
+                            continue;
+                        }
+                        String tail = name.substring(5);
+                        int slash = tail.indexOf('/');
+                        if (slash <= 0 || slash >= tail.length() - 1) {
+                            continue;
+                        }
+                        recordExternalFile(tail.substring(0, slash), tail.substring(slash + 1), out);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void recordExternalFile(String ns, String rest, Set<String> out) {
+        if (endsWithRoot(rest, RECIPE_ROOTS, ".json")) {
+            String root = matchedRoot(rest, RECIPE_ROOTS);
+            String path = rest.substring(root.length() + 1);
+            out.add(packFileKey(ns, "R", path.substring(0, path.length() - 5)));
+            return;
+        }
+        if (endsWithRoot(rest, LOOT_ROOTS, ".json")) {
+            String root = matchedRoot(rest, LOOT_ROOTS);
+            out.add(packFileKey(ns, "L", rest.substring(root.length() + 1)));
+            return;
+        }
+        if (endsWithRoot(rest, FUNCTION_ROOTS, ".mcfunction")) {
+            String root = matchedRoot(rest, FUNCTION_ROOTS);
+            out.add(packFileKey(ns, "F", rest.substring(root.length() + 1)));
+        }
+    }
+
+    private static boolean endsWithRoot(String rest, String[] roots, String suffix) {
+        return matchedRoot(rest, roots) != null && rest.endsWith(suffix);
+    }
+
+    private static String matchedRoot(String rest, String[] roots) {
+        for (String root : roots) {
+            if (rest.startsWith(root + "/")) {
+                return root;
+            }
+        }
+        return null;
+    }
+
+    private static String stripRoot(String path, String[] roots) {
+        if (path == null) {
+            return "";
+        }
+        for (String root : roots) {
+            if (path.startsWith(root + "/")) {
+                return path.substring(root.length() + 1);
+            }
+        }
+        return path;
+    }
+
     /**
      * 兜底来源：直接看资源管理器里 {@code data/<ns>/recipe/*.json} 的命名空间。
      * 即使配方还没同步到客户端（例如刚进世界），也能把数据包列出来。
      */
-    private static java.util.Set<String> namespacesFromResources() {
+    private static java.util.Set<String> namespacesFromResources(Set<String> packFiles) {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        Set<String> packNamespaces = new HashSet<>();
+        for (String key : packFiles) {
+            if (key.contains("|R|")) {
+                packNamespaces.add(key.substring(0, key.indexOf('|')));
+            }
+        }
         try {
             var rm = dataResourceManager();
             var map = rm.listResources("data", id -> id.getPath().endsWith(".json"));
             for (var id : map.keySet()) {
                 String path = id.getPath();
                 int slash = path.indexOf('/');
-                if (slash > 0 && path.contains("/recipe/")) {
-                    out.add(path.substring(0, slash));
+                if (slash <= 0) {
+                    continue;
+                }
+                String ns = path.substring(0, slash);
+                if (!packNamespaces.contains(ns)) {
+                    continue;
+                }
+                String rest = path.substring(slash + 1);
+                for (String root : RECIPE_ROOTS) {
+                    if (rest.startsWith(root + "/")) {
+                        out.add(ns);
+                        break;
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -110,7 +280,7 @@ public final class DatapackItemExport {
      * 这里只处理能直接还原成 ItemStack 的部分：基底物品 + {@code set_nbt}。
      */
     private static void collectLootTables(Map<String, Integer> counts,
-            Map<String, Map<String, ItemStack>> byGive) {
+            Map<String, Map<String, ItemStack>> byGive, Set<String> packFiles) {
         try {
             var rm = dataResourceManager();
             if (rm == null) {
@@ -119,6 +289,10 @@ public final class DatapackItemExport {
             var map = rm.listResources("loot_tables", id -> id.getPath().endsWith(".json"));
             for (var entry : map.entrySet()) {
                 String ns = entry.getKey().getNamespace();
+                String rel = stripRoot(entry.getKey().getPath(), LOOT_ROOTS);
+                if (!packFiles.contains(packFileKey(ns, "L", rel))) {
+                    continue;
+                }
                 counts.putIfAbsent(ns, 0);
                 JsonObject json;
                 try (var in = entry.getValue().open()) {
@@ -313,7 +487,7 @@ public final class DatapackItemExport {
 
     /** 从 {@code data/<ns>/functions/**} 的 {@code /give}、{@code /item replace} 里提取物品。 */
     private static void collectFunctions(Map<String, Integer> counts,
-            Map<String, Map<String, ItemStack>> byGive) {
+            Map<String, Map<String, ItemStack>> byGive, Set<String> packFiles) {
         try {
             var rm = dataResourceManager();
             if (rm == null) {
@@ -322,6 +496,10 @@ public final class DatapackItemExport {
             var map = rm.listResources("functions", id -> id.getPath().endsWith(".mcfunction"));
             for (var entry : map.entrySet()) {
                 String ns = entry.getKey().getNamespace();
+                String rel = stripRoot(entry.getKey().getPath(), FUNCTION_ROOTS);
+                if (!packFiles.contains(packFileKey(ns, "F", rel))) {
+                    continue;
+                }
                 counts.putIfAbsent(ns, 0);
                 List<String> lines;
                 try (var in = entry.getValue().open()) {
@@ -447,9 +625,27 @@ public final class DatapackItemExport {
      * 只遍历一次配方，同时得到命名空间列表与各命名空间的物品。
      * 界面与导出都走这里，避免按命名空间反复全量扫描（命名空间多时是平方级开销）。
      */
-    public static Snapshot snapshot() {
+    private static Snapshot cachedSnapshot;
+    private static long cachedSnapshotAt;
+
+    /** 界面反复打开时复用快照，避免每次都重新遍历全部配方 / 战利品表 / 函数。 */
+    public static synchronized Snapshot snapshot() {
+        long now = System.currentTimeMillis();
+        if (cachedSnapshot != null && now - cachedSnapshotAt < 8_000L) {
+            return cachedSnapshot;
+        }
+        Snapshot built = buildSnapshot();
+        cachedSnapshot = built;
+        cachedSnapshotAt = now;
+        return built;
+    }
+
+    private static Snapshot buildSnapshot() {
         Map<String, Integer> counts = new LinkedHashMap<>();
         Map<String, Map<String, ItemStack>> byGive = new LinkedHashMap<>();
+        // 只有外部数据包（当前世界 / 全局 datapacks 目录）里存在的资源才算数据包物品；
+        // 模组 jar 内自带 data/ 的配方、战利品表、函数一律跳过
+        Set<String> packFiles = externalPackFiles();
         RegistryAccess access = registryAccess();
         for (RecipeHolder<?> holder : allRecipes()) {
             ResourceLocation id;
@@ -465,6 +661,9 @@ public final class DatapackItemExport {
                 continue;
             }
             String ns = id.getNamespace();
+            if (!packFiles.contains(packFileKey(ns, "R", id.getPath()))) {
+                continue;
+            }
             counts.merge(ns, 1, Integer::sum);
             if (result == null || result.isEmpty()) {
                 continue;
@@ -478,11 +677,11 @@ public final class DatapackItemExport {
             byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>()).putIfAbsent(give, result);
         }
         // 第二个来源：数据包常用 loot_tables 定义物品（铁剑 + set_nbt），这类没有配方
-        collectLootTables(counts, byGive);
+        collectLootTables(counts, byGive, packFiles);
         // 第三个来源：functions 里的 /give、/item replace（武器包常见做法）
-        collectFunctions(counts, byGive);
-        // 兜底：配方尚未同步到客户端时，至少把 data/<ns>/recipe 里的命名空间列出来
-        for (String ns : namespacesFromResources()) {
+        collectFunctions(counts, byGive, packFiles);
+        // 兜底：配方尚未同步到客户端时，至少把外部数据包里的配方命名空间列出来
+        for (String ns : namespacesFromResources(packFiles)) {
             counts.putIfAbsent(ns, 0);
         }
         List<String> ordered = new ArrayList<>(counts.keySet());
@@ -516,6 +715,43 @@ public final class DatapackItemExport {
     public static List<ItemStack> collect(String namespace) {
         List<ItemStack> list = snapshot().items.get(namespace);
         return list == null ? List.of() : list;
+    }
+
+    /** 排队等待 ExportService 空闲后依次导出这些命名空间的数据包物品。 */
+    public static synchronized void queue(java.util.Collection<String> namespaces) {
+        PENDING.clear();
+        queueError = "";
+        if (namespaces != null) {
+            PENDING.addAll(namespaces);
+        }
+    }
+
+    public static synchronized void clearQueue() {
+        PENDING.clear();
+    }
+
+    public static synchronized boolean hasPending() {
+        return !PENDING.isEmpty();
+    }
+
+    public static synchronized String queueError() {
+        return queueError;
+    }
+
+    /** 由 ExportService.tick 每帧驱动：当前没有任务在跑就启动队列里的下一个。 */
+    public static synchronized void tickPending() {
+        if (PENDING.isEmpty() || ExportService.get().isRunning()) {
+            return;
+        }
+        String ns = PENDING.poll();
+        if (ns == null) {
+            return;
+        }
+        String err = start(ns);
+        if (err != null) {
+            queueError = err;
+            PENDING.clear();
+        }
     }
 
     /**

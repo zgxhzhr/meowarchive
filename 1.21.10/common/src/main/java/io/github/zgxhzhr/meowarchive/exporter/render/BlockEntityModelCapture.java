@@ -8,11 +8,16 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.model.Model;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.state.CameraRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -185,6 +190,85 @@ public final class BlockEntityModelCapture {
             return 0.0D;
         }
         return null;
+    }
+
+    /**
+     * 录制实体渲染器真正提交出来的模型几何：1.21.10 起实体渲染器同样走
+     * {@code SubmitNodeCollector}，这里用动态代理接住模型 / 部件 / 自定义几何提交，
+     * 把顶点录进离屏四边形，供结构预览里的「包含实体」使用。
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static List<Quad> captureEntity(Entity entity) {
+        List<Quad> out = new ArrayList<>();
+        Minecraft mc = Minecraft.getInstance();
+        if (entity == null || mc.level == null) {
+            return out;
+        }
+        EntityRenderer renderer;
+        try {
+            renderer = mc.getEntityRenderDispatcher().getRenderer(entity);
+            if (renderer == null) {
+                return out;
+            }
+        } catch (Throwable t) {
+            return out;
+        }
+        Recorder recorder = new Recorder();
+        try {
+            EntityRenderState state = renderer.createRenderState(entity, 1.0F);
+            SubmitNodeCollector collector = (SubmitNodeCollector) Proxy.newProxyInstance(
+                    SubmitNodeCollector.class.getClassLoader(),
+                    new Class<?>[]{SubmitNodeCollector.class},
+                    (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "submitModel": {
+                                if (args != null && args.length >= 6 && args[0] instanceof Model model) {
+                                    PoseStack pose = (PoseStack) args[2];
+                                    RenderType type = (RenderType) args[3];
+                                    int light = (Integer) args[4];
+                                    int overlay = (Integer) args[5];
+                                    int color = args.length >= 7 && args[6] instanceof Integer c ? c : -1;
+                                    model.renderToBuffer(pose, recorder.getBuffer(type), light, overlay, color);
+                                }
+                                return null;
+                            }
+                            case "submitModelPart": {
+                                if (args != null && args.length >= 5 && args[0] instanceof ModelPart part) {
+                                    PoseStack pose = (PoseStack) args[1];
+                                    RenderType type = (RenderType) args[2];
+                                    int light = (Integer) args[3];
+                                    int overlay = (Integer) args[4];
+                                    part.render(pose, recorder.getBuffer(type), light, overlay);
+                                }
+                                return null;
+                            }
+                            case "submitCustomGeometry": {
+                                if (args != null && args.length >= 3 && args[0] instanceof PoseStack pose
+                                        && args[1] instanceof RenderType type
+                                        && args[2] instanceof SubmitNodeCollector.CustomGeometryRenderer geometry) {
+                                    geometry.render(pose.last(), recorder.getBuffer(type));
+                                }
+                                return null;
+                            }
+                            case "order":
+                                return proxy;
+                            case "toString":
+                                return "MeowArchiveEntityCapture";
+                            case "hashCode":
+                                return System.identityHashCode(proxy);
+                            case "equals":
+                                return args != null && args.length == 1 && proxy == args[0];
+                            default:
+                                return defaultValue(method.getReturnType());
+                        }
+                    });
+            renderer.submit(state, new PoseStack(), collector, new CameraRenderState());
+        } catch (Throwable t) {
+            if (FAILURES++ < 3) {
+                ExporterLog.LOG.debug("实体模型录制失败 {}: {}", entity.getType(), t.toString());
+            }
+        }
+        return recorder.build(out);
     }
 
     /** 渲染类型用的贴图；没有纹理状态（纯色/整块着色器）时为空。 */

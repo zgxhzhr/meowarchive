@@ -46,6 +46,7 @@ public final class ClientEvents {
             return;
         }
         AutoExport.tick();
+        ExportService.get().tick();
         StructureExportService.get().tick();
         SelectionExportService.get().tick();
     }
@@ -62,6 +63,7 @@ public final class ClientEvents {
     @SubscribeEvent
     public void onRenderWorldLast(RenderWorldLastEvent event) {
         VoidEntityCapture.INSTANCE.onRenderWorldLast(event.partialTicks);
+        SelectionMode.renderWorld(Minecraft.getMinecraft(), event.partialTicks);
     }
 
     /**

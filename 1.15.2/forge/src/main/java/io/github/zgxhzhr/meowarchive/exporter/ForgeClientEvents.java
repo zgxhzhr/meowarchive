@@ -96,6 +96,8 @@ public final class ForgeClientEvents {
     private static void renderWorldLast(RenderWorldLastEvent event) {
         VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL,
                 event.getMatrixStack(), event.getPartialTicks());
+        // 选区模式的世界空间发光框线
+        SelectionMode.renderWorldLast();
     }
 
     private static void renderGui(RenderGameOverlayEvent.Post event) {

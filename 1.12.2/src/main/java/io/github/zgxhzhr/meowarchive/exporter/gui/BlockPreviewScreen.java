@@ -63,6 +63,7 @@ public final class BlockPreviewScreen extends GuiScreen {
     private int contentTop;
     private int statusY;
     private int actionY;
+    private int rowStep = 24;
 
     public BlockPreviewScreen(IBlockState state, BlockPos pos, NBTTagCompound blockEntityTag) {
         super();
@@ -74,21 +75,26 @@ public final class BlockPreviewScreen extends GuiScreen {
 
     @Override
     public void initGui() {
-        panelW = Math.min(620, Math.max(280, width - 20));
-        panelH = Math.min(330, Math.max(190, height - 20));
+        panelW = Math.min(620, Math.max(260, width - 12));
+        panelH = Math.min(360, Math.max(170, height - 8));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
-        previewBox = Math.max(84, Math.min(200, Math.min(panelH - 96, (int) (panelW * 0.38F))));
         previewX = panelX + PAD;
-        previewY = panelY + 30;
+        previewY = panelY + 21;
+        tabsY = panelY + 20;
+        contentTop = tabsY + 14 + 3;
+        actionY = panelY + panelH - 5 - 16;
+        statusY = actionY - 11;
+        int contentBottom = statusY - 3;
+        // 视角页最多 5 行滑条，按可用高度在 18~24px 之间收缩行距
+        rowStep = Math.max(18, Math.min(24, Math.max(18, contentBottom - contentTop) / 5));
+        int previewAvail = Math.max(56, statusY - 32 - previewY);
+        previewBox = Math.max(56, Math.min(200,
+                Math.min(previewAvail, (int) (panelW * 0.38F))));
 
         rightX = previewX + previewBox + 14;
         rightW = Math.max(120, panelX + panelW - PAD - rightX);
-        tabsY = panelY + 30;
-        contentTop = tabsY + 24;
-        statusY = panelY + panelH - 42;
-        actionY = panelY + panelH - 24;
 
         buildWidgets();
         dirty = true;
@@ -103,7 +109,7 @@ public final class BlockPreviewScreen extends GuiScreen {
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
             String label = (tab == i ? "▸ " : "") + TABS[i];
-            addButton(new WoodButton(100 + i, rightX + i * (tabW + 4), tabsY, tabW, 18,
+            addButton(new WoodButton(100 + i, rightX + i * (tabW + 4), tabsY, tabW, 14,
                     label, () -> {
                 tab = index;
                 buildWidgets();
@@ -115,19 +121,19 @@ public final class BlockPreviewScreen extends GuiScreen {
             addRowSlider(200, y, "水平角度", -180.0F, 180.0F, cfg.options.yaw,
                     v -> String.format(Locale.ROOT, "%.0f°", v),
                     v -> cfg.options.yaw = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(201, y, "俯仰", -90.0F, 90.0F, cfg.options.pitch,
                     v -> String.format(Locale.ROOT, "%.0f°", v),
                     v -> cfg.options.pitch = v);
-            y += ROW_STEP;
+            y += rowStep;
             addRowSlider(202, y, "缩放", 0.4F, 2.5F, cfg.options.zoom,
                     v -> String.format(Locale.ROOT, "%.2fx", v),
                     v -> cfg.options.zoom = v);
-            y += ROW_STEP;
+            y += rowStep;
             offsetXSlider = addRowSlider(203, y, "横向偏移", -0.4F, 0.4F, cfg.options.offsetX,
                     v -> String.format(Locale.ROOT, "%+.2f", v),
                     v -> cfg.options.offsetX = v);
-            y += ROW_STEP;
+            y += rowStep;
             offsetYSlider = addRowSlider(204, y, "纵向偏移", -0.4F, 0.4F, cfg.options.offsetY,
                     v -> String.format(Locale.ROOT, "%+.2f", v),
                     v -> cfg.options.offsetY = v);
@@ -135,8 +141,8 @@ public final class BlockPreviewScreen extends GuiScreen {
             addRowSlider(210, y, "亮度", 0.3F, 1.6F, cfg.options.brightness,
                     v -> String.format(Locale.ROOT, "%.2fx", v),
                     v -> cfg.options.brightness = v);
-            y += ROW_STEP;
-            addButton(new WoodButton(211, rightX, y, rightW, 20,
+            y += rowStep;
+            addButton(new WoodButton(211, rightX, y, rightW, 18,
                     "背景：" + backgroundLabel(), () -> {
                 cycleBackground();
                 buildWidgets();
@@ -146,22 +152,22 @@ public final class BlockPreviewScreen extends GuiScreen {
             addToggle(300, y, "32×32", cfg.sizes.contains(32), on -> toggleSize(32, on), rightX, half);
             addToggle(301, y, "128×128", cfg.sizes.contains(128), on -> toggleSize(128, on),
                     rightX + rightW - half, half);
-            addToggle(302, y + ROW_STEP, "256×256", cfg.sizes.contains(256), on -> toggleSize(256, on),
+            addToggle(302, y + rowStep, "256×256", cfg.sizes.contains(256), on -> toggleSize(256, on),
                     rightX, half);
-            addToggle(303, y + ROW_STEP, "512×512", cfg.sizes.contains(512), on -> toggleSize(512, on),
+            addToggle(303, y + rowStep, "512×512", cfg.sizes.contains(512), on -> toggleSize(512, on),
                     rightX + rightW - half, half);
-            addButton(new WoodButton(304, rightX, y + ROW_STEP * 2, rightW, 20,
+            addButton(new WoodButton(304, rightX, y + rowStep * 2, rightW, 18,
                     "复制 SNBT（不含 id/x/y/z）", this::copySnbt));
         }
 
         int gap = 6;
         int bw = Math.max(44, (panelW - PAD * 2 - gap * 3) / 4);
-        addButton(new WoodButton(400, panelX + PAD, actionY, bw, 20, "导出", this::export));
-        addButton(new WoodButton(401, panelX + PAD + (bw + gap), actionY, bw, 20,
+        addButton(new WoodButton(400, panelX + PAD, actionY, bw, 16, "导出", this::export));
+        addButton(new WoodButton(401, panelX + PAD + (bw + gap), actionY, bw, 16,
                 "复制参数", this::copyCommand));
-        addButton(new WoodButton(402, panelX + PAD + (bw + gap) * 2, actionY, bw, 20,
+        addButton(new WoodButton(402, panelX + PAD + (bw + gap) * 2, actionY, bw, 16,
                 "重置参数", this::reset));
-        addButton(new WoodButton(403, panelX + PAD + (bw + gap) * 3, actionY, bw, 20,
+        addButton(new WoodButton(403, panelX + PAD + (bw + gap) * 3, actionY, bw, 16,
                 "关闭", () -> mc.displayGuiScreen(null)));
     }
 
@@ -181,7 +187,7 @@ public final class BlockPreviewScreen extends GuiScreen {
                            int x, int w) {
         boolean[] state = {on};
         WoodButton[] holder = new WoodButton[1];
-        WoodButton button = new WoodButton(id, x, y, w, 20, label, () -> {
+        WoodButton button = new WoodButton(id, x, y, w, 18, label, () -> {
             state[0] = !state[0];
             holder[0].setChecked(state[0]);
             apply.accept(state[0]);
@@ -268,13 +274,14 @@ public final class BlockPreviewScreen extends GuiScreen {
 
         String title = "方块：" + MeowArchiveStyle.clamp(fontRenderer,
                 state.getBlock().getLocalizedName(), panelW - 80);
-        MeowArchiveStyle.centered(fontRenderer, title, panelX + panelW / 2, panelY + 9,
+        MeowArchiveStyle.centered(fontRenderer, title, panelX + panelW / 2, panelY + 5,
                 MeowArchiveStyle.HEADER_COLOR);
-        MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 24);
+        MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 18);
 
+        MeowArchiveStyle.fill(previewX - 1, previewY - 1, previewX + previewBox + 1,
+                previewY + previewBox + 1, MeowArchiveStyle.LIST_BORDER);
         MeowArchiveStyle.fill(previewX, previewY, previewX + previewBox, previewY + previewBox,
                 MeowArchiveStyle.LIST_BG);
-        MeowArchiveStyle.outline(previewX, previewY, previewBox, previewBox, 0x558B5A2B);
         if (dirty && refreshPreview()) {
             dirty = false;
         }
@@ -294,19 +301,21 @@ public final class BlockPreviewScreen extends GuiScreen {
         }
 
         fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, blockId(), previewBox),
-                previewX, previewY + previewBox + 5, MeowArchiveStyle.SUBTEXT_COLOR, false);
+                previewX, previewY + previewBox + 3, MeowArchiveStyle.SUBTEXT_COLOR, false);
         String nbt = blockEntityTag == null || blockEntityTag.hasNoTags()
                 ? "方块实体：无"
                 : "方块实体：有（" + blockEntityTag.getSize() + " 项 NBT）";
-        fontRenderer.drawString(nbt, previewX, previewY + previewBox + 16,
-                MeowArchiveStyle.SUBTEXT_COLOR, false);
+        fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, nbt, previewBox), previewX,
+                previewY + previewBox + 12, MeowArchiveStyle.SUBTEXT_COLOR, false);
         String coord = "坐标：" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
         fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, coord, previewBox),
-                previewX, previewY + previewBox + 27, MeowArchiveStyle.SUBTEXT_COLOR, false);
+                previewX, previewY + previewBox + 21, MeowArchiveStyle.SUBTEXT_COLOR, false);
 
         if (tab == 2) {
-            fontRenderer.drawString("1.12 指令用数字元数据；fill 需在 NBT 前加 replace",
-                    rightX, contentTop + ROW_STEP * 3 + 6, MeowArchiveStyle.SUBTEXT_COLOR, false);
+            int hintW = Math.max(40, panelX + panelW - PAD - rightX);
+            fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer,
+                            "1.12 指令用数字元数据；fill 需在 NBT 前加 replace", hintW),
+                    rightX, contentTop + rowStep * 3 + 4, MeowArchiveStyle.SUBTEXT_COLOR, false);
         }
 
         fontRenderer.drawString(MeowArchiveStyle.clamp(fontRenderer, message, panelW - PAD * 2),

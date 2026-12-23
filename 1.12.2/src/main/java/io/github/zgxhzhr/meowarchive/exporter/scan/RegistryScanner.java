@@ -53,6 +53,7 @@ public final class RegistryScanner {
     private static Map<Item, String> oreDict;
     /** 创造栏名的解析依赖扫描时构建的语言表，避免依赖客户端 I18n（部分环境读不到模组语言）。 */
     private static LanguagePair scanLang;
+    private static long scanLangAt;
     /** 语言格式化占位符：%s / %d / %f，以及 %1$s 这种带序号的写法。 */
     private static final Pattern PARAMETER_PATTERN = Pattern.compile("%(\\d+\\$)?[\\d.]*[sdf]");
     /** 运行中的 LanguageMap 单例与它的内部映射，用来临时替换带参数模板；反射失败时为 null。 */
@@ -65,7 +66,7 @@ public final class RegistryScanner {
 
     public static List<Target> scan(ExportRequest request) throws Exception {
         Minecraft mc = Minecraft.getMinecraft();
-        LanguagePair lang = loadLanguages();
+        LanguagePair lang = loadLanguagesCached();
         scanLang = lang;
         List<Target> out = new ArrayList<>();
         if (request.kinds.contains(Target.Kind.ITEM)) {
@@ -506,6 +507,18 @@ public final class RegistryScanner {
         LanguagePair pair = new LanguagePair();
         pair.zh = loadLanguage("zh_cn");
         pair.en = loadLanguage("en_us");
+        return pair;
+    }
+
+    /** 语言文件 60 秒内复用：目标选择器反复打开时不用每次都扫一遍所有模组的 lang。 */
+    private static LanguagePair loadLanguagesCached() {
+        long now = System.currentTimeMillis();
+        if (scanLang != null && now - scanLangAt < 60_000L) {
+            return scanLang;
+        }
+        LanguagePair pair = loadLanguages();
+        scanLang = pair;
+        scanLangAt = now;
         return pair;
     }
 

@@ -49,7 +49,178 @@ public final class NamespaceIndex {
     /** 从 {@code assets/}、{@code data/} 或数据包里真正扫到的命名空间，不含模组 id。 */
     private static java.util.Set<String> scannedNamespaces;
 
+    /** 内容类型位标记：用于标明这个模组 / 数据包到底提供了哪些内容。 */
+    public static final int KIND_STRUCTURE = 1;
+    public static final int KIND_BIOME = 2;
+    public static final int KIND_DIMENSION = 4;
+    /** 命名空间 → 模组包内实际存在的内容类型（结构 / 群系 / 维度）。 */
+    private static final Map<String, Integer> MOD_KINDS = new HashMap<>();
+    /** 命名空间 → 外部数据包内实际存在的内容类型（模组命名空间被数据包追加内容时两者都有）。 */
+    private static final Map<String, Integer> PACK_KINDS = new HashMap<>();
+
     private NamespaceIndex() {
+    }
+
+    /** 该命名空间在模组 jar / 目录里实际提供的内容类型位掩码。 */
+    public static synchronized int modKinds(String namespace) {
+        index();
+        return namespace == null ? 0
+                : MOD_KINDS.getOrDefault(namespace.toLowerCase(Locale.ROOT), 0);
+    }
+
+    /** 该命名空间在外部数据包里实际提供的内容类型位掩码。 */
+    public static synchronized int packKinds(String namespace) {
+        index();
+        return namespace == null ? 0
+                : PACK_KINDS.getOrDefault(namespace.toLowerCase(Locale.ROOT), 0);
+    }
+
+    public static boolean isPackOwner(Owner owner) {
+        return owner != null && owner.key != null && owner.key.startsWith("pack:");
+    }
+
+    /**
+     * 该路径是否是「数据包型模组」：Modrinth 等处会把纯数据包套一层 mod 元数据放进 mods 目录，
+     * jar 根目录有 pack.mcmeta、有 data/ 内容，但没有 assets/ 和模组业务类（只有包装类）。
+     */
+    public static boolean isDatapackRoot(Path root) {
+        if (root == null) {
+            return false;
+        }
+        try {
+            if (Files.isDirectory(root)) {
+                if (!Files.isRegularFile(root.resolve("pack.mcmeta"))) {
+                    return false;
+                }
+                if (Files.isDirectory(root.resolve("assets"))) {
+                    return false;
+                }
+                return Files.isDirectory(root.resolve("data"));
+            }
+            if (!Files.isRegularFile(root)) {
+                return false;
+            }
+            try (ZipFile zip = new ZipFile(root.toFile())) {
+                if (zip.getEntry("pack.mcmeta") == null) {
+                    return false;
+                }
+                boolean hasData = false;
+                boolean hasAssets = false;
+                boolean hasRealClass = false;
+                var entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (entry.isDirectory()) {
+                        continue;
+                    }
+                    String name = entry.getName();
+                    if (name.startsWith("data/")) {
+                        hasData = true;
+                    } else if (name.startsWith("assets/")) {
+                        hasAssets = true;
+                    } else if (name.endsWith(".class") && !name.startsWith("com/modrinth/")) {
+                        hasRealClass = true;
+                    }
+                }
+                return hasData && !hasAssets && !hasRealClass;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 根据 data/ 下相对命名空间之后的路径判断内容类型。 */
+    private static int dataKind(String rest) {
+        if (rest == null) {
+            return 0;
+        }
+        if (rest.startsWith("worldgen/biome/") || rest.startsWith("worldgen/biomes/")) {
+            return KIND_BIOME;
+        }
+        if (rest.startsWith("dimension/") || rest.startsWith("dimensions/")
+                || rest.startsWith("worldgen/dimension_type/")) {
+            return KIND_DIMENSION;
+        }
+        if (rest.startsWith("structure/") || rest.startsWith("structures/")
+                || rest.startsWith("worldgen/structure/") || rest.startsWith("worldgen/structures/")
+                || rest.startsWith("worldgen/structure_set/")
+                || rest.startsWith("worldgen/template_pool/")) {
+            return KIND_STRUCTURE;
+        }
+        return 0;
+    }
+
+    private static void recordModKind(Map<String, Owner> out, Owner owner, String ns, int kind) {
+        if (kind == 0 || ns == null || ns.isEmpty()) {
+            return;
+        }
+        Owner cur = out.get(ns.toLowerCase(Locale.ROOT));
+        if (cur != owner) {
+            return;
+        }
+        MOD_KINDS.merge(ns.toLowerCase(Locale.ROOT), kind, (a, b) -> a | b);
+    }
+
+    private static void recordPackKind(String ns, int kind) {
+        if (kind == 0 || ns == null || ns.isEmpty()) {
+            return;
+        }
+        PACK_KINDS.merge(ns.toLowerCase(Locale.ROOT), kind, (a, b) -> a | b);
+    }
+
+    /** 扫描 zip 里一条 data/ 资源路径，记录它属于哪个命名空间的哪类内容。 */
+    private static void scanModDataEntry(Map<String, Owner> out, Owner owner, String name) {
+        if (!name.startsWith("data/")) {
+            return;
+        }
+        String tail = name.substring(5);
+        int slash = tail.indexOf('/');
+        if (slash <= 0 || slash >= tail.length() - 1) {
+            return;
+        }
+        String ns = tail.substring(0, slash);
+        int kind = dataKind(tail.substring(slash + 1));
+        recordModKind(out, owner, ns, kind);
+    }
+
+    private static void scanPackDataEntry(String name) {
+        if (!name.startsWith("data/") || name.endsWith("/")) {
+            return;
+        }
+        String tail = name.substring(5);
+        int slash = tail.indexOf('/');
+        if (slash <= 0 || slash >= tail.length() - 1) {
+            return;
+        }
+        recordPackKind(tail.substring(0, slash), dataKind(tail.substring(slash + 1)));
+    }
+
+    /** 目录形式的模组 / 数据包：遍历 data/ 下的文件识别结构、群系、维度。 */
+    private static void scanDataDir(Path dataDir, Map<String, Owner> out, Owner owner, boolean pack) {
+        if (!Files.isDirectory(dataDir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dataDir, 7)) {
+            walk.filter(Files::isRegularFile).forEach(file -> {
+                Path rel = dataDir.relativize(file);
+                if (rel.getNameCount() < 3) {
+                    return;
+                }
+                String ns = rel.getName(0).toString();
+                String rest = rel.subpath(1, rel.getNameCount()).toString().replace('\\', '/');
+                int kind = dataKind(rest);
+                if (kind == 0) {
+                    return;
+                }
+                if (pack) {
+                    recordPackKind(ns, kind);
+                } else {
+                    recordModKind(out, owner, ns, kind);
+                }
+            });
+        } catch (Throwable e) {
+            ExporterLog.LOG.debug("扫描内容类型失败 {}: {}", dataDir, e.toString());
+        }
     }
 
     /** 该命名空间归属的模组 / 数据包；判断不出来时返回 null。 */
@@ -84,6 +255,8 @@ public final class NamespaceIndex {
         }
         Map<String, Owner> out = new HashMap<>();
         java.util.Set<String> scanned = new java.util.HashSet<>();
+        MOD_KINDS.clear();
+        PACK_KINDS.clear();
         try {
             buildModIndex(out, scanned);
         } catch (Throwable t) {
@@ -159,8 +332,52 @@ public final class NamespaceIndex {
         for (Map.Entry<String, List<Path>> entry : rootsByKey.entrySet()) {
             Owner owner = ownerByKey.get(entry.getKey());
             for (Path root : entry.getValue()) {
-                scanModRoot(root, owner, out, scanned);
+                if (isDatapackRoot(root)) {
+                    // 放在 mods 目录里的数据包包装 jar：按数据包归属，不按模组
+                    Owner packOwner = new Owner("pack:" + root.toAbsolutePath(),
+                            owner == null || owner.name == null || owner.name.isBlank()
+                                    ? root.getFileName().toString() : owner.name);
+                    scanPackOnlyRoot(root, packOwner, out, scanned);
+                } else {
+                    scanModRoot(root, owner, out, scanned);
+                }
             }
+        }
+    }
+
+    /** 扫描数据包型模组 jar / 目录：命名空间归入数据包 owner，内容类型记进 PACK_KINDS。 */
+    private static void scanPackOnlyRoot(Path root, Owner packOwner, Map<String, Owner> out,
+            java.util.Set<String> scanned) {
+        if (Files.isDirectory(root)) {
+            Path data = root.resolve("data");
+            if (!Files.isDirectory(data)) {
+                return;
+            }
+            try (Stream<Path> children = Files.list(data)) {
+                children.filter(Files::isDirectory)
+                        .forEach(child -> addNamespace(out, scanned, child.getFileName().toString(), packOwner));
+            } catch (Throwable e) {
+                ExporterLog.LOG.debug("扫描数据包模组目录失败 {}: {}", root, e.toString());
+            }
+            scanDataDir(data, out, packOwner, true);
+            return;
+        }
+        try (ZipFile zip = new ZipFile(root.toFile())) {
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (!name.startsWith("data/") || entry.isDirectory()) {
+                    continue;
+                }
+                int end = name.indexOf('/', 5);
+                if (end > 5) {
+                    addNamespace(out, scanned, name.substring(5, end), packOwner);
+                }
+                scanPackDataEntry(name);
+            }
+        } catch (Throwable e) {
+            ExporterLog.LOG.debug("扫描数据包模组失败 {}: {}", root, e.toString());
         }
     }
 
@@ -236,6 +453,9 @@ public final class NamespaceIndex {
                 } catch (Throwable e) {
                     ExporterLog.LOG.debug("扫描模组目录失败 {}: {}", root, e.toString());
                 }
+                if (top.equals("data")) {
+                    scanDataDir(dir, out, owner, false);
+                }
             }
             if (!Files.isRegularFile(root)) {
                 continue;
@@ -250,6 +470,9 @@ public final class NamespaceIndex {
                     int end = name.indexOf('/', top.length() + 1);
                     if (end > top.length() + 1) {
                         addNamespace(out, scanned, name.substring(top.length() + 1, end), owner);
+                    }
+                    if (top.equals("data")) {
+                        scanModDataEntry(out, owner, name);
                     }
                 }
             } catch (Throwable e) {
@@ -315,6 +538,7 @@ public final class NamespaceIndex {
                         children.filter(Files::isDirectory)
                                 .forEach(child -> namespaces.add(child.getFileName().toString()));
                     }
+                    scanDataDir(data, out, null, true);
                 }
             } else {
                 try (ZipFile zip = new ZipFile(pack.toFile())) {
@@ -329,6 +553,7 @@ public final class NamespaceIndex {
                         if (end > 5) {
                             namespaces.add(entry.substring(5, end));
                         }
+                        scanPackDataEntry(entry);
                     }
                 }
             }

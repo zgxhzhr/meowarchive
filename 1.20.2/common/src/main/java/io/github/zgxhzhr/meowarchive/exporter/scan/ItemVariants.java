@@ -41,12 +41,17 @@ public final class ItemVariants {
     private static final int MAX_VARIANTS = 256;
     /** 按模组 jar 缓存扫描结果。 */
     private static final Map<String, List<Candidate>> JAR_CACHE = new HashMap<>();
+    /** 按物品缓存从 jar 结果里筛出的候选，避免同一 jar 内每个物品都重复过滤。 */
+    private static final Map<Item, List<Candidate>> ITEM_CACHE = new HashMap<>();
+    /** 只加载常量池里真的出现 ItemStack 字段描述符的类，减少首次打开选择器的卡顿。 */
+    private static final byte[] ITEMSTACK_DESCRIPTOR =
+            "Lnet/minecraft/world/item/ItemStack;".getBytes(StandardCharsets.UTF_8);
 
     public record Variant(ItemStack stack, String label) {
     }
 
-    /** 一条 NBT 变体候选：标签 + 该变体的 NBT 快照。 */
-    private record Candidate(String label, CompoundTag tag) {
+    /** 一条 NBT 变体候选：所属物品 + 标签 + 该变体的 NBT 快照。 */
+    private record Candidate(Item item, String label, CompoundTag tag) {
     }
 
     private ItemVariants() {
@@ -134,7 +139,21 @@ public final class ItemVariants {
         if (file == null) {
             return List.of();
         }
-        return JAR_CACHE.computeIfAbsent(file.getPath(), key -> scanJar(item, file));
+        List<Candidate> cached = ITEM_CACHE.get(item);
+        if (cached != null) {
+            return cached;
+        }
+        // 整个 jar 只扫一次并按物品归类，同一 jar 里其它物品直接复用结果
+        ClassLoader loader = item.getClass().getClassLoader();
+        List<Candidate> all = JAR_CACHE.computeIfAbsent(file.getPath(), key -> scanJar(file, loader));
+        List<Candidate> mine = new ArrayList<>();
+        for (Candidate candidate : all) {
+            if (candidate.item() == item) {
+                mine.add(candidate);
+            }
+        }
+        ITEM_CACHE.put(item, mine);
+        return mine;
     }
 
     /** 模组类可能跑在 jar:/union:/ 这类虚拟文件系统里，先剥出真实的 jar 路径。 */
@@ -170,18 +189,28 @@ public final class ItemVariants {
         return null;
     }
 
-    /** 扫 jar 里所有静态 ItemStack（含供应器）常量，只留同一个物品的。 */
-    private static List<Candidate> scanJar(Item item, File file) {
+    /** 扫 jar 里所有静态 ItemStack（含供应器）常量，按物品归类。 */
+    private static List<Candidate> scanJar(File file, ClassLoader loader) {
         List<Candidate> out = new ArrayList<>();
         int skipped = 0;
         try (JarFile jar = new JarFile(file)) {
-            ClassLoader loader = item.getClass().getClassLoader();
             for (JarEntry entry : java.util.Collections.list(jar.entries())) {
                 String name = entry.getName();
                 if (!name.endsWith(".class")) {
                     continue;
                 }
                 String className = name.substring(0, name.length() - 6).replace('/', '.');
+                // 先看原始字节里有没有 ItemStack 描述符，绝大多数类直接跳过，不触发类加载
+                byte[] raw;
+                try (var in = jar.getInputStream(entry)) {
+                    raw = in.readAllBytes();
+                } catch (Throwable t) {
+                    skipped++;
+                    continue;
+                }
+                if (!containsBytes(raw, ITEMSTACK_DESCRIPTOR)) {
+                    continue;
+                }
                 Class<?> clazz;
                 try {
                     clazz = Class.forName(className, false, loader);
@@ -216,13 +245,13 @@ public final class ItemVariants {
                         if (value instanceof Supplier<?> supplier) {
                             value = supplier.get();
                         }
-                        if (!(value instanceof ItemStack stack) || stack.isEmpty()
-                                || stack.getItem() != item) {
+                        if (!(value instanceof ItemStack stack) || stack.isEmpty()) {
                             continue;
                         }
                         CompoundTag tag = stack.getTag();
                         CompoundTag copy = tag == null ? new CompoundTag() : tag.copy();
-                        out.add(new Candidate(labelOf(copy, field.getName()), copy));
+                        out.add(new Candidate(stack.getItem(),
+                                labelOf(copy, field.getName()), copy));
                     } catch (Throwable ignored) {
                     }
                 }
@@ -232,5 +261,21 @@ public final class ItemVariants {
         }
         ExporterLog.LOG.info("[变体] 扫描 {} 得到 {} 个 NBT 变体候选（跳过 {} 个类）", file, out.size(), skipped);
         return out;
+    }
+
+    private static boolean containsBytes(byte[] data, byte[] needle) {
+        if (needle.length == 0 || data.length < needle.length) {
+            return false;
+        }
+        outer:
+        for (int i = 0; i <= data.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (data[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 }

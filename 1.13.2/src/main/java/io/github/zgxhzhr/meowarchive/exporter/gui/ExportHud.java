@@ -5,12 +5,12 @@ import net.minecraft.client.gui.FontRenderer;
 import java.util.Locale;
 
 /**
- * 导出进度的统一画法：金色标题「导出中：某某」+ 细进度条 + 一行灰字说明。
+ * 导出进度的统一画法：靛蓝标题「导出中：某某」+ 细进度条 + 一行灰字说明。
  */
 public final class ExportHud {
-    private static final int LABEL_COLOR = 0xFFD0A060;
-    private static final int TRACK_COLOR = 0x66000000;
-    private static final int TEXT_COLOR = 0xFFB0B0B0;
+    private static final int LABEL_COLOR = MeowArchiveStyle.ACCENT;
+    private static final int TRACK_COLOR = MeowArchiveStyle.PROGRESS_TRACK;
+    private static final int TEXT_COLOR = MeowArchiveStyle.SUBTEXT_COLOR;
 
     private ExportHud() {
     }
@@ -19,8 +19,11 @@ public final class ExportHud {
                             double fraction, String detail) {
         double clamped = Math.max(0.0, Math.min(1.0, fraction));
         font.drawString(MeowArchiveStyle.clamp(font, label, width), x, y, LABEL_COLOR);
-        MeowArchiveStyle.fill(x, y + 11, x + width, y + 17, TRACK_COLOR);
-        MeowArchiveStyle.fill(x, y + 11, x + (int) Math.round(width * clamped), y + 17, LABEL_COLOR);
+        MeowArchiveStyle.box(x, y + 11, width, 6, 2, TRACK_COLOR, MeowArchiveStyle.TRACK_BORDER);
+        int filled = (int) Math.round((width - 2) * clamped);
+        if (filled > 0) {
+            MeowArchiveStyle.fillRounded(x + 1, y + 12, filled, 4, 1, MeowArchiveStyle.ACCENT);
+        }
         font.drawString(MeowArchiveStyle.clamp(font, detail, width), x, y + 20, TEXT_COLOR);
     }
 

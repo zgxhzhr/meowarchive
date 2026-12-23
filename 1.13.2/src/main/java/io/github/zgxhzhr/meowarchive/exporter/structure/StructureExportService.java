@@ -67,6 +67,8 @@ public final class StructureExportService {
     private int index;
     private String current = "";
     private String message = "";
+    private String lastResult = "";
+    private long lastResultAt;
     private final List<String> failures = new ArrayList<>();
     private final List<String[]> written = new ArrayList<>();
     private int doneCount;
@@ -100,8 +102,29 @@ public final class StructureExportService {
         return running;
     }
 
+    /** 是否还有排队的结构 / 群系 / 维度任务等待执行。 */
+    public synchronized boolean hasPending() {
+        return !pending.isEmpty();
+    }
+
+    /** 最近一次结束的结果（完成 / 中断 / 失败），供导出界面空闲时展示。 */
+    public synchronized String lastResult() {
+        return lastResult;
+    }
+
+    public synchronized long lastResultAt() {
+        return lastResultAt;
+    }
+
     public synchronized void cancel() {
-        cancelRequested = true;
+        boolean hadPending = !pending.isEmpty();
+        pending.clear();
+        if (running) {
+            cancelRequested = true;
+        } else if (hadPending) {
+            lastResult = "已中断排队中的结构 / 群系 / 维度导出";
+            lastResultAt = System.currentTimeMillis();
+        }
     }
 
     /** 启动一次结构导出；返回错误信息，成功返回 null。 */
@@ -167,6 +190,23 @@ public final class StructureExportService {
         for (Job type : jobs) {
             for (String ns : namespaces) {
                 pending.add(new Task(type, ns));
+            }
+        }
+    }
+
+    /** 按任务类型分别排队（结构 / 群系 / 维度各自有可选命名空间）。 */
+    public synchronized void queueAfterIcons(
+            java.util.Map<Job, ? extends Collection<String>> jobs) {
+        pending.clear();
+        if (jobs == null) {
+            return;
+        }
+        for (java.util.Map.Entry<Job, ? extends Collection<String>> entry : jobs.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                continue;
+            }
+            for (String ns : entry.getValue()) {
+                pending.add(new Task(entry.getKey(), ns));
             }
         }
     }
@@ -343,6 +383,8 @@ public final class StructureExportService {
             }
         }
         message = text;
+        lastResult = text;
+        lastResultAt = System.currentTimeMillis();
         running = false;
         current = "";
         ids = new ArrayList<>();

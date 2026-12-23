@@ -54,6 +54,8 @@ public final class SelectionExportService {
     private int sizeX;
     private int sizeY;
     private int sizeZ;
+    /** 是否把选区里的实体一起采进 structure.json。 */
+    private boolean includeEntities = true;
 
     private SelectionExportService() {
     }
@@ -83,9 +85,15 @@ public final class SelectionExportService {
 
     /** 启动一次选区导出；返回错误信息，成功返回 null。 */
     public synchronized String start(String rawName, BlockPos a, BlockPos b) {
+        return start(rawName, a, b, true);
+    }
+
+    /** 启动一次选区导出，可指定是否包含实体；返回错误信息，成功返回 null。 */
+    public synchronized String start(String rawName, BlockPos a, BlockPos b, boolean includeEntities) {
         if (phase != Phase.IDLE) {
             return "已有选区导出在运行";
         }
+        this.includeEntities = includeEntities;
         Minecraft mc = Minecraft.getMinecraft();
         if (mc == null || mc.world == null || mc.player == null) {
             return "请先进入一个世界";
@@ -125,7 +133,8 @@ public final class SelectionExportService {
             try {
                 World world = mc.world;
                 ResourceLocation id = new ResourceLocation(NAMESPACE, idPath);
-                data = StructureCapture.captureRegion(world, id, origin, sizeX, sizeY, sizeZ);
+                data = StructureCapture.captureRegion(world, id, origin, sizeX, sizeY, sizeZ,
+                        includeEntities);
                 phase = Phase.BUILD;
                 message = "正在烘焙模型…";
             } catch (Throwable t) {
@@ -158,7 +167,9 @@ public final class SelectionExportService {
         ImageIO.write(result.atlas, "png", dir.resolve(name + "_atlas.png").toFile());
         writeSummaryLine(snapshot, result);
         message = "选区已导出：" + snapshot.sizeX + "×" + snapshot.sizeY + "×" + snapshot.sizeZ
-                + " · " + snapshot.nonAirCount + " 方块 → " + html;
+                + " · " + snapshot.nonAirCount + " 方块"
+                + (snapshot.entities.isEmpty() ? "" : " · " + snapshot.entities.size() + " 实体")
+                + " → " + html;
         ExporterLog.LOG.info("选区导出完成：{}（{} ms）", html, System.currentTimeMillis() - startedAt);
         phase = Phase.IDLE;
         Minecraft mc = Minecraft.getMinecraft();

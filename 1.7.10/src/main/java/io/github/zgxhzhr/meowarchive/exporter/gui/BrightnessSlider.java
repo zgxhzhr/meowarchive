@@ -41,14 +41,18 @@ class BrightnessSlider {
 
         int trackY = y + 12;
         int trackH = 6;
-        MeowArchiveStyle.fill(x, trackY, x + width, trackY + trackH, 0xFF1A1510);
-        MeowArchiveStyle.outline(x, trackY, width, trackH, 0x558B5A2B);
+        MeowArchiveStyle.box(x, trackY, width, trackH, 2,
+                MeowArchiveStyle.TRACK_BG, MeowArchiveStyle.TRACK_BORDER);
         float t = (value - min) / (max - min);
-        int handleX = x + Math.round(t * (width - 1));
-        MeowArchiveStyle.fill(x, trackY, handleX + 1, trackY + trackH, MeowArchiveStyle.ACCENT);
+        int handleX = x + Math.round(t * (width - 5));
+        if (handleX > x + 1) {
+            MeowArchiveStyle.fill(x + 1, trackY + 1, handleX + 1, trackY + trackH - 1,
+                    MeowArchiveStyle.ACCENT);
+        }
         boolean hovered = MeowArchiveStyle.inRect(x, y, width, height, mouseX, mouseY);
-        int handleColor = hovered || dragging ? 0xFFFFE082 : MeowArchiveStyle.PANEL_BORDER;
-        MeowArchiveStyle.fill(handleX - 1, trackY - 1, handleX + 2, trackY + trackH + 1, handleColor);
+        MeowArchiveStyle.box(handleX - 2, trackY - 2, 5, trackH + 4, 2,
+                hovered || dragging ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.ACCENT,
+                MeowArchiveStyle.PRIMARY_BORDER);
     }
 
     boolean mousePressed(int mouseX, int mouseY) {
@@ -76,7 +80,7 @@ class BrightnessSlider {
     }
 
     private void applyMouse(int mouseX) {
-        float t = width <= 1 ? 0.0F : (mouseX - x) / (float) (width - 1);
+        float t = width <= 5 ? 0.0F : (mouseX - x - 2) / (float) (width - 5);
         t = Math.max(0.0F, Math.min(1.0F, t));
         float next = clamp(min + (max - min) * t);
         if (next != value) {

@@ -75,6 +75,10 @@ public final class NeoForgeClientEvents {
 
     /** 把世界渲染阶段转发给虚空拍照实现（AFTER_SKY / AFTER_ENTITIES / AFTER_LEVEL）。 */
     private static void renderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            renderSelection(event);
+            return;
+        }
         VoidEntityCapture.Stage stage;
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
             stage = VoidEntityCapture.Stage.BEFORE_ENTITIES;
@@ -86,6 +90,20 @@ public final class NeoForgeClientEvents {
             return;
         }
         VoidEntityCapture.INSTANCE.onRenderStage(stage);
+    }
+
+    /** 选区模式的世界空间框线：准星指向格、已选角点与整体包围盒。 */
+    private static void renderSelection(RenderLevelStageEvent event) {
+        if (!SelectionMode.isActive()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null) {
+            return;
+        }
+        var buffers = mc.renderBuffers().bufferSource();
+        SelectionMode.renderWorld(event.getPoseStack(), buffers, event.getCamera().getPosition());
+        buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
     }
 
     private static void registerClientCommands(RegisterClientCommandsEvent event) {

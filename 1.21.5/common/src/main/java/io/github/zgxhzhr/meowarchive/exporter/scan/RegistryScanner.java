@@ -394,7 +394,14 @@ public final class RegistryScanner {
         }
         return new String[]{zh, en};
     }
+    private static LanguagePair cachedLanguages;
+    private static long cachedLanguagesAt;
+
     private static LanguagePair loadLanguages() {
+        long now = System.currentTimeMillis();
+        if (cachedLanguages != null && now - cachedLanguagesAt < 60_000L) {
+            return cachedLanguages;
+        }
         LanguagePair pair = new LanguagePair();
         try {
             var rm = Minecraft.getInstance().getResourceManager();
@@ -403,6 +410,8 @@ public final class RegistryScanner {
         } catch (Throwable e) {
             ExporterLog.LOG.warn("语言表加载失败: {}", e.toString());
         }
+        cachedLanguages = pair;
+        cachedLanguagesAt = now;
         return pair;
     }
 

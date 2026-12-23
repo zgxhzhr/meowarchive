@@ -51,6 +51,25 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
         WorldRenderEvents.LAST.register(context ->
                 VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL,
                         context.matrixStack(), context.tickDelta()));
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(context -> {
+            if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
+                return;
+            }
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc.screen != null) {
+                return;
+            }
+            net.minecraft.client.renderer.MultiBufferSource consumers = context.consumers();
+            if (consumers == null) {
+                return;
+            }
+            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
+                    context.matrixStack(), consumers, context.camera().getPosition());
+            if (consumers instanceof net.minecraft.client.renderer.MultiBufferSource.BufferSource) {
+                ((net.minecraft.client.renderer.MultiBufferSource.BufferSource) consumers)
+                        .endBatch(net.minecraft.client.renderer.RenderType.lines());
+            }
+        });
         HudRenderCallback.EVENT.register((pose, tickDelta) -> {
             ExportService.get().onHudRender(pose);
             io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().onHudRender(pose);

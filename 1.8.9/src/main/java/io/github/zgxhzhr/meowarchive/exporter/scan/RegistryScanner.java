@@ -51,6 +51,7 @@ public final class RegistryScanner {
     private static Map<Item, String> oreDict;
     /** 创造栏名的解析依赖扫描时构建的语言表，避免依赖客户端 I18n（部分环境读不到模组语言）。 */
     private static LanguagePair scanLang;
+    private static long scanLangAt;
     /** StringTranslate 语言表的反射入口，正式环境的类经过 SRG 重命名，探测失败后不再重试。 */
     private static Field translateInstanceField;
     private static Field translateListField;
@@ -63,7 +64,7 @@ public final class RegistryScanner {
 
     public static List<Target> scan(ExportRequest request) throws Exception {
         Minecraft mc = Minecraft.getMinecraft();
-        LanguagePair lang = loadLanguages();
+        LanguagePair lang = loadLanguagesCached();
         scanLang = lang;
         List<Target> out = new ArrayList<>();
         if (request.kinds.contains(Target.Kind.ITEM)) {
@@ -771,6 +772,18 @@ public final class RegistryScanner {
         LanguagePair pair = new LanguagePair();
         pair.zh = loadLanguage("zh_CN");
         pair.en = loadLanguage("en_US");
+        return pair;
+    }
+
+    /** 语言文件 60 秒内复用：目标选择器反复打开时不用每次都扫一遍所有模组的 lang。 */
+    private static LanguagePair loadLanguagesCached() {
+        long now = System.currentTimeMillis();
+        if (scanLang != null && now - scanLangAt < 60_000L) {
+            return scanLang;
+        }
+        LanguagePair pair = loadLanguages();
+        scanLang = pair;
+        scanLangAt = now;
         return pair;
     }
 

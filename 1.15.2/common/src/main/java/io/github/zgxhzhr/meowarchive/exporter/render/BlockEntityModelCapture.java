@@ -7,9 +7,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -100,6 +103,46 @@ public final class BlockEntityModelCapture {
         return recorder.build(out);
     }
 
+    /**
+     * 录制实体的真实模型几何：直接调用实体渲染器，把模型、姿势、装备层与附带效果
+     * 真正画出来的四边形收集下来，坐标以实体脚底为原点（与结构和选区坐标一致）。
+     */
+    @SuppressWarnings("unchecked")
+    public static List<Quad> captureEntity(Entity entity) {
+        List<Quad> out = new ArrayList<>();
+        Minecraft mc = Minecraft.getInstance();
+        if (entity == null || mc.level == null) {
+            return out;
+        }
+        EntityRenderer<Entity> renderer;
+        ResourceLocation fallback;
+        try {
+            renderer = (EntityRenderer<Entity>) (EntityRenderer<?>) mc.getEntityRenderDispatcher()
+                    .getRenderer(entity);
+            if (renderer == null) {
+                return out;
+            }
+            fallback = renderer.getTextureLocation(entity);
+        } catch (Throwable t) {
+            return out;
+        }
+        Recorder recorder = new Recorder(fallback == null ? TextureAtlas.LOCATION_BLOCKS : fallback);
+        try {
+            PoseStack pose = new PoseStack();
+            renderer.render(entity, entity.yRot, 1.0F, pose, recorder, LIGHT);
+        } catch (Throwable t) {
+            if (ENTITY_FAILURES++ < 3) {
+                ExporterLog.LOG.info("实体模型录制失败 {}: {}", entity.getType(), t.toString());
+            } else {
+                ExporterLog.LOG.debug("实体模型录制失败 {}: {}", entity.getType(), t.toString());
+            }
+            return out;
+        }
+        return recorder.build(out);
+    }
+
+    private static int ENTITY_FAILURES;
+
     /** 录制异常的计数，只把前几次提到 info，避免整片方块实体刷屏。 */
     private static int FAILURES;
 
@@ -174,10 +217,19 @@ public final class BlockEntityModelCapture {
     /** 按 RenderType 分组的顶点桶；同一渲染器常会换贴图，不能混在一组。 */
     private static final class Recorder implements MultiBufferSource {
         private final Map<RenderType, Buffer> buffers = new LinkedHashMap<>();
+        private final ResourceLocation fallbackTexture;
+
+        Recorder() {
+            this(TextureAtlas.LOCATION_BLOCKS);
+        }
+
+        Recorder(ResourceLocation fallbackTexture) {
+            this.fallbackTexture = fallbackTexture;
+        }
 
         @Override
         public VertexConsumer getBuffer(RenderType type) {
-            return buffers.computeIfAbsent(type, Buffer::new);
+            return buffers.computeIfAbsent(type, t -> new Buffer(t, fallbackTexture));
         }
 
         List<Quad> build(List<Quad> out) {
@@ -192,6 +244,7 @@ public final class BlockEntityModelCapture {
     /** 单个 RenderType 的顶点收集器。渲染器按 vertex → color/uv → endVertex 的固定节奏写入。 */
     private static final class Buffer implements VertexConsumer {
         private final RenderType type;
+        private final ResourceLocation fallbackTexture;
         private final List<float[]> vertices = new ArrayList<>();
         private float x;
         private float y;
@@ -203,8 +256,9 @@ public final class BlockEntityModelCapture {
         private float b = 1.0F;
         private boolean pending;
 
-        Buffer(RenderType type) {
+        Buffer(RenderType type, ResourceLocation fallbackTexture) {
             this.type = type;
+            this.fallbackTexture = fallbackTexture;
         }
 
         @Override
@@ -280,9 +334,8 @@ public final class BlockEntityModelCapture {
                 return;
             }
             // 格雷科技这类模组的机器外观用 cutout/translucent 这种「不带贴图状态」的渲染类型绘制，
-            // 真正采样的是方块图集；取不到贴图就退回方块图集，靠 UV 反查精灵
-            ResourceLocation texture = textureOf(type).orElse(
-                    net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
+            // 真正采样的是方块图集；实体渲染类型取不到贴图时就退回实体自身贴图
+            ResourceLocation texture = textureOf(type).orElse(fallbackTexture);
             for (int start = 0; start + stride <= vertices.size(); start += stride) {
                 Quad quad = new Quad();
                 quad.texture = texture;

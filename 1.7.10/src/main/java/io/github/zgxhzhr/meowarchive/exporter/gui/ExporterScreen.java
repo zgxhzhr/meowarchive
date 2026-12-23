@@ -1,412 +1,2032 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
 import io.github.zgxhzhr.meowarchive.exporter.SelectionMode;
-import io.github.zgxhzhr.meowarchive.exporter.client.ClientPlatform;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.core.ItemRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
-import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService;
 import io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService;
-import cpw.mods.fml.relauncher.Side;
-import cpw.mods.fml.relauncher.SideOnly;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
-import net.minecraft.client.gui.GuiTextField;
+import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.GL11;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * 导出主界面：命名空间、类型、尺寸、模式、进度。
+ * 导出主界面（靛蓝制服 · 旧版 GUI）：统一来源列表 + 可滚动选项卡 + 响应式虚拟画布。
  *
- * <p>视觉层级：纯色底 → 木色主面板 → 分区（命名空间 / 导出选项 / 状态 / 操作）。
+ * <p>1.12.2 没有 GuiGraphics / PoseStack：整页按虚拟 320×180 画布在 GL 矩阵里等比缩放，
+ * 鼠标坐标除以 vscale 后统一走同一套布局与命中检测。所有控件自绘，不再依赖 GuiButton 固定坐标，
+ * 因此不会出现滚动条错位、热区重叠或「界面高度不足」。来源列表与选项区各自独立滚动。
  */
-@SideOnly(Side.CLIENT)
 public final class ExporterScreen extends GuiScreen {
-    private static final int ROW_H = 24;
-    private static final int PAD = 14;
+    private static final int ROW_STEP = 30;
+    private static final int ROW_H = 28;
+    private static final int LIST_PAD = 2;
+    private static final int SB_GUTTER = 9;
 
-    private final List<NsEntry> namespaces = new ArrayList<>();
-    /** 当前显示的行：模组行 + 展开后的命名空间子行。 */
-    private final List<Row> rows = new ArrayList<>();
-    /** 已展开的模组行（按归属方 key）。 */
-    private final Set<String> expanded = new HashSet<>();
-    private final Set<String> selected = new HashSet<>();
-    private GuiTextField nsSearch;
+    // ---------------------------------------------------------------- 状态
+    private SourceCatalog.Data catalog;
+    private final List<Row> rows = new ArrayList<Row>();
+    private final Set<String> expanded = new HashSet<String>();
+    private final Set<String> selected = new HashSet<String>();
+
+    private String search = "";
+    private int caret;
+    private boolean searchFocused;
+    private float nsScroll;
+    private float optScroll;
+    private int narrowTab; // 0 = 来源，1 = 选项
+    private String dragScroll; // "ns" / "opt"
+    private int dragOffset;
+    private boolean draggingSlider;
+    private float brightness = 1.0F;
+
     private ExportMode mode = ExportMode.FULL;
     private boolean items = true;
     private boolean entities = true;
     private boolean effects = true;
     private boolean fluids = true;
-    private boolean structures;
-    private boolean biomes;
-    private boolean dimensions;
+    private boolean structures = true;
+    private boolean biomes = true;
+    private boolean dimensions = true;
     private boolean size32 = true;
     private boolean size128 = true;
-    private int scroll;
-    private String message = "";
-    private WoodButton modeButton;
-    private WoodButton itemsButton;
-    private WoodButton entitiesButton;
-    private WoodButton effectsButton;
-    private WoodButton fluidsButton;
-    private WoodButton structuresButton;
-    private WoodButton biomesButton;
-    private WoodButton dimensionsButton;
-    private WoodButton size32Button;
-    private WoodButton size128Button;
-    private WoodButton vanillaItemButton;
-    private WoodButton offscreenItemButton;
-    private WoodButton voidModeButton;
-    private WoodButton offscreenModeButton;
-    private WoodButton speedButton;
-    private WoodButton qualityButton;
-    private WoodButton startButton;
-    private WoodButton cancelButton;
-    private BrightnessSlider brightnessSlider;
-    private EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
     private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
-    /** false = 速度优先（固定位置），true = 质量优先（每次换槽位）。 */
+    private EntityRenderMode entityRenderMode = EntityRenderMode.VOID;
     private boolean voidQuality;
-    private int itemModeLabelY;
-    private int entityModeLabelY;
-    private int entityModeY;
+    private String message = "";
+    private long messageAt;
 
-    private int panelX;
-    private int panelY;
-    private int panelW;
-    private int panelH;
-    private int contentLeft;
-    private int contentRight;
-    private int contentTop;
-    private int listX;
-    private int listY;
-    private int listW;
-    private int listH;
-    private int visibleRows;
-    private int rightX;
-    private int rightW;
-    private int statusY;
-    private int actionY;
+    // ---------------------------------------------------------------- 虚拟画布与布局
+    private float vscale = 1.0F;
+    private int vw;
+    private int vh;
+    private Layout L = new Layout();
 
-    public ExporterScreen() {
-    }
+    // ---------------------------------------------------------------- 可点击区域
+    private final List<OptControl> controls = new ArrayList<OptControl>();
+    private final List<UiCard> cards = new ArrayList<UiCard>();
+    private final List<UiText> texts = new ArrayList<UiText>();
+    private final List<UiLine> lines = new ArrayList<UiLine>();
+    private float optContentH;
+    private String hoverTip = "";
 
     @Override
     public void initGui() {
-        this.buttonList.clear();
-        namespaces.clear();
+        if (catalog == null) {
+            catalog = SourceCatalog.build();
+            selected.clear();
+            if (!catalog.sources.isEmpty()) {
+                selected.addAll(catalog.sources.get(0).ids);
+            }
+        }
+        itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
         voidQuality = ExporterConfig.get().voidCaptureQuality;
-        Set<String> contentNamespaces = RegistryScanner.contentNamespaces();
-        List<String> domains = new ArrayList<>(contentNamespaces);
-        java.util.Collections.sort(domains);
-        // 一个模组可能注册多个命名空间，甚至在一个 jar 里打包多个模块（每个模块单独注册），
-        // 按归属的模组源文件归并成一行，行内再列出具体命名空间。
-        Map<String, NsEntry> groups = new java.util.LinkedHashMap<>();
-        for (String domain : domains) {
-            if (isHiddenNamespace(domain)) {
+        brightness = ExporterConfig.get().iconBrightness;
+        if (brightness <= 0.0F) {
+            brightness = 1.0F;
+        }
+        prepareCanvas();
+        computeLayout();
+        refreshRows();
+    }
+
+    private void prepareCanvas() {
+        vscale = 1.0F;
+        if (width < 320 || height < 180) {
+            vscale = Math.max(0.01F, Math.min(width / 320.0F, height / 180.0F));
+            vw = (int) Math.ceil(width / vscale);
+            vh = (int) Math.ceil(height / vscale);
+        } else {
+            vw = width;
+            vh = height;
+        }
+    }
+
+    private int tw(String text) {
+        return fontRendererObj.getStringWidth(text);
+    }
+
+    private static int clampInt(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private static float clampFloat(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private void computeLayout() {
+        Layout l = new Layout();
+        l.vw = vw;
+        l.vh = vh;
+        int margin = (vw < 340 || vh < 210) ? 4 : 6;
+        l.panelW = Math.max(120, Math.min(vw - 2 * margin, 980));
+        l.panelH = Math.max(80, Math.min(vh - 2 * margin, 680));
+        l.panelX = (vw - l.panelW) / 2;
+        l.panelY = (vh - l.panelH) / 2;
+        l.pad = vw < 340 ? 8 : 10;
+        l.compact = l.panelH < 190 || l.panelW < 300;
+        l.headerH = l.compact ? 20 : 22;
+        l.headerY = l.panelY + 6;
+
+        int selW = Math.max(60, tw("选区导出…") + 16);
+        int selH = l.compact ? 14 : 16;
+        l.titleX = l.panelX + l.pad;
+        l.titleY = l.headerY;
+        l.titleW = Math.max(10, l.panelW - l.pad * 2 - selW - 8);
+        l.titleH = l.headerH;
+        l.selection = new Rect(l.panelX + l.panelW - l.pad - selW,
+                l.headerY + (l.headerH - selH) / 2, selW, selH);
+
+        l.bodyX = l.panelX + l.pad;
+        l.bodyW = l.panelW - l.pad * 2;
+
+        int btnH = l.compact ? 18 : 20;
+        int gap = 6;
+        int rowGap = 4;
+        String[] labels = {"开始导出", "中断导出", "打开目录", "关闭"};
+        int[] mins = l.compact ? new int[]{70, 62, 60, 42} : new int[]{78, 68, 66, 46};
+        String[] acts = {"start", "cancel", "open", "close"};
+        int[] xs = new int[4];
+        int[] ys = new int[4];
+        int[] ws = new int[4];
+        int row = 0;
+        int cursor = 0;
+        for (int i = 0; i < labels.length; i++) {
+            int bw = Math.min(l.bodyW, Math.max(mins[i], tw(labels[i]) + 16));
+            if (cursor > 0 && cursor + bw > l.bodyW) {
+                row++;
+                cursor = 0;
+            }
+            xs[i] = l.bodyX + cursor;
+            ys[i] = row * (btnH + rowGap);
+            ws[i] = bw;
+            cursor += bw + gap;
+        }
+        if (row == 0) {
+            xs[3] = l.bodyX + l.bodyW - ws[3];
+        }
+        l.actionRows = row + 1;
+        int actionH = l.actionRows * btnH + (l.actionRows - 1) * rowGap;
+        l.statusH = l.compact ? 13 : 28;
+        int footerH = l.statusH + 5 + actionH;
+        l.footerY = l.panelY + l.panelH - l.pad - footerH;
+        l.separatorY = l.footerY - 4;
+        for (int i = 0; i < labels.length; i++) {
+            l.actions[i] = new Rect(xs[i], l.footerY + l.statusH + 5 + ys[i], ws[i], btnH);
+        }
+        l.actionLabels = labels;
+        l.actionActs = acts;
+
+        l.bodyTop = l.panelY + 6 + l.headerH + 4;
+        l.bodyBottom = l.footerY - 6;
+        l.bodyH = Math.max(10, l.bodyBottom - l.bodyTop);
+        l.narrow = l.bodyW < 360;
+        if (l.narrow) {
+            int tabH = 18;
+            int segW = clampInt((l.bodyW - 4) / 2, 40, 110);
+            l.tabNs = new Rect(l.bodyX, l.bodyTop, segW, tabH);
+            l.tabOpt = new Rect(l.bodyX + segW + 4, l.bodyTop, segW, tabH);
+            int contentTop = l.bodyTop + tabH + 4;
+            int contentH = Math.max(8, l.bodyH - tabH - 4);
+            if (narrowTab == 1) {
+                l.inspRect = new Rect(l.bodyX, contentTop, l.bodyW, contentH);
+            } else {
+                l.sideRect = new Rect(l.bodyX, contentTop, l.bodyW, contentH);
+            }
+        } else {
+            int gap2 = 8;
+            int inspW = clampInt(Math.round(l.bodyW * 0.44F), 208, 300);
+            l.sideRect = new Rect(l.bodyX, l.bodyTop, l.bodyW - gap2 - inspW, l.bodyH);
+            l.inspRect = new Rect(l.bodyX + l.sideRect.w + gap2, l.bodyTop, inspW, l.bodyH);
+        }
+        if (l.sideRect != null) {
+            l.sideHeader = new Rect(l.sideRect.x, l.sideRect.y, l.sideRect.w, 16);
+            l.searchRect = new Rect(l.sideRect.x, l.sideRect.y + 20, l.sideRect.w, 16);
+            l.listRect = new Rect(l.sideRect.x, l.sideRect.y + 40, l.sideRect.w,
+                    Math.max(8, l.sideRect.h - 40));
+        }
+        if (l.inspRect != null) {
+            l.inspTitle = new Rect(l.inspRect.x, l.inspRect.y, l.inspRect.w, 16);
+            l.vp = new Rect(l.inspRect.x, l.inspRect.y + 16, l.inspRect.w,
+                    Math.max(8, l.inspRect.h - 16));
+        }
+        this.L = l;
+    }
+
+    // ---------------------------------------------------------------- 数据 / 搜索
+    private void refreshRows() {
+        rows.clear();
+        String q = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
+        if (catalog == null) {
+            return;
+        }
+        for (SourceCatalog.Source src : catalog.sources) {
+            if (!q.isEmpty() && !src.matches(q)) {
                 continue;
             }
-            ClientPlatform.NamespaceOwner owner = ClientPlatform.namespaceOwner(domain);
-            String key = owner == null ? "ns:" + domain : "owner:" + owner.key;
-            NsEntry entry = groups.get(key);
-            if (entry == null) {
-                entry = new NsEntry(key, owner == null ? domain : owner.name);
-                groups.put(key, entry);
+            rows.add(new Row(src, null));
+            boolean open = (!q.isEmpty() || expanded.contains(src.key)) && src.ids.size() > 1;
+            if (open) {
+                for (String id : src.ids) {
+                    rows.add(new Row(src, id));
+                }
             }
-            entry.ids.add(domain);
         }
-        namespaces.addAll(groups.values());
-        if (contentNamespaces.contains("minecraft")) {
-            NsEntry vanilla = new NsEntry("minecraft", "Minecraft");
-            vanilla.ids.add("minecraft");
-            namespaces.add(0, vanilla);
+        float maxScroll = Math.max(0.0F, rows.size() * ROW_STEP + 4 - listH());
+        nsScroll = Math.min(nsScroll, maxScroll);
+        if (nsScroll < 0) {
+            nsScroll = 0;
         }
-        if (selected.isEmpty() && !namespaces.isEmpty()) {
-            selected.addAll(namespaces.get(0).ids);
+    }
+
+    private int listH() {
+        return L.listRect == null ? 0 : L.listRect.h;
+    }
+
+    // ---------------------------------------------------------------- 渲染
+    @Override
+    public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        prepareCanvas();
+        computeLayout();
+        buildControls();
+        hoverTip = "";
+
+        int vmX = (int) Math.floor(mouseX / vscale);
+        int vmY = (int) Math.floor(mouseY / vscale);
+        GL11.glPushMatrix();
+        if (vscale != 1.0F) {
+            GL11.glScalef(vscale, vscale, 1.0F);
         }
 
-        // 自适应：屏幕 92% 宽 / 94% 高，并保证最小可用尺寸。
-        // GUI 缩放 4 时可用宽度只有 ~317 单位，固定 560 会被裁掉。
-        panelW = Math.min(width - 20, Math.max(280, (int) Math.round(width * 0.92)));
-        panelH = Math.min(height - 20, Math.max(150, (int) Math.round(height * 0.94)));
-        panelX = (width - panelW) / 2;
-        panelY = (height - panelH) / 2;
-        contentLeft = panelX + PAD;
-        contentRight = panelX + panelW - PAD;
-        contentTop = panelY + 32;
+        // 背景与主面板
+        MeowArchiveStyle.fill(0, 0, vw, vh, MeowArchiveStyle.SCREEN_BG);
+        MeowArchiveStyle.panel(L.panelX, L.panelY, L.panelW, L.panelH);
 
-        rightW = Math.min(208, Math.max(150, (contentRight - contentLeft) / 2));
-        rightX = contentRight - rightW;
-        listX = contentLeft;
-        listW = rightX - 12 - listX;
-        listY = contentTop + 33;
+        renderHeader(vmX, vmY);
+        renderBody(vmX, vmY);
+        renderFooter(vmX, vmY);
 
-        actionY = panelY + panelH - PAD - 20;
-        statusY = actionY - 30;
-        listH = Math.max(36, statusY - 8 - listY);
-        visibleRows = Math.max(2, listH / ROW_H);
+        if (!hoverTip.isEmpty()) {
+            drawTooltip(hoverTip, vmX, vmY);
+        }
+        GL11.glPopMatrix();
+    }
 
-        nsSearch = new GuiTextField(fontRendererObj, listX, contentTop + 13, listW, 16);
-        nsSearch.setMaxStringLength(64);
-        nsSearch.setFocused(true);
-        refreshNamespaces();
+    private void text(String text, int x, int y, int color) {
+        fontRendererObj.drawString(text, x, y, color, false);
+    }
 
-        int y = contentTop + 13;
-        modeButton = new WoodButton(1, rightX, y, rightW, 20, modeLabel(), () -> {
-            if (mode == ExportMode.FULL) {
-                mode = ExportMode.JSON_ONLY;
-            } else if (mode == ExportMode.JSON_ONLY) {
-                mode = ExportMode.ICONS_ONLY;
+    private void renderHeader(int mx, int my) {
+        Layout l = L;
+        int iconY = l.headerY + (l.headerH - 9) / 2;
+        // 品牌标记：靛蓝圆角小方块，中间一点白
+        MeowArchiveStyle.box(l.titleX, iconY, 9, 9, 2, MeowArchiveStyle.ACCENT,
+                MeowArchiveStyle.PRIMARY_BORDER);
+        MeowArchiveStyle.fill(l.titleX + 4, iconY + 4, l.titleX + 5, iconY + 5, 0xFFFFFFFF);
+
+        int titleY = l.headerY + (l.headerH - 12) / 2 + 1;
+        int titleX = l.titleX + 13;
+        int titleW = Math.max(10, l.titleX + l.titleW - titleX);
+        text("MeowArchive 导出器", titleX, titleY, MeowArchiveStyle.HEADER_COLOR);
+        if (titleW > 150) {
+            int w1 = tw("MeowArchive 导出器");
+            text(" · 1.7.10", titleX + w1, titleY + 1, MeowArchiveStyle.SUBTEXT_COLOR);
+        }
+        drawButton(l.selection, "选区导出…", "ghost", false, mx, my,
+                "框选一块区域，导出其中的结构 / 群系 / 维度");
+        MeowArchiveStyle.fill(l.panelX + l.pad, l.headerY + l.headerH + 1, l.panelX + l.panelW - l.pad,
+                l.headerY + l.headerH + 2, MeowArchiveStyle.SEPARATOR);
+    }
+
+    private void renderBody(int mx, int my) {
+        Layout l = L;
+        if (l.narrow) {
+            drawSegButton(l.tabNs, "来源", narrowTab == 0, mx, my, "合并后的来源列表");
+            drawSegButton(l.tabOpt, "导出选项", narrowTab == 1, mx, my, "模式、内容、尺寸与渲染方式");
+        }
+        if (l.sideRect != null) {
+            renderSidebar(mx, my);
+        }
+        if (l.inspRect != null) {
+            renderInspector(mx, my);
+        }
+    }
+
+    private void renderSidebar(int mx, int my) {
+        Layout l = L;
+        SourceCatalog.Data data = catalog;
+        int selCount = selected.size();
+        Set<String> packIds = new HashSet<String>();
+        for (SourceCatalog.Source src : data.sources) {
+            for (SourceCatalog.Part part : src.parts) {
+                if (SourceCatalog.ORIGIN_PACK.equals(part.origin)) {
+                    packIds.addAll(src.ids);
+                    break;
+                }
+            }
+        }
+        int packSel = 0;
+        for (String id : selected) {
+            if (packIds.contains(id)) {
+                packSel++;
+            }
+        }
+        int sideX = l.sideRect.x;
+        int sideY = l.sideRect.y;
+        int sideW = l.sideRect.w;
+        int headW = tw("来源");
+        text("来源", sideX + 2, sideY + 3, MeowArchiveStyle.HEADER_COLOR);
+        String rightText = packSel > 0 ? "已选 " + selCount + " · 数据包 " + packSel
+                : "已选 " + selCount;
+        if (headW + 8 + tw(rightText) > sideW) {
+            rightText = "已选 " + selCount;
+        }
+        if (headW + 8 + tw(rightText) > sideW) {
+            rightText = "";
+        }
+        if (!rightText.isEmpty()) {
+            text(rightText, sideX + sideW - tw(rightText), sideY + 3, MeowArchiveStyle.SUBTEXT_COLOR);
+        }
+
+        // 搜索框
+        Rect sr = l.searchRect;
+        boolean searchHover = MeowArchiveStyle.inRect(sr.x, sr.y, sr.w, sr.h, mx, my);
+        if (searchHover) {
+            hoverTip = "搜索来源名、命名空间、提供方或内容（如「结构」「数据包」）";
+        }
+        MeowArchiveStyle.box(sr.x, sr.y, sr.w, sr.h, 3, MeowArchiveStyle.INPUT_BG,
+                searchFocused ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.INPUT_BORDER);
+        MeowArchiveStyle.enableScissor(mc, sr.x + 1, sr.y + 1, sr.w - 2, sr.h - 2, vscale);
+        int textY = sr.y + 4;
+        if (search.isEmpty()) {
+            text("搜索来源 / 命名空间 / 内容", sr.x + 5, textY, MeowArchiveStyle.PLACEHOLDER);
+        } else {
+            text(MeowArchiveStyle.clamp(fontRendererObj, search, sr.w - 10), sr.x + 5, textY,
+                    MeowArchiveStyle.TEXT_COLOR);
+        }
+        if (searchFocused && (System.currentTimeMillis() / 500L) % 2 == 0) {
+            int caretW = tw(search.substring(0, Math.min(caret, search.length())));
+            int cx = Math.min(sr.x + sr.w - 4, sr.x + 5 + caretW);
+            MeowArchiveStyle.fill(cx, sr.y + 3, cx + 1, sr.y + 13, MeowArchiveStyle.ACCENT);
+        }
+        MeowArchiveStyle.disableScissor();
+
+        // 列表
+        Rect lr = l.listRect;
+        MeowArchiveStyle.box(lr.x, lr.y, lr.w, lr.h, 4, MeowArchiveStyle.LIST_BG,
+                MeowArchiveStyle.LIST_BORDER);
+        if (rows.isEmpty()) {
+            String empty = search.isEmpty() ? "没有可导出的来源" : "没有匹配的来源";
+            int ex = lr.x + (lr.w - tw(empty)) / 2;
+            text(empty, ex, lr.y + 8, MeowArchiveStyle.SUBTEXT_COLOR);
+        } else {
+            int rowX = lr.x + 2;
+            int rowW = lr.w - SB_GUTTER - 4;
+            MeowArchiveStyle.enableScissor(mc, lr.x + 1, lr.y + 1, lr.w - 2, lr.h - 2, vscale);
+            for (int i = 0; i < rows.size(); i++) {
+                int rowY = Math.round(lr.y + LIST_PAD + i * ROW_STEP - nsScroll);
+                if (rowY > lr.y + lr.h || rowY + ROW_H < lr.y) {
+                    continue;
+                }
+                drawSourceRow(rows.get(i), rowX, rowY, rowW, mx, my);
+            }
+            MeowArchiveStyle.disableScissor();
+        }
+        // 滚动条
+        ScrollInfo info = nsScrollInfo();
+        renderScrollbar(info, "ns", mx, my);
+    }
+
+    private void drawSourceRow(Row row, int rowX, int rowY, int rowW, int mx, int my) {
+        SourceCatalog.Source src = row.group;
+        boolean child = row.child != null;
+        boolean all = !src.ids.isEmpty() && selected.containsAll(src.ids);
+        boolean partial = !child && !all && anySelected(src.ids);
+        boolean on = child ? selected.contains(row.child) : all;
+        boolean hover = MeowArchiveStyle.inRect(rowX, rowY, rowW, ROW_H, mx, my)
+                && MeowArchiveStyle.inRect(L.listRect.x, L.listRect.y, L.listRect.w, L.listRect.h, mx, my);
+        if (hover) {
+            MeowArchiveStyle.fillRounded(rowX, rowY, rowW, ROW_H, 3,
+                    on ? MeowArchiveStyle.ROW_SELECTED : MeowArchiveStyle.ROW_HOVER);
+        } else if (on) {
+            MeowArchiveStyle.fillRounded(rowX, rowY, rowW, ROW_H, 3, MeowArchiveStyle.ROW_SELECTED);
+        }
+        if (hover) {
+            hoverTip = child ? src.name + " · " + row.child : src.tooltip();
+        }
+        int cbX = rowX + 4;
+        MeowArchiveStyle.checkBox(cbX, rowY + (ROW_H - MeowArchiveStyle.checkSize()) / 2, on, partial);
+        if (child) {
+            int textX = cbX + MeowArchiveStyle.checkSize() + 12;
+            text(MeowArchiveStyle.clamp(fontRendererObj, row.child, rowX + rowW - 4 - textX),
+                    textX, rowY + (ROW_H - 9) / 2,
+                    on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR);
+            return;
+        }
+        boolean expandable = src.ids.size() > 1;
+        int arrowW = expandable ? 12 : 0;
+        int left = cbX + MeowArchiveStyle.checkSize() + 5;
+        int textRight = rowX + rowW - 4 - arrowW;
+
+        // 第一行：名称 + 提供方标签
+        List<String> origins = src.origins();
+        String originLabel;
+        int originFg;
+        int originBd;
+        if (origins.size() == 1) {
+            String o = origins.get(0);
+            originLabel = SourceCatalog.originLabel(o);
+            if (SourceCatalog.ORIGIN_MOD.equals(o)) {
+                originFg = MeowArchiveStyle.TAG_MOD_FG;
+                originBd = MeowArchiveStyle.TAG_MOD_BD;
+            } else if (SourceCatalog.ORIGIN_PACK.equals(o)) {
+                originFg = MeowArchiveStyle.TAG_PACK_FG;
+                originBd = MeowArchiveStyle.TAG_PACK_BD;
             } else {
-                mode = ExportMode.FULL;
+                originFg = MeowArchiveStyle.TAG_VANILLA_FG;
+                originBd = MeowArchiveStyle.TAG_VANILLA_BD;
             }
-            modeButton.setMessage(modeLabel());
-        });
-        buttonList.add(modeButton);
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < origins.size(); i++) {
+                if (i > 0) {
+                    sb.append('+');
+                }
+                sb.append(SourceCatalog.originLabel(origins.get(i)));
+            }
+            originLabel = sb.toString();
+            originFg = MeowArchiveStyle.TAG_MIXED_FG;
+            originBd = MeowArchiveStyle.TAG_MIXED_BD;
+        }
+        int originW = tw(originLabel) + 6;
+        int originX = textRight - originW;
+        drawTag(originX, rowY + 2, originLabel, originFg, originBd, MeowArchiveStyle.LIST_BG);
+        int titleW = Math.max(8, originX - 4 - left);
+        text(MeowArchiveStyle.clamp(fontRendererObj, src.name, titleW), left, rowY + 3,
+                on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR);
 
-        int half = (rightW - 8) / 2;
-        itemsButton = new WoodButton(2, rightX, y + 25, half, 20, "物品 / 方块", () -> {
+        // 第二行：命名空间 id + 按内容类型拆分的内容标签
+        StringBuilder idsBuilder = new StringBuilder();
+        for (int i = 0; i < src.ids.size(); i++) {
+            if (i > 0) {
+                idsBuilder.append(" · ");
+            }
+            idsBuilder.append(src.ids.get(i));
+        }
+        String ids = idsBuilder.toString();
+        List<TagEntry> tagEntries = sourceTagEntries(src);
+        int subLeft = left;
+        int subRight = rowX + rowW - 4;
+        int textW = Math.max(20, subRight - subLeft);
+        int budget = Math.max(20, Math.min(textW - 20, (int) Math.floor(textW * 0.6)));
+        List<TagEntry> chosen = chooseTags(tagEntries, budget);
+        int tagsW = 0;
+        for (TagEntry tag : chosen) {
+            tagsW += tw(tag.label) + 6 + 2;
+        }
+        if (tagsW > 0) {
+            tagsW -= 2;
+        }
+        int tagX = subRight - tagsW;
+        int idsW = Math.max(8, tagX - 4 - subLeft);
+        text(MeowArchiveStyle.clamp(fontRendererObj, ids, idsW), subLeft, rowY + 15,
+                MeowArchiveStyle.SUBTEXT_COLOR);
+        int curX = tagX;
+        for (TagEntry tag : chosen) {
+            int w = tw(tag.label) + 6;
+            drawTag(curX, rowY + 13, tag.label, tag.fg, tag.bd, MeowArchiveStyle.LIST_BG);
+            curX += w + 2;
+        }
+
+        if (expandable) {
+            drawArrow(rowX + rowW - 10, rowY + (ROW_H - 7) / 2, expanded.contains(src.key),
+                    on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.SUBTEXT_COLOR);
+        }
+    }
+
+    private boolean anySelected(List<String> ids) {
+        for (String id : ids) {
+            if (selected.contains(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void drawTag(int x, int y, String text, int fg, int bd, int bgFill) {
+        int w = tw(text) + 6;
+        MeowArchiveStyle.box(x, y, w, 11, 2, bgFill, bd);
+        text(text, x + 3, y + 1, fg);
+    }
+
+    private void drawArrow(int x, int y, boolean open, int color) {
+        for (int i = 0; i < 3; i++) {
+            if (open) {
+                MeowArchiveStyle.fill(x + i, y + i, x + 7 - i, y + i + 1, color);
+            } else {
+                MeowArchiveStyle.fill(x + i, y + i, x + i + 1, y + 7 - i, color);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 选项区
+    private void renderInspector(int mx, int my) {
+        Layout l = L;
+        int ix = l.inspRect.x;
+        int iy = l.inspRect.y;
+        text("导出选项", ix, iy + 3, MeowArchiveStyle.HEADER_COLOR);
+        Rect vp = l.vp;
+        // 视口内内容
+        MeowArchiveStyle.enableScissor(mc, vp.x, vp.y, vp.w, vp.h, vscale);
+        for (UiCard card : cards) {
+            int cy = vp.y + card.y - Math.round(optScroll);
+            if (cy > vp.y + vp.h || cy + card.h < vp.y) {
+                continue;
+            }
+            MeowArchiveStyle.box(vp.x + card.x, cy, card.w, card.h, 4,
+                    MeowArchiveStyle.PANEL2_BG, MeowArchiveStyle.CARD_BORDER);
+            text(card.title, vp.x + 8, cy + 6, MeowArchiveStyle.ACCENT);
+            if (card.meta != null && !card.meta.isEmpty()) {
+                text(card.meta, vp.x + card.w - 8 - tw(card.meta), cy + 6,
+                        MeowArchiveStyle.MUTED_COLOR);
+            }
+        }
+        for (UiLine line : lines) {
+            int ly = vp.y + line.y - Math.round(optScroll);
+            MeowArchiveStyle.fill(vp.x + line.x1, ly, vp.x + line.x2, ly + 1, line.color);
+        }
+        for (UiText uiText : texts) {
+            int tx = vp.x + uiText.x;
+            int ty = vp.y + uiText.y - Math.round(optScroll);
+            if (ty > vp.y + vp.h + 2 || ty + 12 < vp.y) {
+                continue;
+            }
+            if (uiText.right) {
+                text(MeowArchiveStyle.clamp(fontRendererObj, uiText.text, uiText.maxW),
+                        tx + uiText.maxW - Math.min(uiText.maxW, tw(uiText.text)), ty, uiText.color);
+            } else {
+                text(MeowArchiveStyle.clamp(fontRendererObj, uiText.text, uiText.maxW),
+                        tx, ty, uiText.color);
+            }
+        }
+        for (OptControl c : controls) {
+            int cx = vp.x + c.x;
+            int cy = vp.y + c.y - Math.round(optScroll);
+            if (cy > vp.y + vp.h || cy + c.h < vp.y) {
+                continue;
+            }
+            boolean hover = MeowArchiveStyle.inRect(vp.x, vp.y, vp.w, vp.h, mx, my)
+                    && MeowArchiveStyle.inRect(cx, cy, c.w, c.h, mx, my);
+            if (hover && c.tip != null && !c.tip.isEmpty()) {
+                hoverTip = c.tip;
+            }
+            if (c.type == OptControl.SLIDER) {
+                drawSlider(cx, cy, c.w, c.h, c.value, c.min, c.max, hover || draggingSlider);
+                continue;
+            }
+            if (c.type == OptControl.CHIP) {
+                drawChip(cx, cy, c.w, c.h, c.text, c.on, hover);
+            } else if (c.type == OptControl.SEG) {
+                drawSegButton(new Rect(cx, cy, c.w, c.h), c.text, c.on, mx, my, null);
+            } else {
+                boolean disabled = "off".equals(c.style) || c.on;
+                String style = c.style == null ? "" : c.style;
+                if (disabled && ("primary-off".equals(style) || "danger-off".equals(style))) {
+                    style = "ghost";
+                }
+                drawButton(new Rect(cx, cy, c.w, c.h), c.text, style, false, mx, my, null);
+            }
+        }
+        MeowArchiveStyle.disableScissor();
+        // 滚动条
+        ScrollInfo info = optScrollInfo();
+        renderScrollbar(info, "opt", mx, my);
+    }
+
+    private void drawChip(int x, int y, int w, int h, String label, boolean on, boolean hover) {
+        int fill = on ? MeowArchiveStyle.CHECKED_BG
+                : (hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG);
+        int border = on ? MeowArchiveStyle.CHECKED_BORDER
+                : (hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER);
+        MeowArchiveStyle.box(x, y, w, h, 3, fill, border);
+        int cbX = x + 5;
+        MeowArchiveStyle.checkBox(cbX, y + (h - 9) / 2, on);
+        int tx = cbX + 9 + 4;
+        int maxW = x + w - 4 - tx;
+        text(MeowArchiveStyle.clamp(fontRendererObj, label, maxW), tx, y + (h - 9) / 2,
+                on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR);
+    }
+
+    private void drawSegButton(Rect r, String label, boolean on, int mx, int my, String tip) {
+        boolean hover = MeowArchiveStyle.inRect(r.x, r.y, r.w, r.h, mx, my);
+        if (hover && tip != null) {
+            hoverTip = tip;
+        }
+        int fill = on ? MeowArchiveStyle.SEG_ON_BG
+                : (hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.SEG_BG);
+        int border = on ? MeowArchiveStyle.SEG_ON_BORDER
+                : (hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.TRACK_BORDER);
+        int color = on ? MeowArchiveStyle.SEG_ON_TEXT : MeowArchiveStyle.TEXT_COLOR;
+        MeowArchiveStyle.box(r.x, r.y, r.w, r.h, 3, fill, border);
+        String labelText = MeowArchiveStyle.clamp(fontRendererObj, label, r.w - 6);
+        text(labelText, r.x + (r.w - tw(labelText)) / 2, r.y + (r.h - 9) / 2, color);
+    }
+
+    private void drawButton(Rect r, String label, String style, boolean selected,
+                            int mx, int my, String tip) {
+        boolean hover = MeowArchiveStyle.inRect(r.x, r.y, r.w, r.h, mx, my);
+        if (hover && tip != null) {
+            hoverTip = tip;
+        }
+        int fill;
+        int border;
+        int color;
+        if ("primary".equals(style)) {
+            fill = hover ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.PRIMARY_BG;
+            border = MeowArchiveStyle.PRIMARY_BORDER;
+            color = MeowArchiveStyle.PRIMARY_TEXT;
+        } else if ("danger".equals(style)) {
+            fill = hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG;
+            border = hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER;
+            color = MeowArchiveStyle.DANGER;
+        } else if ("ghost".equals(style)) {
+            fill = hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG;
+            border = hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER;
+            color = MeowArchiveStyle.TEXT_COLOR;
+        } else {
+            fill = selected ? MeowArchiveStyle.CHECKED_BG
+                    : (hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG);
+            border = selected ? MeowArchiveStyle.CHECKED_BORDER
+                    : (hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER);
+            color = MeowArchiveStyle.TEXT_COLOR;
+        }
+        int radius = r.h <= 16 ? 2 : 3;
+        MeowArchiveStyle.box(r.x, r.y, r.w, r.h, radius, fill, border);
+        String buttonText = MeowArchiveStyle.clamp(fontRendererObj, label, r.w - 6);
+        text(buttonText, r.x + (r.w - tw(buttonText)) / 2, r.y + (r.h - 9) / 2, color);
+    }
+
+    private void drawSlider(int x, int y, int w, int h, float value,
+                            float min, float max, boolean hot) {
+        int trackY = y + (h - 6) / 2;
+        MeowArchiveStyle.box(x, trackY, w, 6, 2, MeowArchiveStyle.TRACK_BG,
+                MeowArchiveStyle.TRACK_BORDER);
+        float t = max <= min ? 0.0F : clampFloat((value - min) / (max - min), 0.0F, 1.0F);
+        int handleX = x + Math.round(t * (w - 5));
+        if (handleX > x + 1) {
+            MeowArchiveStyle.fill(x + 1, trackY + 1, handleX + 1, trackY + 5, MeowArchiveStyle.ACCENT);
+        }
+        MeowArchiveStyle.box(handleX, y + (h - 14) / 2, 5, 14, 2,
+                hot ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.ACCENT,
+                MeowArchiveStyle.PRIMARY_BORDER);
+    }
+
+    private void renderScrollbar(ScrollInfo info, String key, int mx, int my) {
+        if (!info.visible) {
+            return;
+        }
+        boolean hoverTrack = MeowArchiveStyle.inRect(info.trackX, info.trackY, info.trackW,
+                info.trackH, mx, my);
+        boolean hoverThumb = MeowArchiveStyle.inRect(info.trackX, info.thumbY, info.trackW,
+                info.thumbH, mx, my);
+        boolean dragging = key.equals(dragScroll);
+        MeowArchiveStyle.box(info.trackX, info.trackY, info.trackW, info.trackH, 2,
+                MeowArchiveStyle.TRACK_BG, MeowArchiveStyle.TRACK_BORDER);
+        if (hoverThumb || dragging) {
+            hoverTip = "拖动滚动，或直接用滚轮";
+        }
+        int fill = (hoverThumb || dragging) ? MeowArchiveStyle.THUMB_HOVER : MeowArchiveStyle.THUMB;
+        MeowArchiveStyle.fillRounded(info.trackX, info.thumbY, info.trackW, info.thumbH, 2, fill);
+    }
+
+    // ---------------------------------------------------------------- 底部状态与操作
+    private void renderFooter(int mx, int my) {
+        Layout l = L;
+        int x = l.bodyX;
+        int w = l.bodyW;
+        MeowArchiveStyle.fill(x, l.separatorY, x + w, l.separatorY + 1, MeowArchiveStyle.SEPARATOR);
+
+        ExportService service = ExportService.get();
+        StructureExportService structure = StructureExportService.get();
+        SelectionExportService selection = SelectionExportService.get();
+        boolean structRunning = structure.isRunning();
+        boolean serviceRunning = service.isRunning();
+        boolean selectionRunning = selection.isRunning();
+        boolean structPending = !structRunning && structure.hasPending();
+        boolean waitingPack = !serviceRunning && DatapackItemExport.hasPending();
+        boolean job = structRunning || serviceRunning || selectionRunning || waitingPack
+                || structPending;
+
+        String label;
+        String detail = "";
+        double fraction = 0.0;
+        int labelColor = job ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR;
+        if (structRunning) {
+            fraction = structure.progressFraction();
+            label = "导出中：" + structure.currentLabel();
+            detail = ExportHud.detail(structure.done(), structure.total(), fraction,
+                    structure.phaseText());
+        } else if (serviceRunning) {
+            fraction = service.total() <= 0 ? 0.0 : Math.min(1.0, (double) service.done() / service.total());
+            label = "导出中：" + service.currentLabel();
+            detail = service.done() + " / " + service.total() + "  "
+                    + String.format(Locale.ROOT, "%.2f%%", fraction * 100.0);
+            List<String> log = service.recentLog();
+            if (!log.isEmpty()) {
+                detail += " · " + log.get(log.size() - 1);
+            }
+        } else if (selectionRunning) {
+            fraction = selection.progressFraction();
+            label = "选区导出中";
+            detail = selection.message();
+        } else if (waitingPack) {
+            label = "准备导出数据包物品…";
+        } else if (structPending) {
+            label = "准备导出结构 / 群系 / 维度…";
+        } else {
+            // 空闲态：在本地提示与两个导出服务的最新结果里取时间最新的一条
+            String best = "";
+            long bestAt = Long.MIN_VALUE;
+            int bestColor = MeowArchiveStyle.SUBTEXT_COLOR;
+            if (!message.isEmpty()) {
+                best = message;
+                bestAt = messageAt;
+                bestColor = MeowArchiveStyle.ACCENT;
+            }
+            if (!service.error().isEmpty() && service.lastResultAt() >= bestAt) {
+                best = service.error();
+                bestAt = service.lastResultAt();
+                bestColor = MeowArchiveStyle.DANGER;
+            } else if (!service.lastResult().isEmpty() && service.lastResultAt() >= bestAt) {
+                best = service.lastResult();
+                bestAt = service.lastResultAt();
+                bestColor = MeowArchiveStyle.ACCENT;
+            }
+            if (!structure.lastResult().isEmpty() && structure.lastResultAt() >= bestAt) {
+                best = structure.lastResult();
+                bestAt = structure.lastResultAt();
+                bestColor = structure.lastResult().contains("失败") ? MeowArchiveStyle.DANGER
+                        : MeowArchiveStyle.ACCENT;
+            }
+            if (!DatapackItemExport.queueError().isEmpty() && best.isEmpty()) {
+                best = DatapackItemExport.queueError();
+                bestColor = MeowArchiveStyle.DANGER;
+            }
+            if (best.isEmpty()) {
+                best = "就绪 · 手持喵呜机中键点击实体可单独渲染";
+                bestColor = MeowArchiveStyle.SUBTEXT_COLOR;
+            }
+            label = best;
+            labelColor = bestColor;
+            detail = "输出：" + ExporterConfig.get().outputPath();
+        }
+
+        int sy = l.footerY;
+        if (l.compact) {
+            String statusText = label + (job ? " " + String.format(Locale.ROOT, "%.1f%%", fraction * 100.0) : "");
+            text(MeowArchiveStyle.clamp(fontRendererObj, statusText, w), x, sy, labelColor);
+            if (job) {
+                int trackY = sy + 11;
+                MeowArchiveStyle.fill(x, trackY, x + w, trackY + 2, MeowArchiveStyle.PROGRESS_TRACK);
+                int fw = Math.round(w * clampFloat((float) fraction, 0.0F, 1.0F));
+                if (fw > 0) {
+                    MeowArchiveStyle.fill(x, trackY, x + fw, trackY + 2, MeowArchiveStyle.ACCENT);
+                }
+            }
+        } else if (job) {
+            text(MeowArchiveStyle.clamp(fontRendererObj, label, w), x, sy, MeowArchiveStyle.ACCENT);
+            int trackY = sy + 12;
+            MeowArchiveStyle.box(x, trackY, w, 6, 2, MeowArchiveStyle.PROGRESS_TRACK,
+                    MeowArchiveStyle.TRACK_BORDER);
+            int fw = Math.round((w - 2) * clampFloat((float) fraction, 0.0F, 1.0F));
+            if (fw > 0) {
+                MeowArchiveStyle.fillRounded(x + 1, trackY + 1, fw, 4, 1, MeowArchiveStyle.ACCENT);
+            }
+            text(MeowArchiveStyle.clamp(fontRendererObj, detail, w), x, sy + 20,
+                    MeowArchiveStyle.SUBTEXT_COLOR);
+        } else {
+            text(MeowArchiveStyle.clamp(fontRendererObj, label, w), x, sy, labelColor);
+            text(MeowArchiveStyle.clamp(fontRendererObj, detail, w), x, sy + 12,
+                    MeowArchiveStyle.SUBTEXT_COLOR);
+        }
+
+        for (int i = 0; i < l.actions.length; i++) {
+            Rect r = l.actions[i];
+            String act = l.actionActs[i];
+            String style;
+            String tip;
+            boolean enabled = true;
+            if ("start".equals(act)) {
+                style = "primary";
+                enabled = !job;
+                tip = enabled ? "按当前选择开始导出" : "已有任务在运行";
+            } else if ("cancel".equals(act)) {
+                style = "danger";
+                enabled = job;
+                tip = enabled ? "中断当前导出" : "当前没有进行中的导出";
+            } else if ("open".equals(act)) {
+                style = "";
+                tip = "打开导出输出目录";
+            } else {
+                style = "ghost";
+                tip = "关闭界面（Esc）";
+            }
+            if (!enabled) {
+                style = "ghost";
+            }
+            boolean hover = enabled && MeowArchiveStyle.inRect(r.x, r.y, r.w, r.h, mx, my);
+            if (hover) {
+                hoverTip = tip;
+            }
+            if (enabled) {
+                drawButton(r, l.actionLabels[i], style, false, mx, my, null);
+            } else {
+                // 禁用态：淡色显示
+                MeowArchiveStyle.box(r.x, r.y, r.w, r.h, 3, MeowArchiveStyle.PANEL2_BG,
+                        MeowArchiveStyle.TRACK_BORDER);
+                String actionText = MeowArchiveStyle.clamp(fontRendererObj, l.actionLabels[i], r.w - 6);
+                text(actionText, r.x + (r.w - tw(actionText)) / 2, r.y + (r.h - 9) / 2,
+                        MeowArchiveStyle.MUTED_COLOR);
+            }
+        }
+    }
+
+    private void drawTooltip(String tip, int mx, int my) {
+        int maxW = Math.min(180, vw - 20);
+        List<String> tipLines = wrapText(tip, maxW);
+        int boxW = 8;
+        for (String line : tipLines) {
+            boxW = Math.max(boxW, tw(line) + 8);
+        }
+        int boxH = tipLines.size() * 11 + 5;
+        int bx = clampInt(mx + 8, 2, Math.max(2, vw - boxW - 2));
+        int by = my + 10;
+        if (by + boxH > vh - 2) {
+            by = Math.max(2, my - boxH - 6);
+        }
+        MeowArchiveStyle.box(bx, by, boxW, boxH, 3, 0xF52C3557, 0xFF5668D4);
+        for (int i = 0; i < tipLines.size(); i++) {
+            text(tipLines.get(i), bx + 4, by + 3 + i * 11, 0xFFF4F6FF);
+        }
+    }
+
+    private List<String> wrapText(String textValue, int maxW) {
+        List<String> out = new ArrayList<String>();
+        if (textValue == null || textValue.isEmpty()) {
+            return out;
+        }
+        StringBuilder line = new StringBuilder();
+        for (int i = 0; i < textValue.length(); i++) {
+            char c = textValue.charAt(i);
+            if (c == '\n') {
+                out.add(line.toString());
+                line.setLength(0);
+                continue;
+            }
+            String next = line.toString() + c;
+            if (tw(next) > maxW && line.length() > 0) {
+                out.add(line.toString());
+                line.setLength(0);
+            }
+            line.append(c);
+        }
+        if (line.length() > 0) {
+            out.add(line.toString());
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- 选项卡片构建
+    private void buildControls() {
+        controls.clear();
+        cards.clear();
+        texts.clear();
+        lines.clear();
+        Layout l = L;
+        if (l.vp == null) {
+            optContentH = 0;
+            return;
+        }
+        int vpW = l.vp.w;
+        int cardW = Math.max(60, vpW - 10);
+        int innerX = 8;
+        int innerW = Math.max(20, cardW - 16);
+        int y = 0;
+        int ctlH = 20;
+
+        // 1. 导出模式
+        {
+            int c0 = controls.size(), t0 = texts.size(), l0 = lines.size();
+            int bodyTop = 22;
+            String[] labels = {"完整", "仅数据", "仅图标"};
+            final ExportMode[] modes = {ExportMode.FULL, ExportMode.JSON_ONLY, ExportMode.ICONS_ONLY};
+            int segGap = 4;
+            int base = Math.max(20, (innerW - segGap * 2) / 3);
+            int curX = innerX;
+            for (int i = 0; i < 3; i++) {
+                int sw = i == 2 ? innerX + innerW - curX : base;
+                final ExportMode target = modes[i];
+                OptControl c = new OptControl();
+                c.type = OptControl.SEG;
+                c.x = curX;
+                c.y = bodyTop;
+                c.w = sw;
+                c.h = ctlH;
+                c.text = labels[i];
+                c.on = mode == target;
+                c.tip = target.label;
+                c.action = () -> mode = target;
+                controls.add(c);
+                curX += sw + segGap;
+            }
+            String meta = modeShort(mode);
+            int h = bodyTop + ctlH + 8;
+            offsetFrom(c0, t0, l0, y);
+            cards.add(new UiCard(0, y, cardW, h, "导出模式", meta));
+            y += h + 6;
+        }
+
+        // 2. 导出内容 + 图标尺寸
+        {
+            int c0 = controls.size(), t0 = texts.size(), l0 = lines.size();
+            String[][] defs = {
+                    {"物品 / 方块", "items", "导出物品与方块图标"},
+                    {"实体", "entities", "导出实体图标"},
+                    {"效果", "effects", "导出状态效果图标"},
+                    {"流体", "fluids", "导出流体图标"},
+                    {"结构", "structures", "导出结构模板模型；按来源区分模组或纯数据包，图标导完后自动接着导出"},
+                    {"群系", "biomes", "导出群系定义 + 一块合成地形切片；按来源区分模组或纯数据包"},
+                    {"维度", "dimensions", "导出维度定义 + 一块合成地形切片；按来源区分模组或纯数据包"}
+            };
+            int cols = innerW >= 300 ? 3 : (innerW >= 130 ? 2 : 1);
+            int gap = 4;
+            int cw = Math.max(20, (innerW - (cols - 1) * gap) / cols);
+            int cur = 22;
+            for (int i = 0; i < defs.length; i++) {
+                int cx = innerX + (i % cols) * (cw + gap);
+                int cy = cur + (i / cols) * 24;
+                OptControl c = new OptControl();
+                c.type = OptControl.CHIP;
+                c.x = cx;
+                c.y = cy;
+                c.w = cw;
+                c.h = ctlH;
+                final String fieldKey = defs[i][1];
+                c.text = defs[i][0];
+                c.on = fieldValue(fieldKey);
+                c.tip = defs[i][2];
+                c.action = () -> toggleField(fieldKey);
+                controls.add(c);
+            }
+            int chipRows = (defs.length + cols - 1) / cols;
+            cur += chipRows * 24 + 1;
+            texts.add(new UiText(innerX, cur, "图标尺寸", MeowArchiveStyle.SUBTEXT_COLOR, innerW, false));
+            cur += 12;
+            int sizeGap = 4;
+            int scols = innerW >= 130 ? 2 : 1;
+            int sw = Math.max(20, (innerW - (scols - 1) * sizeGap) / scols);
+            String[][] sizes = {
+                    {"32×32", "size32", "导出 32×32 小图标"},
+                    {"128×128", "size128", "导出 128×128 大图标"}
+            };
+            int sizeStart = cur;
+            for (int i = 0; i < sizes.length; i++) {
+                int cx = innerX + (i % scols) * (sw + sizeGap);
+                int cy = sizeStart + (i / scols) * 24;
+                OptControl c = new OptControl();
+                c.type = OptControl.CHIP;
+                c.x = cx;
+                c.y = cy;
+                c.w = sw;
+                c.h = ctlH;
+                final String sizeKey = sizes[i][1];
+                c.text = sizes[i][0];
+                c.on = fieldValue(sizeKey);
+                c.tip = sizes[i][2];
+                c.action = () -> toggleField(sizeKey);
+                controls.add(c);
+            }
+            int sizeRows = (sizes.length + scols - 1) / scols;
+            cur = sizeStart + sizeRows * 24 - 2;
+            List<String> originLines = new ArrayList<String>();
+            if (structures) {
+                originLines.add("结构来源：" + originSummary(SourceCatalog.KIND_STRUCTURE));
+            }
+            if (biomes) {
+                originLines.add("群系来源：" + originSummary(SourceCatalog.KIND_BIOME));
+            }
+            if (dimensions) {
+                originLines.add("维度来源：" + originSummary(SourceCatalog.KIND_DIMENSION));
+            }
+            if (!originLines.isEmpty()) {
+                lines.add(new UiLine(innerX, innerX + innerW, cur + 2, MeowArchiveStyle.LINE_COLOR));
+                for (int i = 0; i < originLines.size(); i++) {
+                    texts.add(new UiText(innerX, cur + 7 + i * 11, originLines.get(i),
+                            MeowArchiveStyle.SUBTEXT_COLOR, innerW, false));
+                }
+                cur += 7 + originLines.size() * 11 + 2;
+            }
+            int picked = 0;
+            for (int i = 0; i < defs.length; i++) {
+                if (fieldValue(defs[i][1])) {
+                    picked++;
+                }
+            }
+            for (int i = 0; i < sizes.length; i++) {
+                if (fieldValue(sizes[i][1])) {
+                    picked++;
+                }
+            }
+            int h = cur + 8;
+            offsetFrom(c0, t0, l0, y);
+            cards.add(new UiCard(0, y, cardW, h, "导出内容", "已选 " + picked + " 项"));
+            y += h + 6;
+        }
+
+        // 3. 渲染方式
+        {
+            int c0 = controls.size(), t0 = texts.size(), l0 = lines.size();
+            int cur = 22;
+            texts.add(new UiText(innerX, cur, "物品图标", MeowArchiveStyle.SUBTEXT_COLOR, innerW, false));
+            cur += 11;
+            {
+                int sw = Math.max(20, (innerW - 4) / 2);
+                OptControl a = segControl(innerX, cur, sw, "线路一",
+                        itemRenderMode == ItemRenderMode.VANILLA,
+                        "物品：线路一 · 原版物品栏渲染，与游戏内一致",
+                        () -> setItemRenderMode(ItemRenderMode.VANILLA));
+                OptControl b = segControl(innerX + sw + 4, cur, innerW - sw - 4, "线路二",
+                        itemRenderMode == ItemRenderMode.OFFSCREEN,
+                        "物品：线路二 · 离屏自绘，3D 方块偏亮",
+                        () -> setItemRenderMode(ItemRenderMode.OFFSCREEN));
+                controls.add(a);
+                controls.add(b);
+            }
+            cur += 24;
+            texts.add(new UiText(innerX, cur, "实体图标", MeowArchiveStyle.SUBTEXT_COLOR, innerW, false));
+            cur += 11;
+            {
+                int sw = Math.max(20, (innerW - 4) / 2);
+                OptControl a = segControl(innerX, cur, sw, "离屏渲染",
+                        entityRenderMode == EntityRenderMode.OFFSCREEN,
+                        "实体：离屏渲染，速度快、不移动玩家",
+                        () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN));
+                OptControl b = segControl(innerX + sw + 4, cur, innerW - sw - 4, "虚空拍照",
+                        entityRenderMode == EntityRenderMode.VOID,
+                        "实体：虚空拍照，真实渲染管线，会移动玩家",
+                        () -> setEntityRenderMode(EntityRenderMode.VOID));
+                controls.add(a);
+                controls.add(b);
+            }
+            cur += 25;
+            texts.add(new UiText(innerX, cur, "图标亮度", MeowArchiveStyle.TEXT_COLOR,
+                    Math.max(20, innerW - 44), false));
+            String valueText = String.format(Locale.ROOT, "%.2f×", brightness);
+            texts.add(new UiText(innerX + innerW - 44, cur, valueText,
+                    MeowArchiveStyle.SUBTEXT_COLOR, 44, true));
+            cur += 12;
+            int resetW = 42;
+            int sliderW = Math.max(20, innerW - resetW - 4);
+            OptControl slider = new OptControl();
+            slider.type = OptControl.SLIDER;
+            slider.x = innerX;
+            slider.y = cur;
+            slider.w = sliderW;
+            slider.h = 16;
+            slider.min = 0.5F;
+            slider.max = 3.0F;
+            slider.value = brightness;
+            slider.tip = "图标亮度 0.5× ~ 3.0×";
+            controls.add(slider);
+            OptControl reset = new OptControl();
+            reset.type = OptControl.BUTTON;
+            reset.x = innerX + innerW - resetW;
+            reset.y = cur;
+            reset.w = resetW;
+            reset.h = 16;
+            reset.text = "默认";
+            reset.style = "ghost";
+            reset.tip = "恢复默认亮度 1.00×";
+            reset.action = () -> {
+                brightness = 1.0F;
+                ExporterConfig.get().iconBrightness = 1.0F;
+                ExporterConfig.save();
+            };
+            controls.add(reset);
+            cur += 20;
+            texts.add(new UiText(innerX, cur, "虚空拍照位置（仅实体）",
+                    MeowArchiveStyle.SUBTEXT_COLOR, innerW, false));
+            cur += 11;
+            {
+                int sw = Math.max(20, (innerW - 4) / 2);
+                OptControl a = segControl(innerX, cur, sw, "速度优先", !voidQuality,
+                        "固定位置，速度更快", () -> setVoidQuality(false));
+                OptControl b = segControl(innerX + sw + 4, cur, innerW - sw - 4, "质量优先", voidQuality,
+                        "每次换槽位，减少残留影响", () -> setVoidQuality(true));
+                controls.add(a);
+                controls.add(b);
+            }
+            cur += 20;
+            int h = cur + 8;
+            offsetFrom(c0, t0, l0, y);
+            cards.add(new UiCard(0, y, cardW, h, "渲染方式", ""));
+            y += h + 6;
+        }
+
+        // 4. 快捷工具
+        {
+            int c0 = controls.size(), t0 = texts.size(), l0 = lines.size();
+            int cur = 22;
+            OptControl pick = new OptControl();
+            pick.type = OptControl.BUTTON;
+            pick.x = innerX;
+            pick.y = cur;
+            pick.w = innerW;
+            pick.h = ctlH;
+            pick.text = "单个图标…";
+            pick.style = "";
+            pick.tip = "打开目标选择器，导出单个图标";
+            pick.action = () -> mc.displayGuiScreen(new TargetPickerScreen(ExporterScreen.this,
+                    pickerRequest()));
+            controls.add(pick);
+            cur += 24;
+            int h = cur + 4;
+            offsetFrom(c0, t0, l0, y);
+            cards.add(new UiCard(0, y, cardW, h, "快捷工具", ""));
+            y += h + 6;
+        }
+
+        optContentH = Math.max(0, y - 6);
+        float maxScroll = Math.max(0.0F, optContentH - l.vp.h);
+        optScroll = clampFloat(optScroll, 0.0F, maxScroll);
+    }
+
+    /** 卡片内的控件 / 文字 / 分隔线先按卡片内坐标构建，最后统一加上卡片顶部偏移。 */
+    private void offsetFrom(int c0, int t0, int l0, int dy) {
+        for (int i = c0; i < controls.size(); i++) {
+            controls.get(i).y += dy;
+        }
+        for (int i = t0; i < texts.size(); i++) {
+            texts.get(i).y += dy;
+        }
+        for (int i = l0; i < lines.size(); i++) {
+            lines.get(i).y += dy;
+        }
+    }
+
+    private OptControl segControl(int x, int y, int w, String label, boolean on, String tip,
+                                  Runnable action) {
+        OptControl c = new OptControl();
+        c.type = OptControl.SEG;
+        c.x = x;
+        c.y = y;
+        c.w = w;
+        c.h = 20;
+        c.text = label;
+        c.on = on;
+        c.tip = tip;
+        c.action = action;
+        return c;
+    }
+
+    private String modeShort(ExportMode m) {
+        if (m == null) {
+            return "完整";
+        }
+        if (m == ExportMode.JSON_ONLY) {
+            return "仅数据";
+        }
+        if (m == ExportMode.ICONS_ONLY) {
+            return "仅图标";
+        }
+        return "完整";
+    }
+
+    private boolean fieldValue(String field) {
+        if ("items".equals(field)) {
+            return items;
+        }
+        if ("entities".equals(field)) {
+            return entities;
+        }
+        if ("effects".equals(field)) {
+            return effects;
+        }
+        if ("fluids".equals(field)) {
+            return fluids;
+        }
+        if ("structures".equals(field)) {
+            return structures;
+        }
+        if ("biomes".equals(field)) {
+            return biomes;
+        }
+        if ("dimensions".equals(field)) {
+            return dimensions;
+        }
+        if ("size32".equals(field)) {
+            return size32;
+        }
+        if ("size128".equals(field)) {
+            return size128;
+        }
+        return false;
+    }
+
+    private void toggleField(String field) {
+        if ("items".equals(field)) {
             items = !items;
-            itemsButton.setChecked(items);
-        }).withCheckBox(items);
-        buttonList.add(itemsButton);
-        entitiesButton = new WoodButton(3, rightX + rightW - half, y + 25, half, 20, "实体", () -> {
+        } else if ("entities".equals(field)) {
             entities = !entities;
-            entitiesButton.setChecked(entities);
-        }).withCheckBox(entities);
-        buttonList.add(entitiesButton);
-        effectsButton = new WoodButton(4, rightX, y + 50, half, 20, "效果", () -> {
+        } else if ("effects".equals(field)) {
             effects = !effects;
-            effectsButton.setChecked(effects);
-        }).withCheckBox(effects);
-        buttonList.add(effectsButton);
-        fluidsButton = new WoodButton(13, rightX + rightW - half, y + 50, half, 20, "流体", () -> {
+        } else if ("fluids".equals(field)) {
             fluids = !fluids;
-            fluidsButton.setChecked(fluids);
-        }).withCheckBox(fluids);
-        buttonList.add(fluidsButton);
-
-        size32Button = new WoodButton(5, rightX, y + 75, half, 20, "32×32", () -> {
-            size32 = !size32;
-            size32Button.setChecked(size32);
-        }).withCheckBox(size32);
-        buttonList.add(size32Button);
-        size128Button = new WoodButton(6, rightX + rightW - half, y + 75, half, 20, "128×128", () -> {
-            size128 = !size128;
-            size128Button.setChecked(size128);
-        }).withCheckBox(size128);
-        buttonList.add(size128Button);
-
-        buttonList.add(new WoodButton(7, rightX, y + 100, rightW, 20, "导出单个图标…",
-                () -> mc.displayGuiScreen(new TargetPickerScreen(this, pickerRequest()))));
-
-        int resetW = 40;
-        brightnessSlider = new BrightnessSlider(rightX, y + 125, rightW - resetW - 4, 0.5F, 3.0F,
-                ExporterConfig.get().iconBrightness,
-                v -> ExporterConfig.get().iconBrightness = v);
-        buttonList.add(new WoodButton(12, rightX + rightW - resetW, y + 125, resetW, 20, "默认", () -> {
-            ExporterConfig.get().iconBrightness = 1.0F;
-            brightnessSlider.setValueSilently(1.0F);
-            ExporterConfig.save();
-        }));
-
-        // 物品渲染方式：二选一（单选），组标题画在按钮上方
-        itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
-        itemModeLabelY = y + 149;
-        int itemModeY = y + 159;
-        vanillaItemButton = new WoodButton(17, rightX, itemModeY, half, 20,
-                ItemRenderMode.VANILLA.label, () -> setItemRenderMode(ItemRenderMode.VANILLA))
-                .withCheckBox(itemRenderMode == ItemRenderMode.VANILLA);
-        buttonList.add(vanillaItemButton);
-        offscreenItemButton = new WoodButton(18, rightX + rightW - half, itemModeY, half, 20,
-                ItemRenderMode.OFFSCREEN.label, () -> setItemRenderMode(ItemRenderMode.OFFSCREEN))
-                .withCheckBox(itemRenderMode == ItemRenderMode.OFFSCREEN);
-        buttonList.add(offscreenItemButton);
-
-        // 实体渲染方式：二选一（单选），组标题画在按钮上方
-        entityModeLabelY = y + 183;
-        entityModeY = y + 193;
-        voidModeButton = new WoodButton(14, rightX, entityModeY, half, 20,
-                EntityRenderMode.VOID.label, () -> setEntityRenderMode(EntityRenderMode.VOID))
-                .withCheckBox(entityRenderMode == EntityRenderMode.VOID);
-        buttonList.add(voidModeButton);
-        offscreenModeButton = new WoodButton(15, rightX + rightW - half, entityModeY, half, 20,
-                EntityRenderMode.OFFSCREEN.label, () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN))
-                .withCheckBox(entityRenderMode == EntityRenderMode.OFFSCREEN);
-        buttonList.add(offscreenModeButton);
-
-        // 虚空拍照位置：速度优先=固定位置（原行为），质量优先=每次换槽位
-        int voidModeY = entityModeY + 33;
-        speedButton = new WoodButton(19, rightX, voidModeY, half, 20, "速度优先", () -> {
-            setVoidQuality(false);
-        }).withCheckBox(!voidQuality);
-        buttonList.add(speedButton);
-        qualityButton = new WoodButton(20, rightX + rightW - half, voidModeY, half, 20, "质量优先", () -> {
-            setVoidQuality(true);
-        }).withCheckBox(voidQuality);
-        buttonList.add(qualityButton);
-
-        // 结构 / 群系 / 维度：三类内容导出，图标跑完依次执行
-        int third = (rightW - 16) / 3;
-        int structureY = voidModeY + 25;
-        structuresButton = new WoodButton(22, rightX, structureY, third, 20, "结构", () -> {
+        } else if ("structures".equals(field)) {
             structures = !structures;
-            structuresButton.setChecked(structures);
-        }).withCheckBox(structures);
-        buttonList.add(structuresButton);
-        biomesButton = new WoodButton(23, rightX + third + 8, structureY, third, 20, "群系", () -> {
+        } else if ("biomes".equals(field)) {
             biomes = !biomes;
-            biomesButton.setChecked(biomes);
-        }).withCheckBox(biomes);
-        buttonList.add(biomesButton);
-        dimensionsButton = new WoodButton(24, rightX + (third + 8) * 2, structureY, third, 20,
-                "维度", () -> {
+        } else if ("dimensions".equals(field)) {
             dimensions = !dimensions;
-            dimensionsButton.setChecked(dimensions);
-        }).withCheckBox(dimensions);
-        buttonList.add(dimensionsButton);
+        } else if ("size32".equals(field)) {
+            size32 = !size32;
+        } else if ("size128".equals(field)) {
+            size128 = !size128;
+        }
+    }
 
-        // 选区导出：进游戏用喵呜机中键点两个角点，导出那块区域（多方块机器）
-        buttonList.add(new WoodButton(25, contentRight - 96, panelY + 7, 96, 15, "选区导出…", () -> {
+    private String originSummary(String kind) {
+        Set<String> seen = new HashSet<String>();
+        int vanilla = 0;
+        int mod = 0;
+        int pack = 0;
+        for (String ns : selected) {
+            SourceCatalog.Source src = catalog == null ? null : catalog.byNs.get(ns);
+            if (src == null || !seen.add(src.key)) {
+                continue;
+            }
+            boolean v = false;
+            boolean m = false;
+            boolean p = false;
+            for (SourceCatalog.Part part : src.parts) {
+                if (!part.kinds.contains(kind)) {
+                    continue;
+                }
+                if (SourceCatalog.ORIGIN_PACK.equals(part.origin)) {
+                    p = true;
+                } else if (SourceCatalog.ORIGIN_VANILLA.equals(part.origin)) {
+                    v = true;
+                } else {
+                    m = true;
+                }
+            }
+            if (v) {
+                vanilla++;
+            }
+            if (m) {
+                mod++;
+            }
+            if (p) {
+                pack++;
+            }
+        }
+        List<String> parts = new ArrayList<String>();
+        if (vanilla > 0) {
+            parts.add("原版 " + vanilla);
+        }
+        if (mod > 0) {
+            parts.add("模组 " + mod);
+        }
+        if (pack > 0) {
+            parts.add("数据包 " + pack);
+        }
+        if (parts.isEmpty()) {
+            return "未选择";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) {
+                sb.append(" · ");
+            }
+            sb.append(parts.get(i));
+        }
+        return sb.toString();
+    }
+
+    /** 某个来源按内容类型拆分的标签：如 结构·模/包、结构、物品。 */
+    private List<TagEntry> sourceTagEntries(SourceCatalog.Source src) {
+        // 列表第二行只展示最关键的 4 类；实体 / 效果 / 流体仍在搜索与悬停提示里
+        String[] order = {SourceCatalog.KIND_STRUCTURE, SourceCatalog.KIND_ITEM,
+                SourceCatalog.KIND_BIOME, SourceCatalog.KIND_DIMENSION};
+        Set<String> originSet = new LinkedHashSet<String>();
+        for (SourceCatalog.Part part : src.parts) {
+            if (!part.kinds.isEmpty()) {
+                originSet.add(part.origin);
+            }
+        }
+        // 单一提供方（绝大多数模组 / 纯数据包）只写内容名；混装来源才在冒号后缀标明模/包
+        boolean mixedOrigin = originSet.size() > 1;
+        List<TagEntry> out = new ArrayList<TagEntry>();
+        for (String kind : order) {
+            boolean v = false;
+            boolean m = false;
+            boolean p = false;
+            for (SourceCatalog.Part part : src.parts) {
+                if (!part.kinds.contains(kind)) {
+                    continue;
+                }
+                if (SourceCatalog.ORIGIN_VANILLA.equals(part.origin)) {
+                    v = true;
+                } else if (SourceCatalog.ORIGIN_MOD.equals(part.origin)) {
+                    m = true;
+                } else {
+                    p = true;
+                }
+            }
+            if (!v && !m && !p) {
+                continue;
+            }
+            StringBuilder suffix = new StringBuilder();
+            if (v) {
+                suffix.append(SourceCatalog.originAbbr(SourceCatalog.ORIGIN_VANILLA));
+            }
+            if (m) {
+                suffix.append(SourceCatalog.originAbbr(SourceCatalog.ORIGIN_MOD));
+            }
+            if (p) {
+                suffix.append(SourceCatalog.originAbbr(SourceCatalog.ORIGIN_PACK));
+            }
+            int fg;
+            int bd;
+            if (SourceCatalog.KIND_ITEM.equals(kind)) {
+                fg = MeowArchiveStyle.CTAG_ITEM_FG;
+                bd = MeowArchiveStyle.CTAG_ITEM_BD;
+            } else if (SourceCatalog.KIND_STRUCTURE.equals(kind)) {
+                fg = MeowArchiveStyle.CTAG_STRUCT_FG;
+                bd = MeowArchiveStyle.CTAG_STRUCT_BD;
+            } else if (SourceCatalog.KIND_BIOME.equals(kind)) {
+                fg = MeowArchiveStyle.CTAG_BIOME_FG;
+                bd = MeowArchiveStyle.CTAG_BIOME_BD;
+            } else if (SourceCatalog.KIND_DIMENSION.equals(kind)) {
+                fg = MeowArchiveStyle.CTAG_DIM_FG;
+                bd = MeowArchiveStyle.CTAG_DIM_BD;
+            } else {
+                fg = MeowArchiveStyle.CTAG_MORE_FG;
+                bd = MeowArchiveStyle.CTAG_MORE_BD;
+            }
+            out.add(new TagEntry(mixedOrigin ? kind + "·" + suffix : kind, fg, bd));
+        }
+        return out;
+    }
+
+    private List<TagEntry> chooseTags(List<TagEntry> entries, int budget) {
+        List<TagEntry> shown = new ArrayList<TagEntry>();
+        int used = 0;
+        for (TagEntry entry : entries) {
+            int w = tw(entry.label) + 6 + (shown.isEmpty() ? 0 : 2);
+            if (used + w > budget) {
+                break;
+            }
+            shown.add(entry);
+            used += w;
+        }
+        int remain = entries.size() - shown.size();
+        if (remain > 0) {
+            String more = "+" + remain;
+            int w = tw(more) + 6 + (shown.isEmpty() ? 0 : 2);
+            if (used + w <= budget) {
+                shown.add(new TagEntry(more, MeowArchiveStyle.CTAG_MORE_FG,
+                        MeowArchiveStyle.CTAG_MORE_BD));
+            } else if (shown.size() > 1) {
+                shown.remove(shown.size() - 1);
+            }
+        }
+        return shown;
+    }
+
+    // ---------------------------------------------------------------- 滚动条信息
+    private ScrollInfo nsScrollInfo() {
+        Rect lr = L.listRect;
+        if (lr == null) {
+            return new ScrollInfo();
+        }
+        ScrollInfo info = new ScrollInfo();
+        int contentH = rows.size() * ROW_STEP + 4;
+        if (contentH <= lr.h) {
+            return info;
+        }
+        info.visible = true;
+        info.maxScroll = contentH - lr.h;
+        info.scroll = clampFloat(nsScroll, 0.0F, info.maxScroll);
+        info.trackX = lr.x + lr.w - 7;
+        info.trackY = lr.y + 2;
+        info.trackW = 5;
+        info.trackH = lr.h - 4;
+        info.thumbH = Math.max(14, Math.min(info.trackH,
+                Math.round(info.trackH * lr.h / (float) contentH)));
+        float progress = info.maxScroll <= 0 ? 0.0F : info.scroll / info.maxScroll;
+        info.thumbY = info.trackY + Math.round((info.trackH - info.thumbH) * progress);
+        return info;
+    }
+
+    private ScrollInfo optScrollInfo() {
+        Layout l = L;
+        if (l.vp == null || l.vp.h <= 0) {
+            return new ScrollInfo();
+        }
+        ScrollInfo info = new ScrollInfo();
+        if (optContentH <= l.vp.h) {
+            return info;
+        }
+        info.visible = true;
+        info.maxScroll = optContentH - l.vp.h;
+        info.scroll = clampFloat(optScroll, 0.0F, info.maxScroll);
+        info.trackX = l.vp.x + l.vp.w - 7;
+        info.trackY = l.vp.y;
+        info.trackW = 5;
+        info.trackH = l.vp.h;
+        info.thumbH = Math.max(14, Math.min(info.trackH,
+                Math.round(info.trackH * l.vp.h / Math.max(1.0F, optContentH))));
+        float progress = info.maxScroll <= 0 ? 0.0F : info.scroll / info.maxScroll;
+        info.thumbY = info.trackY + Math.round((info.trackH - info.thumbH) * progress);
+        return info;
+    }
+
+    // ---------------------------------------------------------------- 输入
+    private int toVX(int mouseX) {
+        return (int) Math.floor(mouseX / vscale);
+    }
+
+    private int toVY(int mouseY) {
+        return (int) Math.floor(mouseY / vscale);
+    }
+
+    private boolean isBusy() {
+        return ExportService.get().isRunning() || StructureExportService.get().isRunning()
+                || StructureExportService.get().hasPending() || DatapackItemExport.hasPending()
+                || SelectionExportService.get().isRunning();
+    }
+
+    private void setMessage(String textValue) {
+        message = textValue == null ? "" : textValue;
+        messageAt = message.isEmpty() ? Long.MIN_VALUE : System.currentTimeMillis();
+    }
+
+    @Override
+    protected void mouseClicked(int mouseX, int mouseY, int mouseButton) {
+        if (mouseButton != 0) {
+            super.mouseClicked(mouseX, mouseY, mouseButton);
+            return;
+        }
+        int mx = toVX(mouseX);
+        int my = toVY(mouseY);
+        prepareCanvas();
+        computeLayout();
+        buildControls();
+        Layout l = L;
+        if (clickRect(l.selection, mx, my)) {
+            searchFocused = false;
             SelectionMode.begin();
             mc.displayGuiScreen(null);
-        }));
-
-        int gap = 8;
-        int closeW = 72;
-        int openW = 92;
-        int startW = Math.max(90, contentRight - contentLeft - closeW - openW - gap * 2);
-        // 同一个按钮按运行状态切换“开始导出/中断导出”，避免依赖 visible 切换
-        //（1.7.10 里切维度会换界面，回来时容易看不到隐藏按钮）。
-        startButton = new WoodButton(8, contentLeft, actionY, startW, 20, "开始导出", () -> {
-            if (ExportService.get().isRunning() || StructureExportService.get().isRunning()) {
-                cancelExport();
-            } else {
-                start();
+            return;
+        }
+        // 底部操作按钮
+        for (int i = 0; i < l.actions.length; i++) {
+            Rect r = l.actions[i];
+            if (!clickRect(r, mx, my)) {
+                continue;
             }
-        });
-        buttonList.add(startButton);
-        buttonList.add(new WoodButton(9, contentLeft + startW + gap, actionY, openW, 20, "打开目录",
-                this::openOutput));
-        buttonList.add(new WoodButton(10, contentRight - closeW, actionY, closeW, 20, "关闭",
-                () -> mc.displayGuiScreen(null)));
+            searchFocused = false;
+            String act = l.actionActs[i];
+            if ("start".equals(act)) {
+                if (!isBusy()) {
+                    start();
+                }
+            } else if ("cancel".equals(act)) {
+                cancelExport();
+            } else if ("open".equals(act)) {
+                openOutput();
+            } else {
+                onClose();
+            }
+            return;
+        }
+        // 窄屏切换页签
+        if (l.narrow) {
+            if (clickRect(l.tabNs, mx, my)) {
+                narrowTab = 0;
+                searchFocused = false;
+                return;
+            }
+            if (clickRect(l.tabOpt, mx, my)) {
+                narrowTab = 1;
+                searchFocused = false;
+                return;
+            }
+        }
+        // 搜索框
+        if (l.searchRect != null && clickRect(l.searchRect, mx, my)) {
+            searchFocused = true;
+            caret = search.length();
+            return;
+        }
+        // 选项区滚动条 / 内容
+        if (l.inspRect != null && clickRect(l.inspRect, mx, my)) {
+            searchFocused = false;
+            ScrollInfo info = optScrollInfo();
+            if (info.visible && clickScrollbar(info, "opt", mx, my)) {
+                return;
+            }
+            if (clickRect(l.vp, mx, my)) {
+                int relY = my - l.vp.y + Math.round(optScroll);
+                for (int i = controls.size() - 1; i >= 0; i--) {
+                    OptControl c = controls.get(i);
+                    if (mx < l.vp.x + c.x || mx >= l.vp.x + c.x + c.w
+                            || relY < c.y || relY >= c.y + c.h) {
+                        continue;
+                    }
+                    if (c.type == OptControl.SLIDER) {
+                        draggingSlider = true;
+                        applySlider(mx);
+                        return;
+                    }
+                    if (c.action != null) {
+                        c.action.run();
+                        return;
+                    }
+                }
+            }
+            return;
+        }
+        // 来源列表
+        if (l.sideRect != null && clickRect(l.sideRect, mx, my)) {
+            searchFocused = false;
+            ScrollInfo info = nsScrollInfo();
+            if (info.visible && clickScrollbar(info, "ns", mx, my)) {
+                return;
+            }
+            Rect lr = l.listRect;
+            if (clickRect(lr, mx, my) && !rows.isEmpty()) {
+                int rowX = lr.x + 2;
+                int rowW = lr.w - SB_GUTTER - 4;
+                if (mx >= rowX && mx < rowX + rowW) {
+                    float rel = (float) (my - lr.y - LIST_PAD + nsScroll);
+                    int idx = (int) Math.floor(rel / ROW_STEP);
+                    int rowTop = lr.y + LIST_PAD + idx * ROW_STEP - Math.round(nsScroll);
+                    if (idx >= 0 && idx < rows.size()
+                            && my >= rowTop && my < rowTop + ROW_H) {
+                        if (handleRowClick(rows.get(idx), mx, rowX)) {
+                            return;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        searchFocused = false;
     }
 
+    private boolean handleRowClick(Row row, int mx, int rowX) {
+        SourceCatalog.Source src = row.group;
+        if (row.child != null) {
+            if (!selected.remove(row.child)) {
+                selected.add(row.child);
+            }
+            return true;
+        }
+        boolean onBox = mx < rowX + 4 + MeowArchiveStyle.checkSize() + 2;
+        if (!onBox && src.ids.size() > 1) {
+            if (!expanded.remove(src.key)) {
+                expanded.add(src.key);
+            }
+            refreshRows();
+            return true;
+        }
+        if (selected.containsAll(src.ids)) {
+            selected.removeAll(src.ids);
+        } else {
+            selected.addAll(src.ids);
+        }
+        return true;
+    }
 
-    /** 切换物品渲染方式（互斥单选），并立刻写入配置。 */
-    private void setItemRenderMode(ItemRenderMode mode) {
-        itemRenderMode = mode;
-        ExporterConfig.get().itemRenderMode = mode.id;
+    private boolean clickRect(Rect r, int mx, int my) {
+        return r != null && MeowArchiveStyle.inRect(r.x, r.y, r.w, r.h, mx, my);
+    }
+
+    private boolean clickScrollbar(ScrollInfo info, String key, int mx, int my) {
+        if (!MeowArchiveStyle.inRect(info.trackX, info.trackY, info.trackW, info.trackH, mx, my)) {
+            return false;
+        }
+        dragScroll = key;
+        if (my >= info.thumbY && my < info.thumbY + info.thumbH) {
+            dragOffset = my - info.thumbY;
+        } else {
+            dragOffset = info.thumbH / 2;
+            updateScrollFromMouse(info, key, my);
+        }
+        return true;
+    }
+
+    private void updateScrollFromMouse(ScrollInfo info, String key, int my) {
+        int travel = Math.max(1, info.trackH - info.thumbH);
+        float fraction = clampFloat((my - info.trackY - dragOffset) / (float) travel, 0.0F, 1.0F);
+        float value = fraction * info.maxScroll;
+        if ("ns".equals(key)) {
+            nsScroll = value;
+        } else {
+            optScroll = value;
+        }
+    }
+
+    @Override
+    protected void mouseClickMove(int mouseX, int mouseY, int clickedMouseButton,
+                                  long timeSinceLastClick) {
+        if (draggingSlider || dragScroll != null) {
+            int mx = toVX(mouseX);
+            int my = toVY(mouseY);
+            if (draggingSlider) {
+                applySlider(mx);
+                return;
+            }
+            if ("ns".equals(dragScroll)) {
+                updateScrollFromMouse(nsScrollInfo(), "ns", my);
+            } else {
+                updateScrollFromMouse(optScrollInfo(), "opt", my);
+            }
+            return;
+        }
+        super.mouseClickMove(mouseX, mouseY, clickedMouseButton, timeSinceLastClick);
+    }
+
+    @Override
+    protected void mouseMovedOrUp(int mouseX, int mouseY, int state) {
+        if (draggingSlider || dragScroll != null) {
+            if (state == 0 || state == -1) {
+                if (state == 0) {
+                    draggingSlider = false;
+                    dragScroll = null;
+                }
+            }
+            return;
+        }
+        super.mouseMovedOrUp(mouseX, mouseY, state);
+    }
+
+    @Override
+    public void handleMouseInput() {
+        super.handleMouseInput();
+        int dw = Mouse.getEventDWheel();
+        if (dw == 0) {
+            return;
+        }
+        int mouseX = Mouse.getEventX() * width / mc.displayWidth;
+        int mouseY = height - Mouse.getEventY() * height / mc.displayHeight - 1;
+        int mx = toVX(mouseX);
+        int my = toVY(mouseY);
+        prepareCanvas();
+        computeLayout();
+        int step = dw > 0 ? 1 : -1;
+        if (L.sideRect != null && clickRect(L.listRect, mx, my)) {
+            float max = Math.max(0.0F, rows.size() * ROW_STEP + 4 - L.listRect.h);
+            nsScroll = clampFloat(nsScroll - step * 18.0F, 0.0F, max);
+            return;
+        }
+        if (L.vp != null && clickRect(L.inspRect, mx, my)) {
+            buildControls();
+            float max = Math.max(0.0F, optContentH - L.vp.h);
+            optScroll = clampFloat(optScroll - step * 20.0F, 0.0F, max);
+        }
+    }
+
+    private void applySlider(int mx) {
+        Layout l = L;
+        if (l.vp == null) {
+            return;
+        }
+        OptControl slider = null;
+        for (OptControl c : controls) {
+            if (c.type == OptControl.SLIDER) {
+                slider = c;
+                break;
+            }
+        }
+        if (slider == null) {
+            return;
+        }
+        double rel = (mx - (l.vp.x + slider.x) - 2.0) / Math.max(1.0, slider.w - 4.0);
+        float t = clampFloat((float) rel, 0.0F, 1.0F);
+        float value = clampFloat(slider.min + (slider.max - slider.min) * t,
+                slider.min, slider.max);
+        brightness = value;
+        ExporterConfig.get().iconBrightness = value;
+    }
+
+    private boolean isCtrlDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
+    }
+
+    @Override
+    protected void keyTyped(char typedChar, int keyCode) {
+        if (searchFocused) {
+            if (keyCode == Keyboard.KEY_ESCAPE || keyCode == Keyboard.KEY_RETURN
+                    || keyCode == Keyboard.KEY_NUMPADENTER) {
+                searchFocused = false;
+                return;
+            }
+            if (keyCode == Keyboard.KEY_BACK) {
+                if (caret > 0 && !search.isEmpty()) {
+                    caret = Math.min(caret, search.length());
+                    if (caret > 0) {
+                        search = search.substring(0, caret - 1) + search.substring(caret);
+                        caret--;
+                    }
+                    nsScroll = 0;
+                    refreshRows();
+                }
+                return;
+            }
+            if (keyCode == Keyboard.KEY_DELETE) {
+                if (!search.isEmpty() && caret < search.length()) {
+                    caret = Math.max(0, caret);
+                    search = search.substring(0, caret) + search.substring(caret + 1);
+                    nsScroll = 0;
+                    refreshRows();
+                }
+                return;
+            }
+            if (keyCode == Keyboard.KEY_LEFT) {
+                caret = Math.max(0, Math.min(caret, search.length()) - 1);
+                return;
+            }
+            if (keyCode == Keyboard.KEY_RIGHT) {
+                caret = Math.min(search.length(), Math.min(caret, search.length()) + 1);
+                return;
+            }
+            if (keyCode == Keyboard.KEY_HOME) {
+                caret = 0;
+                return;
+            }
+            if (keyCode == Keyboard.KEY_END) {
+                caret = search.length();
+                return;
+            }
+            if (keyCode == Keyboard.KEY_A && isCtrlDown()) {
+                search = "";
+                caret = 0;
+                nsScroll = 0;
+                refreshRows();
+                return;
+            }
+            if (keyCode == Keyboard.KEY_V && isCtrlDown()) {
+                insertText(GuiScreen.getClipboardString());
+                return;
+            }
+            if (typedChar >= 32 && typedChar != 127) {
+                insertText(String.valueOf(typedChar));
+            }
+            return;
+        }
+        if (keyCode == Keyboard.KEY_TAB && L.narrow) {
+            narrowTab = narrowTab == 0 ? 1 : 0;
+            return;
+        }
+        super.keyTyped(typedChar, keyCode);
+    }
+
+    private void insertText(String textValue) {
+        if (textValue == null || textValue.isEmpty()) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder(search);
+        caret = Math.max(0, Math.min(caret, sb.length()));
+        int inserted = 0;
+        for (int i = 0; i < textValue.length() && sb.length() < 64; i++) {
+            char c = textValue.charAt(i);
+            if (c >= 32 && c != 127) {
+                sb.insert(caret, c);
+                caret++;
+                inserted++;
+            }
+        }
+        search = sb.toString();
+        if (inserted > 0) {
+            nsScroll = 0;
+            refreshRows();
+        }
+    }
+
+    @Override
+    public void onGuiClosed() {
         ExporterConfig.save();
-        if (vanillaItemButton != null) {
-            vanillaItemButton.setChecked(mode == ItemRenderMode.VANILLA);
-        }
-        if (offscreenItemButton != null) {
-            offscreenItemButton.setChecked(mode == ItemRenderMode.OFFSCREEN);
-        }
+        super.onGuiClosed();
     }
 
-    private void setEntityRenderMode(EntityRenderMode mode) {
-        entityRenderMode = mode;
-        ExporterConfig.get().entityRenderMode = mode.id;
+    private void onClose() {
         ExporterConfig.save();
-        if (voidModeButton != null) {
-            voidModeButton.setChecked(mode == EntityRenderMode.VOID);
-        }
-        if (offscreenModeButton != null) {
-            offscreenModeButton.setChecked(mode == EntityRenderMode.OFFSCREEN);
-        }
+        mc.displayGuiScreen(null);
     }
 
-    /** 切换虚空拍照位置策略（互斥单选），并立刻写入配置。 */
+    // ---------------------------------------------------------------- 选项动作
+    private void setItemRenderMode(ItemRenderMode next) {
+        itemRenderMode = next;
+        ExporterConfig.get().itemRenderMode = next.id;
+        ExporterConfig.save();
+    }
+
+    private void setEntityRenderMode(EntityRenderMode next) {
+        entityRenderMode = next;
+        ExporterConfig.get().entityRenderMode = next.id;
+        ExporterConfig.save();
+    }
+
     private void setVoidQuality(boolean quality) {
         voidQuality = quality;
         ExporterConfig.get().voidCaptureQuality = quality;
         ExporterConfig.save();
-        if (speedButton != null) {
-            speedButton.setChecked(!quality);
-        }
-        if (qualityButton != null) {
-            qualityButton.setChecked(quality);
-        }
-    }
-
-    private static boolean isHiddenNamespace(String id) {
-        return "minecraft".equals(id) || "java".equals(id) || "forge".equals(id)
-                || "fml".equals(id) || "mcp".equals(id);
     }
 
     private void cancelExport() {
-        boolean structure = StructureExportService.get().isRunning();
-        boolean selection = SelectionExportService.get().isRunning();
-        if (!ExportService.get().isRunning() && !structure && !selection) {
-            message = "当前没有进行中的导出";
+        boolean service = ExportService.get().isRunning();
+        boolean structureBusy = StructureExportService.get().isRunning()
+                || StructureExportService.get().hasPending();
+        boolean datapack = DatapackItemExport.hasPending();
+        boolean selectionBusy = SelectionExportService.get().isRunning();
+        if (!service && !structureBusy && !datapack && !selectionBusy) {
+            setMessage("当前没有进行中的导出");
             return;
         }
-        if (ExportService.get().isRunning()) {
+        boolean anyRunning = service || StructureExportService.get().isRunning() || selectionBusy;
+        if (service) {
             ExportService.get().cancel();
         }
-        if (structure) {
+        if (structureBusy) {
+            // 同时清掉排队中的结构 / 群系 / 维度任务，避免图标中断后它们又重新开始
             StructureExportService.get().cancel();
         }
-        message = "正在中断导出…";
+        DatapackItemExport.clearQueue();
+        if (anyRunning) {
+            setMessage("正在中断导出…");
+        } else {
+            setMessage(structureBusy ? "已中断排队中的结构 / 群系 / 维度导出"
+                    : "已中断排队中的数据包物品导出");
+        }
+    }
+
+    private void openOutput() {
+        Path path = ExporterConfig.get().outputPath();
+        try {
+            if (java.awt.Desktop.isDesktopSupported()) {
+                java.awt.Desktop.getDesktop().open(path.toFile());
+            } else {
+                setMessage("当前系统不支持打开目录：" + path);
+            }
+        } catch (Throwable e) {
+            setMessage("无法打开目录：" + e.getMessage());
+        }
     }
 
     private void start() {
-        if (ExportService.get().isRunning() || StructureExportService.get().isRunning()) {
-            message = "已有任务在运行";
+        if (isBusy()) {
+            setMessage("已有任务在运行");
             return;
         }
         if (selected.isEmpty()) {
-            message = "至少选择一个命名空间";
+            setMessage("至少选择一个来源");
             return;
         }
-        if (!items && !entities && !effects && !fluids
-                && !structures && !biomes && !dimensions) {
-            message = "至少选择一种类型";
+        if (!items && !entities && !effects && !fluids && !structures && !biomes && !dimensions) {
+            setMessage("至少选择一种类型");
             return;
         }
-        message = "";
+        setMessage("");
         ExporterConfig.save();
-        List<StructureExportService.Job> jobs = new ArrayList<>();
+        SourceCatalog.Data data = catalog;
+
+        // 1. 结构 / 群系 / 维度：按来源实际是否提供该内容筛出对应命名空间后排队
+        Map<StructureExportService.Job, List<String>> jobs = new LinkedHashMap<StructureExportService.Job, List<String>>();
         if (structures) {
-            jobs.add(StructureExportService.Job.STRUCTURE);
+            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_STRUCTURE);
+            if (!ns.isEmpty()) {
+                jobs.put(StructureExportService.Job.STRUCTURE, ns);
+            }
         }
         if (biomes) {
-            jobs.add(StructureExportService.Job.BIOME);
+            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_BIOME);
+            if (!ns.isEmpty()) {
+                jobs.put(StructureExportService.Job.BIOME, ns);
+            }
         }
         if (dimensions) {
-            jobs.add(StructureExportService.Job.DIMENSION);
+            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_DIMENSION);
+            if (!ns.isEmpty()) {
+                jobs.put(StructureExportService.Job.DIMENSION, ns);
+            }
         }
         if (!jobs.isEmpty()) {
-            // 图标导出还在跑时会排队，跑完再依次开始
-            StructureExportService.get().queueAfterIcons(selected, jobs);
+            StructureExportService.get().queueAfterIcons(jobs);
         }
-        if (items || entities || effects || fluids) {
-            String err = ExportService.get().start(baseRequest(mode));
+
+        // 2. 注册表图标：只把实际注册了对应内容的命名空间交给 ExportService
+        Set<String> iconNs = new LinkedHashSet<String>();
+        if (items) {
+            iconNs.addAll(selectedMatching(data.registryItems));
+        }
+        if (entities) {
+            iconNs.addAll(selectedMatching(data.registryEntities));
+        }
+        if (effects) {
+            iconNs.addAll(selectedMatching(data.registryEffects));
+        }
+        if (fluids) {
+            iconNs.addAll(selectedMatching(data.registryFluids));
+        }
+        boolean started = false;
+        if (!iconNs.isEmpty()) {
+            String err = ExportService.get().start(baseRequest(iconNs));
             if (err != null) {
-                message = err;
+                setMessage(err);
+            } else {
+                started = true;
             }
+        }
+
+        // 3. 数据包虚拟物品：ExportService 正被图标占用时排队，空闲时立刻启动
+        List<String> packNs = new ArrayList<String>();
+        if (items) {
+            for (String ns : selected) {
+                if (data.hasPackItems(java.util.Collections.singletonList(ns))) {
+                    packNs.add(ns);
+                }
+            }
+        }
+        if (!packNs.isEmpty()) {
+            if (ExportService.get().isRunning()) {
+                DatapackItemExport.queue(packNs);
+                started = true;
+            } else {
+                List<String> remaining = new ArrayList<String>(packNs);
+                String first = remaining.remove(0);
+                String err = DatapackItemExport.start(first);
+                if (err != null) {
+                    setMessage(err);
+                } else {
+                    started = true;
+                    if (!remaining.isEmpty()) {
+                        DatapackItemExport.queue(remaining);
+                    }
+                }
+            }
+        }
+        if (!started && jobs.isEmpty() && message.isEmpty()) {
+            setMessage("所选来源没有可导出的内容");
         }
     }
 
-    private ExportRequest baseRequest(ExportMode exportMode) {
-        ExportRequest request = new ExportRequest(exportMode);
+    private List<String> selectedWithKind(SourceCatalog.Data data, String kind) {
+        List<String> out = new ArrayList<String>();
+        for (String ns : selected) {
+            SourceCatalog.Source src = data.byNs.get(ns);
+            if (src != null && src.hasKind(kind)) {
+                out.add(ns);
+            }
+        }
+        return out;
+    }
+
+    private Set<String> selectedMatching(Set<String> registryNs) {
+        Set<String> out = new LinkedHashSet<String>();
+        for (String ns : selected) {
+            if (registryNs.contains(ns)) {
+                out.add(ns);
+            }
+        }
+        return out;
+    }
+
+    private ExportRequest baseRequest(Set<String> namespaces) {
+        ExportRequest request = new ExportRequest(mode);
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
-        request.namespaces.addAll(selected);
+        request.namespaces.addAll(namespaces);
         if (items) {
             request.kinds.add(Target.Kind.ITEM);
         }
@@ -428,16 +2048,12 @@ public final class ExporterScreen extends GuiScreen {
         return request;
     }
 
-    /**
-     * 单个导出的选择器需要浏览全部命名空间与类型，不能沿用主界面当前的勾选，
-     * 否则只能看到默认选中的那一个命名空间。
-     */
     private ExportRequest pickerRequest() {
         ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
-        for (NsEntry entry : namespaces) {
-            request.namespaces.addAll(entry.ids);
+        if (catalog != null) {
+            request.namespaces.addAll(catalog.namespaces);
         }
         request.kinds.add(Target.Kind.ITEM);
         request.kinds.add(Target.Kind.ENTITY);
@@ -452,355 +2068,163 @@ public final class ExporterScreen extends GuiScreen {
         return request;
     }
 
-    private void openOutput() {
-        Path path = ExporterConfig.get().outputPath();
-        try {
-            if (java.awt.Desktop.isDesktopSupported()) {
-                java.awt.Desktop.getDesktop().open(path.toFile());
-            } else {
-                message = "当前系统不支持打开目录：" + path;
-            }
-        } catch (Throwable e) {
-            message = "无法打开目录：" + e.getMessage();
-        }
-    }
-
-    private String modeLabel() {
-        return "模式：" + mode.label;
-    }
-
-    @Override
-    public void drawScreen(int mouseX, int mouseY, float partialTicks) {
-        MeowArchiveStyle.fill(0, 0, width, height, MeowArchiveStyle.SCREEN_BG);
-        MeowArchiveStyle.panel(panelX, panelY, panelW, panelH);
-
-        MeowArchiveStyle.centered(fontRendererObj, "喵呜档案导出器", width / 2, panelY + 9,
-                MeowArchiveStyle.HEADER_COLOR);
-        MeowArchiveStyle.separator(panelX + 10, panelX + panelW - 10, panelY + 25);
-
-        fontRendererObj.drawString("命名空间", listX, contentTop, MeowArchiveStyle.HEADER_COLOR, false);
-        String count = "已选 " + selected.size() + " · " + rows.size() + " 行 / "
-                + namespaces.size() + " 组";
-        fontRendererObj.drawString(count, listX + listW - fontRendererObj.getStringWidth(count), contentTop,
-                MeowArchiveStyle.SUBTEXT_COLOR, false);
-        fontRendererObj.drawString("导出选项", rightX, contentTop, MeowArchiveStyle.HEADER_COLOR, false);
-
-        renderList(mouseX, mouseY);
-        renderStatus();
-        brightnessSlider.draw(mc, mouseX, mouseY);
-        nsSearch.drawTextBox();
-
-        refreshActionButtons();
-        // 渲染方式的分组标题与提示：物品、实体各自一组，效果不理想时可以切换
-        fontRendererObj.drawString(
-                MeowArchiveStyle.clamp(fontRendererObj, "物品", rightW),
-                rightX, itemModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR, false);
-        fontRendererObj.drawString(
-                MeowArchiveStyle.clamp(fontRendererObj, "实体", rightW),
-                rightX, entityModeLabelY, MeowArchiveStyle.SUBTEXT_COLOR, false);
-        fontRendererObj.drawString(
-                MeowArchiveStyle.clamp(fontRendererObj, "虚空拍照（仅实体）", rightW),
-                rightX, entityModeY + 23, MeowArchiveStyle.SUBTEXT_COLOR, false);
-
-        super.drawScreen(mouseX, mouseY, partialTicks);
-    }
-
-    @Override
-    public void updateScreen() {
-        super.updateScreen();
-        // 1.7.10 的按钮可见性要在每 tick/每帧刷新，导出可能在界面打开期间开始或结束
-        refreshActionButtons();
-    }
-
-    private void refreshActionButtons() {
-        boolean running = ExportService.get().isRunning() || StructureExportService.get().isRunning();
-        if (startButton != null) {
-            startButton.visible = true;
-            startButton.setMessage(running ? "中断导出" : "开始导出");
-        }
-    }
-
-    private void renderList(int mouseX, int mouseY) {
-        MeowArchiveStyle.fill(listX, listY, listX + listW, listY + listH, MeowArchiveStyle.LIST_BG);
-        MeowArchiveStyle.outline(listX, listY, listW, listH, 0x558B5A2B);
-
-        if (rows.isEmpty()) {
-            fontRendererObj.drawString(namespaces.isEmpty() ? "没有可导出的命名空间" : "没有匹配的命名空间",
-                    listX + 8, listY + 8, MeowArchiveStyle.SUBTEXT_COLOR, false);
-            return;
-        }
-
-        MeowArchiveStyle.enableScissor(mc, listX, listY, listW, listH);
-        for (int row = 0; row < visibleRows; row++) {
-            int idx = scroll + row;
-            if (idx >= rows.size()) {
-                break;
-            }
-            Row item = rows.get(idx);
-            NsEntry entry = item.group;
-            int rowY = listY + row * ROW_H;
-            boolean on = item.child == null
-                    ? !entry.ids.isEmpty() && selected.containsAll(entry.ids)
-                    : selected.contains(item.child);
-            boolean hover = MeowArchiveStyle.inRect(listX, rowY, listW, ROW_H, mouseX, mouseY);
-            if (on) {
-                MeowArchiveStyle.fill(listX, rowY, listX + listW, rowY + ROW_H - 1,
-                        MeowArchiveStyle.ROW_SELECTED);
-            } else if (hover) {
-                MeowArchiveStyle.fill(listX, rowY, listX + listW, rowY + ROW_H - 1,
-                        MeowArchiveStyle.ROW_HOVER);
-            }
-            MeowArchiveStyle.checkBox(listX + 6, rowY + 7, on);
-            boolean arrow = item.child == null && entry.ids.size() > 1;
-            int indent = item.child == null ? 0 : 12;
-            int textLeft = listX + 6 + MeowArchiveStyle.checkSize() + 6 + indent;
-            int textW = listX + listW - 6 - textLeft - (arrow ? 14 : 0);
-            if (item.child == null) {
-                fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, entry.title(), textW),
-                        textLeft, rowY + 3,
-                        on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
-                fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, entry.subtitle(), textW),
-                        textLeft, rowY + 13, MeowArchiveStyle.SUBTEXT_COLOR, false);
-                if (arrow) {
-                    drawArrow(listX + listW - 15, rowY + 9, expanded.contains(entry.key));
-                }
-            } else {
-                fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, item.child, textW),
-                        textLeft, rowY + 7,
-                        on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
-            }
-        }
-        MeowArchiveStyle.disableScissor();
-
-        int contentH = rows.size() * ROW_H;
-        if (contentH > listH) {
-            int trackH = listH - 4;
-            int thumbH = Math.max(16, trackH * listH / contentH);
-            int maxScroll = contentH - listH;
-            int progress = Math.min(trackH - thumbH,
-                    (int) ((long) scroll * (trackH - thumbH) / Math.max(1, maxScroll)));
-            int barX = listX + listW - 4;
-            MeowArchiveStyle.fill(barX, listY + 2 + progress, barX + 2,
-                    listY + 2 + progress + thumbH, 0x66FFFFFF);
-        }
-    }
-
-    private void renderStatus() {
-        ExportService service = ExportService.get();
-        StructureExportService structure = StructureExportService.get();
-        if (!service.isRunning() && structure.isRunning()) {
-            double fraction = structure.progressFraction();
-            ExportHud.draw(fontRendererObj, contentLeft, statusY, contentRight - contentLeft,
-                    "导出中：" + structure.currentLabel(), fraction,
-                    ExportHud.detail(structure.done(), structure.total(), fraction,
-                            structure.phaseText()));
-            return;
-        }
-        if (!service.isRunning() && SelectionExportService.get().isRunning()) {
-            SelectionExportService selection = SelectionExportService.get();
-            ExportHud.draw(fontRendererObj, contentLeft, statusY, contentRight - contentLeft,
-                    "选区导出中", selection.progressFraction(), selection.message());
-            return;
-        }
-        if (service.isRunning()) {
-            String label = MeowArchiveStyle.clamp(fontRendererObj, "导出中：" + service.currentLabel(),
-                    contentRight - contentLeft);
-            fontRendererObj.drawString(label, contentLeft, statusY, MeowArchiveStyle.ACCENT, false);
-            int barW = contentRight - contentLeft;
-            MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + barW, statusY + 17, 0x66000000);
-            int filled = service.total() == 0 ? 0
-                    : (int) (barW * (service.done() / (float) service.total()));
-            MeowArchiveStyle.fill(contentLeft, statusY + 11, contentLeft + filled, statusY + 17,
-                    0xFFD0A060);
-            String detail = service.done() + " / " + service.total();
-            List<String> log = service.recentLog();
-            if (!log.isEmpty()) {
-                detail += " · " + log.get(log.size() - 1);
-            }
-            fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, detail,
-                    contentRight - contentLeft), contentLeft, statusY + 20,
-                    MeowArchiveStyle.SUBTEXT_COLOR, false);
-            return;
-        }
-        String line;
-        int color;
-        if (!message.isEmpty()) {
-            line = message;
-            color = MeowArchiveStyle.ACCENT;
-        } else if (!service.error().isEmpty()) {
-            line = service.error();
-            color = MeowArchiveStyle.DANGER;
-        } else if (!service.lastResult().isEmpty()) {
-            line = service.lastResult();
-            color = MeowArchiveStyle.ACCENT;
-        } else {
-            line = "就绪";
-            color = MeowArchiveStyle.SUBTEXT_COLOR;
-        }
-        fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, line, contentRight - contentLeft),
-                contentLeft, statusY, color, false);
-        fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj,
-                "输出：" + ExporterConfig.get().outputPath(), contentRight - contentLeft),
-                contentLeft, statusY + 11, MeowArchiveStyle.SUBTEXT_COLOR, false);
-    }
-
-    @Override
-    protected void mouseClicked(int mouseX, int mouseY, int mouseButton) {
-        nsSearch.mouseClicked(mouseX, mouseY, mouseButton);
-        if (mouseButton == 0 && brightnessSlider.mousePressed(mouseX, mouseY)) {
-            return;
-        }
-        if (mouseButton == 0 && MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
-            int row = (mouseY - listY) / ROW_H;
-            int idx = scroll + row;
-            if (idx < rows.size()) {
-                Row item = rows.get(idx);
-                NsEntry entry = item.group;
-                // 复选框只负责勾选；模组行点其它地方展开 / 收起
-                boolean onBox = mouseX < listX + 8 + MeowArchiveStyle.checkSize();
-                if (!onBox && item.child == null && entry.ids.size() > 1) {
-                    if (!expanded.remove(entry.key)) {
-                        expanded.add(entry.key);
-                    }
-                    refreshNamespaces();
-                    return;
-                }
-                if (item.child == null) {
-                    // 整组一起勾选/取消，避免同一模组的命名空间被拆散
-                    if (selected.containsAll(entry.ids)) {
-                        selected.removeAll(entry.ids);
-                    } else {
-                        selected.addAll(entry.ids);
-                    }
-                } else if (!selected.remove(item.child)) {
-                    selected.add(item.child);
-                }
-                return;
-            }
-        }
-        super.mouseClicked(mouseX, mouseY, mouseButton);
-    }
-
-    @Override
-    protected void keyTyped(char typedChar, int keyCode) {
-        if (nsSearch != null && nsSearch.textboxKeyTyped(typedChar, keyCode)) {
-            scroll = 0;
-            refreshNamespaces();
-            return;
-        }
-        super.keyTyped(typedChar, keyCode);
-    }
-
-    @Override
-    protected void mouseClickMove(int mouseX, int mouseY, int clickedMouseButton, long timeSinceLastClick) {
-        if (clickedMouseButton == 0) {
-            brightnessSlider.mouseDragged(mouseX);
-        }
-        super.mouseClickMove(mouseX, mouseY, clickedMouseButton, timeSinceLastClick);
-    }
-
-    @Override
-    protected void mouseMovedOrUp(int mouseX, int mouseY, int state) {
-        if (state == 0) {
-            brightnessSlider.mouseReleased();
-        }
-        super.mouseMovedOrUp(mouseX, mouseY, state);
-    }
-
-    @Override
-    public void onGuiClosed() {
-        // 亮度滑条只在拖动时更新内存值，关闭界面时统一落盘。
-        ExporterConfig.save();
-        super.onGuiClosed();
-    }
-
-    @Override
-    public void handleMouseInput() {
-        super.handleMouseInput();
-        int delta = Mouse.getEventDWheel();
-        if (delta != 0 && rows.size() > visibleRows) {
-            int mouseX = Mouse.getEventX() * width / mc.displayWidth;
-            int mouseY = height - Mouse.getEventY() * height / mc.displayHeight - 1;
-            if (MeowArchiveStyle.inRect(listX, listY, listW, listH, mouseX, mouseY)) {
-                scroll = Math.max(0, Math.min(rows.size() - visibleRows,
-                        scroll - Integer.signum(delta)));
-            }
-        }
-    }
-
-    @Override
-    public boolean doesGuiPauseGame() {
-        return false;
-    }
-
-    private void refreshNamespaces() {
-        String query = nsSearch == null ? "" : nsSearch.getText().trim().toLowerCase(Locale.ROOT);
-        rows.clear();
-        for (NsEntry entry : namespaces) {
-            boolean nameHit = entry.name.toLowerCase(Locale.ROOT).contains(query);
-            List<String> hits = new ArrayList<>();
-            for (String id : entry.ids) {
-                if (query.isEmpty() || nameHit || id.toLowerCase(Locale.ROOT).contains(query)) {
-                    hits.add(id);
-                }
-            }
-            if (hits.isEmpty()) {
-                continue;
-            }
-            rows.add(new Row(entry, null));
-            // 搜索时自动展开命中的子项，方便直接勾选单个命名空间
-            boolean open = (!query.isEmpty() || expanded.contains(entry.key))
-                    && entry.ids.size() > 1;
-            if (open) {
-                for (String id : hits) {
-                    rows.add(new Row(entry, id));
-                }
-            }
-        }
-        int maxScroll = Math.max(0, rows.size() - visibleRows);
-        scroll = Math.min(scroll, maxScroll);
-    }
-
-    /** 展开箭头：展开时朝下，收起时朝右。 */
-    private void drawArrow(int x, int y, boolean open) {
-        int color = MeowArchiveStyle.SUBTEXT_COLOR;
-        for (int i = 0; i < 3; i++) {
-            if (open) {
-                MeowArchiveStyle.fill(x + i, y + i, x + 7 - i, y + i + 1, color);
-            } else {
-                MeowArchiveStyle.fill(x + i, y + i, x + i + 1, y + 7 - i, color);
-            }
-        }
-    }
-
-    /** 列表中的一行：child 为 null 是模组行，否则是展开出来的命名空间子行。 */
+    // ---------------------------------------------------------------- 内部结构
     private static final class Row {
-        final NsEntry group;
+        final SourceCatalog.Source group;
         final String child;
 
-        Row(NsEntry group, String child) {
+        Row(SourceCatalog.Source group, String child) {
             this.group = group;
             this.child = child;
         }
     }
 
-    /** 一个归属方（模组 jar / 数据包）下的同名或同源命名空间。 */
-    private static final class NsEntry {
-        final String key;
-        final String name;
-        final List<String> ids = new ArrayList<>();
+    private static final class TagEntry {
+        final String label;
+        final int fg;
+        final int bd;
 
-        NsEntry(String key, String name) {
-            this.key = key;
-            this.name = name;
+        TagEntry(String label, int fg, int bd) {
+            this.label = label;
+            this.fg = fg;
+            this.bd = bd;
         }
+    }
 
-        String title() {
-            return ids.size() > 1 ? name + " · " + ids.size() + " 个命名空间" : name;
-        }
+    private static final class OptControl {
+        static final int BUTTON = 0;
+        static final int SEG = 1;
+        static final int CHIP = 2;
+        static final int SLIDER = 3;
 
-        String subtitle() {
-            return String.join(", ", ids);
+        int type;
+        int x;
+        int y;
+        int w;
+        int h;
+        String text = "";
+        String tip = "";
+        String style = "";
+        boolean on;
+        Runnable action;
+        float value;
+        float min;
+        float max;
+    }
+
+    private static final class UiCard {
+        final int x;
+        final int y;
+        final int w;
+        final int h;
+        final String title;
+        final String meta;
+
+        UiCard(int x, int y, int w, int h, String title, String meta) {
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+            this.title = title;
+            this.meta = meta;
         }
+    }
+
+    private static final class UiText {
+        final int x;
+        int y;
+        final String text;
+        final int color;
+        final int maxW;
+        final boolean right;
+
+        UiText(int x, int y, String text, int color, int maxW, boolean right) {
+            this.x = x;
+            this.y = y;
+            this.text = text;
+            this.color = color;
+            this.maxW = maxW;
+            this.right = right;
+        }
+    }
+
+    private static final class UiLine {
+        final int x1;
+        final int x2;
+        int y;
+        final int color;
+
+        UiLine(int x1, int x2, int y, int color) {
+            this.x1 = x1;
+            this.x2 = x2;
+            this.y = y;
+            this.color = color;
+        }
+    }
+
+    private static final class Rect {
+        final int x;
+        final int y;
+        final int w;
+        final int h;
+
+        Rect(int x, int y, int w, int h) {
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+        }
+    }
+
+    private static final class ScrollInfo {
+        boolean visible;
+        float maxScroll;
+        float scroll;
+        int trackX;
+        int trackY;
+        int trackW;
+        int trackH;
+        int thumbY;
+        int thumbH;
+    }
+
+    private static final class Layout {
+        int vw;
+        int vh;
+        int panelX;
+        int panelY;
+        int panelW;
+        int panelH;
+        int pad;
+        boolean compact;
+        int headerY;
+        int headerH;
+        int titleX;
+        int titleY;
+        int titleW;
+        int titleH;
+        Rect selection;
+        int bodyX;
+        int bodyTop;
+        int bodyBottom;
+        int bodyH;
+        int bodyW;
+        int footerY;
+        int separatorY;
+        int statusH;
+        int actionRows;
+        final Rect[] actions = new Rect[4];
+        String[] actionLabels;
+        String[] actionActs;
+        boolean narrow;
+        Rect tabNs;
+        Rect tabOpt;
+        Rect sideRect;
+        Rect inspRect;
+        Rect sideHeader;
+        Rect searchRect;
+        Rect listRect;
+        Rect inspTitle;
+        Rect vp;
     }
 }

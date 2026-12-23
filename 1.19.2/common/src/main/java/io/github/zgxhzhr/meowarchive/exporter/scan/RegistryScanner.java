@@ -415,10 +415,19 @@ public final class RegistryScanner {
         }
         return new String[]{zh, en};
     }
+    private static LanguagePair cachedLanguages;
+    private static long cachedLanguagesAt;
+
     private static LanguagePair loadLanguages() {
+        long now = System.currentTimeMillis();
+        if (cachedLanguages != null && now - cachedLanguagesAt < 60_000L) {
+            return cachedLanguages;
+        }
         LanguagePair pair = new LanguagePair();
         pair.zh = new MapLanguage(loadLanguage("zh_cn"));
         pair.en = new MapLanguage(loadLanguage("en_us"));
+        cachedLanguages = pair;
+        cachedLanguagesAt = now;
         return pair;
     }
 

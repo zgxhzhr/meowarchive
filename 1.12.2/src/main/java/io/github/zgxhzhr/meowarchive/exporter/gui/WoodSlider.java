@@ -7,7 +7,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * 木色滑条：上行标签+数值，下行轨道+手柄。拖动时实时回调。
+ * 靛蓝滑条：上行标签+数值，下行轨道+手柄。拖动时实时回调。
  * 1.12.2 的界面没有 PoseStack，字体直接收 String，绘制走固定管线。
  */
 class WoodSlider extends GuiButton {
@@ -34,7 +34,8 @@ class WoodSlider extends GuiButton {
         if (!this.visible) {
             return;
         }
-        mc.fontRenderer.drawString(this.displayString, this.x, this.y, MeowArchiveStyle.TEXT_COLOR, false);
+        mc.fontRenderer.drawString(MeowArchiveStyle.clamp(mc.fontRenderer, this.displayString,
+                Math.max(4, width - 36)), this.x, this.y, MeowArchiveStyle.TEXT_COLOR, false);
         String text = format.apply(value);
         mc.fontRenderer.drawString(text, this.x + width - mc.fontRenderer.getStringWidth(text),
                 this.y, MeowArchiveStyle.SUBTEXT_COLOR, false);
@@ -42,14 +43,16 @@ class WoodSlider extends GuiButton {
         int trackY = this.y + 12;
         int trackH = 6;
         int trackW = width;
-        MeowArchiveStyle.fill(this.x, trackY, this.x + trackW, trackY + trackH, 0xFF1A1510);
-        MeowArchiveStyle.outline(this.x, trackY, trackW, trackH, 0x558B5A2B);
+        MeowArchiveStyle.box(this.x, trackY, trackW, trackH, 2,
+                MeowArchiveStyle.TRACK_BG, MeowArchiveStyle.TRACK_BORDER);
         float t = (value - min) / (max - min);
         int handleX = this.x + Math.round(t * (trackW - 1));
-        MeowArchiveStyle.fill(this.x, trackY, handleX + 1, trackY + trackH, MeowArchiveStyle.ACCENT);
+        MeowArchiveStyle.fill(this.x + 1, trackY + 1, handleX + 1, trackY + trackH - 1,
+                MeowArchiveStyle.ACCENT);
         boolean hovered = MeowArchiveStyle.inRect(this.x, this.y, width, height, mouseX, mouseY);
-        int handleColor = hovered || dragging ? 0xFFFFE082 : MeowArchiveStyle.PANEL_BORDER;
-        MeowArchiveStyle.fill(handleX - 1, trackY - 1, handleX + 2, trackY + trackH + 1, handleColor);
+        MeowArchiveStyle.box(handleX - 2, trackY - 2, 5, trackH + 4, 2,
+                hovered || dragging ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.ACCENT,
+                MeowArchiveStyle.PRIMARY_BORDER);
     }
 
     @Override

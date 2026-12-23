@@ -6,9 +6,9 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.TextComponent;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -18,20 +18,17 @@ import org.lwjgl.glfw.GLFW;
  * 选区模式：手持喵呜机中键点两个角点，右键弹出导出确认页。
  *
  * <p>选点不要求命中方块：准星指着空气时，取准星方向上可达距离内的那一格，
- * 并在提示与粒子上都标明“空气”，避免看起来像“点了没反应”。
- * 两个角点确定后用粒子沿包围盒棱边勾勒，右键进入 {@link SelectionExportScreen}。
+ * 并用发光框线实时标出当前指向格，避免看起来像“点了没反应”。
+ * 两个角点确定后用框线沿包围盒棱边勾勒，右键进入 {@link SelectionExportScreen}。
  *
  * <p>由 {@link SingleEntityPicker#tick()} 最前面接管，早于中键拾取与右键使用。
  */
 public final class SelectionMode {
-    /** 描边粒子每隔几个 tick 打一次，避免太密。 */
-    private static final int PARTICLE_INTERVAL = 2;
-    /** 最长边上的粒子数量，决定描边疏密。 */
-    private static final int EDGE_POINTS = 20;
-
     private static boolean active;
     private static BlockPos cornerA;
     private static BlockPos cornerB;
+    /** 当前准星指向的格子（含空气格），每 tick 更新，用于实时框线。 */
+    private static BlockPos aimed;
     private static boolean wasMiddle;
     private static boolean wasRight;
     /** 选区期间临时解绑右键使用，避免选点顺带放置方块。 */
@@ -61,6 +58,7 @@ public final class SelectionMode {
         active = true;
         cornerA = null;
         cornerB = null;
+        aimed = null;
         wasMiddle = false;
         wasRight = false;
         if (mc.player != null) {
@@ -73,6 +71,7 @@ public final class SelectionMode {
     public static void clearCorners() {
         cornerA = null;
         cornerB = null;
+        aimed = null;
         wasMiddle = false;
         wasRight = false;
     }
@@ -82,6 +81,7 @@ public final class SelectionMode {
         active = false;
         cornerA = null;
         cornerB = null;
+        aimed = null;
         wasMiddle = false;
         wasRight = false;
         suppressUse(Minecraft.getInstance(), false);
@@ -123,14 +123,13 @@ public final class SelectionMode {
             return true;
         }
 
+        // 准星实时指向格：不必等中键也能看到当前框选的是哪一格（空气也会标出）
+        aimed = aimedPos(mc);
         if (middleEdge) {
             pickCorner(mc);
         }
         if (rightEdge) {
             openConfirm(mc);
-        }
-        if (mc.screen == null) {
-            drawOutline(mc);
         }
         return true;
     }
@@ -156,8 +155,6 @@ public final class SelectionMode {
         if (mc.player != null) {
             mc.player.displayClientMessage(new TextComponent(text), false);
         }
-        // 空气也要看得见：在选中那一格立刻打一圈粒子
-        markCorner(mc, pos);
     }
 
     /**
@@ -193,71 +190,89 @@ public final class SelectionMode {
         mc.setScreen(new SelectionExportScreen(cornerA, cornerB));
     }
 
-    /** 粒子勾勒：两角点各自打一个方块框，都选好后沿整体包围盒棱边描一圈。 */
-    private static void drawOutline(Minecraft mc) {
-        if (mc.level == null) {
+    /** 由各加载器的世界渲染末阶段调用：自动取当前摄像机位置后画框线。 */
+    public static void renderWorldLast() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.gameRenderer == null) {
             return;
         }
-        if (mc.level.getGameTime() % PARTICLE_INTERVAL != 0) {
+        renderWorld(mc.gameRenderer.getMainCamera().getPosition());
+    }
+
+    /**
+     * 世界渲染阶段画框线：准星指向格（青白）、已选角点 A/B 与整体包围盒。
+     * 1.14.4 没有 RenderType.lines / VertexConsumer 世界线框管线，这里直接用固定管线画
+     * 不受光照影响的亮色线段（关闭光照与深度测试，保证黑暗处与空气格也能看清）。
+     */
+    public static void renderWorld(Vec3 cameraPos) {
+        if (!active) {
             return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null || mc.level == null || cameraPos == null) {
+            return;
+        }
+        com.mojang.blaze3d.platform.GlStateManager.pushMatrix();
+        com.mojang.blaze3d.platform.GlStateManager.translatef(
+                (float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
+        if (aimed != null) {
+            drawGlowBox(cellBox(aimed), 0.45F, 1.0F, 0.95F);
         }
         if (cornerA != null) {
-            markCorner(mc, cornerA);
+            drawGlowBox(cellBox(cornerA), 0.55F, 0.9F, 1.0F);
         }
         if (cornerB != null) {
-            markCorner(mc, cornerB);
+            drawGlowBox(cellBox(cornerB), 1.0F, 0.72F, 0.35F);
         }
-        if (cornerA == null || cornerB == null) {
-            return;
+        if (cornerA != null && cornerB != null) {
+            double x0 = Math.min(cornerA.getX(), cornerB.getX()) - 0.003;
+            double y0 = Math.min(cornerA.getY(), cornerB.getY()) - 0.003;
+            double z0 = Math.min(cornerA.getZ(), cornerB.getZ()) - 0.003;
+            double x1 = Math.max(cornerA.getX(), cornerB.getX()) + 1.003;
+            double y1 = Math.max(cornerA.getY(), cornerB.getY()) + 1.003;
+            double z1 = Math.max(cornerA.getZ(), cornerB.getZ()) + 1.003;
+            drawGlowBox(new AABB(x0, y0, z0, x1, y1, z1), 1.0F, 0.85F, 0.35F);
         }
-        double x0 = Math.min(cornerA.getX(), cornerB.getX());
-        double y0 = Math.min(cornerA.getY(), cornerB.getY());
-        double z0 = Math.min(cornerA.getZ(), cornerB.getZ());
-        double x1 = Math.max(cornerA.getX(), cornerB.getX()) + 1.0;
-        double y1 = Math.max(cornerA.getY(), cornerB.getY()) + 1.0;
-        double z1 = Math.max(cornerA.getZ(), cornerB.getZ()) + 1.0;
-        double longest = Math.max(x1 - x0, Math.max(y1 - y0, z1 - z0));
-        double step = Math.max(1.0, longest / EDGE_POINTS);
-        box(mc, x0, y0, z0, x1, y1, z1, step);
+        com.mojang.blaze3d.platform.GlStateManager.popMatrix();
     }
 
-    /** 单格角点标记：12 条棱各打两个点，空气里也能看清位置。 */
-    private static void markCorner(Minecraft mc, BlockPos pos) {
-        if (mc.level == null) {
-            return;
-        }
-        box(mc, pos.getX(), pos.getY(), pos.getZ(),
-                pos.getX() + 1.0, pos.getY() + 1.0, pos.getZ() + 1.0, 0.5);
+    private static void drawGlowBox(AABB box, float r, float g, float b) {
+        com.mojang.blaze3d.platform.GlStateManager.enableBlend();
+        org.lwjgl.opengl.GL11.glBlendFunc(org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+        com.mojang.blaze3d.platform.GlStateManager.disableTexture();
+        com.mojang.blaze3d.platform.GlStateManager.disableLighting();
+        com.mojang.blaze3d.platform.GlStateManager.disableDepthTest();
+        org.lwjgl.opengl.GL11.glLineWidth(2.0F);
+        com.mojang.blaze3d.platform.GlStateManager.color4f(r, g, b, 1.0F);
+        org.lwjgl.opengl.GL11.glBegin(org.lwjgl.opengl.GL11.GL_LINES);
+        edge(box.minX, box.minY, box.minZ, box.maxX, box.minY, box.minZ);
+        edge(box.maxX, box.minY, box.minZ, box.maxX, box.minY, box.maxZ);
+        edge(box.maxX, box.minY, box.maxZ, box.minX, box.minY, box.maxZ);
+        edge(box.minX, box.minY, box.maxZ, box.minX, box.minY, box.minZ);
+        edge(box.minX, box.maxY, box.minZ, box.maxX, box.maxY, box.minZ);
+        edge(box.maxX, box.maxY, box.minZ, box.maxX, box.maxY, box.maxZ);
+        edge(box.maxX, box.maxY, box.maxZ, box.minX, box.maxY, box.maxZ);
+        edge(box.minX, box.maxY, box.maxZ, box.minX, box.maxY, box.minZ);
+        edge(box.minX, box.minY, box.minZ, box.minX, box.maxY, box.minZ);
+        edge(box.maxX, box.minY, box.minZ, box.maxX, box.maxY, box.minZ);
+        edge(box.maxX, box.minY, box.maxZ, box.maxX, box.maxY, box.maxZ);
+        edge(box.minX, box.minY, box.maxZ, box.minX, box.maxY, box.maxZ);
+        org.lwjgl.opengl.GL11.glEnd();
+        org.lwjgl.opengl.GL11.glLineWidth(1.0F);
+        com.mojang.blaze3d.platform.GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        com.mojang.blaze3d.platform.GlStateManager.enableDepthTest();
+        com.mojang.blaze3d.platform.GlStateManager.enableTexture();
+        com.mojang.blaze3d.platform.GlStateManager.disableBlend();
     }
 
-    /** 沿长方体 12 条棱按步长撒粒子。 */
-    private static void box(Minecraft mc, double x0, double y0, double z0,
-                            double x1, double y1, double z1, double step) {
-        for (double x = x0; x <= x1 + 1.0E-4; x += step) {
-            spawn(mc, x, y0, z0);
-            spawn(mc, x, y0, z1);
-            spawn(mc, x, y1, z0);
-            spawn(mc, x, y1, z1);
-        }
-        for (double y = y0; y <= y1 + 1.0E-4; y += step) {
-            spawn(mc, x0, y, z0);
-            spawn(mc, x1, y, z0);
-            spawn(mc, x0, y, z1);
-            spawn(mc, x1, y, z1);
-        }
-        for (double z = z0; z <= z1 + 1.0E-4; z += step) {
-            spawn(mc, x0, y0, z);
-            spawn(mc, x1, y0, z);
-            spawn(mc, x0, y1, z);
-            spawn(mc, x1, y1, z);
-        }
+    private static void edge(double x1, double y1, double z1, double x2, double y2, double z2) {
+        org.lwjgl.opengl.GL11.glVertex3d(x1, y1, z1);
+        org.lwjgl.opengl.GL11.glVertex3d(x2, y2, z2);
     }
 
-    private static void spawn(Minecraft mc, double x, double y, double z) {
-        if (mc.level == null) {
-            return;
-        }
-        mc.level.addParticle(ParticleTypes.END_ROD, x, y, z, 0.0, 0.0, 0.0);
+    private static AABB cellBox(BlockPos pos) {
+        return new AABB(pos.getX() - 0.003, pos.getY() - 0.003, pos.getZ() - 0.003,
+                pos.getX() + 1.003, pos.getY() + 1.003, pos.getZ() + 1.003);
     }
 
     /** 游戏内常驻提示：模式说明 + 两个角点的坐标与方块/空气。 */
@@ -270,19 +285,18 @@ public final class SelectionMode {
             return;
         }
         int centerX = mc.window.getGuiScaledWidth() / 2;
-        int y = mc.window.getGuiScaledHeight() - 62;
-        net.minecraft.client.gui.GuiComponent.fill(
-                centerX - 160, y - 4, centerX + 160, y + 31, 0x66000000);
-        drawCentered(mc, "选区模式 · 中键点两个角点 · 右键确认导出",
-                centerX, y, 0xFFFFD700);
-        drawCentered(mc, "A：" + describe(mc, cornerA), centerX, y + 11, 0xFF9FE8FF);
-        drawCentered(mc, "B：" + describe(mc, cornerB), centerX, y + 21, 0xFFFFC182);
-    }
-
-    private static void drawCentered(Minecraft mc, String text,
-                                     int centerX, int y, int color) {
+        int y = mc.window.getGuiScaledHeight() - 74;
         Font font = mc.font;
-        font.drawShadow(text, centerX - font.width(text) / 2.0F, y, color);
+        net.minecraft.client.gui.GuiComponent.fill(
+                centerX - 170, y - 4, centerX + 170, y + 42, 0x66000000);
+        font.drawShadow("选区模式 · 中键点两个角点 · 右键确认导出",
+                centerX - font.width("选区模式 · 中键点两个角点 · 右键确认导出") / 2.0F, y, 0xFFFFD700);
+        String aimedLine = "指向：" + describe(mc, aimed);
+        font.drawShadow(aimedLine, centerX - font.width(aimedLine) / 2.0F, y + 11, 0xFFB8E8FF);
+        String aLine = "A：" + describe(mc, cornerA);
+        font.drawShadow(aLine, centerX - font.width(aLine) / 2.0F, y + 21, 0xFF9FE8FF);
+        String bLine = "B：" + describe(mc, cornerB);
+        font.drawShadow(bLine, centerX - font.width(bLine) / 2.0F, y + 31, 0xFFFFC182);
     }
 
     private static String describe(Minecraft mc, BlockPos pos) {

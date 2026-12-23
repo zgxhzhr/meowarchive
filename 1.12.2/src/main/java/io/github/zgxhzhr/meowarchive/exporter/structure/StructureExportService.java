@@ -68,6 +68,8 @@ public final class StructureExportService {
     private int index;
     private String current = "";
     private String message = "";
+    private String lastResult = "";
+    private long lastResultAt;
     private final List<String> failures = new ArrayList<>();
     private final List<String[]> written = new ArrayList<>();
     private int doneCount;
@@ -103,6 +105,19 @@ public final class StructureExportService {
 
     public synchronized void cancel() {
         cancelRequested = true;
+        pending.clear();
+    }
+
+    public synchronized boolean hasPending() {
+        return !pending.isEmpty();
+    }
+
+    public synchronized String lastResult() {
+        return lastResult;
+    }
+
+    public synchronized long lastResultAt() {
+        return lastResultAt;
     }
 
     /** 启动一次结构导出；返回错误信息，成功返回 null。 */
@@ -172,6 +187,26 @@ public final class StructureExportService {
         }
     }
 
+    /** 排队（按任务类型分别指定命名空间）：只给真正有该类型内容的命名空间排任务。 */
+    public synchronized void queueAfterIcons(Map<Job, ? extends Collection<String>> jobs) {
+        pending.clear();
+        if (jobs == null) {
+            return;
+        }
+        for (Map.Entry<Job, ? extends Collection<String>> entry : jobs.entrySet()) {
+            Job type = entry.getKey();
+            Collection<String> namespaces = entry.getValue();
+            if (type == null || namespaces == null) {
+                continue;
+            }
+            for (String ns : namespaces) {
+                if (ns != null && !ns.trim().isEmpty()) {
+                    pending.add(new Task(type, ns.trim()));
+                }
+            }
+        }
+    }
+
     public synchronized void tick() {
         if (!running) {
             // 图标导出还在跑就等它跑完，再接着导结构
@@ -183,6 +218,8 @@ public final class StructureExportService {
                     if (error != null) {
                         ExporterLog.LOG.warn("{}导出启动失败 {}: {}", next.job.label,
                                 next.namespace, error);
+                        lastResult = error;
+                        lastResultAt = System.currentTimeMillis();
                     }
                 }
             }
@@ -348,6 +385,9 @@ public final class StructureExportService {
         current = "";
         ids = new ArrayList<>();
         index = 0;
+        String suffix = failures.isEmpty() ? "" : "，失败 " + failures.size() + " 个";
+        lastResult = text + suffix;
+        lastResultAt = System.currentTimeMillis();
         ExporterLog.LOG.info("{}导出结束：{}，失败 {} 个，耗时 {} ms", job.label, text,
                 failures.size(), System.currentTimeMillis() - startedAt);
         for (String failure : failures) {
@@ -355,7 +395,6 @@ public final class StructureExportService {
         }
         Minecraft mc = Minecraft.getMinecraft();
         if (mc != null && mc.player != null) {
-            String suffix = failures.isEmpty() ? "" : "，失败 " + failures.size() + " 个";
             try {
                 mc.player.sendMessage(new TextComponentString(text + suffix));
             } catch (Throwable ignored) {

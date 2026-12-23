@@ -55,6 +55,8 @@ public final class SelectionExportService {
     private int sizeX;
     private int sizeY;
     private int sizeZ;
+    /** 是否把选区里的实体一起采进 structure.json。 */
+    private boolean includeEntities = true;
 
     private SelectionExportService() {
     }
@@ -85,9 +87,17 @@ public final class SelectionExportService {
     /** 启动一次选区导出；返回错误信息，成功返回 null。 */
     public synchronized String start(String rawName,
                                      int x1, int y1, int z1, int x2, int y2, int z2) {
+        return start(rawName, x1, y1, z1, x2, y2, z2, true);
+    }
+
+    /** 启动一次选区导出，可指定是否包含实体；返回错误信息，成功返回 null。 */
+    public synchronized String start(String rawName,
+                                     int x1, int y1, int z1, int x2, int y2, int z2,
+                                     boolean includeEntities) {
         if (phase != Phase.IDLE) {
             return "已有选区导出在运行";
         }
+        this.includeEntities = includeEntities;
         Minecraft mc = Minecraft.getMinecraft();
         if (mc == null || mc.theWorld == null || mc.thePlayer == null) {
             return "请先进入一个世界";
@@ -128,7 +138,7 @@ public final class SelectionExportService {
                 World world = mc.theWorld;
                 ResourceLocation id = new ResourceLocation(NAMESPACE, idPath);
                 data = StructureCapture.captureRegion(world, id, originX, originY, originZ,
-                        sizeX, sizeY, sizeZ, false);
+                        sizeX, sizeY, sizeZ, false, includeEntities);
                 phase = Phase.BUILD;
                 message = "正在烘焙模型…";
             } catch (Throwable t) {
@@ -162,7 +172,9 @@ public final class SelectionExportService {
         ImageIO.write(result.atlas, "png", dir.resolve(name + "_atlas.png").toFile());
         writeSummaryLine(snapshot, result);
         message = "选区已导出：" + snapshot.sizeX + "×" + snapshot.sizeY + "×" + snapshot.sizeZ
-                + " · " + snapshot.nonAirCount + " 方块 → " + html;
+                + " · " + snapshot.nonAirCount + " 方块"
+                + (snapshot.entities.isEmpty() ? "" : " · " + snapshot.entities.size() + " 实体")
+                + " → " + html;
         ExporterLog.LOG.info("选区导出完成：{}（{} ms）", html, System.currentTimeMillis() - startedAt);
         phase = Phase.IDLE;
         Minecraft mc = Minecraft.getMinecraft();

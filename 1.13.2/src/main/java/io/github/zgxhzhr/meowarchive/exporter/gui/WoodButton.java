@@ -4,7 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;
 
 /**
- * 木色按钮：深棕底 + 木色描边 + 白字（无阴影），可选在左侧带一个手绘复选框。
+ * 靛蓝按钮：白底 + 靛蓝描边 + 深色字（无阴影），可选在左侧带一个手绘复选框。
  */
 class WoodButton extends GuiButton {
 
@@ -36,25 +36,34 @@ class WoodButton extends GuiButton {
         if (!this.visible) {
             return;
         }
+        Minecraft mc = Minecraft.getInstance();
         boolean hovered = mouseX >= this.x && mouseY >= this.y
                 && mouseX < this.x + this.width && mouseY < this.y + this.height;
-        MeowArchiveStyle.fill(this.x, this.y, this.x + this.width, this.y + this.height,
-                hovered ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG);
-        MeowArchiveStyle.outline(this.x, this.y, this.width, this.height, MeowArchiveStyle.PANEL_BORDER);
+        int fill = hovered ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG;
+        if (this.checkBox && this.checked) {
+            fill = MeowArchiveStyle.CHECKED_BG;
+        }
+        int border = (hovered || (this.checkBox && this.checked))
+                ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER;
+        MeowArchiveStyle.box(this.x, this.y, this.width, this.height, 3, fill, border);
 
-        int color = this.enabled ? MeowArchiveStyle.TEXT_COLOR : MeowArchiveStyle.SUBTEXT_COLOR;
+        int color = this.enabled ? MeowArchiveStyle.TEXT_COLOR : MeowArchiveStyle.MUTED_COLOR;
+        if (this.checkBox && this.checked) {
+            color = MeowArchiveStyle.ACCENT;
+        }
         int textLeft = this.x;
         int textRight = this.x + this.width;
         if (this.checkBox) {
             int size = MeowArchiveStyle.checkSize();
-            MeowArchiveStyle.checkBox(this.x + 6, this.y + (this.height - size) / 2, this.checked);
-            textLeft += 6 + size + 4;
+            MeowArchiveStyle.checkBox(this.x + 5, this.y + (this.height - size) / 2, this.checked);
+            textLeft += 5 + size + 4;
         }
-        Minecraft mc = Minecraft.getInstance();
-        int textWidth = mc.fontRenderer.getStringWidth(this.displayString);
+        String label = MeowArchiveStyle.clamp(mc.fontRenderer, this.displayString,
+                Math.max(4, textRight - textLeft - 4));
+        int textWidth = mc.fontRenderer.getStringWidth(label);
         int tx = textLeft + (textRight - textLeft - textWidth) / 2;
         int ty = this.y + (this.height - 8) / 2;
-        mc.fontRenderer.drawString(this.displayString, tx, ty, color);
+        mc.fontRenderer.drawString(label, tx, ty, color);
     }
 
     @Override

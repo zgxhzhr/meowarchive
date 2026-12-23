@@ -65,6 +65,36 @@ public final class ForgeClientEvents {
                         VoidEntityCapture.INSTANCE.onLevelRendered();
                     }
                 });
+        // 选区模式的世界空间框线：在主目标 pass 之后补画指向格、角点与整体包围盒
+        event.addPass(Identifier.fromNamespaceAndPath(ModItems.MOD_ID, "selection_outline"),
+                new FramePassManager.PassDefinition() {
+                    @Override
+                    public void targets(LevelTargetBundle targets, FramePass pass) {
+                        pass.disableCulling();
+                        targets.main = pass.readsAndWrites(targets.main);
+                    }
+
+                    @Override
+                    public void executes(LevelRenderState state) {
+                        if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
+                            return;
+                        }
+                        Minecraft mc = Minecraft.getInstance();
+                        if (mc.screen != null) {
+                            return;
+                        }
+                        net.minecraft.world.phys.Vec3 cameraPos =
+                                state != null && state.cameraRenderState != null
+                                        && state.cameraRenderState.pos != null
+                                        ? state.cameraRenderState.pos
+                                        : mc.gameRenderer.getMainCamera().position();
+                        var pose = new com.mojang.blaze3d.vertex.PoseStack();
+                        var buffers = mc.renderBuffers().bufferSource();
+                        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
+                                pose, buffers, cameraPos);
+                        buffers.endBatch(net.minecraft.client.renderer.rendertype.RenderTypes.lines());
+                    }
+                });
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {

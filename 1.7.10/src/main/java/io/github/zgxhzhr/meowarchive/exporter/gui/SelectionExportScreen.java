@@ -6,24 +6,30 @@ import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.init.Blocks;
+import net.minecraft.util.AxisAlignedBB;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 选区导出确认页（1.7.10 旧架构版）：显示选区尺寸、坐标与方块数，命名后导出。
+ * 选区导出确认页：显示选区尺寸、坐标、方块数与实体数，命名后导出。
  *
  * <p>只负责确认与命名；真正的读取与烘焙走 {@link SelectionExportService}。
+ * 「包含实体」勾选可关闭时，只导出方块与方块实体，不把生物写进 structure.json。
  */
 public class SelectionExportScreen extends GuiScreen {
     /** 方块计数上限，再大就只显示面积不逐个统计。 */
     private static final long COUNT_LIMIT = 1_000_000L;
 
-    private final int[] a;
-    private final int[] b;
+    /** 1.7.10 没有 BlockPos，角点用 {x, y, z} 三元素数组保存。 */
+    private final int[] cornerA;
+    private final int[] cornerB;
     private GuiTextField nameBox;
+    private WoodButton entitiesButton;
     private String error = "";
 
     private int panelX;
@@ -44,31 +50,36 @@ public class SelectionExportScreen extends GuiScreen {
     private int nonAir = -1;
     /** 选区里的主要方块，选错位置时用来一眼发现。 */
     private String summary = "";
+    /** 选区里的实体数（不含玩家），-1 表示读取失败。 */
+    private int entityCount = -1;
+    private boolean includeEntities = true;
 
     public SelectionExportScreen(int[] a, int[] b) {
-        this.a = new int[]{a[0], a[1], a[2]};
-        this.b = new int[]{b[0], b[1], b[2]};
+        this.cornerA = a;
+        this.cornerB = b;
     }
 
     @Override
     public void initGui() {
-        minX = Math.min(a[0], b[0]);
-        minY = Math.min(a[1], b[1]);
-        minZ = Math.min(a[2], b[2]);
-        maxX = Math.max(a[0], b[0]);
-        maxY = Math.max(a[1], b[1]);
-        maxZ = Math.max(a[2], b[2]);
+        buttonList.clear();
+        minX = Math.min(cornerA[0], cornerB[0]);
+        minY = Math.min(cornerA[1], cornerB[1]);
+        minZ = Math.min(cornerA[2], cornerB[2]);
+        maxX = Math.max(cornerA[0], cornerB[0]);
+        maxY = Math.max(cornerA[1], cornerB[1]);
+        maxZ = Math.max(cornerA[2], cornerB[2]);
         sx = maxX - minX + 1;
         sy = maxY - minY + 1;
         sz = maxZ - minZ + 1;
         countBlocks();
+        countEntities();
 
-        panelW = Math.min(width - 20, 380);
-        panelH = Math.min(height - 20, 226);
+        panelW = Math.min(width - 20, 400);
+        panelH = Math.min(height - 20, 240);
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
-        nameBox = new GuiTextField(fontRendererObj, panelX + 12, panelY + 106, panelW - 24, 18);
+        nameBox = new GuiTextField(fontRendererObj, panelX + 12, panelY + 108, panelW - 24, 18);
         nameBox.setMaxStringLength(64);
         nameBox.setText("machine");
         // 打开界面就能直接改名：全部选中，输入即替换
@@ -76,32 +87,34 @@ public class SelectionExportScreen extends GuiScreen {
         nameBox.setCursorPosition(0);
         nameBox.setSelectionPos(nameBox.getText().length());
 
+        entitiesButton = new WoodButton(4, panelX + 12, panelY + 132, 176, 18,
+                entityLabel(), () -> {
+                    includeEntities = !includeEntities;
+                    if (entitiesButton != null) {
+                        entitiesButton.setChecked(includeEntities);
+                    }
+                });
+        entitiesButton.withCheckBox(includeEntities);
+        buttonList.add(entitiesButton);
+
         int gap = 8;
-        int buttonsY = panelY + panelH - 28;
+        int buttonsY = panelY + panelH - 26;
         int cancelW = 72;
         int backW = 88;
         int exportW = Math.max(88, panelW - 24 - cancelW - backW - gap * 2);
         buttonList.add(new WoodButton(1, panelX + 12, buttonsY, exportW, 20,
-                "导出选区", new Runnable() {
-            @Override
-            public void run() {
-                export();
-            }
-        }));
+                "导出选区", this::export));
         buttonList.add(new WoodButton(2, panelX + 12 + exportW + gap, buttonsY, backW, 20,
-                "重新选择", new Runnable() {
-            @Override
-            public void run() {
-                repick();
-            }
-        }));
+                "重新选择", this::repick));
         buttonList.add(new WoodButton(3, panelX + panelW - 12 - cancelW, buttonsY, cancelW, 20,
-                "取消", new Runnable() {
-            @Override
-            public void run() {
-                cancel();
-            }
-        }));
+                "取消", this::cancel));
+    }
+
+    private String entityLabel() {
+        if (entityCount < 0) {
+            return "包含实体";
+        }
+        return "包含实体（" + entityCount + "）";
     }
 
     /** 统计非空气方块：给“这块到底是不是空选区”一个直接判断。 */
@@ -111,13 +124,13 @@ public class SelectionExportScreen extends GuiScreen {
         if (volume > COUNT_LIMIT || mc.theWorld == null) {
             return;
         }
-        Map<String, Integer> names = new HashMap<>();
+        Map<String, Integer> names = new HashMap<String, Integer>();
         int count = 0;
         for (int y = minY; y <= maxY; y++) {
             for (int z = minZ; z <= maxZ; z++) {
                 for (int x = minX; x <= maxX; x++) {
                     Block block = mc.theWorld.getBlock(x, y, z);
-                    if (block == null || block == net.minecraft.init.Blocks.air) {
+                    if (block == null || block == Blocks.air) {
                         continue;
                     }
                     count++;
@@ -130,13 +143,10 @@ public class SelectionExportScreen extends GuiScreen {
         nonAir = count;
         // 列一下里面都是些什么：选错位置时（比如整块都是草）一眼就能看出来
         StringBuilder sb = new StringBuilder();
-        List<Map.Entry<String, Integer>> entries = new ArrayList<>(names.entrySet());
-        entries.sort(new java.util.Comparator<Map.Entry<String, Integer>>() {
-            @Override
-            public int compare(Map.Entry<String, Integer> left, Map.Entry<String, Integer> right) {
-                return Integer.compare(right.getValue(), left.getValue());
-            }
-        });
+        List<Map.Entry<String, Integer>> entries =
+                new java.util.ArrayList<Map.Entry<String, Integer>>(names.entrySet());
+        java.util.Collections.sort(entries,
+                (left, right) -> Integer.compare(right.getValue(), left.getValue()));
         for (int i = 0; i < entries.size() && i < 4; i++) {
             Map.Entry<String, Integer> entry = entries.get(i);
             if (sb.length() > 0) {
@@ -150,6 +160,31 @@ public class SelectionExportScreen extends GuiScreen {
         summary = sb.toString();
     }
 
+    /** 统计选区里的实体（不含玩家），用于「包含实体」旁的数量提示。 */
+    @SuppressWarnings("unchecked")
+    private void countEntities() {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.theWorld == null) {
+            return;
+        }
+        try {
+            AxisAlignedBB box = AxisAlignedBB.getBoundingBox(minX, minY, minZ,
+                    maxX + 1.0, maxY + 1.0, maxZ + 1.0);
+            List<Entity> list = mc.theWorld.getEntitiesWithinAABB(Entity.class, box);
+            int count = 0;
+            if (list != null) {
+                for (Entity entity : list) {
+                    if (entity != null && !(entity instanceof EntityPlayer)) {
+                        count++;
+                    }
+                }
+            }
+            entityCount = count;
+        } catch (Throwable ignored) {
+            entityCount = -1;
+        }
+    }
+
     private void export() {
         String name = nameBox == null ? "" : nameBox.getText().trim();
         if (name.isEmpty()) {
@@ -157,7 +192,8 @@ public class SelectionExportScreen extends GuiScreen {
             return;
         }
         String err = SelectionExportService.get().start(name,
-                a[0], a[1], a[2], b[0], b[1], b[2]);
+                cornerA[0], cornerA[1], cornerA[2], cornerB[0], cornerB[1], cornerB[2],
+                includeEntities);
         if (err != null) {
             error = err;
             return;
@@ -188,39 +224,44 @@ public class SelectionExportScreen extends GuiScreen {
                 panelX + panelW / 2, panelY + 10, MeowArchiveStyle.HEADER_COLOR);
 
         int textX = panelX + 12;
-        int y = panelY + 30;
+        int y = panelY + 28;
         fontRendererObj.drawString("尺寸：" + sx + " × " + sy + " × " + sz
-                + "（" + (long) sx * sy * sz + " 格）", textX, y, MeowArchiveStyle.TEXT_COLOR, false);
+                        + "（" + (long) sx * sy * sz + " 格）", textX, y,
+                MeowArchiveStyle.TEXT_COLOR, false);
         fontRendererObj.drawString("范围：" + minX + ", " + minY + ", " + minZ
-                + "  →  " + maxX + ", " + maxY + ", " + maxZ,
+                        + "  →  " + maxX + ", " + maxY + ", " + maxZ,
                 textX, y + 12, MeowArchiveStyle.SUBTEXT_COLOR, false);
         String count = nonAir < 0
                 ? "非空气方块：未统计（选区过大）"
                 : "非空气方块：" + nonAir + (nonAir == 0 ? "（整块选区都是空气，导出会是空的）" : "");
         fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, count, panelW - 24),
-                textX, y + 24, nonAir == 0 ? MeowArchiveStyle.DANGER : MeowArchiveStyle.SUBTEXT_COLOR, false);
-        fontRendererObj.drawString("导出后会读取当前世界里的选区区域并烘焙模型",
-                textX, y + 40, MeowArchiveStyle.SUBTEXT_COLOR, false);
-        if (!summary.isEmpty()) {
-            fontRendererObj.drawString(
-                    MeowArchiveStyle.clamp(fontRendererObj, "内容：" + summary, panelW - 24),
-                    textX, y + 52, MeowArchiveStyle.ACCENT, false);
+                textX, y + 24, nonAir == 0 ? MeowArchiveStyle.DANGER
+                        : MeowArchiveStyle.SUBTEXT_COLOR, false);
+        String entities = entityCount < 0 ? "实体：未统计" : "实体：" + entityCount + " 个";
+        if (entityCount > 0 && !includeEntities) {
+            entities += "（不包含）";
         }
-        fontRendererObj.drawString("名称", textX, panelY + 94, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        fontRendererObj.drawString(entities, textX, y + 36, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        fontRendererObj.drawString("导出后会读取当前世界里的选区区域并烘焙模型",
+                textX, y + 52, MeowArchiveStyle.SUBTEXT_COLOR, false);
+        if (!summary.isEmpty()) {
+            fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, "内容：" + summary,
+                            panelW - 24), textX, y + 64, MeowArchiveStyle.ACCENT, false);
+        }
+        fontRendererObj.drawString("名称", textX, panelY + 97, MeowArchiveStyle.SUBTEXT_COLOR, false);
         if (nameBox != null) {
             nameBox.drawTextBox();
         }
 
         if (!error.isEmpty()) {
             fontRendererObj.drawString(MeowArchiveStyle.clamp(fontRendererObj, error, panelW - 24),
-                    textX, panelY + panelH - 44, MeowArchiveStyle.DANGER, false);
+                    textX, panelY + panelH - 42, MeowArchiveStyle.DANGER, false);
         }
     }
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) {
         if (nameBox != null) {
-            // 1.7.10 的 mouseClicked 不返回是否命中，点完看焦点是否落在输入框上
             nameBox.mouseClicked(mouseX, mouseY, mouseButton);
             if (nameBox.isFocused()) {
                 return;

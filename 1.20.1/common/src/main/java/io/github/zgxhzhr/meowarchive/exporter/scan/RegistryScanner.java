@@ -405,7 +405,18 @@ public final class RegistryScanner {
         }
         return new String[]{zh, en};
     }
-    private static LanguagePair loadLanguages() {
+    private static LanguagePair languageCache;
+    private static long languageCacheAt;
+
+    /**
+     * 语言表只读一次并缓存：物品/方块/实体/效果/群系统统复用，避免每次扫描都重新解析两份 lang json。
+     * 导出运行期间语言文件不会变化，缓存失效时间取 5 分钟。
+     */
+    private static synchronized LanguagePair loadLanguages() {
+        long now = System.currentTimeMillis();
+        if (languageCache != null && now - languageCacheAt < 300_000L) {
+            return languageCache;
+        }
         LanguagePair pair = new LanguagePair();
         try {
             var rm = Minecraft.getInstance().getResourceManager();
@@ -414,6 +425,8 @@ public final class RegistryScanner {
         } catch (Throwable e) {
             ExporterLog.LOG.warn("语言表加载失败: {}", e.toString());
         }
+        languageCache = pair;
+        languageCacheAt = now;
         return pair;
     }
 

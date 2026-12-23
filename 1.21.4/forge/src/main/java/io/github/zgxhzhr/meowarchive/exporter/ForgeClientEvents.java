@@ -42,6 +42,31 @@ public final class ForgeClientEvents {
         FramePass pass = event.createPass(
                 ResourceLocation.fromNamespaceAndPath("meowarchive", "void_capture"));
         pass.executes(() -> VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL));
+
+        // 选区模式的世界空间框线：帧图最后一个 pass 结束后直接画到主目标上
+        FramePass selection = event.createPass(
+                ResourceLocation.fromNamespaceAndPath("meowarchive", "selection_outline"));
+        selection.disableCulling();
+        var main = selection.readsAndWrites(event.getBundle().main);
+        selection.executes(() -> {
+            if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
+                return;
+            }
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.screen != null) {
+                return;
+            }
+            var target = main.get();
+            if (target == null) {
+                return;
+            }
+            target.bindWrite(false);
+            var poseStack = new com.mojang.blaze3d.vertex.PoseStack();
+            var buffers = mc.renderBuffers().bufferSource();
+            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
+                    poseStack, buffers, mc.gameRenderer.getMainCamera().getPosition());
+            buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
+        });
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {

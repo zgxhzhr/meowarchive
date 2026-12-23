@@ -14,7 +14,9 @@ import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -125,6 +127,34 @@ public final class BlockEntityModelCapture {
             return out;
         }
     }
+
+    /** 录制实体的真实模型几何：直接调用实体渲染器收集模型、姿势、装备层四边形。 */
+    public static List<Quad> captureEntity(Entity entity) {
+        List<Quad> out = new ArrayList<>();
+        Minecraft mc = Minecraft.getInstance();
+        if (entity == null || mc.level == null) {
+            return out;
+        }
+        try {
+            EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
+            EntityRenderState state = dispatcher.extractEntity(entity, 0.0F);
+            state.shadowPieces.clear();
+            state.outlineColor = 0;
+            state.lightCoords = LIGHT;
+            Recorder recorder = new Recorder();
+            dispatcher.submit(state, camera(), 0.0, 0.0, 0.0, new PoseStack(), recorder);
+            return recorder.build(out);
+        } catch (Throwable t) {
+            if (ENTITY_FAILURES++ < 3) {
+                ExporterLog.LOG.info("实体模型录制失败 {}: {}", entity.getType(), t.toString());
+            } else {
+                ExporterLog.LOG.debug("实体模型录制失败 {}: {}", entity.getType(), t.toString());
+            }
+            return out;
+        }
+    }
+
+    private static int ENTITY_FAILURES;
 
     /** 录制异常的计数，只把前几次提到 info，避免整片方块实体刷屏。 */
     private static int FAILURES;

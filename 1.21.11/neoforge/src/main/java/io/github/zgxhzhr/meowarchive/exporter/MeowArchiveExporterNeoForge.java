@@ -31,6 +31,7 @@ public final class MeowArchiveExporterNeoForge {
         NeoForge.EVENT_BUS.addListener(this::clientTickPre);
         NeoForge.EVENT_BUS.addListener(this::clientTick);
         NeoForge.EVENT_BUS.addListener(this::afterLevel);
+        NeoForge.EVENT_BUS.addListener(this::afterTranslucentBlocks);
         NeoForge.EVENT_BUS.addListener(this::registerClientCommands);
     }
 
@@ -108,6 +109,25 @@ public final class MeowArchiveExporterNeoForge {
     /** 世界画面已完成、手和界面还没画：此时主帧缓冲里只有目标实体。 */
     private void afterLevel(RenderLevelStageEvent.AfterLevel event) {
         VoidEntityCapture.INSTANCE.onLevelRendered();
+    }
+
+    /** 选区模式的世界空间框线：准星指向格、已选角点与整体包围盒。 */
+    private void afterTranslucentBlocks(RenderLevelStageEvent.AfterTranslucentBlocks event) {
+        if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null) {
+            return;
+        }
+        net.minecraft.world.phys.Vec3 cameraPos =
+                event.getLevelRenderState() != null && event.getLevelRenderState().cameraRenderState != null
+                        ? event.getLevelRenderState().cameraRenderState.pos
+                        : mc.gameRenderer.getMainCamera().position();
+        var buffers = mc.renderBuffers().bufferSource();
+        io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
+                event.getPoseStack(), buffers, cameraPos);
+        buffers.endBatch(net.minecraft.client.renderer.rendertype.RenderTypes.lines());
     }
 
     private void registerGuiLayers(RegisterGuiLayersEvent event) {

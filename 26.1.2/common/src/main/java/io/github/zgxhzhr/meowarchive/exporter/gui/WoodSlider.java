@@ -3,7 +3,9 @@ package io.github.zgxhzhr.meowarchive.exporter.gui;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
 
 import java.util.function.Consumer;
@@ -12,69 +14,93 @@ import java.util.function.Function;
 /**
  * 木色滑条：上行标签+数值，下行轨道+手柄。拖动时实时回调。
  */
-class WoodSlider extends AbstractSliderButton {
+class WoodSlider extends AbstractWidget {
 
-    private final Component label;
     private final float min;
     private final float max;
     private final Function<Float, String> format;
     private final Consumer<Float> onChange;
+    private float value;
+    private boolean dragging;
 
     WoodSlider(int x, int y, int width, Component label, float min, float max, float value,
                Function<Float, String> format, Consumer<Float> onChange) {
-        super(x, y, width, 22, label, normalize(value, min, max));
-        this.label = label;
+        super(x, y, width, 20, label);
         this.min = min;
         this.max = max;
+        this.value = clamp(value);
         this.format = format;
         this.onChange = onChange;
-        updateMessage();
     }
 
-    private static double normalize(float value, float min, float max) {
-        if (max <= min) {
-            return 0.0;
+    @Override
+    public void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        Font font = Minecraft.getInstance().font;
+        graphics.text(font, getMessage(), getX(), getY(), MeowArchiveStyle.TEXT_COLOR, false);
+        String text = format.apply(value);
+        graphics.text(font, text, getX() + width - font.width(text), getY(),
+                MeowArchiveStyle.SUBTEXT_COLOR, false);
+
+        int trackY = getY() + 12;
+        int trackH = 6;
+        int trackW = width;
+        MeowArchiveStyle.box(graphics, getX(), trackY, trackW, trackH, 2,
+                MeowArchiveStyle.TRACK_BG, MeowArchiveStyle.TRACK_BORDER);
+        float t = (value - min) / (max - min);
+        int handleX = getX() + Math.round(t * (trackW - 1));
+        graphics.fill(getX() + 1, trackY + 1, handleX + 1, trackY + trackH - 1, MeowArchiveStyle.ACCENT);
+        boolean hot = isHoveredOrFocused() || dragging;
+        MeowArchiveStyle.box(graphics, handleX - 2, trackY - 2, 5, trackH + 4, 2,
+                hot ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.ACCENT,
+                MeowArchiveStyle.PRIMARY_BORDER);
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (event.button() == 0 && isMouseOver(event.x(), event.y())) {
+            dragging = true;
+            applyMouse(event.x());
+            return true;
         }
-        return Math.max(0.0, Math.min(1.0, (value - min) / (double) (max - min)));
+        return false;
     }
 
-    float current() {
-        return min + (max - min) * (float) value;
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (dragging) {
+            applyMouse(event.x());
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        dragging = false;
+        return false;
+    }
+
+    private void applyMouse(double mouseX) {
+        double t = width <= 1 ? 0.0 : (mouseX - getX()) / (width - 1.0);
+        t = Math.max(0.0, Math.min(1.0, t));
+        float next = clamp((float) (min + (max - min) * t));
+        if (next != value) {
+            value = next;
+            onChange.accept(value);
+        }
     }
 
     /** 外部（如拖动预览）更新数值时使用，只移动手柄、不触发回调。 */
     void setValueSilently(float v) {
-        value = normalize(v, min, max);
-        updateMessage();
+        value = clamp(v);
+    }
+
+    private float clamp(float v) {
+        return Math.max(min, Math.min(max, v));
     }
 
     @Override
-    protected void updateMessage() {
-        setMessage(Component.literal(format.apply(current())));
-    }
-
-    @Override
-    protected void applyValue() {
-        onChange.accept(current());
-    }
-
-    @Override
-    public void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-        Font font = Minecraft.getInstance().font;
-        int textColor = active ? MeowArchiveStyle.TEXT_COLOR : MeowArchiveStyle.SUBTEXT_COLOR;
-        graphics.text(font, label, getX(), getY(), textColor);
-        String text = format.apply(current());
-        graphics.text(font, text, getX() + width - font.width(text), getY(),
-                MeowArchiveStyle.SUBTEXT_COLOR);
-
-        int trackY = getY() + 12;
-        int trackH = 6;
-        graphics.fill(getX(), trackY, getX() + width, trackY + trackH, MeowArchiveStyle.LIST_BG);
-        graphics.outline(getX(), trackY, width, trackH, 0x558B5A2B);
-        int handleX = getX() + Math.round((float) value * (width - 1));
-        graphics.fill(getX(), trackY, handleX + 1, trackY + trackH, MeowArchiveStyle.ACCENT);
-        int handleColor = isHovered() ? 0xFFFFE082 : MeowArchiveStyle.PANEL_BORDER;
-        graphics.fill(handleX - 1, trackY - 1, handleX + 2, trackY + trackH + 1, handleColor);
-        handleCursor(graphics);
+    protected void updateWidgetNarration(NarrationElementOutput output) {
+        this.defaultButtonNarrationText(output);
     }
 }

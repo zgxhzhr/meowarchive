@@ -73,6 +73,8 @@ public final class StructureExportService {
     private Phase phase = Phase.IDLE;
     private boolean running;
     private boolean cancelRequested;
+    private String lastResult = "";
+    private long lastResultAt;
     private Job job = Job.STRUCTURE;
     private String namespace = "";
     private CompletableFuture<List<ResourceLocation>> listFuture;
@@ -112,8 +114,30 @@ public final class StructureExportService {
         return running;
     }
 
+    /** 是否还有排队的结构 / 群系 / 维度任务等待执行。 */
+    public synchronized boolean hasPending() {
+        return !pending.isEmpty();
+    }
+
+    /** 最近一次结束的结果（完成 / 中断 / 失败），供导出界面空闲时展示。 */
+    public synchronized String lastResult() {
+        return lastResult;
+    }
+
+    public synchronized long lastResultAt() {
+        return lastResultAt;
+    }
+
+    /** 中断当前任务，同时清空尚未开始的排队任务。 */
     public synchronized void cancel() {
-        cancelRequested = true;
+        boolean hadPending = !pending.isEmpty();
+        pending.clear();
+        if (running) {
+            cancelRequested = true;
+        } else if (hadPending) {
+            lastResult = "已中断排队中的结构 / 群系 / 维度导出";
+            lastResultAt = System.currentTimeMillis();
+        }
     }
 
     /** 启动一次结构导出；返回错误信息，成功返回 null。 */
@@ -172,6 +196,17 @@ public final class StructureExportService {
         }
     }
 
+    /** 按任务类型分别排队：每类只导出实际提供该内容的命名空间。 */
+    public synchronized void queueAfterIcons(
+            java.util.Map<Job, ? extends Collection<String>> jobsByType) {
+        pending.clear();
+        for (java.util.Map.Entry<Job, ? extends Collection<String>> entry : jobsByType.entrySet()) {
+            for (String ns : entry.getValue()) {
+                pending.add(new Task(entry.getKey(), ns));
+            }
+        }
+    }
+
     public synchronized void tick() {
         if (!running) {
             // 图标导出还在跑就等它跑完，再接着导结构
@@ -182,6 +217,8 @@ public final class StructureExportService {
                     if (error != null) {
                         ExporterLog.LOG.warn("{}导出启动失败 {}: {}", next.job().label,
                                 next.namespace(), error);
+                        lastResult = next.job().label + "导出无法开始：" + error;
+                        lastResultAt = System.currentTimeMillis();
                     }
                 }
             }
@@ -496,7 +533,11 @@ public final class StructureExportService {
             }
         }
         message = text;
+        String suffix = failures.isEmpty() ? "" : "，失败 " + failures.size() + " 个";
+        lastResult = text + suffix;
+        lastResultAt = System.currentTimeMillis();
         running = false;
+        cancelRequested = false;
         phase = Phase.IDLE;
         listFuture = null;
         captureFuture = null;
@@ -509,7 +550,6 @@ public final class StructureExportService {
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            String suffix = failures.isEmpty() ? "" : "，失败 " + failures.size() + " 个";
             mc.player.displayClientMessage(new TextComponent(text + suffix), false);
         }
     }

@@ -39,23 +39,30 @@ class WoodButton extends AbstractButton {
     @Override
     public void renderButton(PoseStack pose, int mouseX, int mouseY, float partialTick) {
         boolean hovered = isHoveredOrFocused();
-        MeowArchiveStyle.fill(pose, this.x, this.y, this.x + width, this.y + height,
-                hovered ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG);
-        MeowArchiveStyle.outline(pose, this.x, this.y, width, height, MeowArchiveStyle.PANEL_BORDER);
+        MeowArchiveStyle.box(pose, this.x, this.y, width, height, 3,
+                hovered ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG,
+                forceHoveredBorder(hovered));
 
         Font font = Minecraft.getInstance().font;
         int color = active ? MeowArchiveStyle.TEXT_COLOR : MeowArchiveStyle.SUBTEXT_COLOR;
+        if (checkBox && checked) {
+            color = MeowArchiveStyle.ACCENT;
+        }
         int textLeft = this.x;
         int textRight = this.x + width;
         if (checkBox) {
             int size = MeowArchiveStyle.checkSize();
-            MeowArchiveStyle.checkBox(pose, this.x + 6, this.y + (height - size) / 2, checked);
-            textLeft += 6 + size + 4;
+            MeowArchiveStyle.checkBox(pose, this.x + 5, this.y + (height - size) / 2, checked);
+            textLeft += 5 + size + 4;
         }
         int textWidth = font.width(getMessage());
         int tx = textLeft + (textRight - textLeft - textWidth) / 2;
         int ty = this.y + (height - 8) / 2;
         font.draw(pose, getMessage(), tx, ty, color);
+    }
+
+    private static int forceHoveredBorder(boolean hovered) {
+        return hovered ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER;
     }
 
     @Override

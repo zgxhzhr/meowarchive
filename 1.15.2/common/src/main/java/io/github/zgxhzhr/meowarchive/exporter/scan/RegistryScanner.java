@@ -472,7 +472,6 @@ public final class RegistryScanner {
         }
         return new String[]{zh, en};
     }
-
     /** 当前语言下的显示名原文。 */
     private static String rawDisplayName(Supplier<Component> name) {
         try {
@@ -482,10 +481,20 @@ public final class RegistryScanner {
             return "";
         }
     }
+
+    private static LanguagePair cachedLanguages;
+    private static long cachedLanguagesAt;
+
     private static LanguagePair loadLanguages() {
+        long now = System.currentTimeMillis();
+        if (cachedLanguages != null && now - cachedLanguagesAt < 60_000L) {
+            return cachedLanguages;
+        }
         LanguagePair pair = new LanguagePair();
         pair.zh = loadLanguage("zh_cn");
         pair.en = loadLanguage("en_us");
+        cachedLanguages = pair;
+        cachedLanguagesAt = now;
         return pair;
     }
 

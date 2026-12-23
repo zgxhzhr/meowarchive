@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * 木色滑条：上行标签+数值，下行轨道+手柄。拖动时实时回调。
+ * 靛蓝滑条：上行标签+数值，下行轨道+手柄。拖动时实时回调。
  */
 class WoodSlider extends AbstractSliderButton {
 
@@ -22,7 +22,7 @@ class WoodSlider extends AbstractSliderButton {
 
     WoodSlider(int x, int y, int width, Component label, float min, float max, float value,
                Function<Float, String> format, Consumer<Float> onChange) {
-        super(x, y, width, 22, label, normalize(value, min, max));
+        super(x, y, width, 20, label, normalize(value, min, max));
         this.label = label;
         this.min = min;
         this.max = max;
@@ -69,11 +69,14 @@ class WoodSlider extends AbstractSliderButton {
 
         int trackY = getY() + 12;
         int trackH = 6;
-        graphics.fill(getX(), trackY, getX() + width, trackY + trackH, MeowArchiveStyle.LIST_BG);
-        graphics.renderOutline(getX(), trackY, width, trackH, 0x558B5A2B);
+        MeowArchiveStyle.box(graphics, getX(), trackY, width, trackH, 2,
+                MeowArchiveStyle.TRACK_BG, MeowArchiveStyle.TRACK_BORDER);
         int handleX = getX() + Math.round((float) value * (width - 1));
-        graphics.fill(getX(), trackY, handleX + 1, trackY + trackH, MeowArchiveStyle.ACCENT);
-        int handleColor = isHovered() ? 0xFFFFE082 : MeowArchiveStyle.PANEL_BORDER;
-        graphics.fill(handleX - 1, trackY - 1, handleX + 2, trackY + trackH + 1, handleColor);
+        graphics.fill(getX() + 1, trackY + 1, handleX + 1, trackY + trackH - 1,
+                MeowArchiveStyle.ACCENT);
+        boolean hot = isHovered() || isFocused();
+        MeowArchiveStyle.box(graphics, handleX - 2, trackY - 2, 5, trackH + 4, 2,
+                hot ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.ACCENT,
+                MeowArchiveStyle.PRIMARY_BORDER);
     }
 }
