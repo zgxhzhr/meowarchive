@@ -108,9 +108,6 @@ public final class SelectionMode {
             end();
             return false;
         }
-        // 选区过程中右键不放置方块、中键不换物品
-        suppressUse(mc, true);
-
         boolean middle = Mouse.isButtonDown(2);
         boolean right = Mouse.isButtonDown(1);
         boolean middleEdge = middle && !wasMiddle;
@@ -118,11 +115,15 @@ public final class SelectionMode {
         wasMiddle = middle;
         wasRight = right;
 
-        // 界面打开时只保持按键抑制，不再读取点击
+        // 界面打开时恢复按键：暂停菜单里改设置会触发 options.txt 保存，
+        // 若此时按键仍处于解绑状态，会把 0 写进配置导致右键/中键永久失效。
         if (mc.currentScreen != null) {
+            suppressUse(mc, false);
             aimed = null;
             return true;
         }
+        // 选区过程中右键不放置方块、中键不换物品
+        suppressUse(mc, true);
         aimed = aimedPos(mc);
 
         if (middleEdge) {
