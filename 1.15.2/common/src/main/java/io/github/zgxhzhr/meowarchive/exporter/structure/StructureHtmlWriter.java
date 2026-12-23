@@ -29,8 +29,11 @@ public final class StructureHtmlWriter {
         result.json.addProperty("atlasImage", atlas);
         result.json.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
         String dataJson = GSON.toJson(result.json);
+        // 数据量较大时改成“二进制容器 + raw DEFLATE + base64”，页面内置解码器同步还原成同一对象
+        String packed = StructureHtmlPacker.pack(result.json);
+        String embedded = packed != null && packed.length() < dataJson.length() ? packed : dataJson;
         // 内联进 <script> 时把 </ 拆开，避免字符串里出现 </script 提前结束脚本
-        String htmlText = TEMPLATE.replace("__DATA__", dataJson.replace("</", "<\\/"));
+        String htmlText = TEMPLATE.replace("__DATA__", embedded.replace("</", "<\\/"));
         Files.write(html, htmlText.getBytes(StandardCharsets.UTF_8));
         if (jsonFile != null) {
             String pretty = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
