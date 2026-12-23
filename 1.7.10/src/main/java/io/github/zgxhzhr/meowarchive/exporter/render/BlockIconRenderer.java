@@ -131,8 +131,19 @@ public final class BlockIconRenderer {
             GL11.glTranslatef(-0.5F, -0.5F, -0.5F);
             try {
                 if (block.getRenderType() != -1) {
-                    RenderBlocks renderBlocks = new RenderBlocks(access);
-                    renderBlocks.renderBlockByRenderType(block, 0, 0, 0);
+                    // 1.7.10 的 RenderBlocks 只往 Tessellator 里加顶点，不会自己 start/draw；
+                    // 必须由调用方开一个批次并提交，否则几何从未提交到 GL，读回全透明。
+                    net.minecraft.client.renderer.Tessellator tessellator =
+                            net.minecraft.client.renderer.Tessellator.instance;
+                    tessellator.startDrawingQuads();
+                    try {
+                        RenderBlocks renderBlocks = new RenderBlocks(access);
+                        renderBlocks.renderBlockByRenderType(block, 0, 0, 0);
+                    } catch (Throwable t) {
+                        EntityIconRenderer.resetTessellator();
+                        throw t;
+                    }
+                    tessellator.draw();
                 }
             } catch (Throwable t) {
                 // 单个模组方块的渲染器出错时，至少保留方块实体部分
