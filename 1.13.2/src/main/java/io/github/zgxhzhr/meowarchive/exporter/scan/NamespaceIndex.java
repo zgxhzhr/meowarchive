@@ -106,9 +106,7 @@ public final class NamespaceIndex {
                 if (!Files.isRegularFile(root.resolve("pack.mcmeta"))) {
                     return false;
                 }
-                if (Files.isDirectory(root.resolve("assets"))) {
-                    return false;
-                }
+                // 带资源包外层的纯数据包（物品模型/贴图/语言）同样算数据包来源
                 return Files.isDirectory(root.resolve("data"));
             }
             if (!Files.isRegularFile(root)) {
@@ -137,7 +135,8 @@ public final class NamespaceIndex {
                         hasRealClass = true;
                     }
                 }
-                return hasData && !hasAssets && !hasRealClass;
+                // 纯数据包包装 jar 也可能带 assets（自定义物品模型/贴图/语言），不能因此排除
+                return hasData && !hasRealClass;
             } finally {
                 zip.close();
             }
