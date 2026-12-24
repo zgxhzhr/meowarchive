@@ -91,7 +91,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private static final float CAM_YAW = 180.0F;
     /** 虚空生成渲染实体图标时的斜视角与俯视角度，避免只看到正面。 */
     private static final float LIVE_RENDER_YAW_DEG = 40.0F;
-    private static final float LIVE_RENDER_PITCH_DEG = -20.0F;
+    private static final float LIVE_RENDER_PITCH_DEG = 20.0F;
     /** 水平偏角：绕实体转一点，避免完全正对，侧面细节更清楚。 */
     private static final double CAM_YAW_OFFSET_DEG = 25.0;
     /** 俯视角度：镜头抬高一点，能看到顶面细节。 */

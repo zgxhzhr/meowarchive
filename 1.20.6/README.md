@@ -7,10 +7,13 @@ Mozilla Public License 2.0（MPL-2.0）。
 ## 功能
 
 - 物品 / 方块（BlockItem）图标：32×32、128×128，GUI 内真实渲染
-- 实体图标：128×128 离屏渲染，失败/空白会标记
-- 技术性实体（中英文名都缺失，如内部辅助实体）直接跳过，不写入 JSON
+- 实体图标：默认「虚空生成」渲染（在专用虚空维度真实生成实体，等客户端同步后用单实体渲染逻辑出图，采用斜俯视角），可切换为离屏渲染；失败/空白会标记
+- 虚空生成会临时移动玩家并在结束后还原；对拒绝原版朝向字段的实体自动回退默认视角
+- 无名字且分类为 MISC 的技术性实体固定跳过，不写入 JSON（不提供界面开关）
 - BUFF / DEBUFF 图标：直接读取 `textures/mob_effect/<id>.png` 原图，NEAREST 放大，并校验颜色数
 - 物品 `<ns>/<ns>_items.json`、实体 `<ns>/<ns>_entities.json` 为每行一条的 JSON
+- 物品 / 方块变体：从创造物品栏抓取真实 ItemStack 并按 NBT / 组件去重，每个变体一行 JSONL；`registerName` 可直接用于 `/give`
+- 结构 / 群系 / 维度：导出定义、结构与地形切片并生成独立 3D 预览 HTML；失败条目写入对应 JSONL 占位行（1.7.10~1.13.2 群系/维度切片按特征合成，1.14.4+ 为真实地表切片）
 - 效果 `<ns>/<ns>_effects.json` 为缩进的 JSON 数组，字段见 `docs/export-json.md`
 - 流体 `<ns>/<ns>_fluids.json` 为本仓库扩展：只导 source 流体；主图标与小图标同源：静止贴图优先（自动取动画首帧），缺失时退回桶物品；大图标按源纹理原生尺寸渲染；平面图标另存 `IconStill`；药水等带数据组件的流体按变体各出一行，`variant` 记录组件 SNBT
 - 配方 `<ns>/<ns>_recipes.json`（JSONL）与 `<ns>/<ns>_guis.json`（GUI 底图与变体）：需要配套的 JEI 构建，详见「配方导出」
@@ -35,6 +38,14 @@ Mozilla Public License 2.0（MPL-2.0）。
 | 只导出图标 | 只写 `<namespace>/icons` PNG，不写 JSON |
 | 导出单个图标 | 打开条目搜索列表，选一个物品/实体/效果/流体，只导它的图 |
 
+### 结构、群系与维度
+
+- 导出界面右侧可勾选「结构」「群系」「维度」；它们在图标 / JSON 导出后接着执行，进度与失败明细独立显示。
+- 结构：导出世界生成结构、裸模板、拼图结构与追加部件，生成 `structures/<path>.html` 三维预览；超过体积 / 高度上限或依赖条件不满足的条目写入 `<ns>_structures.jsonl` 占位行。
+- 群系：优先扫描三个原版镜像维度，再扫描真实原版维度（可发现 Lithostitched 等按维度注入的模组群系）和模组维度；切片取 2×2 区块真实地形。找不到群系位置或采样维度没有地表时只导出定义与色卡元数据，并在 `meta.terrain` 说明原因。
+- 维度：直接使用真实维度生成 2×2 区块地形切片，并导出定义与维度类型元数据。
+- 1.7.10~1.13.2 没有数据驱动群系/维度定义，地形切片按群系表层方块或维度特征合成。
+
 ### 输出
 
 默认在 `.minecraft/meowarchive-export/`，可在 `config/meowarchive.json` 改 `outputDir`。
@@ -52,6 +63,12 @@ meowarchive-export/
    ├─ <namespace>_recipes.json   配方，每行一条 JSON（仅在配方导出时生成）
    ├─ <namespace>_guis.json      GUI 底图与画面变体（仅在配方导出时生成）
    ├─ <namespace>_animated-report.txt  配方底图动图判定明细
+   ├─ <namespace>_structures.jsonl 结构，每行一条 JSON
+   ├─ <namespace>_biomes.jsonl     群系，每行一条 JSON
+   ├─ <namespace>_dimensions.jsonl 维度，每行一条 JSON
+   ├─ structures/                 结构模型 JSON、3D 预览 HTML 与图集
+   ├─ biomes/                     群系 JSON、地形预览 HTML 与图集
+   ├─ dimensions/                 维度 JSON、地形预览 HTML 与图集
    ├─ preview.html               单文件预览页，图标内嵌
    ├─ <namespace>_recipes_preview.html  配方预览页
    ├─ icons/<path>_32.png
@@ -88,6 +105,7 @@ meowarchive-export/
 | `sizes` | 图标尺寸列表，缺省 `[32, 128]` |
 | `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
 | `effectNeutral` | 状态效果导出名，默认 `BUFF` |
+| `entityRenderMode` | 实体图标渲染方式：默认虚空生成（旧版本配置值为 `void`，新版本为 `capture`）；`offscreen` 为离屏渲染 |
 | `embedIcons` | 是否把图标内嵌进 JSON 与预览页，默认 `true`（当前版本固定内嵌；动图始终导出，有动图的物品只输出动图） |
 | `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
 | `autoConfirm` | 自动确认启动提示，默认 `true` |
@@ -164,6 +182,8 @@ docs/         JSON 字段说明与配方导出设计
 - 实体渲染器如果依赖乘客、坐骑、特殊 AI 状态，可能渲染不出来，会在数据里标记。
 - 物品、实体按注册名命名空间归属：附属模组复用前置注册项、往前置物品添加创造栏变体或改写前置实体实现时，导出器无法识别内容实际由哪个模组提供，这些条目会归入前置模组目录。
 - 结构按 `worldgen/structure` 注册名归属：附属模组通过数据包覆盖或 mixin 替换/改造前置结构时，结构仍归在前置模组下，不会出现在附属模组导出目录；依赖可选模组或运行时条件才注入的结构，条件不满足时不会展开，只写入占位行。
+- 群系按群系源采样位置切片：只靠运行时事件动态替换、且当前世界群系源里不存在的群系，以及使用自定义生成器但当前没有地表的维度（如虚空或迷宫未初始化）里的群系，只能导出定义与色卡元数据，并在 `meta.terrain` 说明原因。
+- 为发现按维度注入的群系和稀有群系，导出器会扫描真实原版维度并可能在其采样点生成少量 2×2 区块。
 - 结构导出有体积与高度保护上限（当前约 3200 万方块、384 格高）；超过上限的结构会跳过并写入占位行。
 - 物品默认条目是不带额外组件 / NBT 的默认 ItemStack；组件 / NBT 变体只从创造物品栏抓取，行间只靠 `registerName` 后缀区分，不额外写组件字段。
 - 配方导出需要配套 JEI；它不参与 job 文件与自动导出，只能从界面或 `jei_export.txt` 触发。附魔暂不导出。

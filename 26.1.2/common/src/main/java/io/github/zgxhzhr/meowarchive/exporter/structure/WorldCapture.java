@@ -58,6 +58,14 @@ public final class WorldCapture {
     /** 找群系位置：以 0 为中心按 quart 坐标扫描，步长 8 格、半径 1024 格。 */
     private static final int SCAN_RADIUS = 1024;
     private static final int SCAN_STEP = 8;
+    /** 稀有群系补扫：更大范围、更粗步长（quart 坐标），只在常规扫描没找到时启用。 */
+    private static final int WIDE_SCAN_RADIUS = 8192;
+    private static final int WIDE_SCAN_STEP = 16;
+    /** 群系切片为空时回退尝试的块坐标（相对于原点），用于自定义生成器的稀疏地形。 */
+    private static final int[][] EMPTY_SLICE_RETRY_SPOTS = {
+            {0, 0}, {256, 0}, {-256, 0}, {0, 256}, {0, -256},
+            {512, 512}, {-512, 512}, {512, -512}, {-512, -512}
+    };
     /** 维度切片的固定兜底取样点（块坐标），选点失败时用它。 */
     private static final int DIMENSION_SAMPLE_X = 0;
     private static final int DIMENSION_SAMPLE_Z = 0;
@@ -79,6 +87,7 @@ public final class WorldCapture {
     private static final Map<Identifier, Spot> SPOTS = new HashMap<>();
     /** 已扫描过的采样维度。 */
     private static final Set<Identifier> SCANNED = new HashSet<>();
+    private static final Set<Identifier> WIDE_SCANNED = new HashSet<>();
 
     private record Spot(ResourceKey<Level> dimension, int x, int z) {
     }
@@ -140,7 +149,14 @@ public final class WorldCapture {
             if (level == null) {
                 throw new IllegalStateException("采样维度不可用：" + spot.dimension().identifier());
             }
-            data = slice(level, id, new BlockPos(spot.x(), 0, spot.z()));
+            StructureData sampled = sliceBiomeWithFallback(level, id, spot.x(), spot.z());
+            if (sampled == null) {
+                data = empty(id);
+                meta.addProperty("terrain", "采样维度没有可读取的地表（可能是虚空或自定义生成器）");
+                ExporterLog.LOG.info("群系 {}：采样维度无地表，只导出元数据", id);
+            } else {
+                data = sampled;
+            }
         }
         ServerLevel sampleLevel = spot == null ? server.overworld()
                 : server.getLevel(spot.dimension());
@@ -252,6 +268,18 @@ public final class WorldCapture {
                 return found;
             }
         }
+        // 常规范围没找到时，对原版三维度做一次大范围粗步长补扫，覆盖稀有群系
+        for (ResourceKey<Level> key : wideSampleDimensions()) {
+            ServerLevel level = server.getLevel(key);
+            if (level == null) {
+                continue;
+            }
+            scanWide(level);
+            Spot found = SPOTS.get(biome);
+            if (found != null) {
+                return found;
+            }
+        }
         return null;
     }
 
@@ -261,6 +289,11 @@ public final class WorldCapture {
      */
     private static List<ResourceKey<Level>> sampleDimensions(MinecraftServer server) {
         List<ResourceKey<Level>> keys = new ArrayList<>(List.of(TERRAIN, TERRAIN_NETHER, TERRAIN_END));
+        // 真实原版维度排在镜像之后：用于发现按维度注入群系的模组（如 Lithostitched），
+        // 常规镜像能扫到的群系仍优先用镜像。
+        keys.add(OVERWORLD);
+        keys.add(NETHER);
+        keys.add(END);
         try {
             for (Identifier id : server.registryAccess()
                     .lookupOrThrow(Registries.LEVEL_STEM).keySet()) {
@@ -281,8 +314,18 @@ public final class WorldCapture {
 
     /** 扫一遍该采样维度的多噪声采样器，记录每个群系第一次出现的位置。 */
     private static void scan(ServerLevel level) {
+        scan(level, SCAN_RADIUS, SCAN_STEP, SCANNED, "地形采样");
+    }
+
+    /** 大范围粗步长补扫，只用来找常规扫描漏掉的稀有群系。 */
+    private static void scanWide(ServerLevel level) {
+        scan(level, WIDE_SCAN_RADIUS, WIDE_SCAN_STEP, WIDE_SCANNED, "地形补扫");
+    }
+
+    private static void scan(ServerLevel level, int radius, int step,
+                             Set<Identifier> scanned, String label) {
         Identifier dimensionId = level.dimension().identifier();
-        if (!SCANNED.add(dimensionId)) {
+        if (!scanned.add(dimensionId)) {
             return;
         }
         long startedAt = System.currentTimeMillis();
@@ -292,8 +335,8 @@ public final class WorldCapture {
         int found = 0;
         // 用 quart 坐标采样：正好是群系噪声的分辨率，和区块生成用的是同一套
         try {
-            for (int qx = -SCAN_RADIUS; qx <= SCAN_RADIUS; qx += SCAN_STEP) {
-                for (int qz = -SCAN_RADIUS; qz <= SCAN_RADIUS; qz += SCAN_STEP) {
+            for (int qx = -radius; qx <= radius; qx += step) {
+                for (int qz = -radius; qz <= radius; qz += step) {
                     Holder<Biome> holder = source.getNoiseBiome(qx, 16, qz, sampler);
                     ResourceKey<Biome> key = holder.unwrapKey().orElse(null);
                     if (key == null) {
@@ -309,8 +352,42 @@ public final class WorldCapture {
             // 个别模组群系源不支持噪声采样，退回只导元数据
             ExporterLog.LOG.warn("地形采样失败 {}: {}", dimensionId, t.toString());
         }
-        ExporterLog.LOG.info("地形采样：{} 扫到 {} 个群系，耗时 {} ms", dimensionId, found,
+        ExporterLog.LOG.info("{}：{} 扫到 {} 个群系，耗时 {} ms", label, dimensionId, found,
                 System.currentTimeMillis() - startedAt);
+    }
+
+    /** 大范围补扫只覆盖原版三维度的镜像与真实维度，避免对模组维度做高成本广域采样。 */
+    private static List<ResourceKey<Level>> wideSampleDimensions() {
+        List<ResourceKey<Level>> keys = new ArrayList<>();
+        keys.add(TERRAIN);
+        keys.add(TERRAIN_NETHER);
+        keys.add(TERRAIN_END);
+        keys.add(OVERWORLD);
+        keys.add(NETHER);
+        keys.add(END);
+        return keys;
+    }
+
+    /** 首点为空时在原点附近重试；仍为空则返回 null（由调用方标记为仅元数据）。 */
+    private static StructureData sliceBiomeWithFallback(ServerLevel level, Identifier id, int x, int z) {
+        StructureData data = slice(level, id, new BlockPos(x, 0, z));
+        if (data.nonAirCount > 0) {
+            return data;
+        }
+        for (int[] retry : EMPTY_SLICE_RETRY_SPOTS) {
+            if (retry[0] == x && retry[1] == z) {
+                continue;
+            }
+            try {
+                StructureData retryData = slice(level, id, new BlockPos(retry[0], 0, retry[1]));
+                if (retryData.nonAirCount > 0) {
+                    return retryData;
+                }
+            } catch (Throwable ignored) {
+                // 自定义生成器个别位置可能失败，继续尝试下一个候选点
+            }
+        }
+        return null;
     }
 
     /** 在指定位置生成 2×2 区块，截取地表上下的一段读成结构数据。 */

@@ -595,7 +595,7 @@ public final class EntityIconRenderer {
             pushedModelView = true;
             GlStateManager.translatef(tx, ty, 0.0F);
             if (pitch != 0.0F) {
-                // 绕 X 轴俯仰，正值为从下往上看
+                // 绕 X 轴俯仰，正值为从上往下看（俯视），负值为从下往上看（仰视）
                 GlStateManager.rotatef(pitch, 1.0F, 0.0F, 0.0F);
             }
             // 投影已经是 y 向上，读取像素时又做了一次行翻转；原版 LivingEntityRenderer

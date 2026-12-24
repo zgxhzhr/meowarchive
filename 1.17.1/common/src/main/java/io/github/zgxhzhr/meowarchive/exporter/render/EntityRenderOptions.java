@@ -8,7 +8,7 @@ public final class EntityRenderOptions {
     public Float yaw;
     /** 头部朝向；null 表示跟随身体（与 yaw 相同）。 */
     public Float headYaw;
-    /** 俯仰角度，正值为从下往上看。 */
+    /** 俯仰角度，正值为从上往下看（俯视），负值为从下往上看（仰视）。 */
     public float pitch = 0.0F;
     /** 缩放倍率，1 为自动构图后的原始比例。 */
     public float zoom = 1.0F;
