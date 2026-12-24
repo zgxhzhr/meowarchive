@@ -348,9 +348,15 @@ public final class StructureHtmlWriter {
 
             const meshes = [];
             for (let i = 0; i < DATA.states.length; i++) {
-              const mesh = makeMesh(DATA.states[i].q, instances[i]);
-              mesh.translucent = !!DATA.states[i].translucent;
+              const st = DATA.states[i];
+              const mesh = makeMesh(st.q, instances[i]);
+              mesh.translucent = false;
               meshes.push(mesh);
+              if (st.qAlpha && st.qAlpha.length) {
+                const alphaMesh = makeMesh(st.qAlpha, instances[i]);
+                alphaMesh.translucent = true;
+                meshes.push(alphaMesh);
+              }
             }
             // 方块实体单独录到的几何：坐标已是结构绝对坐标，一份实例固定在原点
             const extraMeshes = [];

@@ -482,6 +482,8 @@ public final class StructureModelBuilder {
         private final List<List<Quad>> stateQuads = new ArrayList<>();
         private final List<Quad> extraQuads = new ArrayList<>();
         private final Set<Integer> hiddenCells = new HashSet<>();
+        private final Set<Integer> fluidStateIndices = new HashSet<>();
+        private final Map<String, Integer> fluidSpriteCache = new HashMap<>();
         private final JsonArray statesJson = new JsonArray();
         private int stateIndex;
         private Pending pending;
@@ -498,8 +500,8 @@ public final class StructureModelBuilder {
             }
             if (worldOrigin != null) {
                 captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
-                appendLiveEntityModels(data, worldOrigin, atlas, extraQuads);
             }
+            appendLiveEntityModels(data, worldOrigin, atlas, extraQuads);
         }
 
         /** 推进一帧；还在等异步图标时返回 null，构建完成返回结果。 */
@@ -588,7 +590,9 @@ public final class StructureModelBuilder {
                 // 编一个假外形只会多出一堆方块壳
                 return null;
             }
-            if (appendFluidCube(quads, state, atlas)) {
+            if (!state.getFluidState().isEmpty()) {
+                // 纯流体方块改为逐格生成：只有真实高度、按邻格剔除内部面
+                fluidStateIndices.add(stateIndex);
                 return null;
             }
             Pending job = new Pending(state, stateTags.get(stateIndex), quads, particleSprite(model));
@@ -598,6 +602,105 @@ public final class StructureModelBuilder {
                 startCube(job);
             }
             return job;
+        }
+
+        /** 逐格生成纯流体几何：按自身液量高度，按同种流体邻格剔除内部面，放进绝对坐标通道。 */
+        private void appendFluidCells() {
+            if (fluidStateIndices.isEmpty()) {
+                return;
+            }
+            for (int cell = 0; cell < data.cells.length; cell++) {
+                int si = data.cells[cell];
+                if (si < 0 || !fluidStateIndices.contains(si)) {
+                    continue;
+                }
+                int x = cell % data.sizeX;
+                int z = (cell / data.sizeX) % data.sizeZ;
+                int y = cell / (data.sizeX * data.sizeZ);
+                BlockState state = data.states.get(si);
+                FluidState fluidState = state.getFluidState();
+                if (fluidState.isEmpty()) {
+                    continue;
+                }
+                Fluid fluid = fluidState.getType();
+                int tint = Services.PLATFORM.fluidTint(fluid);
+                if ((tint & 0xFFFFFF) == 0xFFFFFF) {
+                    tint = -1;
+                }
+                if (fluid.isSame(Fluids.WATER) && tint < 0) {
+                    tint = 0xFF3F76E4;
+                }
+                Identifier still = Services.PLATFORM.fluidStillTexture(fluid);
+                if (still == null) {
+                    still = Identifier.fromNamespaceAndPath(
+                            BuiltInRegistries.FLUID.getKey(fluid).getNamespace(),
+                            "block/" + BuiltInRegistries.FLUID.getKey(fluid).getPath() + "_still");
+                }
+                Identifier sideTexture = fluidState.isSource() ? still
+                        : Services.PLATFORM.fluidFlowingTexture(fluid);
+                if (sideTexture == null) {
+                    sideTexture = still;
+                }
+                int topSprite = fluidSprite(still, tint);
+                int sideSprite = fluidSprite(sideTexture, tint);
+                if (topSprite < 0 || sideSprite < 0) {
+                    continue;
+                }
+                float height = Math.max(1.0F / 16.0F, Math.min(1.0F, fluidState.getOwnHeight()));
+                boolean above = sameFluidCell(x, y + 1, z, fluid);
+                boolean below = sameFluidCell(x, y - 1, z, fluid);
+                if (!above) {
+                    appendFluidFace(extraQuads, 0, x, y, z, height, topSprite, 0.0F, 1.0F);
+                }
+                if (!below) {
+                    appendFluidFace(extraQuads, 1, x, y, z, height, sideSprite, 0.0F, 1.0F);
+                }
+                if (!sameFluidCell(x + 1, y, z, fluid)) {
+                    appendFluidFace(extraQuads, 4, x, y, z, height, sideSprite, 1.0F - height, 1.0F);
+                }
+                if (!sameFluidCell(x - 1, y, z, fluid)) {
+                    appendFluidFace(extraQuads, 5, x, y, z, height, sideSprite, 1.0F - height, 1.0F);
+                }
+                if (!sameFluidCell(x, y, z + 1, fluid)) {
+                    appendFluidFace(extraQuads, 2, x, y, z, height, sideSprite, 1.0F - height, 1.0F);
+                }
+                if (!sameFluidCell(x, y, z - 1, fluid)) {
+                    appendFluidFace(extraQuads, 3, x, y, z, height, sideSprite, 1.0F - height, 1.0F);
+                }
+            }
+        }
+
+        private int fluidSprite(Identifier texture, int tint) {
+            String key = texture + "|" + tint;
+            Integer cached = fluidSpriteCache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            BufferedImage image;
+            try {
+                image = FluidIconRenderer.loadStillIcon(texture, tint, 16);
+            } catch (Throwable t) {
+                image = null;
+            }
+            if (image == null) {
+                fluidSpriteCache.put(key, -1);
+                return -1;
+            }
+            int index = atlas.add(image);
+            fluidSpriteCache.put(key, index);
+            return index;
+        }
+
+        private boolean sameFluidCell(int x, int y, int z, Fluid fluid) {
+            if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) {
+                return false;
+            }
+            int si = data.cells[data.index(x, y, z)];
+            if (si < 0 || si >= data.states.size()) {
+                return false;
+            }
+            FluidState other = data.states.get(si).getFluidState();
+            return !other.isEmpty() && other.getType().isSame(fluid);
         }
 
         private void finishState(BlockState state, List<Quad> quads) {
@@ -683,6 +786,7 @@ public final class StructureModelBuilder {
             if (worldOrigin != null) {
                 captureWorldModels(mc, data, worldOrigin, atlas, stateQuads, extraQuads, hiddenCells);
             }
+            appendFluidCells();
 
             BufferedImage atlasImage = packAtlas(atlas.sprites);
             ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
@@ -692,20 +796,22 @@ public final class StructureModelBuilder {
             // 图集排好之后才知道每张 sprite 的格子位置，这时再把 UV 换算成图集坐标
             for (int i = 0; i < stateQuads.size(); i++) {
                 JsonArray quadsJson = new JsonArray();
+                JsonArray alphaJson = new JsonArray();
                 for (Quad quad : stateQuads.get(i)) {
                     Sprite sprite = atlas.sprites.get(quad.sprite);
-                    for (int v = 0; v < 4; v++) {
-                        quadsJson.add(round(quad.xyz[v * 3]));
-                        quadsJson.add(round(quad.xyz[v * 3 + 1]));
-                        quadsJson.add(round(quad.xyz[v * 3 + 2]));
-                        quadsJson.add(round((sprite.x + quad.uv[v * 2] * sprite.w) / atlasImage.getWidth()));
-                        quadsJson.add(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h) / atlasImage.getHeight()));
+                    if (sprite == null) {
+                        continue;
                     }
-                    quadsJson.add(round(quad.r));
-                    quadsJson.add(round(quad.g));
-                    quadsJson.add(round(quad.b));
+                    if (sprite.semiTransparent) {
+                        appendQuadJson(alphaJson, quad, sprite, atlasImage);
+                    } else {
+                        appendQuadJson(quadsJson, quad, sprite, atlasImage);
+                    }
                 }
                 statesJson.get(i).getAsJsonObject().add("q", quadsJson);
+                if (!alphaJson.isEmpty()) {
+                    statesJson.get(i).getAsJsonObject().add("qAlpha", alphaJson);
+                }
             }
 
             // 真实方块实体几何：绝对坐标，前端只画一份；按贴图是否半透明分两个通道
@@ -888,6 +994,19 @@ public final class StructureModelBuilder {
                 captured, empty, data.blockEntities.size(), out.size());
     }
 
+    private static void appendQuadJson(JsonArray out, Quad quad, Sprite sprite, BufferedImage atlasImage) {
+        for (int v = 0; v < 4; v++) {
+            out.add(round(quad.xyz[v * 3]));
+            out.add(round(quad.xyz[v * 3 + 1]));
+            out.add(round(quad.xyz[v * 3 + 2]));
+            out.add(round((sprite.x + quad.uv[v * 2] * sprite.w) / atlasImage.getWidth()));
+            out.add(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h) / atlasImage.getHeight()));
+        }
+        out.add(round(quad.r));
+        out.add(round(quad.g));
+        out.add(round(quad.b));
+    }
+
     /**
      * 选区导出时把选区内实体真实还原进预览：按服务端保存的实体 NBT 复原实体，
      * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
@@ -901,20 +1020,23 @@ public final class StructureModelBuilder {
         if (level == null) {
             return;
         }
-        AABB area = new AABB(origin.getX(), origin.getY(), origin.getZ(),
-                origin.getX() + data.sizeX, origin.getY() + data.sizeY, origin.getZ() + data.sizeZ);
-        List<Entity> live = level.getEntities((Entity) null, area,
-                e -> !(e instanceof Player));
+        List<Entity> live = new ArrayList<>();
+        if (origin != null) {
+            AABB area = new AABB(origin.getX(), origin.getY(), origin.getZ(),
+                    origin.getX() + data.sizeX, origin.getY() + data.sizeY, origin.getZ() + data.sizeZ);
+            live = level.getEntities((Entity) null, area,
+                    e -> !(e instanceof Player));
+        }
         boolean[] claimed = new boolean[live.size()];
         int rendered = 0;
         int failed = 0;
         for (StructureData.EntitySnap snap : data.entities) {
-            double wx = origin.getX() + snap.x;
-            double wy = origin.getY() + snap.y;
-            double wz = origin.getZ() + snap.z;
+            double wx = (origin == null ? 0.0 : origin.getX()) + snap.x;
+            double wy = (origin == null ? 0.0 : origin.getY()) + snap.y;
+            double wz = (origin == null ? 0.0 : origin.getZ()) + snap.z;
             int best = -1;
             double bestDist = 9.0;
-            for (int i = 0; i < live.size(); i++) {
+            for (int i = 0; origin != null && i < live.size(); i++) {
                 if (claimed[i]) {
                     continue;
                 }
@@ -989,7 +1111,7 @@ public final class StructureModelBuilder {
             rendered++;
         }
         if (rendered > 0 || failed > 0) {
-            ExporterLog.LOG.info("选区实体预览：{} 个实体录制成功，{} 个失败", rendered, failed);
+            ExporterLog.LOG.info("结构实体预览：{} 个实体录制成功，{} 个失败", rendered, failed);
         }
     }
 
@@ -1493,6 +1615,27 @@ public final class StructureModelBuilder {
      * 水在原版里是靠群系水色染出来的，直接拿粒子图标就是这个灰白样子。
      * 这里跟单方块导出走同一套逻辑：流体静止贴图首帧 + 流体色（水退回群系水色）。
      */
+    /** 流体单面：顶/底面整面映射，侧面 v 段按液面高度裁剪。 */
+    private static void appendFluidFace(List<Quad> out, int faceIndex, int bx, int by, int bz,
+                                        float height, int spriteIndex, float vTop, float vBottom) {
+        Quad quad = new Quad();
+        float[][] face = CUBE_FACES[faceIndex];
+        for (int v = 0; v < 4; v++) {
+            quad.xyz[v * 3] = bx + face[v][0];
+            float fy = face[v][1];
+            quad.xyz[v * 3 + 1] = by + (fy > 0.5F ? height : 0.0F);
+            quad.xyz[v * 3 + 2] = bz + face[v][2];
+            quad.uv[v * 2] = face[v][3];
+            quad.uv[v * 2 + 1] = fy > 0.5F ? vTop : vBottom;
+        }
+        float shade = CUBE_SHADES[faceIndex];
+        quad.r = shade;
+        quad.g = shade;
+        quad.b = shade;
+        quad.sprite = spriteIndex;
+        out.add(quad);
+    }
+
     private static boolean appendFluidCube(List<Quad> out, BlockState state, Atlas atlas) {
         FluidState fluidState;
         try {
