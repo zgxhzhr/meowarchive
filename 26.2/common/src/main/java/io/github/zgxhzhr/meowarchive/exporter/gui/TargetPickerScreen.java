@@ -14,7 +14,6 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.SpawnEggItem;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -361,6 +360,69 @@ public final class TargetPickerScreen extends Screen {
         }
     }
 
+    private final Map<Object, PreviewTexture> entityTextures = new java.util.HashMap<>();
+    private final Set<Object> pendingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<Object> missingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Map<Object, java.awt.image.BufferedImage> readyEntityImages =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private PreviewTexture entityTexture(Target target) {
+        Object key = target.entityType;
+        if (key == null) {
+            return null;
+        }
+        java.awt.image.BufferedImage ready = readyEntityImages.remove(key);
+        if (ready != null) {
+            PreviewTexture created = new PreviewTexture();
+            created.update(ready);
+            PreviewTexture old = entityTextures.put(key, created);
+            if (old != null) {
+                old.close();
+            }
+        }
+        PreviewTexture cached = entityTextures.get(key);
+        if (cached != null || missingEntityTextures.contains(key)
+                || pendingEntityTextures.contains(key)) {
+            return cached;
+        }
+        pendingEntityTextures.add(key);
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            net.minecraft.world.entity.Entity entity = mc.level == null || target.entityType == null
+                    ? null
+                    : target.entityType.create(mc.level,
+                            net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            if (entity == null) {
+                pendingEntityTextures.remove(key);
+                missingEntityTextures.add(key);
+                return null;
+            }
+            io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer.renderAsync(
+                    entity, 16,
+                    new io.github.zgxhzhr.meowarchive.exporter.render.EntityRenderOptions(),
+                    image -> {
+                        pendingEntityTextures.remove(key);
+                        if (image == null || image.getWidth() <= 0) {
+                            missingEntityTextures.add(key);
+                        } else {
+                            readyEntityImages.put(key, image);
+                        }
+                    });
+        } catch (Throwable t) {
+            pendingEntityTextures.remove(key);
+            missingEntityTextures.add(key);
+        }
+        return null;
+    }
+
+    private boolean drawEntityTexture(GuiGraphicsExtractor graphics, Target target, int x, int y) {
+        PreviewTexture tex = entityTexture(target);
+        if (tex == null || !tex.ready()) {
+            return false;
+        }
+        graphics.blit(tex.id(), x, y, x + 16, y + 16, 0.0F, 1.0F, 0.0F, 1.0F);
+        return true;
+    }
+
     private final Map<String, PreviewTexture> fluidTextures = new java.util.HashMap<>();
     private final Set<String> missingFluidTextures = new java.util.HashSet<>();
 
@@ -391,7 +453,7 @@ public final class TargetPickerScreen extends Screen {
         }
     }
 
-    private void closeFluidTextures() {
+    private void closePreviewTextures() {
         for (PreviewTexture tex : fluidTextures.values()) {
             try {
                 tex.close();
@@ -400,6 +462,16 @@ public final class TargetPickerScreen extends Screen {
         }
         fluidTextures.clear();
         missingFluidTextures.clear();
+        for (PreviewTexture tex : entityTextures.values()) {
+            try {
+                tex.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        entityTextures.clear();
+        pendingEntityTextures.clear();
+        missingEntityTextures.clear();
+        readyEntityImages.clear();
     }
 
     private boolean drawFluidTexture(GuiGraphicsExtractor graphics, Target target, int x, int y) {
@@ -431,16 +503,13 @@ public final class TargetPickerScreen extends Screen {
             case EFFECT -> graphics.fill(x + 1, y + 1, x + 15, y + 15,
                     0xFF000000 | (target.color & 0xFFFFFF));
             default -> {
-                ItemStack egg = SpawnEggItem.byId(target.entityType)
-                        .map(h -> new ItemStack(h.value())).orElse(null);
-                if (egg != null) {
-                    graphics.item(egg, x, y);
-                } else {
-                    graphics.fill(x + 1, y + 1, x + 15, y + 15, 0xFF1F4040);
-                    String letter = target.id.getPath().isEmpty() ? "?"
-                            : target.id.getPath().substring(0, 1).toUpperCase(Locale.ROOT);
-                    graphics.text(font, letter, x + 5, y + 4, 0xFF66E0E0, false);
+                if (drawEntityTexture(graphics, target, x, y)) {
+                    return;
                 }
+                graphics.fill(x + 1, y + 1, x + 15, y + 15, 0xFF1F4040);
+                String letter = target.id.getPath().isEmpty() ? "?"
+                        : target.id.getPath().substring(0, 1).toUpperCase(Locale.ROOT);
+                graphics.text(font, letter, x + 5, y + 4, 0xFF66E0E0, false);
             }
         }
     }
@@ -504,13 +573,13 @@ public final class TargetPickerScreen extends Screen {
 
     @Override
     public void onClose() {
-        closeFluidTextures();
+        closePreviewTextures();
         Minecraft.getInstance().gui.setScreen(parent);
     }
 
     @Override
     public void removed() {
-        closeFluidTextures();
+        closePreviewTextures();
         super.removed();
     }
 

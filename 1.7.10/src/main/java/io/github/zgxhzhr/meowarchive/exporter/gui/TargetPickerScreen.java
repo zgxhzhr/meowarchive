@@ -374,6 +374,62 @@ public final class TargetPickerScreen extends GuiScreen {
         return hovered;
     }
 
+    private final Map<Object, PreviewTexture> entityTextures = new java.util.HashMap<>();
+    private final Set<Object> pendingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<Object> missingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Map<Object, java.awt.image.BufferedImage> readyEntityImages =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private PreviewTexture entityTexture(Target target) {
+        Object key = target.entityClass;
+        if (key == null) {
+            return null;
+        }
+        PreviewTexture cached = entityTextures.get(key);
+        if (cached != null || missingEntityTextures.contains(key)) {
+            return cached;
+        }
+        try {
+            java.awt.image.BufferedImage image =
+                    io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer
+                            .render(target.entityClass, 16);
+            if (image == null || image.getWidth() <= 0) {
+                missingEntityTextures.add(key);
+                return null;
+            }
+            PreviewTexture created = new PreviewTexture();
+            created.update(image);
+            entityTextures.put(key, created);
+            return created;
+        } catch (Throwable t) {
+            missingEntityTextures.add(key);
+            return null;
+        }
+    }
+
+    private boolean drawEntityTexture(Target target, int x, int y) {
+        PreviewTexture tex = entityTexture(target);
+        if (tex == null || !tex.ready()) {
+            return false;
+        }
+        tex.bind();
+        org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_TEXTURE_2D);
+        org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_BLEND);
+        org.lwjgl.opengl.GL11.glBlendFunc(org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+        org.lwjgl.opengl.GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+        org.lwjgl.opengl.GL11.glBegin(org.lwjgl.opengl.GL11.GL_QUADS);
+        org.lwjgl.opengl.GL11.glTexCoord2f(0.0F, 0.0F);
+        org.lwjgl.opengl.GL11.glVertex2f(x, y);
+        org.lwjgl.opengl.GL11.glTexCoord2f(0.0F, 1.0F);
+        org.lwjgl.opengl.GL11.glVertex2f(x, y + 16);
+        org.lwjgl.opengl.GL11.glTexCoord2f(1.0F, 1.0F);
+        org.lwjgl.opengl.GL11.glVertex2f(x + 16, y + 16);
+        org.lwjgl.opengl.GL11.glTexCoord2f(1.0F, 0.0F);
+        org.lwjgl.opengl.GL11.glVertex2f(x + 16, y);
+        org.lwjgl.opengl.GL11.glEnd();
+        org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_BLEND);
+        return true;
+    }
+
     private final Map<String, PreviewTexture> fluidTextures = new java.util.HashMap<>();
     private final Set<String> missingFluidTextures = new java.util.HashSet<>();
 
@@ -404,7 +460,7 @@ public final class TargetPickerScreen extends GuiScreen {
         }
     }
 
-    private void closeFluidTextures() {
+    private void closePreviewTextures() {
         for (PreviewTexture tex : fluidTextures.values()) {
             try {
                 tex.close();
@@ -413,6 +469,16 @@ public final class TargetPickerScreen extends GuiScreen {
         }
         fluidTextures.clear();
         missingFluidTextures.clear();
+        for (PreviewTexture tex : entityTextures.values()) {
+            try {
+                tex.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        entityTextures.clear();
+        pendingEntityTextures.clear();
+        missingEntityTextures.clear();
+        readyEntityImages.clear();
     }
 
     private boolean drawFluidTexture(Target target, int x, int y) {
@@ -461,7 +527,9 @@ public final class TargetPickerScreen extends GuiScreen {
                         0xFF000000 | (rgb & 0xFFFFFF));
             }
         } else {
-            // 老版本没有统一的刷怪蛋，实体用首字母色块占位
+            if (drawEntityTexture(target, x, y)) {
+                return;
+            }
             MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15, 0xFF1F4040);
             String path = target.id.getResourcePath();
             String letter = path.isEmpty() ? "?" : path.substring(0, 1).toUpperCase(Locale.ROOT);
@@ -536,7 +604,7 @@ public final class TargetPickerScreen extends GuiScreen {
 
     @Override
     public void onGuiClosed() {
-        closeFluidTextures();
+        closePreviewTextures();
     }
 
     @Override

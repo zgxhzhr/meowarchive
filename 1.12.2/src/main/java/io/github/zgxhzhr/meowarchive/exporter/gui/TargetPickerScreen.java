@@ -350,6 +350,49 @@ public final class TargetPickerScreen extends GuiScreen {
         MeowArchiveStyle.disableScissor();
     }
 
+    private final Map<Object, PreviewTexture> entityTextures = new java.util.HashMap<>();
+    private final Set<Object> pendingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<Object> missingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Map<Object, java.awt.image.BufferedImage> readyEntityImages =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private PreviewTexture entityTexture(Target target) {
+        Object key = target.entityClass;
+        if (key == null) {
+            return null;
+        }
+        PreviewTexture cached = entityTextures.get(key);
+        if (cached != null || missingEntityTextures.contains(key)) {
+            return cached;
+        }
+        try {
+            java.awt.image.BufferedImage image =
+                    io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer
+                            .render(target.entityClass, 16);
+            if (image == null || image.getWidth() <= 0) {
+                missingEntityTextures.add(key);
+                return null;
+            }
+            PreviewTexture created = new PreviewTexture();
+            created.update(image);
+            entityTextures.put(key, created);
+            return created;
+        } catch (Throwable t) {
+            missingEntityTextures.add(key);
+            return null;
+        }
+    }
+
+    private boolean drawEntityTexture(Target target, int x, int y) {
+        PreviewTexture tex = entityTexture(target);
+        if (tex == null || !tex.ready()) {
+            return false;
+        }
+        mc.getTextureManager().bindTexture(tex.id());
+        net.minecraft.client.gui.Gui.drawModalRectWithCustomSizedTexture(
+                x, y, 0.0F, 0.0F, 16, 16, 16.0F, 16.0F);
+        return true;
+    }
+
     private final Map<String, PreviewTexture> fluidTextures = new java.util.HashMap<>();
     private final Set<String> missingFluidTextures = new java.util.HashSet<>();
 
@@ -380,7 +423,7 @@ public final class TargetPickerScreen extends GuiScreen {
         }
     }
 
-    private void closeFluidTextures() {
+    private void closePreviewTextures() {
         for (PreviewTexture tex : fluidTextures.values()) {
             try {
                 tex.close();
@@ -389,6 +432,16 @@ public final class TargetPickerScreen extends GuiScreen {
         }
         fluidTextures.clear();
         missingFluidTextures.clear();
+        for (PreviewTexture tex : entityTextures.values()) {
+            try {
+                tex.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        entityTextures.clear();
+        pendingEntityTextures.clear();
+        missingEntityTextures.clear();
+        readyEntityImages.clear();
     }
 
     private boolean drawFluidTexture(Target target, int x, int y) {
@@ -418,6 +471,9 @@ public final class TargetPickerScreen extends GuiScreen {
                 MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15, 0xFF000000 | (color & 0xFFFFFF));
             }
         } else {
+            if (drawEntityTexture(target, x, y)) {
+                return;
+            }
             MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15, 0xFF1F4040);
             String letter = target.id.getResourcePath().isEmpty() ? "?"
                     : target.id.getResourcePath().substring(0, 1).toUpperCase(Locale.ROOT);
@@ -525,7 +581,7 @@ public final class TargetPickerScreen extends GuiScreen {
 
     @Override
     public void onGuiClosed() {
-        closeFluidTextures();
+        closePreviewTextures();
     }
 
     @Override
