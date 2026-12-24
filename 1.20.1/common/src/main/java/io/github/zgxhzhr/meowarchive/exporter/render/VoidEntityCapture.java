@@ -140,6 +140,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     /** ParticleEngine.clearParticles 是私有方法，只能反射调用。 */
     private static final Method CLEAR_PARTICLES = findClearParticles();
     private BufferedImage hiRes;
+    /** 当前虚空实体同步后是否已经等过 2 tick 的初始化缓冲。 */
+    private boolean liveSettlePending;
     /** 候选图：取“含半透明像素优先、面积次之”的最佳一张。 */
     private BufferedImage bestImg;
     private int bestScore = -1;
@@ -204,9 +206,15 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     public synchronized BufferedImage poll(EntityType<?> type, int size) {
         switch (phase) {
             case DONE -> {
-                if (Objects.equals(current, type) && hiRes != null) {
-                    return cache.computeIfAbsent(size, this::scaleTo);
+                if (Objects.equals(current, type)) {
+                    BufferedImage cached = cache.get(size);
+                    if (cached != null) {
+                        return cached;
+                    }
+                    return renderLive(type, size);
                 }
+                // 上一个实体已经渲染完，切到新实体前清掉现场
+                discardSpawned();
                 begin(type);
                 return null;
             }
@@ -221,15 +229,53 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 begin(type);
                 return null;
             }
+            case READY -> {
+                if (Objects.equals(current, type)) {
+                    BufferedImage image = renderLive(type, size);
+                    if (image != null) {
+                        phase = Phase.DONE;
+                        return image;
+                    }
+                }
+                return null;
+            }
             default -> {
-                return null; // WAIT_SYNC / READY：还在进行中
+                return null; // WAIT_SYNC：还在等实体同步到客户端
             }
         }
     }
 
+    /**
+     * 虚空生成 + 单实体导出逻辑：直接对客户端已经同步到的真实实体调用离屏渲染。
+     * 这样模组的实体生成/同步初始化都会正常执行（模型实例、部件、显示数据等）。
+     */
+    private BufferedImage renderLive(EntityType<?> type, int size) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || spawnedNetId < 0) {
+            return null;
+        }
+        Entity entity = mc.level.getEntity(spawnedNetId);
+        if (entity == null) {
+            fail(type, "client entity missing at render");
+            return null;
+        }
+        EntityIconRenderer.clearLastError();
+        BufferedImage image;
+        try {
+            image = EntityIconRenderer.render(entity, size, new EntityRenderOptions());
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] live render failed {} {}px: {}", type, size, t.toString());
+            return null;
+        }
+        if (image != null) {
+            cache.put(size, image);
+        }
+        return image;
+    }
+
     @Override
     public synchronized boolean isPending() {
-        return phase == Phase.WAIT_SYNC || phase == Phase.READY;
+        return phase == Phase.WAIT_SYNC;
     }
 
     @Override
@@ -297,16 +343,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             fail(type, "probe failed: " + t);
             return;
         }
-        // 渲染器探针：部分模组实体只有被正确投掷/放置后才有完整状态，直接放进世界
-        // 会在客户端渲染阶段抛异常崩游戏。离屏渲染会吞异常，借它试渲染一次，
-        // 吞到异常就放弃虚空拍照，回退到离屏路径。
-        EntityIconRenderer.clearLastError();
-        EntityIconRenderer.render(type, 32);
-        Throwable probeError = EntityIconRenderer.getLastError();
-        if (probeError != null) {
-            fail(type, "renderer probe failed: " + probeError);
-            return;
-        }
+        // 不再用裸实体离屏预渲染当探针：很多模组实体裸建时渲染必失败
+        // （如载具要等真实生成同步后才初始化模型），但它们真实生成后能正常渲染。
+        // 这里只保留上面的客户端渲染器存在性检查，渲染失败会在真实生成后的渲染阶段处理。
 
         current = type;
         hiRes = null;
@@ -319,6 +358,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         respawns = 0;
         syncWaits = 0;
         spawnedNetId = -1;
+        liveSettlePending = true;
         // 速度优先固定在基准点；质量优先每次换一个槽位
         final Vec3 pos = nextSpawnPos();
         spawnPos = pos;
@@ -485,14 +525,20 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     }
                     ExporterLog.LOG.warn("[VoidCap] camera still drifted, capture anyway");
                 }
+                // 实体刚同步到客户端，再等 2 tick 让模组的首帧/延迟初始化跑完
+                if (liveSettlePending) {
+                    liveSettlePending = false;
+                    ticksLeft = 2;
+                    ExporterLog.LOG.info("[VoidCap] entity synced, settle 2 ticks {}", current);
+                    return;
+                }
                 phase = Phase.READY;
-                // 进入 READY 的这一帧回正一次；鼠标已释放，后续不会漂移
                 if (mc.player != null) {
                     mc.player.setYRot(camYaw);
                     mc.player.setXRot(camPitch);
                     mc.player.setYHeadRot(camYaw);
                 }
-                ExporterLog.LOG.info("[VoidCap] ready to capture {}", current);
+                ExporterLog.LOG.info("[VoidCap] ready to render live entity {}", current);
             }
         }
     }
@@ -590,30 +636,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     public enum Stage { BEFORE_ENTITIES, AFTER_ENTITIES, AFTER_LEVEL }
 
     public synchronized void onRenderStage(Stage stage) {
-        if (phase != Phase.READY) {
-            return;
-        }
-        if (stage == Stage.BEFORE_ENTITIES) {
-            // 抹掉天空得到透明背景；虚空维度没有方块，此刻清空不会误删实体内容
-            RenderSystem.clearColor(0.0F, 0.0F, 0.0F, 0.0F);
-            RenderSystem.clear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT,
-                    Minecraft.ON_OSX);
-            // 清掉准星拾取结果：方块/实体选中框会在实体之后绘制，混进 AFTER_LEVEL 的兜底帧
-            mc().hitResult = null;
-            return;
-        }
-        if (stage == Stage.AFTER_ENTITIES) {
-            // Fancy 下实体自身的所有几何（含玻璃/水）在这里已全部提交，是干净的一帧
-            mc().renderBuffers().bufferSource().endBatch();
-            attempt("entities", 1);
-            return;
-        }
-        if (stage == Stage.AFTER_LEVEL) {
-            // 兜底帧：还混有粒子/天气等世界内容，只在实体帧为空时采用
-            mc().renderBuffers().bufferSource().endBatch();
-            attempt("level", 0);
-            commit();
-        }
+        // 旧方案是在这个阶段抓主帧缓冲（虚空拍照）。
+        // 现在改为虚空真实生成 + 单实体离屏渲染，不再读取游戏主画面。
     }
 
     private static Minecraft mc() {

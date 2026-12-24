@@ -4,11 +4,11 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
  * 实体图标的渲染方式。
  *
  * <p>{@link #OFFSCREEN} 是默认方式：客户端离屏渲染，速度快、不传送玩家。
- * {@link #CAPTURE} 会在虚空维度召唤实体并由游戏摄像机实拍，玻璃/水等半透明层
- * 由完整渲染管线处理，但会移动玩家；需要时可在配置里切换。
+ * {@link #CAPTURE} 会先在虚空维度真实生成实体，等客户端同步完成后再用单实体导出的
+ * 离屏逻辑渲染这只真实实体，模组的生成/同步初始化都会正常执行，但会临时移动玩家。
  */
 public enum EntityRenderMode {
-    CAPTURE("capture", "虚空拍照"),
+    CAPTURE("capture", "虚空生成"),
     OFFSCREEN("offscreen", "离屏渲染");
 
     public final String id;
