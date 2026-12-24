@@ -1895,15 +1895,16 @@ public final class StructureModelBuilder {
      * 按整张贴图判定会把不透明主体也丢进不写深度的混合通道，内外层互相穿插。
      */
     private static boolean quadBlended(Sprite sprite, float[] uv, BufferedImage atlas) {
-        if (sprite == null || atlas == null) {
+        if (sprite == null || sprite.image == null) {
             return false;
         }
+        // quad.uv 是 sprite 内的局部 UV（0~1），不能直接当整张图集的 UV 去采样，否则会采到别的贴图
         float minU = Math.min(Math.min(uv[0], uv[2]), Math.min(uv[4], uv[6]));
         float maxU = Math.max(Math.max(uv[0], uv[2]), Math.max(uv[4], uv[6]));
         float minV = Math.min(Math.min(uv[1], uv[3]), Math.min(uv[5], uv[7]));
         float maxV = Math.max(Math.max(uv[1], uv[3]), Math.max(uv[5], uv[7]));
-        int w = atlas.getWidth();
-        int h = atlas.getHeight();
+        int w = sprite.w;
+        int h = sprite.h;
         int x0 = Math.max(0, Math.min(w - 1, (int) Math.floor(minU * w)));
         int x1 = Math.max(x0, Math.min(w - 1, (int) Math.ceil(maxU * w) - 1));
         int y0 = Math.max(0, Math.min(h - 1, (int) Math.floor(minV * h)));
@@ -1912,7 +1913,7 @@ public final class StructureModelBuilder {
         int visible = 0;
         for (int y = y0; y <= y1; y++) {
             for (int x = x0; x <= x1; x++) {
-                int alpha = (atlas.getRGB(x, y) >>> 24) & 0xFF;
+                int alpha = (sprite.image.getRGB(x, y) >>> 24) & 0xFF;
                 if (alpha == 0) {
                     continue;
                 }

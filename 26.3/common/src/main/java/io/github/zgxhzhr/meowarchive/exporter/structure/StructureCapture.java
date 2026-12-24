@@ -898,12 +898,57 @@ public final class StructureCapture {
                 ExporterLog.LOG.debug("实体 NBT 读取失败 {}: {}", type, t.toString());
             }
             tag.putString("id", type.toString());
+            double feetY = entity.getY();
+            try {
+                if (entity instanceof net.minecraft.world.entity.LivingEntity living
+                        && !living.isNoGravity() && !skipGroundSnap(type.getPath())) {
+                    double ground = groundTopBelow(level, entity.getX(), feetY, entity.getZ());
+                    if (!Double.isNaN(ground) && feetY - ground > 0.01 && feetY - ground <= 8.0) {
+                        feetY = ground;
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 落地高度算不出来就保留原位置
+            }
             data.entities.add(new StructureData.EntitySnap(type,
                     entity.getX() - origin.getX(),
-                    entity.getY() - origin.getY(),
+                    feetY - origin.getY(),
                     entity.getZ() - origin.getZ(),
                     tag.toString()));
         }
+    }
+
+    /** 会飞/水生生物不按地面吸附，其余有重力的活体按脚下碰撞箱顶面落地。 */
+    private static boolean skipGroundSnap(String path) {
+        return switch (path) {
+            case "bat", "bee", "allay", "phantom", "vex", "ghast", "blaze", "wither",
+                 "ender_dragon", "breeze", "parrot", "squid", "glow_squid", "dolphin",
+                 "cod", "salmon", "pufferfish", "tropical_fish", "axolotl", "tadpole",
+                 "guardian", "elder_guardian", "frog" -> true;
+            default -> false;
+        };
+    }
+
+    private static double groundTopBelow(ServerLevel level, double x, double y, double z) {
+        int bx = net.minecraft.util.Mth.floor(x);
+        int bz = net.minecraft.util.Mth.floor(z);
+        int startY = net.minecraft.util.Mth.floor(y - 1.0E-3D);
+        for (int by = startY; by >= startY - 8; by--) {
+            BlockPos pos = new BlockPos(bx, by, bz);
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir()) {
+                continue;
+            }
+            net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(level, pos);
+            if (shape.isEmpty()) {
+                continue;
+            }
+            double top = by + shape.max(net.minecraft.core.Direction.Axis.Y);
+            if (top <= y + 0.01D) {
+                return top;
+            }
+        }
+        return Double.NaN;
     }
 
     /**
