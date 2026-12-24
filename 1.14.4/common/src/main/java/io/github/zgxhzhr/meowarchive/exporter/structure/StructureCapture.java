@@ -97,8 +97,8 @@ public final class StructureCapture {
         }
     }
 
-    private static final int MAX_VOLUME = 10_000_000;
-    private static final int MAX_HEIGHT = 250;
+    private static final int MAX_VOLUME = 32_000_000;
+    private static final int MAX_HEIGHT = 384;
 
     private StructureCapture() {
     }

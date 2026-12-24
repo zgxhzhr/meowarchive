@@ -101,8 +101,8 @@ public final class StructureCapture {
             "badlands", "mushroom_fields", "snowy_tundra", "mountains", "forest", "birch_forest",
             "snowy_taiga", "wooded_mountains"
     };
-    private static final int MAX_VOLUME = 10_000_000;
-    private static final int MAX_HEIGHT = 250;
+    private static final int MAX_VOLUME = 32_000_000;
+    private static final int MAX_HEIGHT = 384;
 
     private StructureCapture() {
     }

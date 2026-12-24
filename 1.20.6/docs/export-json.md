@@ -9,7 +9,7 @@
 |---|---|---|
 | `name` | string | `zh_cn`，缺失时回退 `en_us`；英文名在 `englishName` |
 | `englishName` | string | `en_us` |
-| `registerName` | string | `namespace:path` |
+| `registerName` | string | 可直接用于 `/give` 的写法：基础物品为 `namespace:path`，变体附带 NBT / 组件（如 `ns:item{Key:"val"}` 或 `ns:item[component=value]`）；一个物品或变体占一行 |
 | `type` | string | `Block` or `Item` |
 | `maxStacksSize` | int | default stack size |
 | `maxDurability` | int | 0 if not damageable |
@@ -101,3 +101,9 @@ Icon         → icon128
 ## 物品的组件变体
 
 外观由数据组件决定的物品会展开为多行，行间以 `registerName` 的后缀区分（`<path>_<变体名>`），JSON 不额外写组件字段；无法枚举组件值时不展开。
+
+## 归属与识别限制
+
+- 物品、实体按注册名命名空间归属；附属模组复用前置注册项、往前置物品添加创造栏变体或改写前置实体实现时，导出器无法识别内容实际由哪个模组提供，这些条目会归入前置模组目录，不会出现在附属模组目录。
+- 结构按 `worldgen/structure` 注册名归属；附属模组通过数据包覆盖或 mixin 替换/改造前置结构时，结构仍归在前置模组下，不会出现在附属模组目录。
+- 依赖可选模组或运行时条件才注入的结构，条件不满足时不会展开，只会写入占位行；超过体积 / 高度上限的结构也会跳过并写入占位行。

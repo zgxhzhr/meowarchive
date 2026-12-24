@@ -23,7 +23,7 @@ import java.util.Locale;
 public final class WorldCapture {
     private static final int SLICE_X = 16;
     private static final int SLICE_Z = 16;
-    private static final int SLICE_Y = 24;
+    private static final int SLICE_Y = 40;
 
     private WorldCapture() {
     }

@@ -52,7 +52,7 @@ public final class WorldCapture {
     private static final int SAMPLE_CHUNKS = 2;
     /** 切片在地表上下各留多少格。 */
     private static final int ABOVE_SURFACE = 8;
-    private static final int BELOW_SURFACE = 24;
+    private static final int BELOW_SURFACE = 48;
     /** 找群系位置：以 0 为中心按 quart 坐标扫描，步长 8 格、半径 1024 格。 */
     private static final int SCAN_RADIUS = 1024;
     private static final int SCAN_STEP = 8;
