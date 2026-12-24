@@ -905,6 +905,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             }
         }
         protectTarget(e, owner);
+        // 通用初始化钩子：部分模组实体不在构造器里准备核心数据，而是提供无参 initData()，
+        // 必须调用后才能安全 tick（例如载具的 OBB/部件结构）。
+        invokeInitDataHook(e);
         // 有些模组实体的构造器会留下必填字段（如投掷物的物品栈）为空，一进世界 tick 就 NPE。
         // 先 try/catch 预 tick 一次，抛异常就放弃虚空拍照，交给离屏渲染兜底。
         try {
@@ -941,6 +944,31 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         spawnedId = e.getUUID();
         spawnedNetId = e.getId();
         return e;
+    }
+
+    /**
+     * 通用模组实体初始化钩子：在实体类层次中查找无参 {@code initData()} 并调用一次。
+     * 不绑定任何具体模组，找不到或调用失败都直接忽略，由后续 pre-tick 逻辑决定是否兜底。
+     */
+    private static void invokeInitDataHook(Entity e) {
+        Class<?> c = e.getClass();
+        while (c != null && c != Entity.class && c != Object.class) {
+            try {
+                Method m = c.getDeclaredMethod("initData");
+                if (m.getParameterCount() != 0 || m.getReturnType() != void.class
+                        || java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
+                    return;
+                }
+                m.setAccessible(true);
+                m.invoke(e);
+                return;
+            } catch (NoSuchMethodException ex) {
+                c = c.getSuperclass();
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] initData hook failed: {} ({})", e.getType(), t.toString());
+                return;
+            }
+        }
     }
 
     /**
