@@ -1133,7 +1133,7 @@ public final class ExporterScreen extends Screen {
                 skip.h = ctlH;
                 skip.text = "跳过无名字 MISC 技术实体";
                 skip.on = skipTechnical;
-                skip.tip = "默认跳过无名字 + MISC 的技术实体（投射物/辅助实体）。若多数实体缺失请启用或关闭此项";
+                skip.tip = "默认跳过无名字 + MISC 的技术实体（投射物/辅助实体）。若多数实体缺失请关闭此项";
                 skip.action = () -> setSkipTechnical(!skipTechnical);
                 controls.add(skip);
             }
