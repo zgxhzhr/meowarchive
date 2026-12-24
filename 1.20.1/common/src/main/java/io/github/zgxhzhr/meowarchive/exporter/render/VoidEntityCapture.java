@@ -145,6 +145,8 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private BufferedImage hiRes;
     /** 当前虚空实体同步后是否已经等过 2 tick 的初始化缓冲。 */
     private boolean liveSettlePending;
+    /** 当前实体渲染器是否响应原版水平朝向；null 表示还没探测。 */
+    private Boolean liveOrientationResponsive;
     /** 候选图：取“含半透明像素优先、面积次之”的最佳一张。 */
     private BufferedImage bestImg;
     private int bestScore = -1;
@@ -263,24 +265,72 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return null;
         }
         EntityIconRenderer.clearLastError();
+        // 斜俯视参数只对响应原版朝向字段的实体生效；渲染器自己算旋转、无视 yaw 的实体
+        // 套固定角度会出现异常俯视，探测到不响应后回退到默认视角。
+        if (liveOrientationResponsive == null) {
+            EntityRenderOptions desired = new EntityRenderOptions();
+            desired.yaw = LIVE_RENDER_YAW_DEG;
+            desired.pitch = LIVE_RENDER_PITCH_DEG;
+            BufferedImage first = renderLiveOnce(type, entity, size, desired);
+            if (first != null) {
+                EntityRenderOptions rotated = desired.copy();
+                rotated.yaw = desired.yaw + 90.0F;
+                BufferedImage other = renderLiveOnce(type, entity, size, rotated);
+                if (other != null && !imagesSimilar(first, other)) {
+                    liveOrientationResponsive = true;
+                    cache.put(size, first);
+                    return first;
+                }
+                liveOrientationResponsive = false;
+                ExporterLog.LOG.info("[VoidCap] entity ignores yaw, fallback default view: {}", type);
+            }
+        }
         EntityRenderOptions options = new EntityRenderOptions();
-        // 只给走原版朝向字段的实体加斜俯视角度；自己声明了 xRot/yRot/zRot 等自定义朝向字段的
-        // 实体不会跟着选项转动，固定斜俯视可能出现异常俯视/仰视，回退到默认视角。
-        if (!usesCustomOrientation(entity)) {
+        if (Boolean.TRUE.equals(liveOrientationResponsive)) {
             options.yaw = LIVE_RENDER_YAW_DEG;
             options.pitch = LIVE_RENDER_PITCH_DEG;
         }
-        BufferedImage image;
-        try {
-            image = EntityIconRenderer.render(entity, size, options);
-        } catch (Throwable t) {
-            ExporterLog.LOG.warn("[VoidCap] live render failed {} {}px: {}", type, size, t.toString());
-            return null;
-        }
+        BufferedImage image = renderLiveOnce(type, entity, size, options);
         if (image != null) {
             cache.put(size, image);
         }
         return image;
+    }
+
+    /** 渲染一次真实实体，所有异常都转成 null，避免影响按尺寸重试。 */
+    private static BufferedImage renderLiveOnce(EntityType<?> type, Entity entity, int size,
+                                               EntityRenderOptions options) {
+        EntityIconRenderer.clearLastError();
+        try {
+            return EntityIconRenderer.render(entity, size, options);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] live render failed {} {}px: {}", type, size, t.toString());
+            return null;
+        }
+    }
+
+    /** 两张图差异极小，视为渲染器没有响应 yaw 变化。 */
+    private static boolean imagesSimilar(BufferedImage a, BufferedImage b) {
+        int w = Math.min(a.getWidth(), b.getWidth());
+        int h = Math.min(a.getHeight(), b.getHeight());
+        if (w <= 0 || h <= 0) {
+            return true;
+        }
+        int total = w * h;
+        int diff = 0;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int pa = a.getRGB(x, y);
+                int pb = b.getRGB(x, y);
+                if (Math.abs(((pa >>> 24) & 0xFF) - ((pb >>> 24) & 0xFF)) > 12
+                        || Math.abs(((pa >>> 16) & 0xFF) - ((pb >>> 16) & 0xFF)) > 12
+                        || Math.abs(((pa >>> 8) & 0xFF) - ((pb >>> 8) & 0xFF)) > 12
+                        || Math.abs((pa & 0xFF) - (pb & 0xFF)) > 12) {
+                    diff++;
+                }
+            }
+        }
+        return diff <= Math.max(8, total / 500);
     }
 
     @Override
@@ -369,6 +419,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         syncWaits = 0;
         spawnedNetId = -1;
         liveSettlePending = true;
+        liveOrientationResponsive = null;
         // 速度优先固定在基准点；质量优先每次换一个槽位
         final Vec3 pos = nextSpawnPos();
         spawnPos = pos;
@@ -954,25 +1005,6 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         spawnedId = e.getUUID();
         spawnedNetId = e.getId();
         return e;
-    }
-
-    /**
-     * 判断实体类是否在实体类层次（原版 Entity 之下）声明了自己的朝向字段。
-     * 这类渲染器通常不读原版 yRot/xRot，统一套斜视角会导致朝向不随参数变化甚至俯视异常。
-     */
-    private static boolean usesCustomOrientation(Entity entity) {
-        Class<?> c = entity.getClass();
-        while (c != null && c != Entity.class && c != Object.class) {
-            for (String name : new String[]{"xRot", "yRot", "zRot"}) {
-                try {
-                    c.getDeclaredField(name);
-                    return true;
-                } catch (NoSuchFieldException ignored) {
-                }
-            }
-            c = c.getSuperclass();
-        }
-        return false;
     }
 
     /**
