@@ -20,6 +20,16 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $root = 'E:\Mod\MeowArchive'
+# 防止同时启动多个构建脚本：多个进程争写 build-progress.html 会导致总用时来回跳。
+$lockPath = Join-Path $env:TEMP 'meowarchive-build.lock'
+if (Test-Path $lockPath) {
+    $oldPid = (Get-Content $lockPath -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($oldPid -and (Get-Process -Id ([int]$oldPid) -ErrorAction SilentlyContinue)) {
+        Write-Host "已有构建脚本在运行（PID $oldPid），请等待其结束或先停止该进程"
+        exit 1
+    }
+}
+Set-Content -LiteralPath $lockPath -Value $PID -Encoding ascii
 $stamp = "$PID"
 $logDir = Join-Path $env:TEMP "meowarchive-build-$stamp"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
@@ -56,7 +66,7 @@ $state = @{}
 foreach ($tv in $targets) {
     $state[$tv] = @{
         Status = 'pending'; Mode = ''; Task = ''; Error = '';
-        Started = $null; Ended = $null; Log = (Join-Path $logDir "$tv.log")
+        Started = $null; Ended = $null; Timer = $null; Log = (Join-Path $logDir "$tv.log")
     }
 }
 $script:pageClock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -89,9 +99,9 @@ function Save-ProgressPage([switch]$Force) {
         elseif ($st.Status -eq 'done') { $cls = 'done'; $label = '完成' }
         elseif ($st.Status -eq 'failed') { $cls = 'failed'; $label = '失败' }
         $elapsed = ''
-        if ($st.Started -ne $null) {
-            $end = if ($st.Ended -ne $null) { $st.Ended } else { Get-Date }
-            $sec = [math]::Max(0, [int]($end - $st.Started).TotalSeconds)
+        if ($st.Timer -ne $null) {
+            # 用单调 Stopwatch 计时，避免系统校时/时钟跳变导致单个版本用时错误。
+            $sec = [math]::Max(0, [int]$st.Timer.Elapsed.TotalSeconds)
             $elapsed = ('{0:00}:{1:00}' -f [int]($sec / 60), ($sec % 60))
         }
         $mode = if ($st.Mode) { $st.Mode } else { '-' }
@@ -243,7 +253,7 @@ function Sync-RunningState($job) {
     $v = ($job.Name -replace '^build-', '')
     if (-not $state.ContainsKey($v)) { return }
     $st = $state[$v]
-    if ($st.Started -eq $null) { $st.Started = Get-Date; $st.Status = 'running' }
+    if ($st.Timer -eq $null) { $st.Timer = [System.Diagnostics.Stopwatch]::StartNew(); $st.Status = 'running' }
     if (-not (Test-Path $st.Log)) { return }
     $lines = Get-Content $st.Log -Tail 40 -ErrorAction SilentlyContinue
     $m = $lines | Where-Object { $_ -match '^=== .*mode=(\S+)' } | Select-Object -Last 1
@@ -254,7 +264,8 @@ function Sync-RunningState($job) {
 function Complete-State($v, $code, $mode) {
     if (-not $state.ContainsKey($v)) { return }
     $st = $state[$v]
-    if ($st.Started -eq $null) { $st.Started = Get-Date }
+    if ($st.Timer -eq $null) { $st.Timer = [System.Diagnostics.Stopwatch]::StartNew() }
+    $st.Timer.Stop()
     $st.Ended = Get-Date
     $st.Mode = $mode
     if ($code -eq 0) {
@@ -301,9 +312,9 @@ foreach ($v in $serial) {
     $jdkHome = Get-Jdk $v
     $disableInit = Test-Path $initScript
     Write-Host "开始构建 $v（串行，Gradle 2.14.1）"
-    if ($state.ContainsKey($v)) { $state[$v].Status = 'running'; $state[$v].Started = Get-Date }
+    if ($state.ContainsKey($v)) { $state[$v].Status = 'running'; $state[$v].Timer = [System.Diagnostics.Stopwatch]::StartNew() }
     Save-ProgressPage -Force
-    $job = Start-Job -Name "build-$v" -ScriptBlock $worker -ArgumentList $v, $dir, $jdkHome, $disableInit, $modes, $Proxy, [bool]$Clean, $initScript, $root, $logDir
+    $job = Start-Job -Name "build-$v" -ScriptBlock $worker -ArgumentList $v, $dir, $jdkHome, $disableInit, $modes, $Proxy, ($Clean.IsPresent), $initScript, $root, $logDir
     while ($job.State -notin @('Completed', 'Failed', 'Stopped')) {
         Show-RunningProgress @($job)
         Start-Sleep -Milliseconds 600
@@ -338,8 +349,8 @@ while ($queue.Count -gt 0 -or $running.Count -gt 0) {
             continue
         }
         $jdkHome = Get-Jdk $v
-        if ($state.ContainsKey($v)) { $state[$v].Status = 'running'; $state[$v].Started = Get-Date }
-        $job = Start-Job -Name "build-$v" -ScriptBlock $worker -ArgumentList $v, $dir, $jdkHome, $false, $modes, $Proxy, [bool]$Clean, $initScript, $root, $logDir
+        if ($state.ContainsKey($v)) { $state[$v].Status = 'running'; $state[$v].Timer = [System.Diagnostics.Stopwatch]::StartNew() }
+        $job = Start-Job -Name "build-$v" -ScriptBlock $worker -ArgumentList $v, $dir, $jdkHome, $false, $modes, $Proxy, ($Clean.IsPresent), $initScript, $root, $logDir
         $running += $job
         Write-Host ("[{0:mm\:ss}] 开始 {1}（运行中 {2}/{3}，已完成 {4}/{5}）" -f $sw.Elapsed, $v, $running.Count, $Jobs, $done, $total)
         Save-ProgressPage -Force

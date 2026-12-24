@@ -95,9 +95,7 @@ public final class ExporterScreen extends Screen {
         if (catalog == null) {
             catalog = SourceCatalog.build();
             selected.clear();
-            if (!catalog.sources.isEmpty()) {
-                selected.addAll(catalog.sources.get(0).ids);
-            }
+            // 不再默认勾选 Minecraft 本体，由使用者自行选择要导出的来源
         }
         itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);

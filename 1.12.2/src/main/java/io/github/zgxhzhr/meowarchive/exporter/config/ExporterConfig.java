@@ -33,6 +33,8 @@ public final class ExporterConfig {
     public float iconBrightness = 1.0F;
     /** 实体图标渲染方式："capture"（虚空生成后渲染，默认）或 "offscreen"（离屏渲染）。 */
     public String entityRenderMode = "capture";
+    /** 配置结构版本；首次加载旧配置时会一次性把渲染模式迁移到当前默认的虚空生成。 */
+    public int configVersion = 0;
     /** 物品图标渲染方式：vanilla（原版渲染，默认）或 offscreen（离屏自绘）。 */
     public String itemRenderMode = "vanilla";
     /** 是否启用虚空实体拍照（真实召唤实体）；关闭后实体图标全部走离屏渲染。 */
@@ -52,6 +54,7 @@ public final class ExporterConfig {
     public static void load() {
         Path path = configPath();
         ExporterConfig cfg = new ExporterConfig();
+        String defaultEntityRenderMode = cfg.entityRenderMode;
         if (Files.isRegularFile(path)) {
             try {
                 String text = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
@@ -62,6 +65,11 @@ public final class ExporterConfig {
             } catch (Exception e) {
                 ExporterLog.LOG.warn("读取配置失败，使用默认值: {}", e.toString());
             }
+        }
+        if (cfg.configVersion < 1) {
+            // 旧配置里可能持久化着 offscreen（旧默认值）；升级后统一迁回当前默认的虚空生成。
+            cfg.entityRenderMode = defaultEntityRenderMode;
+            cfg.configVersion = 1;
         }
         if (cfg.targets == null || cfg.targets.isEmpty()) {
             cfg.targets = new ArrayList<>(Arrays.asList("items", "blocks", "entities", "effects"));
