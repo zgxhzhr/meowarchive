@@ -264,8 +264,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         }
         EntityIconRenderer.clearLastError();
         EntityRenderOptions options = new EntityRenderOptions();
-        options.yaw = LIVE_RENDER_YAW_DEG;
-        options.pitch = LIVE_RENDER_PITCH_DEG;
+        // 只给走原版朝向字段的实体加斜俯视角度；自己声明了 xRot/yRot/zRot 等自定义朝向字段的
+        // 实体不会跟着选项转动，固定斜俯视可能出现异常俯视/仰视，回退到默认视角。
+        if (!usesCustomOrientation(entity)) {
+            options.yaw = LIVE_RENDER_YAW_DEG;
+            options.pitch = LIVE_RENDER_PITCH_DEG;
+        }
         BufferedImage image;
         try {
             image = EntityIconRenderer.render(entity, size, options);
@@ -950,6 +954,25 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         spawnedId = e.getUUID();
         spawnedNetId = e.getId();
         return e;
+    }
+
+    /**
+     * 判断实体类是否在实体类层次（原版 Entity 之下）声明了自己的朝向字段。
+     * 这类渲染器通常不读原版 yRot/xRot，统一套斜视角会导致朝向不随参数变化甚至俯视异常。
+     */
+    private static boolean usesCustomOrientation(Entity entity) {
+        Class<?> c = entity.getClass();
+        while (c != null && c != Entity.class && c != Object.class) {
+            for (String name : new String[]{"xRot", "yRot", "zRot"}) {
+                try {
+                    c.getDeclaredField(name);
+                    return true;
+                } catch (NoSuchFieldException ignored) {
+                }
+            }
+            c = c.getSuperclass();
+        }
+        return false;
     }
 
     /**
