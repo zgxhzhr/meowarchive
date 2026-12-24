@@ -197,9 +197,9 @@ public final class ExportService {
     /** 处理单个条目：渲染、落 PNG、GIF 和校验；返回 false 表示仍在等待异步拍照。 */
     private boolean processTarget(Target target) {
         EntityCapture.Backend capture = target.kind == Target.Kind.ENTITY
-                && request.entityRenderMode == EntityRenderMode.VOID
+                && request.entityRenderMode == EntityRenderMode.CAPTURE
                 ? EntityCapture.get() : null;
-        // 实体图标走异步虚空拍照：还没出结果就跳过本帧，不推进下一条
+        // 实体图标走异步虚空生成渲染：还没出结果就跳过本帧，不推进下一条
         if (capture != null && capture.isPending()) {
             return false;
         }
@@ -259,7 +259,7 @@ public final class ExportService {
                 image = capture.poll(target.entityType, size);
                 if (image == null) {
                     if (!capture.isFailed(target.entityType)) {
-                        // 虚空拍照还在进行：本帧什么都不写，下一帧再来
+                        // 虚空生成渲染还在进行：本帧什么都不写，下一帧再来
                         return false;
                     }
                     image = EntityIconRenderer.render(target.entityType, size);

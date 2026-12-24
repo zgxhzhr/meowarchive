@@ -187,7 +187,7 @@ public final class ExportService {
         }
         Target target = targets.get(index);
         currentLabel = displayName(target);
-        // 实体图标走异步虚空拍照：还没出结果就跳过本帧，不推进下一条
+        // 实体图标走异步虚空生成渲染：还没出结果就跳过本帧，不推进下一条
         if (target.kind == Target.Kind.ENTITY
                 && request.entityRenderMode == EntityRenderMode.CAPTURE) {
             EntityCapture.Backend cap = EntityCapture.get();
@@ -226,7 +226,7 @@ public final class ExportService {
                     image = cap.poll(target.entityType, size);
                     if (image == null) {
                         if (!cap.isFailed(target.entityType)) {
-                            // 虚空拍照还在进行：本帧什么都不写，下一帧再来
+                            // 虚空生成渲染还在进行：本帧什么都不写，下一帧再来
                             return;
                         }
                         image = EntityIconRenderer.render(target.entityType, size);

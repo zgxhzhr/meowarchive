@@ -51,6 +51,7 @@ public final class EntityIconRenderer {
             return null;
         }
         Entity entity;
+        clearLastError();
         try {
             entity = type.create(mc.level);
         } catch (Throwable t) {
@@ -133,8 +134,12 @@ public final class EntityIconRenderer {
                 // 注意：probe 为空不等于“没有模型”——碰撞箱远小于实际模型的实体（泰坦类）在初始比例下
                 // 可能整块都在画布外，此时必须继续缩小再测，否则会被误判成 noVisual。
                 for (int attempt = 0; attempt < 18; attempt++) {
+                    clearLastError();
                     BufferedImage probe = draw(entity, probeSize, yaw, options.pitch,
                             probeSize / 2.0F, probeSize / 2.0F, probeScale, options.brightness);
+                    if (lastError != null) {
+                        return null;
+                    }
                     int[] candidate = probe == null ? null : robustBounds(probe);
                     if (candidate == null) {
                         probeScale *= 0.5F;
@@ -460,7 +465,11 @@ public final class EntityIconRenderer {
         BufferedImage raw = null;
         boolean clipped = false;
         for (int attempt = 0; attempt < 18; attempt++) {
+            clearLastError();
             raw = draw(entity, canvas, canvas / 2.0F, anchorY, scale);
+            if (lastError != null) {
+                return null;
+            }
             int[] probe = raw == null ? null : contentBox(raw);
             if (probe == null) {
                 scale *= 0.5F;

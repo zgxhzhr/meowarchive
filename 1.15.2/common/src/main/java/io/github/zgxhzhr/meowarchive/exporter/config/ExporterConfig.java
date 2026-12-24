@@ -33,8 +33,8 @@ public final class ExporterConfig {
     public String animatedFormat = FORMAT_WEBP;
     /** 物品 / 方块图标亮度倍数（读回后对 RGB 做乘法），默认 1.0 不改变。 */
     public float iconBrightness = 1.0F;
-    /** 实体图标渲染方式："void"（虚空拍照，默认）或 "offscreen"（离屏渲染）。 */
-    public String entityRenderMode = "offscreen";
+    /** 实体图标渲染方式："capture"（虚空生成后渲染，默认）或 "offscreen"（离屏渲染）。 */
+    public String entityRenderMode = "capture";
     /** 物品图标渲染方式："vanilla"（原版渲染，默认）或 "offscreen"（离屏自绘）。 */
     public String itemRenderMode = "vanilla";
     /** 是否启用虚空实体拍照（真实召唤实体）；关闭后实体图标全部走离屏渲染。 */

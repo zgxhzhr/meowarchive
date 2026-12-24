@@ -61,7 +61,12 @@ public final class EntityIconRenderer {
         if (entity == null) {
             return null;
         }
-        return render(entity, size, new EntityRenderOptions());
+        clearLastError();
+        BufferedImage first = render(entity, size, new EntityRenderOptions());
+        if (first == null && lastError != null) {
+            return null;
+        }
+        return first;
     }
 
     /** 用指定参数渲染实体（同步，只能在渲染线程调用）。 */
@@ -103,7 +108,11 @@ public final class EntityIconRenderer {
             BufferedImage raw = null;
             boolean clipped = false;
             for (int attempt = 0; attempt < 18; attempt++) {
+                clearLastError();
                 raw = draw(entity, canvas, center, center, scale, modelHeight, options.pitch);
+                if (lastError != null) {
+                    return null;
+                }
                 int[] probe = raw == null ? null : ImageUtil.bounds(raw);
                 if (probe == null) {
                     scale *= 0.5F;

@@ -55,6 +55,7 @@ public final class EntityIconRenderer {
             return null;
         }
         Entity entity;
+        clearLastError();
         try {
             entity = type.create(mc.level);
         } catch (Throwable t) {
@@ -238,7 +239,11 @@ public final class EntityIconRenderer {
         BufferedImage raw = null;
         boolean clipped = false;
         for (int attempt = 0; attempt < 18; attempt++) {
+            clearLastError();
             raw = draw(entity, canvas, canvas / 2.0F, anchorY, scale, pitch, brightness, true);
+            if (lastError != null) {
+                return null;
+            }
             int[] probe = raw == null ? null : contentBox(raw);
             if (probe == null) {
                 scale *= 0.5F;

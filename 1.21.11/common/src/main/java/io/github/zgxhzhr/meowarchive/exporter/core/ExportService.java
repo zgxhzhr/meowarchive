@@ -231,7 +231,7 @@ public final class ExportService {
             return;
         }
         final int size = pendingSize;
-        // 实体图标走异步虚空拍照：还没出结果就跳过本帧，不推进下一条
+        // 实体图标走异步虚空生成渲染：还没出结果就跳过本帧，不推进下一条
         if (target.kind == Target.Kind.ENTITY
                 && request.entityRenderMode == EntityRenderMode.CAPTURE) {
             EntityCapture.Backend cap = EntityCapture.get();

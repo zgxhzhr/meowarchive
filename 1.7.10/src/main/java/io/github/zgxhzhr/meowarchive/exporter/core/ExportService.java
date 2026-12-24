@@ -181,7 +181,7 @@ public final class ExportService {
         if (!running || request == null) {
             return;
         }
-        // 取消优先于 targetDone / 虚空 pending：等待实体同步时也必须能中断
+        // 取消优先于 targetDone / 虚空生成 pending：等待实体同步时也必须能中断
         if (cancelRequested) {
             cancelRequested = false;
             finish("导出已中断（已完成 " + index + "/" + targets.size() + "）");
@@ -222,9 +222,9 @@ public final class ExportService {
         }
     }
 
-    /** 处理单个条目；返回 true 表示本帧需要等待（虚空拍照未就绪），不推进下一条。 */
+    /** 处理单个条目；返回 true 表示本帧需要等待（虚空生成渲染未就绪），不推进下一条。 */
     private boolean renderTarget(Target target) {
-        // 虚空拍照是异步的：还没出结果就跳过本帧，不推进下一条
+        // 虚空生成渲染是异步的：还没出结果就跳过本帧，不推进下一条
         if (target.kind == Target.Kind.ENTITY
                 && request.entityRenderMode == EntityRenderMode.VOID) {
             EntityCapture.Backend cap = EntityCapture.get();
@@ -247,7 +247,7 @@ public final class ExportService {
                         base = cap.poll(target.entityClass, baseSize);
                         if (base == null) {
                             if (!cap.isFailed(target.entityClass)) {
-                                // 虚空拍照还在进行：本帧什么都不写，下一帧再来
+                                // 虚空生成渲染还在进行：本帧什么都不写，下一帧再来
                                 return true;
                             }
                             base = EntityIconRenderer.render(target.entityClass, baseSize);
@@ -256,7 +256,7 @@ public final class ExportService {
                         base = EntityIconRenderer.render(target.entityClass, baseSize);
                     }
                 } else {
-                    // OFFSCREEN 分支绝不触碰虚空拍照后端，只走离屏渲染
+                    // OFFSCREEN 分支绝不触碰虚空生成渲染后端，只走离屏渲染
                     base = EntityIconRenderer.render(target.entityClass, baseSize);
                 }
                 if (base != null && !ImageUtil.blank(base)) {

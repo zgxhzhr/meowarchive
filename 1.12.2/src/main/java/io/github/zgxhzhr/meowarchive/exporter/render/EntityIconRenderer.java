@@ -20,7 +20,18 @@ import java.lang.reflect.Method;
  * 先按碰撞箱估一个比例渲染，再按实际像素范围重新缩放并居中，避免大体型实体被裁切。
  */
 public final class EntityIconRenderer {
+    /** 最近一次渲染吞掉的异常，供虚空生成渲染做失败判定。 */
+    private static volatile Throwable lastError;
+
     private EntityIconRenderer() {
+    }
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
     }
 
     /** 复位共享的 Tessellator/BufferBuilder，供离屏绘制与虚空拍照前后调用。 */
@@ -39,6 +50,7 @@ public final class EntityIconRenderer {
         }
         // 清掉上一次渲染可能留在共享 Tessellator 里的几何，避免串进本张图标
         resetTessellator();
+        clearLastError();
         try {
             entity.setPosition(0.0D, 0.0D, 0.0D);
             float yaw = resolveYaw(entity);
@@ -62,6 +74,10 @@ public final class EntityIconRenderer {
             for (int attempt = 0; attempt < 24; attempt++) {
                 BufferedImage probe = draw(entity, probeSize, yaw,
                         probeSize / 2.0F, probeSize / 2.0F, probeScale);
+                if (lastError != null) {
+                    // 渲染器抛异常与缩放无关，继续缩小只会重复抛异常并卡死渲染线程
+                    return null;
+                }
                 int[] candidate = probe == null ? null : bounds(probe);
                 if (candidate == null) {
                     probeScale *= 0.5F;
@@ -83,6 +99,7 @@ public final class EntityIconRenderer {
             // 合成时限制最大放大倍率，避免碰撞箱极小的实体被糊成马赛克
             return composeShot(probeShot, probeBox, size, size * 1.2F / probeScale);
         } catch (Throwable t) {
+            lastError = t;
             resetTessellator();
             ExporterLog.LOG.debug("实体渲染异常 {}: {}", entityClass.getName(), t.toString());
             return null;
@@ -205,6 +222,7 @@ public final class EntityIconRenderer {
             GlStateManager.disableDepth();
             return target.read();
         } catch (Throwable t) {
+            lastError = t;
             ExporterLog.LOG.debug("实体离屏绘制失败: {}", t.toString());
             return null;
         } finally {
@@ -279,6 +297,7 @@ public final class EntityIconRenderer {
             return null;
         }
         Snapshot snapshot = new Snapshot(entity);
+        clearLastError();
         try {
             float yaw = options.yaw == null ? resolveYaw(entity) : options.yaw;
             float headYaw = options.headYaw == null ? yaw : options.headYaw;
@@ -318,6 +337,7 @@ public final class EntityIconRenderer {
             }
             return finish(zoom(framed, size, options), size, options);
         } catch (Throwable t) {
+            lastError = t;
             resetTessellator();
             ExporterLog.LOG.debug("单实体渲染异常 {}: {}", entity.getClass().getName(), t.toString());
             return null;
@@ -354,6 +374,10 @@ public final class EntityIconRenderer {
         boolean clipped = false;
         for (int attempt = 0; attempt < 18; attempt++) {
             raw = draw(entity, canvas, canvas / 2.0F, anchorY, scale, pitch, brightness);
+            if (lastError != null) {
+                // 渲染器抛异常与缩放无关，继续缩小只会重复抛异常并卡死渲染线程
+                return null;
+            }
             int[] probe = raw == null ? null : contentBox(raw);
             if (probe == null) {
                 scale *= 0.5F;
@@ -378,6 +402,9 @@ public final class EntityIconRenderer {
             }
             scale *= 0.7F;
             BufferedImage retry = draw(entity, canvas, canvas / 2.0F, anchorY, scale, pitch, brightness);
+            if (lastError != null) {
+                return null;
+            }
             if (retry == null) {
                 break;
             }
@@ -651,6 +678,7 @@ public final class EntityIconRenderer {
             }
             return image;
         } catch (Throwable t) {
+            lastError = t;
             ExporterLog.LOG.debug("实体离屏绘制失败: {}", t.toString());
             return null;
         } finally {

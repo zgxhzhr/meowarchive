@@ -275,10 +275,10 @@ public final class ExportService {
                         if (image != null) {
                             done.accept(image);
                         } else if (cap.isFailed(target.entityType)) {
-                            // 虚空拍照判定失败：回退离屏渲染
+                            // 虚空生成渲染判定失败：回退离屏渲染
                             done.accept(EntityIconRenderer.render(target.entityType, size));
                         } else {
-                            // 还在拍照：本帧跳过，下一帧继续轮询；不推进捕获帧计数
+                            // 还在虚空生成渲染：本帧跳过，下一帧继续轮询；不推进捕获帧计数
                             capturing = false;
                         }
                     }

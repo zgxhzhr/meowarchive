@@ -65,7 +65,12 @@ public final class EntityIconRenderer {
         if (entity == null) {
             return null;
         }
-        return render(entity, size, new EntityRenderOptions());
+        clearLastError();
+        BufferedImage first = render(entity, size, new EntityRenderOptions());
+        if (first == null && lastError != null) {
+            return null;
+        }
+        return first;
     }
 
     /**
@@ -104,8 +109,12 @@ public final class EntityIconRenderer {
                 // 注意：probe 为空不等于“没有模型”——碰撞箱远小于实际模型的实体（泰坦类）在初始比例下
                 // 可能整块都在画布外，此时必须继续缩小再测，否则会被误判成 noVisual。
                 for (int attempt = 0; attempt < 18; attempt++) {
+                    clearLastError();
                     BufferedImage probe = draw(entity, probeSize, yaw, options.pitch,
                             probeSize / 2.0F, probeSize / 2.0F, probeScale, options.brightness);
+                    if (lastError != null) {
+                        return null;
+                    }
                     int[] candidate = probe == null ? null : robustBounds(probe);
                     if (candidate == null) {
                         probeScale *= 0.5F;

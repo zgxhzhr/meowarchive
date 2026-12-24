@@ -216,7 +216,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     if (cached != null) {
                         return cached;
                     }
-                    return renderLive(type, size);
+                    BufferedImage image = renderLive(type, size);
+                    if (image == null && phase != Phase.FAILED) {
+                        fail(type, "live render failed");
+                    }
+                    return image;
                 }
                 // 上一个实体已经渲染完，切到新实体前清掉现场
                 discardSpawned();
@@ -240,6 +244,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                     if (image != null) {
                         phase = Phase.DONE;
                         return image;
+                    }
+                    if (phase != Phase.FAILED) {
+                        fail(type, "live render failed");
                     }
                 }
                 return null;

@@ -89,6 +89,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private static final Vec3 SPAWN = new Vec3(0.5, 129.0, 0.5);
     /** 相机基准朝向：面向 -Z（实体在正前方）。 */
     private static final float CAM_YAW = 180.0F;
+    /** 虚空生成渲染实体图标时的斜视角与俯视角度，避免只看到正面。 */
+    private static final float LIVE_RENDER_YAW_DEG = 40.0F;
+    private static final float LIVE_RENDER_PITCH_DEG = -20.0F;
     /** 水平偏角：绕实体转一点，避免完全正对，侧面细节更清楚。 */
     private static final double CAM_YAW_OFFSET_DEG = 25.0;
     /** 俯视角度：镜头抬高一点，能看到顶面细节。 */
@@ -156,6 +159,18 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private volatile int spawnedNetId = -1;
     private int syncWaits;
     private BufferedImage hiRes;
+    /** 当前虚空实体同步后是否已经等过 2 tick 的初始化缓冲。 */
+    private boolean liveSettlePending;
+    /** 当前实体渲染器是否响应原版水平朝向；null 表示还没探测。 */
+    private Boolean liveOrientationResponsive;
+    /** 当前正在异步渲染的尺寸；-1 表示没有进行中的渲染。 */
+    private int liveRenderSize = -1;
+    /** 当前正在渲染的客户端真实实体引用（高版本 renderAsync 可能改动实体 id）。 */
+    private Entity liveEntity;
+    /** 异步实时渲染代号；切换实体或重置后旧回调直接丢弃。 */
+    private long liveGen;
+    /** 最近一次导出请求的图标尺寸，供 READY 状态启动渲染。 */
+    private int lastRequestedSize = 128;
     private final Map<Integer, BufferedImage> cache = new HashMap<>();
 
     /** 是否已经切到虚空维度并把玩家机位摆好。 */
@@ -219,13 +234,20 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
 
     // ==================== Backend ====================
 
-    @Override
-    public synchronized BufferedImage poll(EntityType<?> type, int size) {
+        public synchronized BufferedImage poll(EntityType<?> type, int size) {
+        lastRequestedSize = size;
         switch (phase) {
             case DONE -> {
-                if (Objects.equals(current, type) && hiRes != null) {
-                    return cache.computeIfAbsent(size, this::scaleTo);
+                if (Objects.equals(current, type)) {
+                    BufferedImage cached = cache.get(size);
+                    if (cached != null) {
+                        return cached;
+                    }
+                    startLiveRender(type, size);
+                    return cache.get(size);
                 }
+                // 上一个实体已经渲染完，切到新实体前清掉现场
+                discardSpawned();
                 begin(type);
                 return null;
             }
@@ -240,20 +262,202 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                 begin(type);
                 return null;
             }
+            case READY -> {
+                if (Objects.equals(current, type)) {
+                    startLiveRender(type, size);
+                    return cache.get(size);
+                }
+                return null;
+            }
+            case CAPTURING -> {
+                if (Objects.equals(current, type)) {
+                    startLiveRender(type, size);
+                    return cache.get(size);
+                }
+                return null;
+            }
             default -> {
-                return null; // WAIT_SYNC / READY / CAPTURING：还在进行中
+                return null; // WAIT_SYNC：还在等实体同步到客户端
             }
         }
     }
 
-    @Override
-    public synchronized boolean isPending() {
-        return phase == Phase.WAIT_SYNC || phase == Phase.READY || phase == Phase.CAPTURING;
+        public synchronized boolean isPending() {
+        return phase == Phase.WAIT_SYNC || phase == Phase.CAPTURING;
     }
 
     @Override
     public synchronized boolean isFailed(EntityType<?> type) {
         return phase == Phase.FAILED && Objects.equals(failedFor, type);
+    }
+
+
+    /** 两张图差异极小，视为渲染器没有响应 yaw 变化。 */
+    private static boolean imagesSimilar(BufferedImage a, BufferedImage b) {
+        int w = Math.min(a.getWidth(), b.getWidth());
+        int h = Math.min(a.getHeight(), b.getHeight());
+        if (w <= 0 || h <= 0) {
+            return true;
+        }
+        int total = w * h;
+        int diff = 0;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int pa = a.getRGB(x, y);
+                int pb = b.getRGB(x, y);
+                if (Math.abs(((pa >>> 24) & 0xFF) - ((pb >>> 24) & 0xFF)) > 12
+                        || Math.abs(((pa >>> 16) & 0xFF) - ((pb >>> 16) & 0xFF)) > 12
+                        || Math.abs(((pa >>> 8) & 0xFF) - ((pb >>> 8) & 0xFF)) > 12
+                        || Math.abs((pa & 0xFF) - (pb & 0xFF)) > 12) {
+                    diff++;
+                }
+            }
+        }
+        return diff <= Math.max(8, total / 500);
+    }
+
+    /**
+     * 虚空生成 + 单实体导出逻辑：对客户端已经同步到的真实实体异步离屏渲染。
+     * 这样模组的实体生成/同步初始化都会正常执行（模型实例、部件、显示数据等）。
+     */
+    private void startLiveRender(EntityType<?> type, int size) {
+        if (type == null || size <= 0 || !Objects.equals(current, type)) {
+            return;
+        }
+        if (cache.containsKey(size)) {
+            if (phase != Phase.FAILED) {
+                phase = Phase.DONE;
+            }
+            return;
+        }
+        if (phase == Phase.CAPTURING && liveRenderSize == size) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        // 高版本单实体渲染可能会临时修改实体 id / 坐标，后续尺寸直接复用同一客户端实体引用
+        Entity entity = liveEntity;
+        if (entity == null || entity.isRemoved()) {
+            if (mc.level == null || spawnedNetId < 0) {
+                fail(type, "client entity missing at render");
+                return;
+            }
+            entity = mc.level.getEntity(spawnedNetId);
+            if (entity == null) {
+                fail(type, "client entity missing at render");
+                return;
+            }
+            liveEntity = entity;
+        }
+        final Entity renderEntity = entity;
+        EntityIconRenderer.clearLastError();
+        phase = Phase.CAPTURING;
+        liveRenderSize = size;
+        final long gen = ++liveGen;
+        if (liveOrientationResponsive == null) {
+            EntityRenderOptions desired = new EntityRenderOptions();
+            desired.yaw = LIVE_RENDER_YAW_DEG;
+            desired.pitch = LIVE_RENDER_PITCH_DEG;
+            try {
+                EntityIconRenderer.renderAsync(entity, size, desired, first ->
+                        onLiveProbeFirst(gen, type, size, renderEntity, desired, first));
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] live render failed {} {}px: {}", type, size, t.toString());
+                fail(type, "live render failed");
+            }
+        } else {
+            renderLiveFinalAsync(gen, type, size, entity, liveOrientationResponsive);
+        }
+    }
+
+    private void onLiveProbeFirst(long gen, EntityType<?> type, int size, Entity entity,
+                                  EntityRenderOptions desired, BufferedImage first) {
+        synchronized (this) {
+            if (gen != liveGen || phase != Phase.CAPTURING || !Objects.equals(current, type)) {
+                return;
+            }
+        }
+        if (first != null) {
+            EntityRenderOptions rotated = desired.copy();
+            rotated.yaw = desired.yaw + 90.0F;
+            try {
+                EntityIconRenderer.renderAsync(entity, size, rotated, other ->
+                        onLiveProbeSecond(gen, type, size, entity, first, other));
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] live render failed {} {}px: {}", type, size, t.toString());
+                synchronized (this) {
+                    if (gen == liveGen) {
+                        fail(type, "live render failed");
+                    }
+                }
+            }
+            return;
+        }
+        synchronized (this) {
+            if (gen != liveGen || phase != Phase.CAPTURING || !Objects.equals(current, type)) {
+                return;
+            }
+            liveOrientationResponsive = false;
+            ExporterLog.LOG.info("[VoidCap] live probe failed, fallback default view: {}", type);
+        }
+        renderLiveFinalAsync(gen, type, size, entity, false);
+    }
+
+    private void onLiveProbeSecond(long gen, EntityType<?> type, int size, Entity entity,
+                                   BufferedImage first, BufferedImage other) {
+        synchronized (this) {
+            if (gen != liveGen || phase != Phase.CAPTURING || !Objects.equals(current, type)) {
+                return;
+            }
+            if (other != null && !imagesSimilar(first, other)) {
+                liveOrientationResponsive = true;
+                liveRenderSize = -1;
+                cache.put(size, first);
+                if (phase != Phase.FAILED) {
+                    phase = Phase.DONE;
+                }
+                ExporterLog.LOG.info("[VoidCap] rendered live {} {}px (yaw responsive)", type, size);
+                return;
+            }
+            liveOrientationResponsive = false;
+            ExporterLog.LOG.info("[VoidCap] entity ignores yaw, fallback default view: {}", type);
+        }
+        renderLiveFinalAsync(gen, type, size, entity, false);
+    }
+
+    private void renderLiveFinalAsync(long gen, EntityType<?> type, int size, Entity entity,
+                                      Boolean responsive) {
+        EntityRenderOptions options = new EntityRenderOptions();
+        if (Boolean.TRUE.equals(responsive)) {
+            options.yaw = LIVE_RENDER_YAW_DEG;
+            options.pitch = LIVE_RENDER_PITCH_DEG;
+        }
+        try {
+            EntityIconRenderer.renderAsync(entity, size, options, image ->
+                    onLiveFinal(gen, type, size, image));
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("[VoidCap] live render failed {} {}px: {}", type, size, t.toString());
+            synchronized (this) {
+                if (gen == liveGen) {
+                    fail(type, "live render failed");
+                }
+            }
+        }
+    }
+
+    private void onLiveFinal(long gen, EntityType<?> type, int size, BufferedImage image) {
+        synchronized (this) {
+            if (gen != liveGen || phase != Phase.CAPTURING || !Objects.equals(current, type)) {
+                return;
+            }
+            liveRenderSize = -1;
+            if (image != null) {
+                cache.put(size, image);
+                phase = Phase.DONE;
+                ExporterLog.LOG.info("[VoidCap] rendered live {} {}px", type, size);
+            } else {
+                fail(type, "live render failed");
+            }
+        }
     }
 
     @Override
@@ -276,6 +480,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         failedFor = null;
         hiRes = null;
         cache.clear();
+        liveGen++;
+        liveRenderSize = -1;
+        liveOrientationResponsive = null;
+        liveSettlePending = false;
+        liveEntity = null;
     }
 
     private void capturesStartedReset() {
@@ -327,6 +536,11 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
         current = type;
         hiRes = null;
         cache.clear();
+        liveGen++;
+        liveRenderSize = -1;
+        liveOrientationResponsive = null;
+        liveSettlePending = true;
+        liveEntity = null;
         attempts = 0;
         failsafe = 0;
         readyTicks = 0;
@@ -465,9 +679,6 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return;
         }
         if (p != Phase.WAIT_SYNC) {
-            if (p == Phase.READY && ++readyTicks > 40) {
-                fail(current, "no render frame");
-            }
             return;
         }
         if (ticksLeft > 0) {
@@ -510,6 +721,13 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
                         return;
                     }
                     ExporterLog.LOG.warn("[VoidCap] camera still drifted, capture anyway");
+                }
+                // 实体刚同步到客户端，再等 2 tick 让模组的首帧/延迟初始化跑完
+                if (liveSettlePending) {
+                    liveSettlePending = false;
+                    ticksLeft = 2;
+                    ExporterLog.LOG.info("[VoidCap] entity synced, settle 2 ticks {}", current);
+                    return;
                 }
                 phase = Phase.READY;
                 readyTicks = 0;
@@ -617,51 +835,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
      * 世界画面已渲染完成（主帧缓冲内容为最终世界画面，尚未绘制手/界面）。
      * 由各加载器的世界渲染事件转发过来。
      */
-    public synchronized void onLevelRendered() {
-        if (phase != Phase.READY) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || !VOID_KEY.equals(mc.level.dimension())) {
-            fail(current, "left void dimension before capture");
-            return;
-        }
-        RenderTarget target = mc.gameRenderer.mainRenderTarget();
-        if (target == null || target.width <= 0 || target.height <= 0) {
-            return;
-        }
-        GpuTexture color = target.getColorTexture();
-        if (color == null) {
-            return;
-        }
-        final int w = target.width;
-        final int h = target.height;
-        final long gen;
-        final GpuBuffer buffer;
-        final int blockSize = Math.max(4, color.getFormat().blockSize());
-        try {
-            buffer = RenderSystem.getDevice().createBuffer(() -> "meowarchive void capture",
-                    BUFFER_USAGE, (long) w * h * blockSize);
-        } catch (Throwable t) {
-            ExporterLog.LOG.warn("[VoidCap] create buffer failed: {}", t.toString());
-            return;
-        }
-        synchronized (this) {
-            gen = ++captureGen;
-            phase = Phase.CAPTURING;
-        }
-        try {
-            RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(color, buffer, 0L,
-                    () -> onCaptured(buffer, w, h, gen), 0);
-        } catch (Throwable t) {
-            ExporterLog.LOG.warn("[VoidCap] copyTextureToBuffer failed: {}", t.toString());
-            buffer.close();
-            synchronized (this) {
-                if (gen == captureGen) {
-                    phase = Phase.READY;
-                }
-            }
-        }
+        public synchronized void onLevelRendered() {
+        // 旧方案是在这个阶段抓主帧缓冲（虚空拍照）。
+        // 现在改为虚空真实生成 + 单实体离屏渲染，不再读取游戏主画面。
     }
 
     /** GPU 回读完成：转成图片、裁掉透明边、按候选质量决定是否采用。 */
@@ -883,6 +1059,32 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     }
 
     /** 按原版召唤流程生成目标实体，并套上通用保活处理。 */
+
+    /**
+     * 通用模组实体初始化钩子：在实体类层次中查找无参 {@code initData()} 并调用一次。
+     * 不绑定任何具体模组，找不到或调用失败都直接忽略，由后续 pre-tick 逻辑决定是否兜底。
+     */
+    private static void invokeInitDataHook(Entity e) {
+        Class<?> c = e.getClass();
+        while (c != null && c != Entity.class && c != Object.class) {
+            try {
+                java.lang.reflect.Method m = c.getDeclaredMethod("initData");
+                if (m.getParameterCount() != 0 || m.getReturnType() != void.class
+                        || java.lang.reflect.Modifier.isStatic(m.getModifiers())) {
+                    return;
+                }
+                m.setAccessible(true);
+                m.invoke(e);
+                return;
+            } catch (NoSuchMethodException ex) {
+                c = c.getSuperclass();
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("[VoidCap] initData hook failed: {} ({})", e.getType(), t.toString());
+                return;
+            }
+        }
+    }
+
     private Entity spawnTarget(ServerLevel level, ServerPlayer owner, Vec3 pos) {
         EntityType<?> type = current;
         if (type == null) {
@@ -917,6 +1119,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             }
         }
         protectTarget(e, owner);
+        invokeInitDataHook(e);
         // 有些模组实体的构造器会留下必填字段（如投掷物的物品栈）为空，一进世界 tick 就 NPE。
         // 先 try/catch 预 tick 一次，抛异常就放弃虚空拍照，交给离屏渲染兜底。
         try {

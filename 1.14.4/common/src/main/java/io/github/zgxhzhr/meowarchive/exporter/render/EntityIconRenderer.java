@@ -58,7 +58,12 @@ public final class EntityIconRenderer {
         if (entity == null) {
             return null;
         }
-        return render(entity, size, new EntityRenderOptions());
+        clearLastError();
+        BufferedImage first = render(entity, size, new EntityRenderOptions());
+        if (first == null && lastError != null) {
+            return null;
+        }
+        return first;
     }
 
     /**
@@ -204,7 +209,11 @@ public final class EntityIconRenderer {
         BufferedImage raw = null;
         boolean clipped = false;
         for (int attempt = 0; attempt < 18; attempt++) {
+            clearLastError();
             raw = draw(entity, canvas, canvas / 2.0F, anchorY, scale, pitch, brightness);
+            if (lastError != null) {
+                return null;
+            }
             int[] probe = raw == null ? null : contentBox(raw);
             if (probe == null) {
                 scale *= 0.5F;

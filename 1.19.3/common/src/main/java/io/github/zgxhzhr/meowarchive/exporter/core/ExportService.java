@@ -205,9 +205,9 @@ public final class ExportService {
 
     /** 渲染单个条目并做条目内校验；本帧未就绪时返回 false，留到下一帧继续。 */
     private boolean renderTarget(Target target) {
-        // 实体图标走异步虚空拍照：还没出结果就跳过本帧，不推进下一条
+        // 实体图标走异步虚空生成渲染：还没出结果就跳过本帧，不推进下一条
         if (target.kind == Target.Kind.ENTITY
-                && request.entityRenderMode == EntityRenderMode.VOID) {
+                && request.entityRenderMode == EntityRenderMode.CAPTURE) {
             EntityCapture.Backend cap = EntityCapture.get();
             if (cap != null && cap.isPending()) {
                 return false;
@@ -225,11 +225,11 @@ public final class ExportService {
                     base = ItemIconRenderer.render(target.stack, baseSize, request.itemRenderMode);
                 } else {
                     EntityCapture.Backend cap = EntityCapture.get();
-                    if (request.entityRenderMode == EntityRenderMode.VOID && cap != null) {
+                    if (request.entityRenderMode == EntityRenderMode.CAPTURE && cap != null) {
                         base = cap.poll(target.entityType, baseSize);
                         if (base == null) {
                             if (!cap.isFailed(target.entityType)) {
-                                // 虚空拍照还在进行：本帧什么都不写，下一帧再来
+                                // 虚空生成渲染还在进行：本帧什么都不写，下一帧再来
                                 return false;
                             }
                             base = EntityIconRenderer.render(target.entityType, baseSize);

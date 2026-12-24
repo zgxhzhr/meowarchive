@@ -230,7 +230,7 @@ public final class ExportService {
         }
     }
 
-    /** 处理单个条目；返回 true 表示本帧需要等待（虚空拍照未就绪），不推进下一条。 */
+    /** 处理单个条目；返回 true 表示本帧需要等待（虚空生成渲染未就绪），不推进下一条。 */
     private boolean renderTarget(Target target) {
         // 断点续跑时已有图标也算成功，避免全部复用后被判定为渲染为空
         boolean any = !target.icons.isEmpty();
@@ -316,7 +316,7 @@ public final class ExportService {
                             // 仍在捕获：本帧不落盘也不推进
                             return true;
                         }
-                        // 虚空拍照失败/空图：回退离屏渲染
+                        // 虚空生成渲染失败/空图：回退离屏渲染
                         if (base == null) {
                             base = EntityIconRenderer.render(target.entityClass, baseSize);
                         }
@@ -739,7 +739,7 @@ public final class ExportService {
         return running;
     }
 
-    /** 请求中断当前导出：下一帧收尾并还原虚空拍照现场。 */
+    /** 请求中断当前导出：下一帧收尾并还原虚空生成渲染现场。 */
     public void tick() {
         DatapackItemExport.tickPending();
     }

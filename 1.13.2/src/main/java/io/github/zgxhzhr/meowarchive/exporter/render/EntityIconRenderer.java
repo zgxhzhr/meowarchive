@@ -20,7 +20,18 @@ import java.lang.reflect.Method;
  * 先按碰撞箱估一个比例渲染，再按实际像素范围重新缩放并居中，避免大体型实体被裁切。
  */
 public final class EntityIconRenderer {
+    /** 最近一次渲染吞掉的异常，供虚空生成渲染做失败判定。 */
+    private static volatile Throwable lastError;
+
     private EntityIconRenderer() {
+    }
+
+    public static void clearLastError() {
+        lastError = null;
+    }
+
+    public static Throwable getLastError() {
+        return lastError;
     }
 
     public static BufferedImage render(Class<? extends Entity> entityClass, int size) {
@@ -32,6 +43,7 @@ public final class EntityIconRenderer {
         if (entity == null) {
             return null;
         }
+        clearLastError();
         try {
             entity.setPosition(0.0D, 0.0D, 0.0D);
             float yaw = resolveYaw(entity);
@@ -55,6 +67,10 @@ public final class EntityIconRenderer {
             for (int attempt = 0; attempt < 24; attempt++) {
                 BufferedImage probe = draw(entity, probeSize, yaw,
                         probeSize / 2.0F, probeSize / 2.0F, probeScale);
+                if (lastError != null) {
+                    // 渲染器抛异常与缩放无关，继续缩小只会重复抛异常并卡死渲染线程
+                    return null;
+                }
                 int[] candidate = probe == null ? null : bounds(probe);
                 if (candidate == null) {
                     probeScale *= 0.5F;
@@ -76,6 +92,7 @@ public final class EntityIconRenderer {
             // 合成时限制最大放大倍率，避免碰撞箱极小的实体被糊成马赛克
             return composeShot(probeShot, probeBox, size, size * 1.2F / probeScale);
         } catch (Throwable t) {
+            lastError = t;
             ExporterLog.LOG.debug("实体渲染异常 {}: {}", entityClass.getName(), t.toString());
             return null;
         }
@@ -91,6 +108,7 @@ public final class EntityIconRenderer {
             return null;
         }
         EntityRenderOptions o = options == null ? new EntityRenderOptions() : options;
+        clearLastError();
         try {
             entity.setPosition(0.0D, 0.0D, 0.0D);
             float yaw = o.yaw != null ? o.yaw : resolveYaw(entity);
@@ -114,9 +132,15 @@ public final class EntityIconRenderer {
             BufferedImage image;
             if (o.autoFit) {
                 image = draw(entity, size, yaw, o.pitch, tx, ty, scale);
+                if (lastError != null) {
+                    return null;
+                }
                 for (int guard = 0; guard < 18 && image == null; guard++) {
                     scale *= 0.5F;
                     image = draw(entity, size, yaw, o.pitch, tx, ty, scale);
+                    if (lastError != null) {
+                        return null;
+                    }
                 }
                 if (image == null) {
                     return null;
@@ -145,6 +169,9 @@ public final class EntityIconRenderer {
                     ty = ty + k * (ty - box[3]);
                     scale = newScale;
                     BufferedImage next = draw(entity, size, yaw, o.pitch, tx, ty, scale);
+                    if (lastError != null) {
+                        return null;
+                    }
                     if (next == null) {
                         break;
                     }
@@ -157,6 +184,9 @@ public final class EntityIconRenderer {
                     float alignTy = ty + (ty - finalBox[3]);
                     if (Math.abs(alignTx - tx) > 0.5F || Math.abs(alignTy - ty) > 0.5F) {
                         BufferedImage aligned = draw(entity, size, yaw, o.pitch, alignTx, alignTy, scale);
+                        if (lastError != null) {
+                            return null;
+                        }
                         if (aligned != null) {
                             image = aligned;
                         }
@@ -164,9 +194,15 @@ public final class EntityIconRenderer {
                 }
             } else {
                 image = draw(entity, size, yaw, o.pitch, tx, ty, scale);
+                if (lastError != null) {
+                    return null;
+                }
                 for (int guard = 0; guard < 18 && image == null; guard++) {
                     scale *= 0.5F;
                     image = draw(entity, size, yaw, o.pitch, tx, ty, scale);
+                    if (lastError != null) {
+                        return null;
+                    }
                 }
                 if (image == null) {
                     return null;
@@ -175,6 +211,7 @@ public final class EntityIconRenderer {
             image = transform(image, o.zoom, o.offsetX, o.offsetY);
             return finish(image, o);
         } catch (Throwable t) {
+            lastError = t;
             ExporterLog.LOG.debug("实体参数化渲染异常: {}", t.toString());
             return null;
         }
@@ -376,6 +413,7 @@ public final class EntityIconRenderer {
             GlStateManager.disableDepthTest();
             return target.read();
         } catch (Throwable t) {
+            lastError = t;
             ExporterLog.LOG.debug("实体离屏绘制失败: {}", t.toString());
             return null;
         } finally {

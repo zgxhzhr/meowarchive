@@ -1086,9 +1086,9 @@ public final class ExporterScreen extends GuiScreen {
                         entityRenderMode == EntityRenderMode.OFFSCREEN,
                         "实体：离屏渲染，速度快、不移动玩家",
                         () -> setEntityRenderMode(EntityRenderMode.OFFSCREEN));
-                OptControl b = segControl(innerX + sw + 4, cur, innerW - sw - 4, "虚空拍照",
+                OptControl b = segControl(innerX + sw + 4, cur, innerW - sw - 4, "虚空生成",
                         entityRenderMode == EntityRenderMode.CAPTURE,
-                        "实体：虚空拍照，真实渲染管线，会移动玩家",
+                        "实体：虚空维度真实生成后，用单实体导出逻辑渲染，会临时移动玩家",
                         () -> setEntityRenderMode(EntityRenderMode.CAPTURE));
                 controls.add(a);
                 controls.add(b);
@@ -1129,7 +1129,7 @@ public final class ExporterScreen extends GuiScreen {
             };
             controls.add(reset);
             cur += 20;
-            texts.add(new UiText(innerX, cur, "虚空拍照位置（仅实体）",
+            texts.add(new UiText(innerX, cur, "虚空生成位置（仅实体）",
                     MeowArchiveStyle.SUBTEXT_COLOR, innerW, false));
             cur += 11;
             {

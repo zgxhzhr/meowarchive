@@ -8,7 +8,7 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
  * 速度快、不传送玩家，但部分复杂模型可能缺层。效果不理想时可切换。
  */
 public enum EntityRenderMode {
-    VOID("void", "虚空拍照"),
+    VOID("void", "虚空生成"),
     OFFSCREEN("offscreen", "离屏渲染");
 
     public final String id;
@@ -19,11 +19,11 @@ public enum EntityRenderMode {
         this.label = label;
     }
 
-    /** 配置文件 / 自动导出配置里的字符串，未知值一律回落到离屏渲染。 */
+    /** 配置文件 / 自动导出配置里的字符串，未知值一律回落到默认的虚空生成渲染。 */
     public static EntityRenderMode byId(String id) {
-        if (id != null && VOID.id.equalsIgnoreCase(id.trim())) {
-            return VOID;
+        if (id != null && OFFSCREEN.id.equalsIgnoreCase(id.trim())) {
+            return OFFSCREEN;
         }
-        return OFFSCREEN;
+        return VOID;
     }
 }
