@@ -374,6 +374,59 @@ public final class TargetPickerScreen extends GuiScreen {
         return hovered;
     }
 
+    private final Map<Object, PreviewTexture> effectTextures = new java.util.HashMap<>();
+    private final Set<Object> missingEffectTextures = new java.util.HashSet<>();
+
+    private PreviewTexture effectTexture(Target target) {
+        Object key = target.id;
+        if (key == null) {
+            return null;
+        }
+        PreviewTexture cached = effectTextures.get(key);
+        if (cached != null || missingEffectTextures.contains(key)) {
+            return cached;
+        }
+        try {
+            java.awt.image.BufferedImage image =
+                    io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer.render(target.effect, 16);
+            if (image == null || image.getWidth() <= 0) {
+                missingEffectTextures.add(key);
+                return null;
+            }
+            PreviewTexture created = new PreviewTexture();
+            created.update(image);
+            effectTextures.put(key, created);
+            return created;
+        } catch (Throwable t) {
+            missingEffectTextures.add(key);
+            return null;
+        }
+    }
+
+    private boolean drawEffectTexture(Target target, int x, int y) {
+        PreviewTexture tex = effectTexture(target);
+        if (tex == null || !tex.ready()) {
+            return false;
+        }
+        tex.bind();
+        org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_TEXTURE_2D);
+        org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_BLEND);
+        org.lwjgl.opengl.GL11.glBlendFunc(org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+        org.lwjgl.opengl.GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+        org.lwjgl.opengl.GL11.glBegin(org.lwjgl.opengl.GL11.GL_QUADS);
+        org.lwjgl.opengl.GL11.glTexCoord2f(0.0F, 0.0F);
+        org.lwjgl.opengl.GL11.glVertex2f(x, y);
+        org.lwjgl.opengl.GL11.glTexCoord2f(0.0F, 1.0F);
+        org.lwjgl.opengl.GL11.glVertex2f(x, y + 16);
+        org.lwjgl.opengl.GL11.glTexCoord2f(1.0F, 1.0F);
+        org.lwjgl.opengl.GL11.glVertex2f(x + 16, y + 16);
+        org.lwjgl.opengl.GL11.glTexCoord2f(1.0F, 0.0F);
+        org.lwjgl.opengl.GL11.glVertex2f(x + 16, y);
+        org.lwjgl.opengl.GL11.glEnd();
+        org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_BLEND);
+        return true;
+    }
+
     private final Map<Object, PreviewTexture> entityTextures = new java.util.HashMap<>();
     private final Set<Object> pendingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Set<Object> missingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -479,6 +532,14 @@ public final class TargetPickerScreen extends GuiScreen {
         pendingEntityTextures.clear();
         missingEntityTextures.clear();
         readyEntityImages.clear();
+        for (PreviewTexture tex : effectTextures.values()) {
+            try {
+                tex.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        effectTextures.clear();
+        missingEffectTextures.clear();
     }
 
     private boolean drawFluidTexture(Target target, int x, int y) {
@@ -512,6 +573,9 @@ public final class TargetPickerScreen extends GuiScreen {
                         mc.getTextureManager(), target.stack, x, y);
             }
         } else if (target.kind == Target.Kind.EFFECT) {
+            if (drawEffectTexture(target, x, y)) {
+                return;
+            }
             MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15,
                     0xFF000000 | (target.color & 0xFFFFFF));
         } else if (target.kind == Target.Kind.FLUID) {

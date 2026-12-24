@@ -139,6 +139,7 @@ public final class RegistryScanner {
             }
         }
         if (request.kinds.contains(Target.Kind.FLUID)) {
+            java.util.Set<String> fluidLooks = new java.util.HashSet<>();
             for (Fluid fluid : BuiltInRegistries.FLUID) {
                 ResourceLocation id = BuiltInRegistries.FLUID.getKey(fluid);
                 if (fluid == Fluids.EMPTY || !request.namespaces.contains(id.getNamespace())) {
@@ -166,7 +167,9 @@ public final class RegistryScanner {
                     // 原版水靠群系着色，无状态接口常返回白色或未知，用默认水色
                     t.fluidColor = 0xFF3F76E4;
                 }
-                out.add(t);
+                if (fluidLooks.add(fluidLookKey(id, t))) {
+                    out.add(t);
+                }
                 // 变体条目：同 id，但带变体标识与各自 tint
                 for (Object[] v : variants) {
                     Target vt = Target.fluid(id, fluid);
@@ -194,11 +197,19 @@ public final class RegistryScanner {
                         // 变体自带颜色：图标与 color 字段都用它
                         vt.fluidColor = tint;
                     }
+                    if (!fluidLooks.add(fluidLookKey(id, vt))) {
+                        continue;
+                    }
                     out.add(vt);
                 }
             }
         }
         return out;
+    }
+
+    /** 同注册名流体按实际外观（贴图 + 着色）去重，避免同图条目重复导出。 */
+    private static String fluidLookKey(Object id, Target t) {
+        return id + "|" + t.stillTexture + "|" + t.flowingTexture + "|" + t.fluidColor;
     }
 
     /** 从变体标识里取出药水 id，转成原版的药水名翻译键；不是药水变体时返回 null。 */
@@ -219,6 +230,11 @@ public final class RegistryScanner {
             return null;
         }
         String path = full.contains(":") ? full.substring(full.indexOf(':') + 1) : full;
+        if (path.startsWith("long_")) {
+            path = path.substring(5);
+        } else if (path.startsWith("strong_")) {
+            path = path.substring(7);
+        }
         return "item.minecraft.potion.effect." + path;
     }
 

@@ -360,6 +360,44 @@ public final class TargetPickerScreen extends Screen {
         }
     }
 
+    private final Map<Object, PreviewTexture> effectTextures = new java.util.HashMap<>();
+    private final Set<Object> missingEffectTextures = new java.util.HashSet<>();
+
+    private PreviewTexture effectTexture(Target target) {
+        Object key = target.id;
+        if (key == null) {
+            return null;
+        }
+        PreviewTexture cached = effectTextures.get(key);
+        if (cached != null || missingEffectTextures.contains(key)) {
+            return cached;
+        }
+        try {
+            java.awt.image.BufferedImage image =
+                    io.github.zgxhzhr.meowarchive.exporter.render.EffectIconRenderer.render(target.id, 16);
+            if (image == null || image.getWidth() <= 0) {
+                missingEffectTextures.add(key);
+                return null;
+            }
+            PreviewTexture created = new PreviewTexture();
+            created.update(image);
+            effectTextures.put(key, created);
+            return created;
+        } catch (Throwable t) {
+            missingEffectTextures.add(key);
+            return null;
+        }
+    }
+
+    private boolean drawEffectTexture(GuiGraphicsExtractor graphics, Target target, int x, int y) {
+        PreviewTexture tex = effectTexture(target);
+        if (tex == null || !tex.ready()) {
+            return false;
+        }
+        graphics.blit(tex.id(), x, y, x + 16, y + 16, 0.0F, 1.0F, 0.0F, 1.0F);
+        return true;
+    }
+
     private final Map<Object, PreviewTexture> entityTextures = new java.util.HashMap<>();
     private final Set<Object> pendingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Set<Object> missingEntityTextures = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -472,6 +510,14 @@ public final class TargetPickerScreen extends Screen {
         pendingEntityTextures.clear();
         missingEntityTextures.clear();
         readyEntityImages.clear();
+        for (PreviewTexture tex : effectTextures.values()) {
+            try {
+                tex.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        effectTextures.clear();
+        missingEffectTextures.clear();
     }
 
     private boolean drawFluidTexture(GuiGraphicsExtractor graphics, Target target, int x, int y) {
@@ -500,8 +546,13 @@ public final class TargetPickerScreen extends Screen {
                     graphics.fill(x + 1, y + 1, x + 15, y + 15, 0xFF000000 | (rgb & 0xFFFFFF));
                 }
             }
-            case EFFECT -> graphics.fill(x + 1, y + 1, x + 15, y + 15,
-                    0xFF000000 | (target.color & 0xFFFFFF));
+            case EFFECT -> {
+                if (drawEffectTexture(graphics, target, x, y)) {
+                    return;
+                }
+                graphics.fill(x + 1, y + 1, x + 15, y + 15,
+                        0xFF000000 | (target.color & 0xFFFFFF));
+            }
             default -> {
                 if (drawEntityTexture(graphics, target, x, y)) {
                     return;

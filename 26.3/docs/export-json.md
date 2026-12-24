@@ -94,7 +94,7 @@ Icon         → icon128
 | `iconMode` | string | always `nearest` |
 
 
-带数据组件的流体（典型是药水）按变体各出一行：注册名相同，`name` 在原名后附加变体名（如「药水（治疗）」），`variant` 记录组件 SNBT，`color` 取变体自身的 tint。没有变体的流体不写 `variant`。
+带数据组件的流体（典型是药水）按实际外观（贴图与着色）去重，每个不同外观各出一行：注册名相同，`name` 在原名后附加变体名（如「药水（治疗）」），`variant` 记录组件 SNBT，`color` 取变体自身的 tint。没有变体的流体不写 `variant`。
 ## 配方 — `<namespace>/<namespace>_recipes.json`
 
 配方为 JSONL，字段、GUI 引用的解析方式与底图资产说明见 [recipe-json.md](recipe-json.md)。
