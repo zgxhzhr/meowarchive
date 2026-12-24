@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockEntityModelCapture;
@@ -35,6 +36,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.AbstractSkullBlock;
+import net.minecraft.world.level.block.SkullBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -49,7 +51,10 @@ import javax.imageio.ImageIO;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1081,6 +1086,159 @@ public final class StructureModelBuilder {
      * 头颅贴图/旋转取决于各自方块实体的 NBT，不能按方块状态共用一份代表几何，
      * 否则同旋转的不同头颅会共用同一张皮肤。逐格按自己的 NBT 录制。
      */
+    private static final Map<String, BufferedImage> SKIN_CACHE = new HashMap<>();
+
+    /** 从 1.20.5+ 的 profile 组件里解出皮肤纹理 URL 的 hash；旧 Owner 格式也兼容。 */
+    private static String playerSkinHash(CompoundTag tag) {
+        try {
+            CompoundTag profile = tag.getCompound("profile").orElse(null);
+            if (profile == null) {
+                profile = tag.getCompound("Owner").orElse(null);
+            }
+            if (profile == null) {
+                profile = tag.getCompound("SkullOwner").orElse(null);
+            }
+            if (profile == null) {
+                return null;
+            }
+            net.minecraft.nbt.ListTag props = profile.getList("properties").orElse(null);
+            if (props == null) {
+                return null;
+            }
+            for (int i = 0; i < props.size(); i++) {
+                CompoundTag prop = props.getCompound(i).orElse(null);
+                if (prop == null || !"textures".equals(prop.getStringOr("name", ""))) {
+                    continue;
+                }
+                String value = prop.getStringOr("value", "");
+                if (value.isEmpty()) {
+                    continue;
+                }
+                String json = new String(Base64.getDecoder().decode(value), java.nio.charset.StandardCharsets.UTF_8);
+                JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+                JsonObject skin = root.getAsJsonObject("textures");
+                if (skin == null || !skin.has("SKIN")) {
+                    continue;
+                }
+                String url = skin.getAsJsonObject("SKIN").get("url").getAsString();
+                int slash = url.lastIndexOf('/');
+                return slash >= 0 ? url.substring(slash + 1) : url;
+            }
+        } catch (Throwable ignored) {
+            // 解析失败就当没有自定义皮肤
+        }
+        return null;
+    }
+
+    /** 下载并缓存 Mojang 皮肤；离线/失败返回 null。 */
+    private static BufferedImage loadPlayerSkin(String hash) {
+        BufferedImage cached = SKIN_CACHE.get(hash);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            Path dir = Path.of(System.getProperty("java.io.tmpdir"), "meowarchive-skins");
+            Path file = dir.resolve(hash + ".png");
+            BufferedImage image = null;
+            if (Files.isRegularFile(file)) {
+                image = ImageIO.read(file.toFile());
+            }
+            if (image == null) {
+                Files.createDirectories(dir);
+                java.net.URLConnection conn = java.net.URI.create(
+                        "http://textures.minecraft.net/texture/" + hash).toURL().openConnection();
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(8000);
+                try (java.io.InputStream in = conn.getInputStream()) {
+                    image = ImageIO.read(in);
+                }
+                if (image != null) {
+                    ImageIO.write(image, "png", file.toFile());
+                }
+            }
+            if (image != null) {
+                SKIN_CACHE.put(hash, image);
+            }
+            return image;
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("头颅皮肤下载失败 {}: {}", hash, t.toString());
+            return null;
+        }
+    }
+
+    /** 自定义 player_head 的 8×8×8 头颅立方体（含帽子层）；按方块状态旋转并放到格子坐标。 */
+    private static boolean appendCustomPlayerHead(BlockState state, CompoundTag tag, Atlas atlas,
+                                                 List<Quad> out, int bx, int by, int bz) {
+        if (!(state.getBlock() instanceof AbstractSkullBlock skull)
+                || !(skull.getType() instanceof SkullBlock.Types)
+                || skull.getType() != SkullBlock.Types.PLAYER) {
+            return false;
+        }
+        if (!state.hasProperty(SkullBlock.ROTATION)) {
+            return false;
+        }
+        String hash = playerSkinHash(tag);
+        if (hash == null) {
+            return false;
+        }
+        BufferedImage skin = loadPlayerSkin(hash);
+        if (skin == null) {
+            return false;
+        }
+        int sprite = atlas.add(skin);
+        int rotation = state.getValue(SkullBlock.ROTATION);
+        double angle = Math.toRadians(-rotation * 22.5D);
+        float cs = (float) Math.cos(angle);
+        float sn = (float) Math.sin(angle);
+        float texW = skin.getWidth();
+        float texH = skin.getHeight();
+        // 顺序与 CUBE_FACES 一致：UP, DOWN, SOUTH, NORTH, EAST, WEST
+        int[][] base = {
+                {8, 0, 16, 8}, {16, 0, 24, 8}, {8, 8, 16, 16},
+                {24, 8, 32, 16}, {16, 8, 24, 16}, {0, 8, 8, 16}
+        };
+        int[][] hat = {
+                {40, 0, 48, 8}, {48, 0, 56, 8}, {40, 8, 48, 16},
+                {56, 8, 64, 16}, {48, 8, 56, 16}, {32, 8, 40, 16}
+        };
+        boolean hasHat = skin.getWidth() >= 64 && skin.getHeight() >= 64;
+        for (int layer = 0; layer < (hasHat ? 2 : 1); layer++) {
+            float inflate = layer == 0 ? 0.0F : 0.01F;
+            float x0 = 0.25F - inflate, x1 = 0.75F + inflate;
+            float y0 = 0.0F - inflate, y1 = 0.5F + inflate;
+            float z0 = 0.25F - inflate, z1 = 0.75F + inflate;
+            int[][] regions = layer == 0 ? base : hat;
+            for (int faceIndex = 0; faceIndex < 6; faceIndex++) {
+                float[][] face = CUBE_FACES[faceIndex];
+                int[] region = regions[faceIndex];
+                float u0 = region[0] / texW, v0 = region[1] / texH;
+                float u1 = region[2] / texW, v1 = region[3] / texH;
+                Quad quad = new Quad();
+                for (int v = 0; v < 4; v++) {
+                    float px = x0 + face[v][0] * (x1 - x0);
+                    float py = y0 + face[v][1] * (y1 - y0);
+                    float pz = z0 + face[v][2] * (z1 - z0);
+                    float dx = px - 0.5F;
+                    float dz = pz - 0.5F;
+                    float rx = 0.5F + dx * cs + dz * sn;
+                    float rz = 0.5F - dx * sn + dz * cs;
+                    quad.xyz[v * 3] = bx + rx;
+                    quad.xyz[v * 3 + 1] = by + py;
+                    quad.xyz[v * 3 + 2] = bz + rz;
+                    quad.uv[v * 2] = u0 + face[v][3] * (u1 - u0);
+                    quad.uv[v * 2 + 1] = v0 + face[v][4] * (v1 - v0);
+                }
+                float shade = CUBE_SHADES[faceIndex];
+                quad.r = shade;
+                quad.g = shade;
+                quad.b = shade;
+                quad.sprite = sprite;
+                out.add(quad);
+            }
+        }
+        return true;
+    }
+
     private static void captureSkullBlockEntities(StructureData data, Atlas atlas,
                                                   List<Quad> out, Set<Integer> hidden) {
         int captured = 0;
@@ -1101,6 +1259,11 @@ public final class StructureModelBuilder {
             int z = (cell / data.sizeX) % data.sizeZ;
             int y = cell / (data.sizeX * data.sizeZ);
             try {
+                if (appendCustomPlayerHead(state, entry.getValue(), atlas, out, x, y, z)) {
+                    hidden.add(cell);
+                    captured++;
+                    continue;
+                }
                 List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.capture(state, entry.getValue());
                 int added = 0;
                 for (BlockEntityModelCapture.Quad source : quads) {
