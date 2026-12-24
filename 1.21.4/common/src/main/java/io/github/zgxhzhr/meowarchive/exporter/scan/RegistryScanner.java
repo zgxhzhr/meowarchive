@@ -31,8 +31,35 @@ import java.util.Map;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 public final class RegistryScanner {
+    private static final int MAX_VARIANTS = 256;
+    /** 只改状态、不影响物品身份/外观的组件，生成变体时忽略并从变体栈里剔除。 */
+    private static final Set<String> IGNORED_COMPONENTS = new HashSet<>(Arrays.asList(
+            "minecraft:damage", "minecraft:max_damage", "minecraft:repair_cost",
+            "minecraft:enchantments", "minecraft:stored_enchantments",
+            "minecraft:attribute_modifiers", "minecraft:custom_name", "minecraft:item_name",
+            "minecraft:lore", "minecraft:unbreakable", "minecraft:rarity",
+            "minecraft:enchantment_glint_override", "minecraft:tool"));
+    private static final Pattern POTION_PATTERN = Pattern.compile(
+            "potion(?:id)?[\"']?\\s*[:=]\\s*[\"']?([a-z0-9_.-]+:[a-z0-9_./-]+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ID_PATTERN = Pattern.compile(
+            "id[\"']?\\s*[:=]\\s*[\"']?([a-z0-9_.-]+:[a-z0-9_./-]+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern MODEL_PATTERN = Pattern.compile(
+            "(?:custom_model_data|item_model)[\"']?\\s*[:=]\\s*[\"']?(-?[a-z0-9_.-]+:[a-z0-9_./-]+|-?\\d+)",
+            Pattern.CASE_INSENSITIVE);
     private static Map<Item, String> creativeTabs;
+    private static Map<Item, List<ItemStack>> creativeVariants;
 
     private RegistryScanner() {
     }
@@ -50,17 +77,14 @@ public final class RegistryScanner {
                 if (item == Items.AIR || !request.namespaces.contains(id.getNamespace())) {
                     continue;
                 }
-                ItemStack stack = new ItemStack(item);
-                List<ItemVariants.Variant> variants = ItemVariants.expand(stack,
-                        mc.level == null ? null : mc.level.registryAccess());
+                List<Variant> variants = itemVariants(item, mc);
                 if (variants.size() > 1) {
-                    ExporterLog.LOG.info("组件变体 {}: {} 个", id, variants.size());
+                    ExporterLog.LOG.info("创造栏变体 {}: {} 个", id, variants.size());
                 }
-                for (ItemVariants.Variant variant : variants) {
+                for (Variant variant : variants) {
                     ItemStack variantStack = variant.stack();
                     ResourceLocation variantId = variant.label().isEmpty() ? id
-                            : ResourceLocation.fromNamespaceAndPath(id.getNamespace(),
-                                    id.getPath() + "_" + variant.label());
+                            : ResourceLocation.fromNamespaceAndPath(id.getNamespace(), id.getPath() + "_" + variant.label());
                     Target t = Target.item(variantId, variantStack);
                     fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
                     if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
@@ -420,40 +444,210 @@ public final class RegistryScanner {
     }
 
     private static String creativeTab(Item item, Minecraft mc) {
-        if (creativeTabs == null) {
-            creativeTabs = new HashMap<>();
-            // 原版只在打开创造模式物品栏时才构建标签页内容，自动导出前先手动构建一次
+        ensureCreativeCache(mc);
+        return creativeTabs.getOrDefault(item, "未知");
+    }
+
+    private static void ensureCreativeCache(Minecraft mc) {
+        if (creativeTabs != null) {
+            return;
+        }
+        creativeTabs = new HashMap<>();
+        creativeVariants = new HashMap<>();
+        // 原版只在打开创造模式物品栏时才构建标签页内容，自动导出前先手动构建一次
+        try {
+            if (mc.level != null && mc.player != null) {
+                CreativeModeTabs.tryRebuildTabContents(
+                        mc.level.enabledFeatures(),
+                        mc.player.canUseGameMasterBlocks(),
+                        mc.level.registryAccess());
+            }
+        } catch (Throwable e) {
+            ExporterLog.LOG.warn("构建创造模式标签页失败: {}", e.toString());
+        }
+        for (CreativeModeTab tab : BuiltInRegistries.CREATIVE_MODE_TAB) {
+            // 搜索页包含所有物品，会把真实分类覆盖掉
+            if (tab.getType() == CreativeModeTab.Type.SEARCH) {
+                continue;
+            }
+            String name;
             try {
-                if (mc.level != null && mc.player != null) {
-                    CreativeModeTabs.tryRebuildTabContents(
-                            mc.level.enabledFeatures(),
-                            mc.player.canUseGameMasterBlocks(),
-                            mc.level.registryAccess());
+                name = tab.getDisplayName().getString();
+            } catch (Throwable e) {
+                name = "未知";
+            }
+            try {
+                for (ItemStack stack : tab.getDisplayItems()) {
+                    if (stack == null || stack.isEmpty()) {
+                        continue;
+                    }
+                    creativeTabs.putIfAbsent(stack.getItem(), name);
+                    creativeVariants.computeIfAbsent(stack.getItem(), k -> new ArrayList<>())
+                            .add(stack.copy());
                 }
             } catch (Throwable e) {
-                ExporterLog.LOG.warn("构建创造模式标签页失败: {}", e.toString());
-            }
-            for (CreativeModeTab tab : BuiltInRegistries.CREATIVE_MODE_TAB) {
-                // 搜索页包含所有物品，会把真实分类覆盖掉
-                if (tab.getType() == CreativeModeTab.Type.SEARCH) {
-                    continue;
-                }
-                String name;
-                try {
-                    name = tab.getDisplayName().getString();
-                } catch (Throwable e) {
-                    name = "未知";
-                }
-                try {
-                    for (ItemStack stack : tab.getDisplayItems()) {
-                        creativeTabs.putIfAbsent(stack.getItem(), name);
-                    }
-                } catch (Throwable e) {
-                    ExporterLog.LOG.warn("读取标签页 {} 失败: {}", name, e.toString());
-                }
+                ExporterLog.LOG.warn("读取标签页 {} 失败: {}", name, e.toString());
             }
         }
-        return creativeTabs.getOrDefault(item, "未知");
+    }
+
+    /** 物品本体 + 该物品在创造物品栏里实际出现的组件变体。 */
+    private static List<Variant> itemVariants(Item item, Minecraft mc) {
+        ensureCreativeCache(mc);
+        List<Variant> out = new ArrayList<>();
+        out.add(new Variant(new ItemStack(item), ""));
+        List<ItemStack> candidates = creativeVariants.get(item);
+        if (candidates == null || candidates.isEmpty()) {
+            return out;
+        }
+        Set<String> seen = new HashSet<>();
+        Set<String> labels = new HashSet<>();
+        int ordinal = 0;
+        for (ItemStack creative : candidates) {
+            if (creative == null || creative.isEmpty()) {
+                continue;
+            }
+            CompoundTag filtered = filteredComponents(creative);
+            if (filtered == null) {
+                continue;
+            }
+            if (!seen.add(filtered.toString())) {
+                continue;
+            }
+            ItemStack stack = stackWithComponents(item, filtered);
+            if (stack == null) {
+                continue;
+            }
+            ordinal++;
+            String label = uniqueLabel(labelOf(filtered, ordinal), labels);
+            out.add(new Variant(stack, label));
+            if (out.size() >= MAX_VARIANTS) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /** 取创造页栈的组件补丁并剔除耐久/附魔/名称等非身份组件。 */
+    private static CompoundTag filteredComponents(ItemStack stack) {
+        try {
+            Tag encoded = DataComponentPatch.CODEC
+                    .encodeStart(NbtOps.INSTANCE, stack.getComponentsPatch())
+                    .result().orElse(null);
+            if (!(encoded instanceof CompoundTag tag) || tag.isEmpty()) {
+                return null;
+            }
+            CompoundTag copy = tag.copy();
+            for (String key : new ArrayList<>(copy.getAllKeys())) {
+                String plain = key.startsWith("!") ? key.substring(1) : key;
+                if (IGNORED_COMPONENTS.contains(plain)) {
+                    copy.remove(key);
+                }
+            }
+            return copy.isEmpty() ? null : copy;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** 只把有意义的组件套回干净的默认栈，避免把创造页里的多余 NBT/组件带出去。 */
+    private static ItemStack stackWithComponents(Item item, CompoundTag components) {
+        try {
+            DataComponentPatch patch = DataComponentPatch.CODEC
+                    .parse(NbtOps.INSTANCE, components).result().orElse(null);
+            if (patch == null || patch.isEmpty()) {
+                return null;
+            }
+            ItemStack stack = new ItemStack(item);
+            stack.applyComponents(patch);
+            return stack;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static String labelOf(CompoundTag filtered, int ordinal) {
+        String snbt = filtered.toString();
+        Matcher potion = POTION_PATTERN.matcher(snbt);
+        if (potion.find()) {
+            return pathOf(potion.group(1));
+        }
+        Matcher model = MODEL_PATTERN.matcher(snbt);
+        if (model.find()) {
+            String value = model.group(1);
+            if (value.indexOf(':') >= 0) {
+                return pathOf(value);
+            }
+            return "cmd" + value.replace("-", "m");
+        }
+        if (snbt.contains("block_entity_data") || snbt.contains("entity_data")) {
+            Matcher idMatcher = ID_PATTERN.matcher(snbt);
+            if (idMatcher.find()) {
+                return pathOf(idMatcher.group(1));
+            }
+        }
+        for (String key : filtered.getAllKeys()) {
+            String plain = key.startsWith("!") ? key.substring(1) : key;
+            int colon = plain.indexOf(':');
+            String path = colon >= 0 ? plain.substring(colon + 1) : plain;
+            String clean = sanitize(path);
+            if (!clean.isEmpty()) {
+                return clean;
+            }
+        }
+        return "v" + ordinal;
+    }
+
+    private static String pathOf(String id) {
+        int colon = id.indexOf(':');
+        return sanitize(colon >= 0 ? id.substring(colon + 1) : id);
+    }
+
+    private static String uniqueLabel(String raw, Set<String> used) {
+        String base = sanitize(raw);
+        if (base.isEmpty()) {
+            base = "variant";
+        }
+        if (base.length() > 40) {
+            base = base.substring(0, 40);
+        }
+        String label = base;
+        int index = 2;
+        while (!used.add(label)) {
+            label = base + "_" + index++;
+        }
+        return label;
+    }
+
+    private static String sanitize(String raw) {
+        String text = raw == null ? "" : raw.toLowerCase(java.util.Locale.ROOT);
+        StringBuilder sb = new StringBuilder();
+        for (char c : text.toCharArray()) {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+                sb.append(c);
+            } else if (c == ' ' || c == '/' || c == ':') {
+                sb.append('_');
+            }
+        }
+        return sb.toString().replaceAll("^_+|_+$", "");
+    }
+
+    private static final class Variant {
+        private final ItemStack stack;
+        private final String label;
+
+        private Variant(ItemStack stack, String label) {
+            this.stack = stack;
+            this.label = label;
+        }
+
+        private ItemStack stack() {
+            return stack;
+        }
+
+        private String label() {
+            return label;
+        }
     }
 
     private static final class LanguagePair {

@@ -47,7 +47,14 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
+import net.minecraft.nbt.NBTTagCompound;
+import java.util.Arrays;
 public final class RegistryScanner {
+    private static final int MAX_VARIANTS = 256;
+    /** 只改状态/展示、不影响物品身份或外观的 NBT，生成变体时忽略并从变体栈里剔除。 */
+    private static final Set<String> IGNORED_NBT = new HashSet<>(java.util.Arrays.asList(
+            "Damage", "RepairCost", "Enchantments", "StoredEnchantments", "AttributeModifiers",
+            "display", "Unbreakable", "HideFlags", "ForgeCaps"));
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
     private static Map<Item, String> oreDict;
@@ -77,8 +84,12 @@ public final class RegistryScanner {
                 }
                 // 1.12 的元数据子类型（羊毛颜色等）按创造栏逐条展开；
                 // 每条再扩展物品类里以静态字段声明的 NBT 预设变体（1.12 没有组件系统）
-                for (ItemStack stack : variants(item)) {
-                    for (ItemVariants.Variant variant : ItemVariants.expand(stack)) {
+                creativeTab(item);
+                List<Variant> variants = itemVariants(item);
+                if (variants.size() > 1) {
+                    ExporterLog.LOG.info("创造栏变体 {}: {} 个", id, variants.size());
+                }
+                for (Variant variant : variants) {
                         ItemStack variantStack = variant.stack();
                         ResourceLocation variantId = variant.label().isEmpty() ? id
                                 : new ResourceLocation(id.getResourceDomain(),
@@ -98,7 +109,6 @@ public final class RegistryScanner {
                         t.creativeTab = creativeTab(item);
                         t.tags = oreDictNames(item);
                         out.add(t);
-                    }
                 }
             }
         }
@@ -675,16 +685,7 @@ public final class RegistryScanner {
                     variants = new ArrayList<>();
                     creativeVariants.put(item, variants);
                 }
-                boolean seen = false;
-                for (ItemStack existing : variants) {
-                    if (existing.getMetadata() == stack.getMetadata()) {
-                        seen = true;
-                        break;
-                    }
-                }
-                if (!seen) {
-                    variants.add(stack.copy());
-                }
+                variants.add(stack.copy());
             }
         }
     }
@@ -755,6 +756,138 @@ public final class RegistryScanner {
             ExporterLog.LOG.warn("读取内容命名空间失败: {}", e.toString());
         }
         return out;
+    }
+
+    /** 物品本体 + 该物品在创造物品栏里实际出现的元数据/NBT 变体。 */
+    private static List<Variant> itemVariants(Item item) {
+        List<Variant> out = new ArrayList<>();
+        out.add(new Variant(new ItemStack(item), ""));
+        List<ItemStack> candidates = creativeVariants == null ? null : creativeVariants.get(item);
+        if (candidates == null || candidates.isEmpty()) {
+            return out;
+        }
+        Set<String> seen = new HashSet<>();
+        Set<String> labels = new HashSet<>();
+        int ordinal = 0;
+        for (ItemStack creative : candidates) {
+            if (creative == null || creative.getItem() == null) {
+                continue;
+            }
+            // 可损坏物品的损伤值是耐久，不是变体身份；其余物品的损伤值就是老版本的元数据。
+            int meta = creative.getMaxDamage() > 0 ? 0 : creative.getMetadata();
+            NBTTagCompound cleaned = cleanTag(creative.getTagCompound());
+            if (meta == 0 && cleaned == null) {
+                continue;
+            }
+            String key = meta + "|" + (cleaned == null ? "" : cleaned.toString());
+            if (!seen.add(key)) {
+                continue;
+            }
+            ItemStack stack = new ItemStack(item, 1, meta);
+            if (cleaned != null) {
+                stack.setTagCompound(cleaned.copy());
+            }
+            ordinal++;
+            String label = uniqueLabel(labelOf(cleaned, meta, ordinal), labels);
+            out.add(new Variant(stack, label));
+            if (out.size() >= MAX_VARIANTS) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    /** 去掉耐久/附魔/名称等非身份 NBT，避免创造页里的多余 NBT 被带出去。 */
+    private static NBTTagCompound cleanTag(NBTTagCompound tag) {
+        if (tag == null) {
+            return null;
+        }
+        NBTTagCompound copy = tag.copy();
+        for (String key : IGNORED_NBT) {
+            if (copy.hasKey(key)) {
+                copy.removeTag(key);
+            }
+        }
+        return copy.hasNoTags() ? null : copy;
+    }
+
+    private static String labelOf(NBTTagCompound tag, int meta, int ordinal) {
+        if (tag != null) {
+            if (tag.hasKey("Potion")) {
+                return pathOf(tag.getString("Potion"));
+            }
+            if (tag.hasKey("CustomModelData")) {
+                return "cmd" + tag.getInteger("CustomModelData");
+            }
+            if (tag.hasKey("BlockEntityTag")) {
+                NBTTagCompound blockEntity = tag.getCompoundTag("BlockEntityTag");
+                if (blockEntity.hasKey("id")) {
+                    return pathOf(blockEntity.getString("id"));
+                }
+            }
+            if (tag.hasKey("EntityTag")) {
+                NBTTagCompound entity = tag.getCompoundTag("EntityTag");
+                if (entity.hasKey("id")) {
+                    return pathOf(entity.getString("id"));
+                }
+            }
+        }
+        if (meta != 0) {
+            return "meta" + meta;
+        }
+        return "v" + ordinal;
+    }
+
+    private static String pathOf(String id) {
+        int colon = id.indexOf(':');
+        return sanitize(colon >= 0 ? id.substring(colon + 1) : id);
+    }
+
+    private static String uniqueLabel(String raw, Set<String> used) {
+        String base = sanitize(raw);
+        if (base.isEmpty()) {
+            base = "variant";
+        }
+        if (base.length() > 40) {
+            base = base.substring(0, 40);
+        }
+        String label = base;
+        int index = 2;
+        while (!used.add(label)) {
+            label = base + "_" + index++;
+        }
+        return label;
+    }
+
+    private static String sanitize(String raw) {
+        String text = raw == null ? "" : raw.toLowerCase(java.util.Locale.ROOT);
+        StringBuilder sb = new StringBuilder();
+        for (char c : text.toCharArray()) {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+                sb.append(c);
+            } else if (c == ' ' || c == '/' || c == ':') {
+                sb.append('_');
+            }
+        }
+        return sb.toString().replaceAll("^_+|_+$", "");
+    }
+
+    private static final class Variant {
+        private final ItemStack stack;
+        private final String label;
+
+        private Variant(ItemStack stack, String label) {
+            this.stack = stack;
+            this.label = label;
+        }
+
+        private ItemStack stack() {
+            return stack;
+        }
+
+        private String label() {
+            return label;
+        }
     }
 
     private static final class LanguagePair {
