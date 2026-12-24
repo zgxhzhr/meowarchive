@@ -659,56 +659,75 @@ public final class StructureModelBuilder {
                 if (!below) {
                     appendFluidFace(extraQuads, 1, x, y, z, height, 0.0F, topSprite, false, corners);
                 }
-                appendFluidSide(x, y, z, height, fluid, 4, sideSprite, corners);
-                appendFluidSide(x, y, z, height, fluid, 5, sideSprite, corners);
-                appendFluidSide(x, y, z, height, fluid, 2, sideSprite, corners);
-                appendFluidSide(x, y, z, height, fluid, 3, sideSprite, corners);
+                appendFluidSide(x, y, z, fluid, 4, sideSprite, corners);
+                appendFluidSide(x, y, z, fluid, 5, sideSprite, corners);
+                appendFluidSide(x, y, z, fluid, 2, sideSprite, corners);
+                appendFluidSide(x, y, z, fluid, 3, sideSprite, corners);
             }
         }
 
-        private void appendFluidSide(int x, int y, int z, float height, Fluid fluid, int faceIndex, int sprite,
+        private void appendFluidSide(int x, int y, int z, Fluid fluid, int faceIndex, int sprite,
                                      float[] corners) {
             int dx = faceIndex == 4 ? 1 : faceIndex == 5 ? -1 : 0;
             int dz = faceIndex == 2 ? 1 : faceIndex == 3 ? -1 : 0;
-            float bottom = 0.0F;
             if (sameFluidCell(x + dx, y, z + dz, fluid)) {
-                float neighbor = neighborFluidHeight(x + dx, y, z + dz, fluid);
-                if (neighbor >= height - 1.0E-4F) {
-                    return;
-                }
-                bottom = neighbor;
+                return;
             }
-            appendFluidFace(extraQuads, faceIndex, x, y, z, height, bottom, sprite, true, corners);
+            appendFluidFace(extraQuads, faceIndex, x, y, z, 1.0F, 0.0F, sprite, true, corners);
         }
 
-        /** 水面四角高度：按同种流体邻格取平均，流动水会沿低处斜下去而不是平顶整格。 */
+        /** 水面四角高度，按原版 FluidRenderer 的加权平均规则计算，非固体邻格按 0 参与。 */
         private float[] fluidCorners(int x, int y, int z, Fluid fluid, float height) {
             float[] corners = new float[4];
+            if (height >= 1.0F) {
+                java.util.Arrays.fill(corners, 1.0F);
+                return corners;
+            }
             for (int cx = 0; cx <= 1; cx++) {
                 for (int cz = 0; cz <= 1; cz++) {
                     int sx = cx == 0 ? -1 : 1;
                     int sz = cz == 0 ? -1 : 1;
-                    float sum = height;
-                    int count = 1;
-                    if (sameFluidCell(x + sx, y, z, fluid)) {
-                        sum += neighborFluidHeight(x + sx, y, z, fluid);
-                        count++;
-                    }
-                    if (sameFluidCell(x, y, z + sz, fluid)) {
-                        sum += neighborFluidHeight(x, y, z + sz, fluid);
-                        count++;
-                    }
-                    if (sameFluidCell(x + sx, y, z + sz, fluid)) {
-                        sum += neighborFluidHeight(x + sx, y, z + sz, fluid);
-                        count++;
-                    }
-                    corners[cx * 2 + cz] = sum / count;
+                    float sideX = fluidHeightAt(x + sx, y, z, fluid);
+                    float sideZ = fluidHeightAt(x, y, z + sz, fluid);
+                    corners[cx * 2 + cz] = averageCornerHeight(height, sideX, sideZ,
+                            x + sx, y, z + sz, fluid);
                 }
             }
             return corners;
         }
 
-        private float neighborFluidHeight(int x, int y, int z, Fluid fluid) {
+        private float averageCornerHeight(float own, float sideA, float sideB,
+                                          int diagX, int y, int diagZ, Fluid fluid) {
+            if (sideA >= 1.0F && sideB >= 1.0F) {
+                return 1.0F;
+            }
+            float sum = 0.0F;
+            float weight = 0.0F;
+            float[] acc = new float[2];
+            if (sideA > 0.0F || sideB > 0.0F) {
+                float diag = fluidHeightAt(diagX, y, diagZ, fluid);
+                if (diag >= 1.0F) {
+                    return 1.0F;
+                }
+                addWeightedHeight(acc, diag);
+            }
+            addWeightedHeight(acc, own);
+            addWeightedHeight(acc, sideA);
+            addWeightedHeight(acc, sideB);
+            return acc[1] <= 0.0F ? own : acc[0] / acc[1];
+        }
+
+        private static void addWeightedHeight(float[] acc, float h) {
+            if (h >= 0.8F) {
+                acc[0] += h * 10.0F;
+                acc[1] += 10.0F;
+            } else if (h >= 0.0F) {
+                acc[0] += h;
+                acc[1] += 1.0F;
+            }
+        }
+
+        private float fluidHeightAt(int x, int y, int z, Fluid fluid) {
             if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) {
                 return 0.0F;
             }
@@ -716,14 +735,15 @@ public final class StructureModelBuilder {
             if (si < 0 || si >= data.states.size()) {
                 return 0.0F;
             }
-            FluidState state = data.states.get(si).getFluidState();
-            if (state.isEmpty() || !state.getType().isSame(fluid)) {
-                return 0.0F;
+            BlockState state = data.states.get(si);
+            FluidState other = state.getFluidState();
+            if (!other.isEmpty() && other.getType().isSame(fluid)) {
+                if (sameFluidCell(x, y + 1, z, fluid)) {
+                    return 1.0F;
+                }
+                return Math.max(1.0F / 16.0F, Math.min(1.0F, other.getOwnHeight()));
             }
-            if (sameFluidCell(x, y + 1, z, fluid)) {
-                return 1.0F;
-            }
-            return Math.max(1.0F / 16.0F, Math.min(1.0F, state.getOwnHeight()));
+            return state.isSolid() ? -1.0F : 0.0F;
         }
 
         private int fluidSprite(Identifier texture, int tint, boolean translucent) {

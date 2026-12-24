@@ -313,6 +313,37 @@ public final class BlockEntityModelCapture {
     private static final class Recorder implements SubmitNodeCollector {
         private final Map<Key, Buffer> buffers = new LinkedHashMap<>();
 
+        /** 附魔光效在原版是特殊着色器叠层，录成普通四边形会变成不透明紫块，必须跳过。 */
+        private static boolean isGlint(RenderType type) {
+            if (type == null) {
+                return false;
+            }
+            try {
+                Class<?> types = Class.forName("net.minecraft.client.renderer.rendertype.RenderTypes");
+                for (String name : new String[]{"armorEntityGlint", "entityGlint", "glint", "glintTranslucent"}) {
+                    try {
+                        if (types.getMethod(name).invoke(null) == type) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {
+                        // 不同版本方法名可能不同
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 取不到注册表时继续走贴图判断
+            }
+            Identifier texture = textureOf(type).orElse(null);
+            if (texture != null && texture.getPath().contains("glint")) {
+                return true;
+            }
+            try {
+                String text = String.valueOf(type).toLowerCase();
+                return text.contains("glint");
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
         private Buffer bufferFor(RenderType type) {
             Identifier texture = textureOf(type).orElse(TextureAtlas.LOCATION_BLOCKS);
             PrimitiveTopology mode = type != null ? type.primitiveTopology() : PrimitiveTopology.QUADS;
@@ -349,7 +380,7 @@ public final class BlockEntityModelCapture {
                                     RenderType renderType, int lightCoords, int overlayCoords,
                                     int tintedColor, net.minecraft.client.renderer.texture.UvMapping uvMapping,
                                     int outlineColor) {
-            if (model == null || renderType == null) {
+            if (model == null || renderType == null || isGlint(renderType)) {
                 return;
             }
             try {
