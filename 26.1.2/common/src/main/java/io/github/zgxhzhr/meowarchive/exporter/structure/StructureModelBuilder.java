@@ -642,8 +642,9 @@ public final class StructureModelBuilder {
                 if (sideTexture == null || sideTexture.equals(still)) {
                     sideTexture = still;
                 }
-                int topSprite = fluidSprite(still, tint);
-                int sideSprite = fluidSprite(sideTexture, tint);
+                boolean waterLike = fluid.isSame(Fluids.WATER);
+                int topSprite = fluidSprite(still, tint, waterLike);
+                int sideSprite = fluidSprite(sideTexture, tint, waterLike);
                 if (topSprite < 0 || sideSprite < 0) {
                     continue;
                 }
@@ -696,8 +697,8 @@ public final class StructureModelBuilder {
             return Math.max(1.0F / 16.0F, Math.min(1.0F, state.getOwnHeight()));
         }
 
-        private int fluidSprite(Identifier texture, int tint) {
-            String key = texture + "|" + tint;
+        private int fluidSprite(Identifier texture, int tint, boolean translucent) {
+            String key = texture + "|" + tint + "|" + (translucent ? "t" : "o");
             Integer cached = fluidSpriteCache.get(key);
             if (cached != null) {
                 return cached;
@@ -711,6 +712,9 @@ public final class StructureModelBuilder {
             if (image == null) {
                 fluidSpriteCache.put(key, -1);
                 return -1;
+            }
+            if (translucent) {
+                image = withOpacity(image, 158);
             }
             int index = atlas.add(image);
             fluidSpriteCache.put(key, index);
@@ -727,6 +731,19 @@ public final class StructureModelBuilder {
             }
             FluidState other = data.states.get(si).getFluidState();
             return !other.isEmpty() && other.getType().isSame(fluid);
+        }
+
+        private static BufferedImage withOpacity(BufferedImage source, int alpha) {
+            BufferedImage target = new BufferedImage(source.getWidth(), source.getHeight(),
+                    BufferedImage.TYPE_INT_ARGB);
+            for (int py = 0; py < source.getHeight(); py++) {
+                for (int px = 0; px < source.getWidth(); px++) {
+                    int argb = source.getRGB(px, py);
+                    int a = ((argb >>> 24) & 0xFF) * alpha / 255;
+                    target.setRGB(px, py, (a << 24) | (argb & 0xFFFFFF));
+                }
+            }
+            return target;
         }
 
         private void finishState(BlockState state, List<Quad> quads) {
