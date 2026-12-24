@@ -554,6 +554,13 @@ public final class StructureModelBuilder {
             Minecraft mc = Minecraft.getInstance();
             BlockPos tintPos = mc.player == null ? BlockPos.ZERO
                     : BlockPos.containing(mc.player.position());
+            if (!state.getFluidState().isEmpty()) {
+                // 纯流体走逐格流体几何；含水方块仍要画自身模型，再额外叠加流体
+                fluidStateIndices.add(stateIndex);
+                if (state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) {
+                    return null;
+                }
+            }
             BlockStateModel model;
             try {
                 BlockStateModelSet models = modelSet(mc);
@@ -589,12 +596,6 @@ public final class StructureModelBuilder {
             if (live) {
                 // 选区导出：这种方块的几何由真实方块实体那段单独提供，
                 // 编一个假外形只会多出一堆方块壳
-                return null;
-            }
-            if (state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock
-                    && !state.getFluidState().isEmpty()) {
-                // 纯流体方块改为逐格生成：只有真实高度、按邻格剔除内部面
-                fluidStateIndices.add(stateIndex);
                 return null;
             }
             Pending job = new Pending(state, stateTags.get(stateIndex), quads, particleSprite(model));

@@ -269,8 +269,16 @@ public final class BlockEntityModelCapture {
 
         private Buffer bufferForSprite(RenderType type, TextureAtlasSprite sprite) {
             if (sprite != null) {
-                PrimitiveTopology mode = type != null ? type.primitiveTopology() : PrimitiveTopology.QUADS;
-                return buffer(sprite.atlasLocation(), mode);
+                Identifier source = null;
+                try {
+                    source = sprite.contents().name();
+                } catch (Throwable ignored) {
+                    // 取不到源贴图就退回 RenderType 的纹理
+                }
+                if (source != null && !source.getPath().startsWith("textures/atlas/")) {
+                    PrimitiveTopology mode = type != null ? type.primitiveTopology() : PrimitiveTopology.QUADS;
+                    return buffer(source, mode);
+                }
             }
             return bufferFor(type);
         }
@@ -289,9 +297,12 @@ public final class BlockEntityModelCapture {
                 return;
             }
             try {
-                Buffer buffer = uvMapping instanceof TextureAtlasSprite sprite
-                        ? bufferForSprite(renderType, sprite) : bufferFor(renderType);
-                VertexConsumer consumer = uvMapping == null ? buffer : uvMapping.wrap(buffer);
+                VertexConsumer consumer = bufferFor(renderType);
+                if (uvMapping instanceof TextureAtlasSprite sprite) {
+                    consumer = bufferForSprite(renderType, sprite);
+                } else if (uvMapping != null) {
+                    consumer = uvMapping.wrap(bufferFor(renderType));
+                }
                 poseStack.pushPose();
                 model.setupAnim(state);
                 model.renderToBuffer(poseStack, consumer, lightCoords, overlayCoords, tintedColor);

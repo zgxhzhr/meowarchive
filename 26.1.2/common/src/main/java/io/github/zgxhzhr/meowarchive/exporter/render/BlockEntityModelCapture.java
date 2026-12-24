@@ -265,8 +265,16 @@ public final class BlockEntityModelCapture {
 
         private Buffer bufferForSprite(RenderType type, TextureAtlasSprite sprite) {
             if (sprite != null) {
-                VertexFormat.Mode mode = type != null ? type.mode() : VertexFormat.Mode.QUADS;
-                return buffer(sprite.atlasLocation(), mode);
+                Identifier source = null;
+                try {
+                    source = sprite.contents().name();
+                } catch (Throwable ignored) {
+                    // 取不到源贴图就退回 RenderType 的纹理
+                }
+                if (source != null && !source.getPath().startsWith("textures/atlas/")) {
+                    VertexFormat.Mode mode = type != null ? type.mode() : VertexFormat.Mode.QUADS;
+                    return buffer(source, mode);
+                }
             }
             return bufferFor(type);
         }
@@ -286,10 +294,9 @@ public final class BlockEntityModelCapture {
             }
             try {
                 Buffer buffer = bufferForSprite(renderType, sprite);
-                VertexConsumer consumer = sprite == null ? buffer : sprite.wrap(buffer);
                 poseStack.pushPose();
                 model.setupAnim(state);
-                model.renderToBuffer(poseStack, consumer, lightCoords, overlayCoords, tintedColor);
+                model.renderToBuffer(poseStack, buffer, lightCoords, overlayCoords, tintedColor);
                 poseStack.popPose();
             } catch (Throwable t) {
                 ExporterLog.LOG.debug("方块实体模型录制失败: {}", t.toString());
@@ -307,9 +314,8 @@ public final class BlockEntityModelCapture {
             }
             try {
                 Buffer buffer = bufferForSprite(renderType, sprite);
-                VertexConsumer consumer = sprite == null ? buffer : sprite.wrap(buffer);
                 poseStack.pushPose();
-                modelPart.render(poseStack, consumer, lightCoords, overlayCoords, tintedColor);
+                modelPart.render(poseStack, buffer, lightCoords, overlayCoords, tintedColor);
                 poseStack.popPose();
             } catch (Throwable t) {
                 ExporterLog.LOG.debug("方块实体部件录制失败: {}", t.toString());
