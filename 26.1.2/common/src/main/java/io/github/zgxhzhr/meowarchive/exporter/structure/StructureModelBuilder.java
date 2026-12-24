@@ -481,6 +481,7 @@ public final class StructureModelBuilder {
         private final Map<Integer, CompoundTag> stateTags = new HashMap<>();
         private final List<List<Quad>> stateQuads = new ArrayList<>();
         private final List<Quad> extraQuads = new ArrayList<>();
+        private final List<Quad> entityQuads = new ArrayList<>();
         private final Set<Integer> hiddenCells = new HashSet<>();
         private final Set<Integer> fluidStateIndices = new HashSet<>();
         private final Map<String, Integer> fluidSpriteCache = new HashMap<>();
@@ -498,10 +499,11 @@ public final class StructureModelBuilder {
                     stateTags.putIfAbsent(data.cells[cell], entry.getValue());
                 }
             }
+            captureSkullBlockEntities(data, atlas, extraQuads, hiddenCells);
             if (worldOrigin != null) {
                 captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
             }
-            appendLiveEntityModels(data, worldOrigin, atlas, extraQuads);
+            appendLiveEntityModels(data, worldOrigin, atlas, entityQuads);
         }
 
         /** 推进一帧；还在等异步图标时返回 null，构建完成返回结果。 */
@@ -938,24 +940,10 @@ public final class StructureModelBuilder {
             // 真实方块实体几何：绝对坐标，前端只画一份；按贴图是否半透明分两个通道
             JsonArray extraJson = new JsonArray();
             JsonArray extraAlphaJson = new JsonArray();
-            for (Quad quad : extraQuads) {
-                Sprite sprite = atlas.sprites.get(quad.sprite);
-                if (sprite == null) {
-                    continue;
-                }
-                JsonArray target = sprite.blended && quadBlended(sprite, quad.uv, atlasImage)
-                    ? extraAlphaJson : extraJson;
-                for (int v = 0; v < 4; v++) {
-                    target.add(round(quad.xyz[v * 3]));
-                    target.add(round(quad.xyz[v * 3 + 1]));
-                    target.add(round(quad.xyz[v * 3 + 2]));
-                    target.add(round((sprite.x + quad.uv[v * 2] * sprite.w) / atlasImage.getWidth()));
-                    target.add(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h) / atlasImage.getHeight()));
-                }
-                target.add(round(quad.r));
-                target.add(round(quad.g));
-                target.add(round(quad.b));
-            }
+            appendQuadList(extraQuads, extraJson, extraAlphaJson, atlasImage, atlas);
+            JsonArray entityJson = new JsonArray();
+            JsonArray entityAlphaJson = new JsonArray();
+            appendQuadList(entityQuads, entityJson, entityAlphaJson, atlasImage, atlas);
 
             JsonArray blocksJson = new JsonArray();
             for (int y = 0; y < data.sizeY; y++) {
@@ -996,6 +984,10 @@ public final class StructureModelBuilder {
             if (!extraJson.isEmpty() || !extraAlphaJson.isEmpty()) {
                 root.add("extra", extraJson);
                 root.add("extraAlpha", extraAlphaJson);
+            }
+            if (!entityJson.isEmpty() || !entityAlphaJson.isEmpty()) {
+                root.add("entityExtra", entityJson);
+                root.add("entityAlpha", entityAlphaJson);
             }
 
             JsonObject blockEntities = new JsonObject();
@@ -1061,6 +1053,87 @@ public final class StructureModelBuilder {
      *
      * @param hidden 录到几何的格子，前端不再按状态模型重复铺设
      */
+    /** 附录：把任意一组四边形写成前端图集 UV 数据。 */
+    private static void appendQuadList(List<Quad> quads, JsonArray opaque, JsonArray alpha,
+                                       BufferedImage atlasImage, Atlas atlas) {
+        for (Quad quad : quads) {
+            Sprite sprite = atlas.sprites.get(quad.sprite);
+            if (sprite == null) {
+                continue;
+            }
+            JsonArray target = sprite.blended && quadBlended(sprite, quad.uv, atlasImage)
+                    ? alpha : opaque;
+            for (int v = 0; v < 4; v++) {
+                target.add(round(quad.xyz[v * 3]));
+                target.add(round(quad.xyz[v * 3 + 1]));
+                target.add(round(quad.xyz[v * 3 + 2]));
+                target.add(round((sprite.x + quad.uv[v * 2] * sprite.w) / atlasImage.getWidth()));
+                target.add(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h) / atlasImage.getHeight()));
+            }
+            target.add(round(quad.r));
+            target.add(round(quad.g));
+            target.add(round(quad.b));
+        }
+    }
+
+    /**
+     * 头颅贴图/旋转取决于各自方块实体的 NBT，不能按方块状态共用一份代表几何，
+     * 否则同旋转的不同头颅会共用同一张皮肤。逐格按自己的 NBT 录制。
+     */
+    private static void captureSkullBlockEntities(StructureData data, Atlas atlas,
+                                                  List<Quad> out, Set<Integer> hidden) {
+        int captured = 0;
+        for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
+            int cell = entry.getKey();
+            if (cell < 0 || cell >= data.cells.length) {
+                continue;
+            }
+            int stateIndex = data.cells[cell];
+            if (stateIndex < 0 || stateIndex >= data.states.size()) {
+                continue;
+            }
+            BlockState state = data.states.get(stateIndex);
+            if (!(state.getBlock() instanceof AbstractSkullBlock)) {
+                continue;
+            }
+            int x = cell % data.sizeX;
+            int z = (cell / data.sizeX) % data.sizeZ;
+            int y = cell / (data.sizeX * data.sizeZ);
+            try {
+                List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.capture(state, entry.getValue());
+                int added = 0;
+                for (BlockEntityModelCapture.Quad source : quads) {
+                    Quad quad = new Quad();
+                    for (int v = 0; v < 4; v++) {
+                        quad.xyz[v * 3] = source.xyz[v * 3] + x;
+                        quad.xyz[v * 3 + 1] = source.xyz[v * 3 + 1] + y;
+                        quad.xyz[v * 3 + 2] = source.xyz[v * 3 + 2] + z;
+                    }
+                    System.arraycopy(source.uv, 0, quad.uv, 0, quad.uv.length);
+                    int sprite = atlas.resolve(source.texture, quad.uv);
+                    if (sprite < 0) {
+                        continue;
+                    }
+                    quad.r = source.r;
+                    quad.g = source.g;
+                    quad.b = source.b;
+                    quad.sprite = sprite;
+                    out.add(quad);
+                    added++;
+                }
+                if (added > 0) {
+                    hidden.add(cell);
+                    captured++;
+                }
+            } catch (Throwable t) {
+                ExporterLog.LOG.debug("头颅方块实体录制失败 {}: {}", cell, t.toString());
+            }
+        }
+        if (captured > 0) {
+            ExporterLog.LOG.info("头颅逐格录制：{} 个", captured);
+        }
+    }
+
     private static void captureLiveBlockEntities(StructureData data, BlockPos origin, Atlas atlas,
                                                  List<Quad> out, Set<Integer> hidden) {
         var level = Minecraft.getInstance().level;
@@ -1071,7 +1144,7 @@ public final class StructureModelBuilder {
         int empty = 0;
         for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
             int cell = entry.getKey();
-            if (cell < 0 || cell >= data.cells.length) {
+            if (cell < 0 || cell >= data.cells.length || hidden.contains(cell)) {
                 continue;
             }
             int x = cell % data.sizeX;

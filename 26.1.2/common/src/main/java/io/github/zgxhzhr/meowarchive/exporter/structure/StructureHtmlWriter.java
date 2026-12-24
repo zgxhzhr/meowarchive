@@ -219,6 +219,7 @@ public final class StructureHtmlWriter {
               <button id="mode">轨道视角</button>
               <button id="xray" title="所有方块半透明显示，方便看穿建筑（不影响相机移动）">透视：关</button>
               <button id="noclip" title="自由视角下相机可以穿过方块飞行（不改变方块透明度）">穿墙：关</button>
+              <button id="showEnt" title="显示或隐藏结构内的生物实体模型">生物：关</button>
               <span id="speedLabel" style="color:#9fb0c0; display:none"></span>
               <label>层剖切</label>
               <input id="cut" type="range" min="0" max="100" value="100">
@@ -365,6 +366,14 @@ public final class StructureHtmlWriter {
               const mesh = makeMesh(group[0], [0, 0, 0]);
               mesh.translucent = group[1];
               extraMeshes.push(mesh);
+            }
+            // 生物实体单独一份网格，默认不显示，由工具栏开关控制
+            const entityMeshes = [];
+            for (const group of [[DATA.entityExtra, false], [DATA.entityAlpha, true]]) {
+              if (!group[0] || !group[0].length) continue;
+              const mesh = makeMesh(group[0], [0, 0, 0]);
+              mesh.translucent = group[1];
+              entityMeshes.push(mesh);
             }
 
             function bindAttr(location, data, size) {
@@ -582,6 +591,7 @@ public final class StructureHtmlWriter {
             let cutFraction = 1;
             let xray = false;
             let noclip = false;
+            let showEntities = false;
             function draw() {
               if (!img.complete || img.width === 0) return;
               const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -643,6 +653,13 @@ public final class StructureHtmlWriter {
                 if (m.count === 0 || m.translucent !== translucent) continue;
                 gl.bindVertexArray(m.vao);
                 gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, 1);
+              }
+              if (showEntities) {
+                for (const m of entityMeshes) {
+                  if (m.count === 0 || m.translucent !== translucent) continue;
+                  gl.bindVertexArray(m.vao);
+                  gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, 1);
+                }
               }
               gl.bindVertexArray(null);
             }
@@ -882,6 +899,16 @@ public final class StructureHtmlWriter {
               noclip = !noclip;
               noclipBtn.textContent = noclip ? '穿墙：开' : '穿墙：关';
             });
+            const showEntBtn = document.getElementById('showEnt');
+            showEntBtn.addEventListener('click', () => {
+              showEntities = !showEntities;
+              showEntBtn.textContent = showEntities ? '生物：开' : '生物：关';
+              const box = document.getElementById('ent');
+              if (box && DATA.entities && DATA.entities.length) {
+                box.style.display = showEntities ? 'block' : 'none';
+              }
+              draw();
+            });
             const speedLabel = document.getElementById('speedLabel');
             function updateSpeedLabel() {
               speedLabel.textContent = '速度 ' + flySpeed.toFixed(2) + '×（滚轮调节）';
@@ -1072,7 +1099,7 @@ public final class StructureHtmlWriter {
                 if (ent.length > 12) html += '…';
                 list.innerHTML = html;
                 box.open = !isTouch;
-                box.style.display = 'block';
+                box.style.display = showEntities ? 'block' : 'none';
               }
             })();
 
