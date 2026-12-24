@@ -651,21 +651,23 @@ public final class StructureModelBuilder {
                 boolean above = sameFluidCell(x, y + 1, z, fluid);
                 float own = Math.max(1.0F / 16.0F, Math.min(1.0F, fluidState.getOwnHeight()));
                 float height = above ? 1.0F : own;
+                float[] corners = fluidCorners(x, y, z, fluid, height);
                 boolean below = sameFluidCell(x, y - 1, z, fluid);
                 if (!above) {
-                    appendFluidFace(extraQuads, 0, x, y, z, height, 0.0F, topSprite, false);
+                    appendFluidFace(extraQuads, 0, x, y, z, height, 0.0F, topSprite, false, corners);
                 }
                 if (!below) {
-                    appendFluidFace(extraQuads, 1, x, y, z, height, 0.0F, topSprite, false);
+                    appendFluidFace(extraQuads, 1, x, y, z, height, 0.0F, topSprite, false, corners);
                 }
-                appendFluidSide(x, y, z, height, fluid, 4, sideSprite);
-                appendFluidSide(x, y, z, height, fluid, 5, sideSprite);
-                appendFluidSide(x, y, z, height, fluid, 2, sideSprite);
-                appendFluidSide(x, y, z, height, fluid, 3, sideSprite);
+                appendFluidSide(x, y, z, height, fluid, 4, sideSprite, corners);
+                appendFluidSide(x, y, z, height, fluid, 5, sideSprite, corners);
+                appendFluidSide(x, y, z, height, fluid, 2, sideSprite, corners);
+                appendFluidSide(x, y, z, height, fluid, 3, sideSprite, corners);
             }
         }
 
-        private void appendFluidSide(int x, int y, int z, float height, Fluid fluid, int faceIndex, int sprite) {
+        private void appendFluidSide(int x, int y, int z, float height, Fluid fluid, int faceIndex, int sprite,
+                                     float[] corners) {
             int dx = faceIndex == 4 ? 1 : faceIndex == 5 ? -1 : 0;
             int dz = faceIndex == 2 ? 1 : faceIndex == 3 ? -1 : 0;
             float bottom = 0.0F;
@@ -676,7 +678,34 @@ public final class StructureModelBuilder {
                 }
                 bottom = neighbor;
             }
-            appendFluidFace(extraQuads, faceIndex, x, y, z, height, bottom, sprite, true);
+            appendFluidFace(extraQuads, faceIndex, x, y, z, height, bottom, sprite, true, corners);
+        }
+
+        /** 水面四角高度：按同种流体邻格取平均，流动水会沿低处斜下去而不是平顶整格。 */
+        private float[] fluidCorners(int x, int y, int z, Fluid fluid, float height) {
+            float[] corners = new float[4];
+            for (int cx = 0; cx <= 1; cx++) {
+                for (int cz = 0; cz <= 1; cz++) {
+                    int sx = cx == 0 ? -1 : 1;
+                    int sz = cz == 0 ? -1 : 1;
+                    float sum = height;
+                    int count = 1;
+                    if (sameFluidCell(x + sx, y, z, fluid)) {
+                        sum += neighborFluidHeight(x + sx, y, z, fluid);
+                        count++;
+                    }
+                    if (sameFluidCell(x, y, z + sz, fluid)) {
+                        sum += neighborFluidHeight(x, y, z + sz, fluid);
+                        count++;
+                    }
+                    if (sameFluidCell(x + sx, y, z + sz, fluid)) {
+                        sum += neighborFluidHeight(x + sx, y, z + sz, fluid);
+                        count++;
+                    }
+                    corners[cx * 2 + cz] = sum / count;
+                }
+            }
+            return corners;
         }
 
         private float neighborFluidHeight(int x, int y, int z, Fluid fluid) {
@@ -1661,17 +1690,19 @@ public final class StructureModelBuilder {
     /** 流体单面：顶/底面整面映射，侧面 v 段按液面高度裁剪。 */
     private static void appendFluidFace(List<Quad> out, int faceIndex, int bx, int by, int bz,
                                         float topHeight, float bottomHeight, int spriteIndex,
-                                        boolean side) {
+                                        boolean side, float[] corners) {
         Quad quad = new Quad();
         float[][] face = CUBE_FACES[faceIndex];
         for (int v = 0; v < 4; v++) {
-            quad.xyz[v * 3] = bx + face[v][0];
+            int corner = (face[v][0] > 0.5F ? 2 : 0) + (face[v][2] > 0.5F ? 1 : 0);
+            float vertexTop = corners == null ? topHeight : corners[corner];
             boolean upper = face[v][1] > 0.5F;
-            quad.xyz[v * 3 + 1] = by + (side ? (upper ? topHeight : bottomHeight)
-                    : (faceIndex == 0 ? topHeight : bottomHeight));
+            quad.xyz[v * 3] = bx + face[v][0];
+            quad.xyz[v * 3 + 1] = by + (side ? (upper ? vertexTop : bottomHeight)
+                    : (faceIndex == 0 ? vertexTop : bottomHeight));
             quad.xyz[v * 3 + 2] = bz + face[v][2];
             quad.uv[v * 2] = face[v][3];
-            quad.uv[v * 2 + 1] = side ? (upper ? 1.0F - topHeight : 1.0F - bottomHeight)
+            quad.uv[v * 2 + 1] = side ? (upper ? 1.0F - vertexTop : 1.0F - bottomHeight)
                     : face[v][4];
         }
         float shade = CUBE_SHADES[faceIndex];
