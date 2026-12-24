@@ -4,6 +4,8 @@
 
 ## Items — `<namespace>/<namespace>_items.json`
 
+图标规则：有动画纹理时只输出一对动图（`Icon` / `IconSmall` 为 base64 动图）；没有动画时只输出一对静态图（`smallIcon` / `largeIcon` 为 PNG）；同一尺寸不会同时保留动图和静态图，重新导出会清理旧文件。
+
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `name` | string | `zh_cn`，缺失时回退 `en_us` |
@@ -51,6 +53,8 @@
 
 只导出 source 流体（`fluid.isSource(defaultFluidState())` 为真的条目）。
 
+图标规则：有动画纹理时只输出 128 / 32 一对动图；没有动画时只输出 128 / 32 一对静态 PNG；同一尺寸不会同时保留两种形态，重新导出会清理旧的 `_still` / 异形态文件。
+
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `name` / `Englishname` | string | 中文名（缺失回退英文）/ 英文名 |
@@ -62,13 +66,10 @@
 | `Icon` / `IconSmall` | string | base64 PNG 128×128 / 32×32（单面静止贴图） |
 | `iconSource` | string | `texture` / `bucket` / 空 |
 | `iconMode` | string | 恒为 `nearest` |
-| `IconStill` / `IconStillSmall` | string | 平面图 128 / 32 |
-| `stillIconSource` | string | `texture` / `bucket` / 空 |
 
 带变体的流体（典型是 Create 的药水流体）按变体各出一行：注册名相同，`name` 在原名后附加变体名
 （如「药水（治疗）」），`variant` 记录变体标识，`color` 取变体自身的 tint。
 **本版本没有数据组件，变体只在能探测到第三方流体工厂时才有**；探测不到就不展开，不写假数据。
-
 ## 配方 — `<namespace>/<namespace>_recipes.json`
 
 JSONL，字段、GUI 引用与底图资产说明见 [`recipe-json.md`](recipe-json.md)，设计说明见

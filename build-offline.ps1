@@ -99,10 +99,14 @@ function Save-ProgressPage([switch]$Force) {
         elseif ($st.Status -eq 'done') { $cls = 'done'; $label = '完成' }
         elseif ($st.Status -eq 'failed') { $cls = 'failed'; $label = '失败' }
         $elapsed = ''
+        $elapsedAttr = ''
         if ($st.Timer -ne $null) {
             # 用单调 Stopwatch 计时，避免系统校时/时钟跳变导致单个版本用时错误。
-            $sec = [math]::Max(0, [int]$st.Timer.Elapsed.TotalSeconds)
-            $elapsed = ('{0:00}:{1:00}' -f [int]($sec / 60), ($sec % 60))
+            $sec = [math]::Max(0, [int][math]::Floor($st.Timer.Elapsed.TotalSeconds))
+            $elapsed = ('{0:00}:{1:00}' -f [int][math]::Floor($sec / 60), ($sec % 60))
+            if ($st.Status -eq 'running') {
+                $elapsedAttr = " data-running=`"1`" data-base=`"$sec`""
+            }
         }
         $mode = if ($st.Mode) { $st.Mode } else { '-' }
         $task = if ($st.Task) { $st.Task } else { '' }
@@ -115,7 +119,7 @@ function Save-ProgressPage([switch]$Force) {
         [void]$cards.AppendLine(@"
         <div class="card $cls">
           <div class="card-top"><span class="ver">$(Format-Html $v)</span><span class="pill $cls">$label</span></div>
-          <div class="meta"><span>模式 $mode</span><span>用时 $elapsed</span>$logLink</div>
+          <div class="meta"><span>模式 $mode</span><span class="elapsed"$elapsedAttr>用时 $elapsed</span>$logLink</div>
           <div class="task">$(Format-Html $task)</div>$err
         </div>
 "@)
@@ -125,12 +129,13 @@ function Save-ProgressPage([switch]$Force) {
     $refreshMeta = if ($allFinished) { '' } else { '<meta http-equiv="refresh" content="2">' }
     $refreshNote = if ($allFinished) { "构建已结束 · 更新于 $now" } else { "自动刷新（2 秒）· 更新于 $now" }
     $footNote = if ($allFinished) { "构建已结束，本页不再自动刷新。" } else { "每 2 秒自动刷新本页。" }
-    $totalSec = [int]$script:pageClock.Elapsed.TotalSeconds
+    $totalSec = [int][math]::Floor($script:pageClock.Elapsed.TotalSeconds)
     $totalElapsed = if ($totalSec -ge 3600) {
-        '{0:00}:{1:00}:{2:00}' -f [int]($totalSec / 3600), [int](($totalSec % 3600) / 60), ($totalSec % 60)
+        '{0:00}:{1:00}:{2:00}' -f [int][math]::Floor($totalSec / 3600), [int][math]::Floor(($totalSec % 3600) / 60), ($totalSec % 60)
     } else {
-        '{0:00}:{1:00}' -f [int]($totalSec / 60), ($totalSec % 60)
+        '{0:00}:{1:00}' -f [int][math]::Floor($totalSec / 60), ($totalSec % 60)
     }
+    $finishedJs = if ($allFinished) { 'true' } else { 'false' }
     $html = @"
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -168,7 +173,7 @@ h1{margin:0 0 4px;font-size:22px;letter-spacing:.5px;color:#c7d2fe}
 <h1>MeowArchive 构建进度</h1>
 <div class="sub">$refreshNote</div>
 <div class="top">
-  <div class="stat"><b>$totalElapsed</b><span>总用时</span></div>
+  <div class="stat"><b id="total-elapsed" data-base="$totalSec">$totalElapsed</b><span>总用时</span></div>
   <div class="stat"><b>$doneCount / $totalCount</b><span>已完成</span></div>
   <div class="stat"><b>$runCount</b><span>构建中</span></div>
   <div class="stat"><b>$failCount</b><span>失败</span></div>
@@ -179,6 +184,28 @@ h1{margin:0 0 4px;font-size:22px;letter-spacing:.5px;color:#c7d2fe}
 $($cards.ToString())
 </div>
 <div class="foot">总耗时 $totalElapsed · 日志目录：$(Format-Html $logDir)<br>由 build-offline.ps1 生成，$footNote</div>
+<script>
+(function(){
+  var finished = $finishedJs;
+  if (finished) return;
+  var loaded = Date.now();
+  function fmt(s){
+    s = Math.max(0, Math.floor(s));
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    function p(n){ return n < 10 ? '0' + n : '' + n; }
+    return h > 0 ? p(h) + ':' + p(m) + ':' + p(sec) : p(m) + ':' + p(sec);
+  }
+  function tick(){
+    var delta = (Date.now() - loaded) / 1000;
+    var total = document.getElementById('total-elapsed');
+    if (total) total.textContent = fmt(parseFloat(total.dataset.base) + delta);
+    document.querySelectorAll('.elapsed[data-running="1"]').forEach(function(el){
+      el.textContent = '用时 ' + fmt(parseFloat(el.dataset.base) + delta);
+    });
+  }
+  setInterval(tick, 500);
+})();
+</script>
 </body></html>
 "@
     $tmp = "$progressHtml.tmp"

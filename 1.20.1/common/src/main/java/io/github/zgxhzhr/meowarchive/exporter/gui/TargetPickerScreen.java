@@ -358,6 +358,56 @@ public final class TargetPickerScreen extends Screen {
         }
     }
 
+    private final Map<String, PreviewTexture> fluidTextures = new java.util.HashMap<>();
+    private final Set<String> missingFluidTextures = new java.util.HashSet<>();
+
+    private PreviewTexture fluidTexture(Target target) {
+        if (target.stillTexture == null) {
+            return null;
+        }
+        String key = target.stillTexture + "#" + target.fluidColor;
+        PreviewTexture cached = fluidTextures.get(key);
+        if (cached != null || missingFluidTextures.contains(key)) {
+            return cached;
+        }
+        try {
+            java.awt.image.BufferedImage image =
+                    io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer
+                            .loadStillIcon(target.stillTexture, target.fluidColor, 16);
+            if (image == null || image.getWidth() <= 0) {
+                missingFluidTextures.add(key);
+                return null;
+            }
+            PreviewTexture created = new PreviewTexture();
+            created.update(image);
+            fluidTextures.put(key, created);
+            return created;
+        } catch (Throwable t) {
+            missingFluidTextures.add(key);
+            return null;
+        }
+    }
+
+    private void closeFluidTextures() {
+        for (PreviewTexture tex : fluidTextures.values()) {
+            try {
+                tex.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        fluidTextures.clear();
+        missingFluidTextures.clear();
+    }
+
+    private boolean drawFluidTexture(GuiGraphics graphics, Target target, int x, int y) {
+        PreviewTexture tex = fluidTexture(target);
+        if (tex == null || !tex.ready()) {
+            return false;
+        }
+        graphics.blit(tex.id(), x, y, 16, 16, 0.0F, 0.0F, 16, 16, 16, 16);
+        return true;
+    }
+
     private void renderIcon(GuiGraphics graphics, Target target, int x, int y) {
         switch (target.kind) {
             case ITEM -> {
@@ -365,6 +415,9 @@ public final class TargetPickerScreen extends Screen {
                 graphics.renderItemDecorations(font, target.stack, x, y);
             }
             case FLUID -> {
+                if (drawFluidTexture(graphics, target, x, y)) {
+                    return;
+                }
                 if (target.bucket != null && !target.bucket.isEmpty()) {
                     graphics.renderItem(target.bucket, x, y);
                 } else {
@@ -445,7 +498,14 @@ public final class TargetPickerScreen extends Screen {
 
     @Override
     public void onClose() {
+        closeFluidTextures();
         Minecraft.getInstance().setScreen(parent);
+    }
+
+    @Override
+    public void removed() {
+        closeFluidTextures();
+        super.removed();
     }
 
     @Override

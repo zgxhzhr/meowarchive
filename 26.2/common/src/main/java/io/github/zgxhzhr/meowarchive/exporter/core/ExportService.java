@@ -218,7 +218,8 @@ public final class ExportService {
         currentLabel = displayName(target);
         int pendingSize = -1;
         for (int size : ALL_ICON_SIZES) {
-            if (target.kind == Target.Kind.ITEM && target.animatedGifs.containsKey(size)) {
+            if ((target.kind == Target.Kind.ITEM || target.kind == Target.Kind.FLUID)
+                    && target.animatedGifs.containsKey(size)) {
                 // 物品已经有动图的尺寸不再补静态图，否则会一直卡在这个尺寸上
                 continue;
             }
@@ -232,6 +233,9 @@ public final class ExportService {
             return;
         }
         final int size = pendingSize;
+        if (target.kind == Target.Kind.FLUID && exportFluidAnimation(target, size)) {
+            return;
+        }
         // 实体图标走异步虚空生成渲染：还没出结果就跳过本帧，不推进下一条
         if (target.kind == Target.Kind.ENTITY
                 && request.entityRenderMode == EntityRenderMode.VOID) {
@@ -269,6 +273,9 @@ public final class ExportService {
                 if (image != null && !ImageUtil.blank(image)) {
                     target.icons.put(size, image);
                     writePng(target, size, image, "");
+                    if (target.kind == Target.Kind.ITEM) {
+                        cleanupIconFiles(target, size, false, "png");
+                    }
                 } else {
                     skippedSizes.add(target.id + "#" + size);
                 }
@@ -306,19 +313,11 @@ public final class ExportService {
                     return;
                 }
                 try {
-                    // 平面图标（静止贴图/桶）同时作为主图标，保证大图标与小图标样式一致
-                    if (flat != null) {
-                        target.stillIcons.put(size, flat);
-                        writePng(target, size, flat, "_still");
-                    }
-                    target.fluidIconSource = flat == null ? "" : target.fluidStillIconSource;
-                    if (size == 128 && "texture".equals(target.fluidIconSource)) {
-                        // 大图标与小图标同源：静止贴图逐帧输出 GIF
-                        exportFluidAnimated(target, size);
-                    }
-                    if (size == 32 && "texture".equals(target.fluidStillIconSource)) {
-                        // 小图标用的单面静止贴图也导出 GIF
-                        exportFluidStillAnimated(target, size);
+                    if (flat != null && !ImageUtil.blank(flat)) {
+                        target.fluidIconSource = target.fluidStillIconSource;
+                        cleanupIconFiles(target, size, false, "png");
+                    } else {
+                        target.fluidIconSource = "";
                     }
                     done.accept(flat);
                 } catch (Throwable t) {
@@ -414,7 +413,7 @@ public final class ExportService {
                 }
             }
         }
-        if (target.icons.isEmpty() && target.kind == Target.Kind.FLUID) {
+        if (target.icons.isEmpty() && target.animatedGifs.isEmpty() && target.kind == Target.Kind.FLUID) {
             // 流体没有桶也没有静止贴图：不计失败，记入无可见模型
             target.noVisual = true;
             noVisualTargets.put(target.id.toString(), "无桶物品且无静止贴图");
@@ -450,34 +449,24 @@ public final class ExportService {
     private int resumeExisting(List<Target> targets) {
         int reused = 0;
         for (Target target : targets) {
+            if (target.kind == Target.Kind.FLUID) {
+                continue;
+            }
             boolean any = false;
             for (int size : ALL_ICON_SIZES) {
-                BufferedImage image = readPng(target, size, "");
-                if (image != null) {
-                    target.icons.put(size, image);
-                    any = true;
-                }
-                if (target.kind == Target.Kind.FLUID) {
-                    BufferedImage still = readPng(target, size, "_still");
-                    if (still != null) {
-                        target.stillIcons.put(size, still);
-                        target.fluidStillIconSource = "texture";
-                        any = true;
-                    }
-                }
                 byte[] animated = readAnimatedBytes(target, size, "");
                 if (animated != null) {
                     target.animatedGifs.put(size, animated);
+                    cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
+                    any = true;
+                    continue;
                 }
-                if (target.kind == Target.Kind.FLUID) {
-                    byte[] stillAnimated = readAnimatedBytes(target, size, "_still");
-                    if (stillAnimated != null) {
-                        target.stillAnimatedGifs.put(size, stillAnimated);
-                    }
+                BufferedImage image = readPng(target, size, "");
+                if (image != null) {
+                    target.icons.put(size, image);
+                    cleanupIconFiles(target, size, false, "png");
+                    any = true;
                 }
-            }
-            if (!target.icons.isEmpty() && target.kind == Target.Kind.FLUID) {
-                target.fluidIconSource = "texture";
             }
             if (any) {
                 reused++;
@@ -561,6 +550,7 @@ public final class ExportService {
                                     ExporterConfig.get().webpAnimated());
                             if (writeAnimated(target, size, animated)) {
                                 target.animatedGifs.put(size, animated);
+                                cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
                                 log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
                             }
                         }
@@ -630,6 +620,60 @@ public final class ExportService {
         } catch (Throwable t) {
             recordTargetError(target, "fluid_still_animated", t);
             ExporterLog.LOG.warn("流体静止动图导出失败: {}", target.id, t);
+        }
+    }
+
+
+    /** 流体统一策略：有动画时只输出动图；无动画时交给平面静态渲染，不再生成 _still 文件。 */
+    private boolean exportFluidAnimation(Target target, int size) {
+        if (target.icons.containsKey(size) || target.animatedGifs.containsKey(size)) {
+            return false;
+        }
+        try {
+            AnimatedIconRenderer.AnimatedIcon icon = FluidAnimator.render(target, size);
+            if (icon == null) {
+                return false;
+            }
+            byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
+                    ExporterConfig.get().webpAnimated());
+            if (writeAnimated(target, size, animated)) {
+                target.animatedGifs.put(size, animated);
+                target.fluidIconSource = "texture";
+                cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
+                log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
+                return true;
+            }
+        } catch (Throwable t) {
+            recordTargetError(target, "fluid_animated", t);
+            ExporterLog.LOG.warn("流体动图导出失败: {}", target.id, t);
+        }
+        return false;
+    }
+
+    /** 每个图标只保留一种形态：有动图则删同尺寸静态图与旧 _still，否则删同尺寸动图与旧 _still。 */
+    private void cleanupIconFiles(Target target, int size, boolean animated, String ext) {
+        if (request == null || request.mode == ExportMode.JSON_ONLY || !request.sizes.contains(size)) {
+            return;
+        }
+        Path dir = output.resolve(target.namespace()).resolve("icons");
+        String base = fileBase(target);
+        for (String candidate : new String[]{"png", "webp", "gif"}) {
+            if (animated && candidate.equalsIgnoreCase(ext)) {
+                continue;
+            }
+            if (!animated && "png".equals(candidate)) {
+                continue;
+            }
+            try {
+                Files.deleteIfExists(dir.resolve(base + "_" + size + "." + candidate));
+            } catch (IOException ignored) {
+            }
+        }
+        for (String oldExt : new String[]{"png", "webp", "gif"}) {
+            try {
+                Files.deleteIfExists(dir.resolve(base + "_still_" + size + "." + oldExt));
+            } catch (IOException ignored) {
+            }
         }
     }
 

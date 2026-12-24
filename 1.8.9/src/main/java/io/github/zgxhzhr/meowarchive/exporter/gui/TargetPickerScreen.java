@@ -362,6 +362,57 @@ public final class TargetPickerScreen extends GuiScreen {
         return hovered;
     }
 
+    private final Map<String, PreviewTexture> fluidTextures = new java.util.HashMap<>();
+    private final Set<String> missingFluidTextures = new java.util.HashSet<>();
+
+    private PreviewTexture fluidTexture(Target target) {
+        if (target.stillTexture == null) {
+            return null;
+        }
+        String key = target.stillTexture + "#" + target.fluidColor;
+        PreviewTexture cached = fluidTextures.get(key);
+        if (cached != null || missingFluidTextures.contains(key)) {
+            return cached;
+        }
+        try {
+            java.awt.image.BufferedImage image =
+                    io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer
+                            .loadStillIcon(target.stillTexture, target.fluidColor, 16);
+            if (image == null || image.getWidth() <= 0) {
+                missingFluidTextures.add(key);
+                return null;
+            }
+            PreviewTexture created = new PreviewTexture();
+            created.update(image);
+            fluidTextures.put(key, created);
+            return created;
+        } catch (Throwable t) {
+            missingFluidTextures.add(key);
+            return null;
+        }
+    }
+
+    private void closeFluidTextures() {
+        for (PreviewTexture tex : fluidTextures.values()) {
+            try {
+                tex.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        fluidTextures.clear();
+        missingFluidTextures.clear();
+    }
+
+    private boolean drawFluidTexture(Target target, int x, int y) {
+        PreviewTexture tex = fluidTexture(target);
+        if (tex == null || !tex.ready()) {
+            return false;
+        }
+        mc.getTextureManager().bindTexture(tex.id());
+        net.minecraft.client.gui.Gui.drawModalRectWithCustomSizedTexture(x, y, 0, 0, 16, 16, 16, 16);
+        return true;
+    }
+
     private void renderIcon(Target target, int x, int y) {
         if (target.kind == Target.Kind.ITEM) {
             if (target.stack != null && target.stack.getItem() != null) {
@@ -371,6 +422,9 @@ public final class TargetPickerScreen extends GuiScreen {
             MeowArchiveStyle.fill(x + 1, y + 1, x + 15, y + 15,
                     0xFF000000 | (target.color & 0xFFFFFF));
         } else if (target.kind == Target.Kind.FLUID) {
+            if (drawFluidTexture(target, x, y)) {
+                return;
+            }
             if (target.bucket != null && target.bucket.getItem() != null) {
                 mc.getRenderItem().renderItemAndEffectIntoGUI(target.bucket, x, y);
             } else {
@@ -454,7 +508,7 @@ public final class TargetPickerScreen extends GuiScreen {
 
     @Override
     public void onGuiClosed() {
-        // 关闭时不做额外处理，返回按钮负责切回上一级
+        closeFluidTextures();
     }
 
     @Override

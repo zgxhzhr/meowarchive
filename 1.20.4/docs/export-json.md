@@ -5,6 +5,8 @@
 
 ## Items — `<namespace>/<namespace>_items.json`
 
+图标规则：有动画纹理时只输出一对动图（`Icon` / `IconSmall` 为 base64 动图）；没有动画时只输出一对静态图（`smallIcon` / `largeIcon` 为 PNG）；同一尺寸不会同时保留动图和静态图，重新导出会清理旧文件。
+
 | Field | Type | Notes |
 |---|---|---|
 | `name` | string | `zh_cn`，缺失时回退 `en_us`；英文名在 `englishName` |
@@ -73,6 +75,8 @@ Icon         → icon128
 
 只导出 source 流体（`fluid.isSource(defaultFluidState())` 为真的条目）。
 
+图标规则：有动画纹理时只输出 128 / 32 一对动图；没有动画时只输出 128 / 32 一对静态 PNG；同一尺寸不会同时保留两种形态，重新导出会清理旧的 `_still` / 异形态文件。
+
 | Field | Type | Notes |
 |---|---|---|
 | `name` | string | `zh_cn`，缺失时回退 `en_us`，再退回注册名转写 |
@@ -84,16 +88,12 @@ Icon         → icon128
 | `bucket` | string | 对应桶物品 id，无桶为空串 |
 | `stillTexture` | string | 静止纹理 id（如 `block/water_still`），无则空串 |
 | `flowingTexture` | string | 流动纹理 id（仅记录，图标使用静止贴图），无则空串 |
-| `Icon` | string | base64 PNG 128×128，单面静止贴图（与 IconSmall 同源，按源纹理原生尺寸渲染） |
-| `IconSmall` | string | base64 PNG 32×32 |
+| `Icon` | string | 128×128；有动画纹理时为 base64 动图，否则为 base64 PNG；与 IconSmall 成对 |
+| `IconSmall` | string | 32×32；与 Icon 同形态（动图或静态 PNG） |
 | `iconSource` | string | `texture`（静止贴图）/ `bucket` / 空 |
 | `iconMode` | string | always `nearest` |
-| `IconStill` | string | base64 PNG 128×128，保留的平面图（静止贴图优先，无贴图退回桶） |
-| `IconStillSmall` | string | base64 PNG 32×32 |
-| `stillIconSource` | string | 平面图来源：`texture` / `bucket` / 空 |
 
 带 NBT 的流体（1.20.4 典型是药水）按变体各出一行：注册名相同，`name` 在原名后附加变体名（如「药水（治疗）」），`variant` 记录 NBT SNBT，`color` 取变体自身的 tint。没有变体的流体不写 `variant`。
-
 ## 配方 — `<namespace>/<namespace>_recipes.json`
 
 配方为 JSONL，字段、GUI 引用的解析方式与底图资产说明见 [recipe-json.md](recipe-json.md)。

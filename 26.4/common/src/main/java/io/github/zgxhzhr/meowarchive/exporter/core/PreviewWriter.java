@@ -296,12 +296,9 @@ public final class PreviewWriter {
                 o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
                 o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
                 o.addProperty("Icon", folded(t, 128));
-                o.addProperty("IconSmall", foldedStillIcon(t, 32));
-                o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
+                o.addProperty("IconSmall", foldedItemIcon(t, 32));
+                o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
                 o.addProperty("iconMode", "nearest");
-                o.addProperty("IconStill", foldedStill(t, 128));
-                o.addProperty("IconStillSmall", foldedStillIcon(t, 32));
-                o.addProperty("stillIconSource", t.stillIcons.isEmpty() ? "" : t.fluidStillIconSource);
             }
         }
         o.addProperty("kind", kind);

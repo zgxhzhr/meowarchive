@@ -178,13 +178,9 @@ public final class ArchiveWriter {
         o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
         o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
         o.addProperty("Icon", fluidIcon(t, 128, includeIcons));
-        o.addProperty("IconSmall", stillSmallIcon(t, 32, includeIcons));
-        o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
+        o.addProperty("IconSmall", fluidIcon(t, 32, includeIcons));
+        o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
         o.addProperty("iconMode", "nearest");
-        // 平面图标（静止贴图/桶）也保留一份
-        o.addProperty("IconStill", stillBase64(t, 128, includeIcons));
-        o.addProperty("IconStillSmall", stillBase64(t, 32, includeIcons));
-        o.addProperty("stillIconSource", t.stillIcons.isEmpty() ? "" : t.fluidStillIconSource);
         return o;
     }
 

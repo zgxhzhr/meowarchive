@@ -15,7 +15,8 @@ Mozilla Public License 2.0（MPL-2.0）。
 - 物品 / 方块变体：从创造物品栏抓取真实 ItemStack 并按 NBT / 组件去重，每个变体一行 JSONL；`registerName` 可直接用于 `/give`
 - 结构 / 群系 / 维度：导出定义、结构与地形切片并生成独立 3D 预览 HTML；失败条目写入对应 JSONL 占位行（1.7.10~1.13.2 群系/维度切片按特征合成，1.14.4+ 为真实地表切片）
 - 效果 `<ns>/<ns>_effects.json` 为缩进的 JSON 数组，字段见 `docs/export-json.md`
-- 流体 `<ns>/<ns>_fluids.json` 为本仓库扩展：只导 source 流体；主图标与小图标同源：静止贴图优先（自动取动画首帧），缺失时退回桶物品；大图标按源纹理原生尺寸渲染；平面图标另存 `IconStill`；药水等带 NBT 的流体按变体各出一行，`variant` 记录 NBT SNBT
+- 物品 / 方块 / 流体图标统一成对输出：检测到动画纹理时只输出 128 / 32 一对动图；没有动画时只输出 128 / 32 一对静态 PNG；同一尺寸不会同时保留两种形态，重新导出会清理旧的重复文件
+- 流体 `<ns>/<ns>_fluids.json` 为本仓库扩展：只导 source 流体；主图标与小图标同源：静止贴图优先（自动取动画首帧），缺失时退回桶物品；大图标按源纹理原生尺寸渲染；有动画纹理时只输出一对动图（128/32），无动画时只输出一对静态 PNG（128/32），重新导出会清理旧的重复 `_still`/异形态文件；药水等带 NBT 的流体按变体各出一行，`variant` 记录 NBT SNBT
 - 配方 `<ns>/<ns>_recipes.json`（JSONL）与 `<ns>/<ns>_guis.json`（GUI 底图与变体）：需要配套的 JEI 构建，详见「配方导出」
 - 预览页 `<ns>/preview.html`：单文件、图标内嵌，可筛选/搜索，点卡片复制注册名；配方另有 `<ns>_recipes_preview.html`
 - 失败、无可见模型与可疑条目写入 `failures.txt`，`status.json` 同步列出注册名与原因
@@ -106,7 +107,7 @@ meowarchive-export/
 | `outputDir` | 输出目录，含义与 `config/meowarchive.json` 的同名项一致 |
 | `effectNeutral` | 状态效果导出名，默认 `BUFF` |
 | `entityRenderMode` | 实体图标渲染方式：默认虚空生成（旧版本配置值为 `void`，新版本为 `capture`）；`offscreen` 为离屏渲染 |
-| `embedIcons` | 是否把图标内嵌进 JSON 与预览页，默认 `true`（当前版本固定内嵌；动图始终导出，有动图的物品只输出动图） |
+| `embedIcons` | 是否把图标内嵌进 JSON 与预览页，默认 `true`（当前版本固定内嵌；动图始终导出，有动图的物品/方块只输出一对动图，无动图只输出一对静态 PNG，同一尺寸不并存） |
 | `iconBrightness` | 图标亮度倍数，范围 0.5–3.0，默认 `1.0` |
 | `autoConfirm` | 自动确认启动提示，默认 `true` |
 | `exitWhenDone` | 导出结束后关闭客户端，默认 `false` |

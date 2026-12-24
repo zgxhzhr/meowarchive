@@ -188,7 +188,7 @@ public final class ArchiveWriter {
         return o;
     }
 
-    /** 流体：名字、着色、桶与静止贴图，主图标与 IconStill 同源（静止贴图优先，退回桶物品）。 */
+    /** 流体：名字、着色、桶与静止贴图，有动画纹理时只输出一对动图，否则只输出一对静态图（静止贴图优先，退回桶物品）。 */
     private static JsonObject fluidJson(Target t, boolean includeIcons) {
         JsonObject o = new JsonObject();
         o.addProperty("name", displayName(t));
@@ -201,13 +201,9 @@ public final class ArchiveWriter {
         o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
         o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
         o.addProperty("Icon", fluidIcon(t, 128, includeIcons));
-        o.addProperty("IconSmall", stillSmallIcon(t, 32, includeIcons));
-        o.addProperty("iconSource", t.icons.isEmpty() ? "" : t.fluidIconSource);
+        o.addProperty("IconSmall", fluidIcon(t, 32, includeIcons));
+        o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
         o.addProperty("iconMode", "nearest");
-        // 平面图标（静止贴图/桶）也保留一份
-        o.addProperty("IconStill", stillBase64(t, 128, includeIcons));
-        o.addProperty("IconStillSmall", stillBase64(t, 32, includeIcons));
-        o.addProperty("stillIconSource", t.stillIcons.isEmpty() ? "" : t.fluidStillIconSource);
         return o;
     }
 

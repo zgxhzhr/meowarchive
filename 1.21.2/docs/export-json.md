@@ -5,6 +5,8 @@
 
 ## Items — `<namespace>/<namespace>_items.json`
 
+图标规则：有动画纹理时只输出一对动图（`Icon` / `IconSmall` 为 base64 动图）；没有动画时只输出一对静态图（`smallIcon` / `largeIcon` 为 PNG）；同一尺寸不会同时保留动图和静态图，重新导出会清理旧文件。
+
 | Field | Type | Notes |
 |---|---|---|
 | `name` | string | `zh_cn`，缺失时回退 `en_us`；英文名在 `englishName` |
