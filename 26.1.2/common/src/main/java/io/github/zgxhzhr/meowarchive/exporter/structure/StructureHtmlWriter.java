@@ -19,23 +19,123 @@ import java.util.List;
  */
 public final class StructureHtmlWriter {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+    /** 页面末尾极小的引导脚本：LZMA 解码器 + 把 code 里的 CSS/JS 注回页面。 */
+    private static final String BOOT_JS = """
+            function decode(s){
+            let b=new Uint8Array(s.length),a=0,k=0,n=0
+            function add(v,h=7){
+            a=(a<<h)+v;k+=h
+            while(k>=8){k-=8;b[n++]=a>>k;a&=(1<<k)-1}
+            }
+            for(let i=0;i<s.length;i++){
+            let v=s.charCodeAt(i)
+            if(v>=128){v-=128;add([0,13,60][v>>9]);add(v&511,9);continue}
+            add(v)
+            }
+            let d=new DataView(b.buffer),out=new Uint8Array(d.getUint32(0,true)),lc=8-b[4],mask=(1<<b[5])-1,
+            r=4294967295,c=d.getUint32(7),p=11,P=new Uint16Array(8000).fill(1024)
+            function norm(){
+            if(r<16777216){r*=256;c=c*256+b[p++]}
+            }
+            function bit(i){
+            let q=P[i],v=(r>>>11)*q
+            if(c<v){P[i]+=2048-q>>5;r=v;norm();return 0}
+            c-=v;r-=v;P[i]-=q>>5;norm();return 1
+            }
+            function tree(i,l){
+            let x=1
+            while(x<1<<l)x=x*2+bit(i+x)
+            return x-(1<<l)
+            }
+            function rev(i,l){
+            let v=0,x=1
+            for(let j=0;j<l;j++){let t=bit(i+x);x=x*2+t;v|=t<<j}
+            return v
+            }
+            function length(i,m){
+            return !bit(i)?2+tree(i+2+m*8,3):!bit(i+1)?10+tree(i+34+m*8,3):18+tree(i+66,8)
+            }
+            let j=0,t=0,D=1,E=1,F=1,G=1
+            while(j<out.length){
+            let m=j&mask,L=1
+            if(!bit(t*4+m)){
+            let h=1174+(out[j-1]>>lc)*768,x=1
+            if(t>=7){
+            let v=out[j-D]
+            while(x<256){
+            let y=v>>7&1;v<<=1
+            let z=bit(h+256+y*256+x);x=x*2+z
+            if(y!=z)break
+            }
+            }
+            while(x<256)x=x*2+bit(h+x)
+            out[j++]=x;t=t<4?0:t<10?t-3:t-6
+            continue
+            }
+            if(bit(48+t)){
+            if(!bit(60+t)){
+            if(!bit(96+t*4+m)){t=t<7?9:11;out[j]=out[j-D];j++;continue}
+            }else{
+            let v
+            if(!bit(72+t))v=E
+            else{if(!bit(84+t))v=F;else{v=G;G=F}F=E}
+            E=D;D=v
+            }
+            L=length(466,m);t=t<7?8:11
+            }else{
+            G=F;F=E;E=D
+            L=length(144,m);t=t<7?7:10
+            let u=tree(788+Math.min(L-2,3)*64,6);D=u
+            if(u>=4){
+            let l=(u>>1)-1;D=(2+(u&1))<<l
+            if(u<14)D+=rev(1044+D-u-1,l)
+            else{
+            for(let i=l-1;i>=4;i--){r>>>=1;if(c>=r){c-=r;D+=1<<i}norm()}
+            D+=rev(1158,4)
+            }
+            }
+            D++
+            }
+            if(D<1||D>j||j+L>out.length)throw Error('Invalid LZMA')
+            while(L--){out[j]=out[j-D];j++}
+            }
+            return out
+            }
+            {let [css,js]=new TextDecoder().decode(decode(document.getElementById('code').textContent)).split('\\0');
+            document.querySelector('style').textContent=css;
+            let el=document.createElement('script');el.textContent=js;document.body.appendChild(el)}
+            """;
 
     private StructureHtmlWriter() {
     }
 
     public static void write(Path html, Path jsonFile, StructureModelBuilder.Result result) throws IOException {
-        String atlas = dataUrl(result.atlas);
-        // 图集直接内联进 JSON，这样单独一份 json 就自带贴图
-        result.json.addProperty("atlasImage", atlas);
-        result.json.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
-        String dataJson = GSON.toJson(result.json);
-        // 数据量较大时改成“二进制容器 + raw DEFLATE + base64”，页面内置解码器同步还原成同一对象
-        String packed = StructureHtmlPacker.pack(result.json);
-        String embedded = packed != null && packed.length() < dataJson.length() ? packed : dataJson;
-        // 内联进 <script> 时把 </ 拆开，避免字符串里出现 </script 提前结束脚本
-        String htmlText = TEMPLATE.replace("__DATA__", embedded.replace("</", "<\\/"));
+        // 结构数据单独编成紧凑二进制容器，再 LZMA 压缩成安全字符文本
+        byte[] container = StructureHtmlPacker.packContainer(result.json, result.atlas);
+        String blobText = StructureHtmlPacker.packText(container, 1);
+        // 模板本身也拆出 CSS / JS 一起压缩，页面先只保留空壳
+        int styleOpen = TEMPLATE.indexOf("<style>");
+        int styleClose = TEMPLATE.indexOf("</style>", styleOpen);
+        int scriptOpen = TEMPLATE.indexOf("<script>");
+        int scriptClose = TEMPLATE.lastIndexOf("</script>");
+        String css = TEMPLATE.substring(styleOpen + 7, styleClose);
+        String js = TEMPLATE.substring(scriptOpen + 8, scriptClose);
+        byte[] templateBytes = (css + ((char) 0) + js).getBytes(StandardCharsets.UTF_8);
+        String codeText = StructureHtmlPacker.packText(templateBytes, 0);
+        String head = TEMPLATE.substring(0, styleOpen) + "<style></style>"
+                + TEMPLATE.substring(styleClose + 8, scriptOpen);
+        String tail = TEMPLATE.substring(scriptClose + 9);
+        String htmlText = head
+                + "<script type=\"application/octet-stream\" id=\"code\">" + codeText + "</script>\n"
+                + "<script type=\"application/octet-stream\" id=\"blob\">" + blobText + "</script>\n"
+                + "<script>" + BOOT_JS + "</script>\n"
+                + tail;
         Files.writeString(html, htmlText, StandardCharsets.UTF_8);
         if (jsonFile != null) {
+            // 单独落盘的 JSON 仍保留可读的 data URL 图集，方便调试
+            String atlas = dataUrl(result.atlas);
+            result.json.addProperty("atlasImage", atlas);
+            result.json.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
             String pretty = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
                     .toJson(result.json);
             Files.writeString(jsonFile, pretty, StandardCharsets.UTF_8);
@@ -228,7 +328,96 @@ public final class StructureHtmlWriter {
             </div>
             <div id="stick"><div id="knob"></div></div>
             <script>
-            const DATA = __DATA__;
+            function restore(r){
+             let dv=new DataView(r.buffer),p=7,end=p+dv.getUint32(3,true)
+             let meta=JSON.parse(new TextDecoder().decode(r.subarray(p,end)))
+             p=end
+             let qv=Array.from({length:meta.qvals},()=>{let v=dv.getFloat32(p,true);p+=4;return v})
+             function u(){let a=dv.getUint16(p,true);p+=2;return a}
+             function read(){
+              let a=0,b=0,c
+              do{c=r[p++];a|=(c&127)<<b;b+=7}while(c&128)
+              return a
+             }
+             let states=meta.states.map(s=>{
+              let q=Array.from({length:s.n},()=>qv[u()])
+              return {id:s.id,translucent:!!s.t,q,...s.r}
+             })
+             let keys=['extra','extraAlpha','entityExtra','entityAlpha'],prev=[0,0,0]
+             for(let key of keys)if(key in meta)meta[key]=new Array(meta[key])
+             for(let pass=0;pass<(r[2]?1:4);pass++){
+              for(let key of keys){
+               let a=meta[key]
+               if(!a)continue
+               for(let i=0;i<a.length;i++){
+                let k=i%23,j=k<20&&k%5<3?k%5:3
+                if(!r[2]&&j!==pass)continue
+                let v=read()
+                a[i]=(j===3?v:prev[j]+=(v>>>1)^-(v&1))/10000
+               }
+              }
+             }
+             let N=meta.blockCount,blocks=new Array(N),w=meta.size[0],depth=meta.size[2],pos=-1
+             function set(b,v){
+              if(v>=states.length){b.push(1);v-=states.length}
+              b[3]=v
+             }
+             if(r[1]>=2){
+              let h=meta.size[1],s=w*depth,grid=new Uint16Array(s*h)
+              let i=(r[1]>>1)-1,dense=r[1]&1,gap=p+4
+              if(!dense)p=gap+4*dv.getUint32(p,true)
+              let [a,b,c,A,B]=[[1,w,s,w,depth],[w,1,s,depth,w],[1,s,w,w,h],[w,s,1,depth,h],[s,1,w,h,w],[s,w,1,h,depth]][i]
+              let j=0
+              while(dense?pos+1<grid.length:j<N){
+               pos++
+               let v=r[p++]
+               if(!v){
+                if(!dense){pos+=dv.getUint32(gap,true)-1;gap+=4}
+                continue
+               }
+               if(v>=128)v=(v-128)*256+r[p++]
+               let q=Math.floor(pos/A)
+               grid[pos%A*a+q%B*b+Math.floor(q/B)*c]=v
+               j++
+              }
+              j=0
+              for(let i=0;i<grid.length;i++)if(grid[i]){
+               let b=blocks[j++]=[i%w,Math.floor(i/s),Math.floor(i/w)%depth,0]
+               set(b,grid[i]-1)
+              }
+             }else
+             for(let i=0;i<N;i++){
+              let v=read()
+              if(r[1]){
+               while(v<2){pos+=v?1:read()+3;v=read()}
+               pos++
+              }else pos+=v+1
+              let b=blocks[i]=[pos%w,Math.floor(pos/(w*depth)),Math.floor(pos/w)%depth,0]
+              if(r[1])set(b,v-2)
+             }
+             if(!r[1])for(let b of blocks)set(b,read())
+             let n=u(),W=meta.atlas.w,H=meta.atlas.h,tiles=Array.from({length:W*H/256},u)
+             let pixels=new Uint8Array(W*H*4),src=r.subarray(p)
+             if(r[0]){
+              let pal=new Uint32Array(256),tex=new Uint32Array(n*256),idx=p
+              p+=tex.length
+              for(let i=0;i<tex.length;i++){
+               let x=r[idx++]
+               if(i%256===0)var count=0
+               if(x===count){pal[count++]=dv.getUint32(p,true);p+=4}
+               tex[i]=pal[x]
+              }
+              src=new Uint8Array(tex.buffer)
+             }
+             for(let i=0;i<tiles.length;i++){
+              let offset=tiles[i]*1024,dst=(i*16%W+Math.floor(i*16/W)*W*16)*4
+              for(let j=0;j<16;j++,offset+=64,dst+=4*W)pixels.set(src.subarray(offset,offset+64),dst)
+             }
+             let out={}
+             for(let k in meta)if(!['states','qvals','blockCount','hasFifth','atlasBytes','qB','atlasRaw'].includes(k))out[k]=meta[k]
+             return {...out,states,blocks,atlasImage:pixels}
+            }
+            const DATA = restore(decode(document.getElementById("blob").textContent));
             const ATLAS_URL = DATA.atlasImage;
 
             const canvas = document.getElementById('view');
@@ -391,16 +580,15 @@ public final class StructureHtmlWriter {
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-            const img = new Image();
+            const img = {complete: true, width: DATA.atlas.w};
             img.onload = () => {
               gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-              // 不生成 mipmap：图集里的精灵是紧挨着排的，降采样会把 16×16 贴图平均成
-              // 一个纯色，并混入隔壁精灵的颜色，缩小看就是一整块色斑
+              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, DATA.atlas.w, DATA.atlas.h, 0,
+                            gl.RGBA, gl.UNSIGNED_BYTE, ATLAS_URL);
               gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
               draw();
             };
-            img.src = ATLAS_URL;
+            Promise.resolve().then(img.onload);
 
             // ===== 相机 =====
             // 竖屏时水平视野更窄，初始距离相应拉远，保证整个结构能完整入画
