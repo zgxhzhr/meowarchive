@@ -77,6 +77,9 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
     private static final Vec3 SPAWN = new Vec3(0.5, 129.0, 0.5);
     /** 相机基准朝向：面向 -Z（实体在正前方）。 */
     private static final float CAM_YAW = 180.0F;
+    /** 虚空生成渲染实体图标时的斜视角与俯视角度，避免只看到正面。 */
+    private static final float LIVE_RENDER_YAW_DEG = 40.0F;
+    private static final float LIVE_RENDER_PITCH_DEG = -20.0F;
     /** 水平偏角：绕实体转一点，避免完全正对，侧面细节更清楚。 */
     private static final double CAM_YAW_OFFSET_DEG = 25.0;
     /** 俯视角度：镜头抬高一点，能看到顶面细节。 */
@@ -260,9 +263,12 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             return null;
         }
         EntityIconRenderer.clearLastError();
+        EntityRenderOptions options = new EntityRenderOptions();
+        options.yaw = LIVE_RENDER_YAW_DEG;
+        options.pitch = LIVE_RENDER_PITCH_DEG;
         BufferedImage image;
         try {
-            image = EntityIconRenderer.render(entity, size, new EntityRenderOptions());
+            image = EntityIconRenderer.render(entity, size, options);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] live render failed {} {}px: {}", type, size, t.toString());
             return null;
