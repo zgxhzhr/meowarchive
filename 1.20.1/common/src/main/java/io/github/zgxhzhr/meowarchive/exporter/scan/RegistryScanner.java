@@ -114,7 +114,9 @@ public final class RegistryScanner {
                 Target t = Target.entity(id, type);
                 fillNames(t, lang, type.getDescriptionId(), type::getDescription);
                 t.entityCategory = type.getCategory().name();
-                if (t.nameZh.isBlank() && t.nameEn.isBlank() && type.getCategory() == MobCategory.MISC) {
+                if (request.skipTechnicalEntities
+                        && t.nameZh.isBlank() && t.nameEn.isBlank()
+                        && type.getCategory() == MobCategory.MISC) {
                     // 只跳过「无名字 + MISC」的技术性实体（投射物、辅助实体）。
                     // 无名字但属于 CREATURE/AMBIENT 等类别的是真生物，模组漏写实体翻译很常见，
                     // 必须照常导出，名字回退为注册名。

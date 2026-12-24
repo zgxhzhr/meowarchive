@@ -69,6 +69,7 @@ public final class ExporterScreen extends Screen {
     private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
     private EntityRenderMode entityRenderMode = EntityRenderMode.CAPTURE;
     private boolean voidQuality;
+    private boolean skipTechnical = true;
     private String message = "";
     private long messageAt;
 
@@ -102,6 +103,7 @@ public final class ExporterScreen extends Screen {
         itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
         entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
         voidQuality = ExporterConfig.get().voidCaptureQuality;
+        skipTechnical = ExporterConfig.get().skipTechnicalEntities;
         brightness = ExporterConfig.get().iconBrightness;
         if (brightness <= 0.0F) {
             brightness = 1.0F;
@@ -1121,6 +1123,20 @@ public final class ExporterScreen extends Screen {
                 controls.add(a);
                 controls.add(b);
             }
+            cur += 24;
+            {
+                OptControl skip = new OptControl();
+                skip.type = OptControl.CHIP;
+                skip.x = innerX;
+                skip.y = cur;
+                skip.w = innerW;
+                skip.h = ctlH;
+                skip.text = "跳过无名字 MISC 技术实体";
+                skip.on = skipTechnical;
+                skip.tip = "默认跳过无名字 + MISC 的技术实体（投射物/辅助实体）。若多数实体缺失请启用或关闭此项";
+                skip.action = () -> setSkipTechnical(!skipTechnical);
+                controls.add(skip);
+            }
             cur += 25;
             texts.add(new UiText(innerX, cur, "图标亮度", MeowArchiveStyle.TEXT_COLOR,
                     Math.max(20, innerW - 44), false));
@@ -1871,6 +1887,12 @@ public final class ExporterScreen extends Screen {
         ExporterConfig.save();
     }
 
+    private void setSkipTechnical(boolean skip) {
+        skipTechnical = skip;
+        ExporterConfig.get().skipTechnicalEntities = skip;
+        ExporterConfig.save();
+    }
+
     private void openRecipeScreen() {
         String ns = null;
         for (String id : selected) {
@@ -2054,6 +2076,7 @@ public final class ExporterScreen extends Screen {
         ExportRequest request = new ExportRequest(mode);
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
+        request.skipTechnicalEntities = skipTechnical;
         request.namespaces.addAll(namespaces);
         if (items) {
             request.kinds.add(Target.Kind.ITEM);
@@ -2080,6 +2103,7 @@ public final class ExporterScreen extends Screen {
         ExportRequest request = new ExportRequest(ExportMode.SINGLE_ICON);
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
+        request.skipTechnicalEntities = skipTechnical;
         if (catalog != null) {
             request.namespaces.addAll(catalog.namespaces);
         }
