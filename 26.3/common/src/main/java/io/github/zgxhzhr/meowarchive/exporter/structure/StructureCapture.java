@@ -289,6 +289,27 @@ public final class StructureCapture {
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
             throw new IllegalStateException("结构没有展开出任何部件：" + id);
         }
+        // 地形贴合拼图（如遗迹外的道路）在真实世界里是贴着地表生成的；
+        // 虚空里没有地形，它们会悬空成一大片碎石路，混进结构本体里很怪。去掉它们；
+        // 如果整个结构全是地形贴合件，则保留原样。
+        try {
+            List<StructurePiece> pieces = start.getPieces();
+            List<StructurePiece> terrain = new ArrayList<>();
+            for (StructurePiece piece : pieces) {
+                if (piece instanceof net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece pool
+                        && pool.getElement() != null
+                        && pool.getElement().getProjection()
+                        == net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool.Projection.TERRAIN_MATCHING) {
+                    terrain.add(piece);
+                }
+            }
+            if (!terrain.isEmpty() && terrain.size() < pieces.size()) {
+                pieces.removeAll(terrain);
+                ExporterLog.LOG.info("结构 {} 过滤掉 {} 个贴地拼图部件", id, terrain.size());
+            }
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("贴地拼图部件过滤失败: {}", t.toString());
+        }
         // 兜底搜索可能在别的区块展开，放置阶段必须使用结构实际所在的区块
         chunkPos = start.getChunkPos();
 

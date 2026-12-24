@@ -653,10 +653,10 @@ public final class StructureModelBuilder {
                 float height = above ? 1.0F : own;
                 float[] corners = fluidCorners(x, y, z, fluid, height);
                 boolean below = sameFluidCell(x, y - 1, z, fluid);
-                if (!above) {
+                if (!above && !isFullBlockAt(x, y + 1, z)) {
                     appendFluidFace(extraQuads, 0, x, y, z, height, 0.0F, topSprite, false, corners);
                 }
-                if (!below) {
+                if (!below && !isFullBlockAt(x, y - 1, z)) {
                     appendFluidFace(extraQuads, 1, x, y, z, height, 0.0F, topSprite, false, corners);
                 }
                 appendFluidSide(x, y, z, fluid, 4, sideSprite, corners);
@@ -671,6 +671,9 @@ public final class StructureModelBuilder {
             int dx = faceIndex == 4 ? 1 : faceIndex == 5 ? -1 : 0;
             int dz = faceIndex == 2 ? 1 : faceIndex == 3 ? -1 : 0;
             if (sameFluidCell(x + dx, y, z + dz, fluid)) {
+                return;
+            }
+            if (isFullBlockAt(x + dx, y, z + dz)) {
                 return;
             }
             appendFluidFace(extraQuads, faceIndex, x, y, z, 1.0F, 0.0F, sprite, true, corners);
@@ -725,6 +728,32 @@ public final class StructureModelBuilder {
                 acc[0] += h;
                 acc[1] += 1.0F;
             }
+        }
+
+        /** 完整固体方块会把那一侧的流体面完全遮住；再画就会和固体表面共面闪烁。 */
+        private boolean isFullBlockAt(int x, int y, int z) {
+            if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) {
+                return false;
+            }
+            int si = data.cells[data.index(x, y, z)];
+            if (si < 0 || si >= data.states.size()) {
+                return false;
+            }
+            BlockState state = data.states.get(si);
+            if (state.isAir()) {
+                return false;
+            }
+            net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(
+                    net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+            if (shape.isEmpty()) {
+                return false;
+            }
+            return shape.min(net.minecraft.core.Direction.Axis.X) <= 0.001F
+                    && shape.max(net.minecraft.core.Direction.Axis.X) >= 0.999F
+                    && shape.min(net.minecraft.core.Direction.Axis.Y) <= 0.001F
+                    && shape.max(net.minecraft.core.Direction.Axis.Y) >= 0.999F
+                    && shape.min(net.minecraft.core.Direction.Axis.Z) <= 0.001F
+                    && shape.max(net.minecraft.core.Direction.Axis.Z) >= 0.999F;
         }
 
         private float fluidHeightAt(int x, int y, int z, Fluid fluid) {
