@@ -594,6 +594,7 @@ public final class StructureHtmlWriter {
               gl.clearColor(0.078, 0.094, 0.113, 1);
               gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
               gl.enable(gl.DEPTH_TEST);
+              gl.depthFunc(gl.LEQUAL);
               gl.disable(gl.CULL_FACE);
 
               const proj = perspective(mat4(), Math.PI / 4, w / h, 0.1, maxDim * 12);
