@@ -158,33 +158,109 @@ public final class BlockEntityModelCapture {
 
     /** 渲染类型用的贴图；没有纹理状态（纯色/整块着色器）时为空。 */
     private static Optional<ResourceLocation> textureOf(RenderType type) {
+        if (type == null) {
+            return Optional.empty();
+        }
         Optional<ResourceLocation> cached = TEXTURES.get(type);
         if (cached != null) {
             return cached;
         }
-        Optional<ResourceLocation> result;
+        Optional<ResourceLocation> result = Optional.empty();
         try {
-            // RenderType 没有公开取纹理的入口。这里不受映射名影响地在状态对象里找
-            // Optional<ResourceLocation>：纹理状态就是靠它保存 {@code textures/entity/...}。
-            result = findTexture(type, 0, new IdentityHashMap<>());
-        } catch (Throwable t) {
-            result = Optional.empty();
+            // RenderType -> state(RenderSetup) -> textures 里才是真正绑定的贴图；
+            // 直接递归 RenderType 会先撞到 pipeline 里的标识符，导致实体全部丢面片。
+            result = directTexture(type);
+        } catch (Throwable ignored) {
+            // 继续走递归兜底
+        }
+        if (result.isEmpty()) {
+            try {
+                // RenderType 没有公开取纹理的入口，纹理状态保存在私有字段里，
+                // 不受映射名影响地递归找 ResourceLocation。
+                result = findTexture(type, 0, new IdentityHashMap<>());
+            } catch (Throwable t) {
+                result = Optional.empty();
+            }
         }
         TEXTURES.put(type, result);
         return result;
     }
 
+    private static Optional<ResourceLocation> directTexture(Object renderType) {
+        try {
+            Object setup = null;
+            for (Class<?> c = renderType.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field field : c.getDeclaredFields()) {
+                    if ("state".equals(field.getName())) {
+                        field.setAccessible(true);
+                        setup = field.get(renderType);
+                        break;
+                    }
+                }
+                if (setup != null) {
+                    break;
+                }
+            }
+            if (setup == null) {
+                return Optional.empty();
+            }
+            Object map = null;
+            for (Field field : setup.getClass().getDeclaredFields()) {
+                if ("textures".equals(field.getName())) {
+                    field.setAccessible(true);
+                    map = field.get(setup);
+                    break;
+                }
+            }
+            if (map instanceof Map<?, ?> textures) {
+                for (Object binding : textures.values()) {
+                    if (binding == null) {
+                        continue;
+                    }
+                    for (Field field : binding.getClass().getDeclaredFields()) {
+                        field.setAccessible(true);
+                        Object value = field.get(binding);
+                        if (value instanceof ResourceLocation id) {
+                            return Optional.of(id);
+                        }
+                    }
+                }
+            }
+            return Optional.empty();
+        } catch (Throwable ignored) {
+            return Optional.empty();
+        }
+    }
+
     private static Optional<ResourceLocation> findTexture(Object owner, int depth,
                                                           IdentityHashMap<Object, Boolean> seen) {
-        if (owner == null || depth > 4 || seen.put(owner, Boolean.TRUE) != null) {
+        if (owner == null || depth > 8 || seen.put(owner, Boolean.TRUE) != null) {
             return Optional.empty();
         }
         if (owner instanceof ResourceLocation location) {
             return Optional.of(location);
         }
         if (owner instanceof Optional<?> optional) {
-            return optional.isPresent() && optional.get() instanceof ResourceLocation location
-                    ? Optional.of(location) : Optional.empty();
+            return optional.isPresent() ? findTexture(optional.get(), depth + 1, seen)
+                    : Optional.empty();
+        }
+        if (owner instanceof Map<?, ?> map) {
+            for (Object value : map.values()) {
+                Optional<ResourceLocation> found = findTexture(value, depth + 1, seen);
+                if (found.isPresent()) {
+                    return found;
+                }
+            }
+            return Optional.empty();
+        }
+        if (owner instanceof Iterable<?> iterable) {
+            for (Object value : iterable) {
+                Optional<ResourceLocation> found = findTexture(value, depth + 1, seen);
+                if (found.isPresent()) {
+                    return found;
+                }
+            }
+            return Optional.empty();
         }
         Class<?> type = owner.getClass();
         if (type.isPrimitive() || type.isEnum() || type == String.class
@@ -212,6 +288,41 @@ public final class BlockEntityModelCapture {
         return Optional.empty();
     }
 
+    /** 附魔光效在原版是特殊着色器叠层，录成普通四边形会变成不透明紫块，必须跳过。 */
+    private static boolean isGlint(RenderType type) {
+        if (type == null) {
+            return false;
+        }
+        for (String className : new String[]{
+                "net.minecraft.client.renderer.rendertype.RenderTypes",
+                "net.minecraft.client.renderer.RenderType"}) {
+            try {
+                Class<?> types = Class.forName(className);
+                for (String name : new String[]{"armorEntityGlint", "entityGlint", "glint", "glintTranslucent"}) {
+                    try {
+                        if (types.getMethod(name).invoke(null) == type) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {
+                        // 不同版本方法名可能不同
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 取不到类时继续尝试下一个/贴图判断
+            }
+        }
+        ResourceLocation texture = textureOf(type).orElse(null);
+        if (texture != null && texture.getPath().contains("glint")) {
+            return true;
+        }
+        try {
+            String text = String.valueOf(type).toLowerCase();
+            return text.contains("glint");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** 按 RenderType 分组的顶点桶；同一渲染器常会换贴图，不能混在一组。 */
     private static final class Recorder implements MultiBufferSource {
         private final Map<RenderType, Buffer> buffers = new LinkedHashMap<>();
@@ -232,6 +343,9 @@ public final class BlockEntityModelCapture {
 
         List<Quad> build(List<Quad> out) {
             for (Buffer buffer : buffers.values()) {
+                if (isGlint(buffer.type)) {
+                    continue;
+                }
                 buffer.flushVertex();
                 buffer.emit(out);
             }

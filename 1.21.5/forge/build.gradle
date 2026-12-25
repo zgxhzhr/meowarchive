@@ -63,8 +63,10 @@ configurations {
 }
 
 dependencies {
+    implementation files('../common/libs/xz-1.10.jar')
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
+    webpEmbed files('../common/libs/xz-1.10.jar')
 }
 
 sourceSets.main.java.srcDir rootProject.file('common/src/main/java')

@@ -163,16 +163,78 @@ public final class BlockEntityModelCapture {
         if (cached != null) {
             return cached;
         }
-        Optional<ResourceLocation> result;
+        Optional<ResourceLocation> result = Optional.empty();
         try {
-            // RenderType 没有公开取纹理的入口。这里不受映射名影响地在状态对象里找
-            // Optional<ResourceLocation>：纹理状态就是靠它保存 {@code textures/entity/...}。
-            result = findTexture(type, 0, new IdentityHashMap<>());
-        } catch (Throwable t) {
-            result = Optional.empty();
+            // 旧式 RenderType 的 state -> textureState 里才是真正绑定的贴图；
+            // 直接递归会先撞到别处的标识符，导致实体全部丢面片。
+            result = directTexture(type);
+        } catch (Throwable ignored) {
+            // 继续走递归兜底
+        }
+        if (result.isEmpty()) {
+            try {
+                // RenderType 没有公开取纹理的入口。这里不受映射名影响地在状态对象里找
+                // Optional<ResourceLocation>：纹理状态就是靠它保存 {@code textures/entity/...}。
+                result = findTexture(type, 0, new IdentityHashMap<>());
+            } catch (Throwable t) {
+                result = Optional.empty();
+            }
         }
         TEXTURES.put(type, result);
         return result;
+    }
+
+    private static Optional<ResourceLocation> directTexture(Object renderType) {
+        try {
+            Object state = null;
+            for (Class<?> c = renderType.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field field : c.getDeclaredFields()) {
+                    if ("state".equals(field.getName())) {
+                        field.setAccessible(true);
+                        state = field.get(renderType);
+                        break;
+                    }
+                }
+                if (state != null) {
+                    break;
+                }
+            }
+            if (state == null) {
+                return Optional.empty();
+            }
+            for (Class<?> sc = state.getClass(); sc != null && sc != Object.class; sc = sc.getSuperclass()) {
+                for (Field field : sc.getDeclaredFields()) {
+                    if (!"textureState".equals(field.getName())) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    Object textureState = field.get(state);
+                    if (textureState == null) {
+                        continue;
+                    }
+                    for (Class<?> tc = textureState.getClass(); tc != null && tc != Object.class;
+                         tc = tc.getSuperclass()) {
+                        for (Field tf : tc.getDeclaredFields()) {
+                            if (!"texture".equals(tf.getName())) {
+                                continue;
+                            }
+                            tf.setAccessible(true);
+                            Object value = tf.get(textureState);
+                            if (value instanceof ResourceLocation id) {
+                                return Optional.of(id);
+                            }
+                            if (value instanceof Optional<?> opt
+                                    && opt.isPresent() && opt.get() instanceof ResourceLocation id) {
+                                return Optional.of(id);
+                            }
+                        }
+                    }
+                }
+            }
+            return Optional.empty();
+        } catch (Throwable ignored) {
+            return Optional.empty();
+        }
     }
 
     private static Optional<ResourceLocation> findTexture(Object owner, int depth,
@@ -218,6 +280,30 @@ public final class BlockEntityModelCapture {
         private final Map<RenderType, Buffer> buffers = new LinkedHashMap<>();
         private final ResourceLocation fallbackTexture;
 
+        /** 附魔光效在原版是特殊着色器叠层，录成普通四边形会变成不透明紫块，必须跳过。 */
+        private static boolean isGlint(RenderType type) {
+            if (type == null) {
+                return false;
+            }
+            try {
+                if (type == RenderType.armorEntityGlint() || type == RenderType.entityGlint()
+                        || type == RenderType.glint() || type == RenderType.glintTranslucent()) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+                // 不同版本方法名可能不同
+            }
+            Optional<ResourceLocation> texture = textureOf(type);
+            if (texture.isPresent() && texture.get().getPath().contains("glint")) {
+                return true;
+            }
+            try {
+                return String.valueOf(type).toLowerCase(java.util.Locale.ROOT).contains("glint");
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
         Recorder() {
             this(TextureAtlas.LOCATION_BLOCKS);
         }
@@ -228,6 +314,9 @@ public final class BlockEntityModelCapture {
 
         @Override
         public VertexConsumer getBuffer(RenderType type) {
+            if (isGlint(type)) {
+                return new Buffer(type, fallbackTexture, true);
+            }
             return buffers.computeIfAbsent(type, t -> new Buffer(t, fallbackTexture));
         }
 
@@ -244,6 +333,7 @@ public final class BlockEntityModelCapture {
     private static final class Buffer implements VertexConsumer {
         private final RenderType type;
         private final ResourceLocation fallbackTexture;
+        private final boolean skip;
         private final List<float[]> vertices = new ArrayList<>();
         private float x;
         private float y;
@@ -256,8 +346,13 @@ public final class BlockEntityModelCapture {
         private boolean pending;
 
         Buffer(RenderType type, ResourceLocation fallbackTexture) {
+            this(type, fallbackTexture, false);
+        }
+
+        Buffer(RenderType type, ResourceLocation fallbackTexture, boolean skip) {
             this.type = type;
             this.fallbackTexture = fallbackTexture;
+            this.skip = skip;
         }
 
         @Override
@@ -326,6 +421,9 @@ public final class BlockEntityModelCapture {
         }
 
         void emit(List<Quad> out) {
+            if (skip) {
+                return;
+            }
             VertexFormat.Mode mode = type.mode();
             int stride;
             if (mode == VertexFormat.Mode.QUADS) {

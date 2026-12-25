@@ -12,7 +12,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
-import javax.imageio.ImageIO;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -166,7 +165,6 @@ public final class SelectionExportService {
         Path html = dir.resolve(name + ".html");
         StructureModelBuilder.Result result = StructureModelBuilder.build(snapshot, origin);
         StructureHtmlWriter.write(html, dir.resolve(name + ".json"), result);
-        ImageIO.write(result.atlas, "png", dir.resolve(name + "_atlas.png").toFile());
         writeSummaryLine(snapshot, result);
         message = "选区已导出：" + snapshot.sizeX + "×" + snapshot.sizeY + "×" + snapshot.sizeZ
                 + " · " + snapshot.nonAirCount + " 方块 → " + html;

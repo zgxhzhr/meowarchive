@@ -401,7 +401,6 @@ public final class StructureExportService {
                 Files.createDirectories(html.getParent());
                 StructureHtmlWriter.write(html, targetDir.resolve(name + ".json"), result);
                 writeSummaryLine(snapshot, result);
-                // 图集单独落一份，贴图异常时可以直接看是哪几张
                 javax.imageio.ImageIO.write(result.atlas, "png",
                         targetDir.resolve(name + "_atlas.png").toFile());
                 written.add(new String[]{targetRel, snapshot.id.toString(),

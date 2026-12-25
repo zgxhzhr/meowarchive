@@ -387,9 +387,6 @@ public final class StructureExportService {
             StructureModelBuilder.Result result = StructureModelBuilder.build(snapshot);
             StructureHtmlWriter.write(html, dir.resolve(name + ".json"), result);
             writeSummaryLine(snapshot, result);
-            // 图集单独落一份，贴图异常时可以直接看是哪几张
-            javax.imageio.ImageIO.write(result.atlas, "png",
-                    dir.resolve(name + "_atlas.png").toFile());
             written.add(new String[]{rel, snapshot.id.toString(),
                     snapshot.terrainMissing
                             ? job.label + "定义（无地形样本）"

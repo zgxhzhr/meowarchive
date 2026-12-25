@@ -324,7 +324,15 @@ public final class ExporterScreen extends Screen {
         font.draw(g, "MeowArchive 导出器", titleX, titleY, MeowArchiveStyle.HEADER_COLOR);
         if (titleW > 150) {
             int w1 = font.width("MeowArchive 导出器");
-            font.draw(g, " · 1.19.3", titleX + w1, titleY + 1, MeowArchiveStyle.SUBTEXT_COLOR);
+            String versionName = "";
+            try {
+                versionName = net.minecraft.SharedConstants.VERSION_STRING;
+            } catch (Throwable ignored) {
+                // 取不到游戏版本时不显示后缀，避免写死错误版本号
+            }
+            if (!versionName.isEmpty()) {
+                font.draw(g, " · " + versionName, titleX + w1, titleY + 1, MeowArchiveStyle.SUBTEXT_COLOR);
+            }
         }
         drawButton(g, l.selection, "选区导出…", "ghost", false, mx, my,
                 "框选一块区域，导出其中的结构 / 群系 / 维度");

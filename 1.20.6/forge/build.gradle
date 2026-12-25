@@ -34,9 +34,11 @@ configurations {
 }
 
 dependencies {
+    implementation files('../common/libs/xz-1.10.jar')
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     implementation group: 'com.google.code.findbugs', name: 'jsr305', version: '3.0.1'
     webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
+    webpEmbed files('../common/libs/xz-1.10.jar')
 }
 
 jar {

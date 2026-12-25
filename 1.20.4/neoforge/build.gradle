@@ -42,7 +42,9 @@ configurations.configureEach {
 // WebP 编码支持（与 fabric/forge 一致）
 configurations { webpEmbed }
 dependencies {
+    implementation files('../common/libs/xz-1.10.jar')
     webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
+    webpEmbed files('../common/libs/xz-1.10.jar')
 }
 jar {
     from({ configurations.webpEmbed.collect { zipTree(it) } }) {

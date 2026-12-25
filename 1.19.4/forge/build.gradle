@@ -43,8 +43,10 @@ configurations {
 }
 
 dependencies {
+    implementation files('../common/libs/xz-1.10.jar')
     compileOnly project(":common")
     webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
+    webpEmbed files('../common/libs/xz-1.10.jar')
 }
 
 jar {

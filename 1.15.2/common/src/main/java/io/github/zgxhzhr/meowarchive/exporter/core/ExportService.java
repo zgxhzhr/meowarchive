@@ -321,7 +321,7 @@ public final class ExportService {
         if (targetDone()) {
             String message;
             if (request.mode == ExportMode.SINGLE_ICON) {
-                message = "单个图标导出完成（仅写入 PNG）";
+                message = (targets.get(Math.max(0, index - 1)).animatedGifs.isEmpty() ? "单个图标导出完成（PNG）" : "单个图标导出完成（动图）");
             } else if (request.mode == ExportMode.ICONS_ONLY) {
                 message = "图标导出完成";
             } else if (request.mode == ExportMode.JSON_ONLY) {

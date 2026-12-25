@@ -307,7 +307,7 @@ public final class ExportService {
     /** 导出完成时的提示文案。 */
     private String targetDoneMessage() {
         if (request.mode == ExportMode.SINGLE_ICON) {
-            return "单个图标导出完成（仅写入 PNG）";
+            return (targets.get(Math.max(0, index - 1)).animatedGifs.isEmpty() ? "单个图标导出完成（PNG）" : "单个图标导出完成（动图）");
         }
         if (request.mode == ExportMode.ICONS_ONLY) {
             return "图标导出完成";

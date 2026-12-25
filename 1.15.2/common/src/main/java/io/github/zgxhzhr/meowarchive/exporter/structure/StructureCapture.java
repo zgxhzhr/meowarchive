@@ -12,6 +12,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
@@ -341,6 +342,7 @@ public final class StructureCapture {
             // 2 = 模板件兜底：直接贴它自己的模板
             for (int strategy = 0; strategy < 3 && data == null; strategy++) {
                 clear(level, origin, px, py, pz);
+                discardInBox(level, origin, px, py, pz);
                 List<BlockPos> footholds = layPlatform(level, placeBox, pieces);
                 discard(placedEntities);
                 placedEntities.clear();
@@ -387,6 +389,7 @@ public final class StructureCapture {
         } finally {
             discard(placedEntities);
             clear(level, origin, px, py, pz);
+            discardInBox(level, origin, px, py, pz);
         }
         ExporterLog.LOG.info("结构 {} 展开完成：{} / {} 个部件（失败 {}），尺寸 {}x{}x{}", id,
                 placed, totalPieces, failed, sx, sy, sz);
@@ -578,7 +581,16 @@ public final class StructureCapture {
         }
         StructureData dst = new StructureData(src.id, nx, ny, nz);
         dst.states.addAll(src.states);
-        dst.entities.addAll(src.entities);
+        for (StructureData.EntitySnap entity : src.entities) {
+            double ex = entity.x - minX;
+            double ey = entity.y - minY;
+            double ez = entity.z - minZ;
+            if (ex < -0.5 || ey < -0.5 || ez < -0.5
+                    || ex > nx + 0.5 || ey > ny + 1.5 || ez > nz + 0.5) {
+                continue;
+            }
+            dst.entities.add(new StructureData.EntitySnap(entity.type, ex, ey, ez, entity.nbt));
+        }
         for (int y = 0; y < ny; y++) {
             for (int z = 0; z < nz; z++) {
                 for (int x = 0; x < nx; x++) {
@@ -867,7 +879,8 @@ public final class StructureCapture {
         AABB box = new AABB(origin.getX(), origin.getY(), origin.getZ(),
                 origin.getX() + sx, origin.getY() + sy, origin.getZ() + sz);
         for (Entity entity : level.getEntities((Entity) null, box,
-                (Entity candidate) -> !(candidate instanceof Player))) {
+                (Entity candidate) -> !(candidate instanceof Player)
+                        && !isItemEntity(candidate))) {
             placedEntities.add(entity);
             ResourceLocation type = Registry.ENTITY_TYPE.getKey(entity.getType());
             CompoundTag tag = new CompoundTag();
@@ -877,12 +890,87 @@ public final class StructureCapture {
                 ExporterLog.LOG.debug("实体 NBT 读取失败 {}: {}", type, t.toString());
             }
             tag.putString("id", type.toString());
+            double feetY = entity.getY();
+            try {
+                if (entity instanceof LivingEntity) {
+                    LivingEntity living = (LivingEntity) entity;
+                    if (!living.isNoGravity() && !skipGroundSnap(type.getPath())) {
+                        double ground = groundTopBelow(level, entity.getX(), feetY, entity.getZ());
+                        if (!Double.isNaN(ground) && feetY - ground > 0.01 && feetY - ground <= 8.0) {
+                            feetY = ground;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 落地高度算不出来就保留原位置
+            }
             data.entities.add(new StructureData.EntitySnap(type,
                     entity.getX() - origin.getX(),
-                    entity.getY() - origin.getY(),
+                    feetY - origin.getY(),
                     entity.getZ() - origin.getZ(),
                     tag.toString()));
         }
+    }
+
+    /** 会飞/水生生物不按地面吸附，其余有重力的活体按脚下碰撞箱顶面落地。 */
+    private static boolean skipGroundSnap(String path) {
+        switch (path) {
+            case "bat":
+            case "bee":
+            case "allay":
+            case "phantom":
+            case "vex":
+            case "ghast":
+            case "blaze":
+            case "wither":
+            case "ender_dragon":
+            case "breeze":
+            case "parrot":
+            case "squid":
+            case "glow_squid":
+            case "dolphin":
+            case "cod":
+            case "salmon":
+            case "pufferfish":
+            case "tropical_fish":
+            case "axolotl":
+            case "tadpole":
+            case "guardian":
+            case "elder_guardian":
+            case "frog":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean isItemEntity(Entity entity) {
+        if (entity == null) {
+            return false;
+        }
+        ResourceLocation id = Registry.ENTITY_TYPE.getKey(entity.getType());
+        return id != null && "minecraft".equals(id.getNamespace()) && "item".equals(id.getPath());
+    }
+
+    private static double groundTopBelow(ServerLevel level, double x, double y, double z) {
+        int bx = (int) Math.floor(x);
+        int bz = (int) Math.floor(z);
+        int startY = (int) Math.floor(y - 1.0E-3D);
+        for (int by = startY; by >= startY - 8; by--) {
+            BlockPos pos = new BlockPos(bx, by, bz);
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir()) {
+                continue;
+            }
+            if (state.getCollisionShape(level, pos).isEmpty()) {
+                continue;
+            }
+            double top = by + state.getCollisionShape(level, pos).max(net.minecraft.core.Direction.Axis.Y);
+            if (top <= y + 0.01D) {
+                return top;
+            }
+        }
+        return Double.NaN;
     }
 
     /**
@@ -904,6 +992,20 @@ public final class StructureCapture {
 
     private static void discard(List<Entity> entities) {
         for (Entity entity : entities) {
+            try {
+                entity.remove();
+            } catch (Throwable ignored) {
+                // 丢弃失败不影响数据
+            }
+        }
+    }
+
+    /** 清掉区域内残留实体：清方块时箱子里的东西会掉成掉落物，必须一起清掉。 */
+    private static void discardInBox(ServerLevel level, BlockPos origin, int sx, int sy, int sz) {
+        AABB box = new AABB(origin.getX(), origin.getY(), origin.getZ(),
+                origin.getX() + sx, origin.getY() + sy, origin.getZ() + sz);
+        for (Entity entity : level.getEntities((Entity) null, box,
+                (Entity candidate) -> !(candidate instanceof Player))) {
             try {
                 entity.remove();
             } catch (Throwable ignored) {

@@ -180,16 +180,72 @@ public final class BlockEntityModelCapture {
         if (cached != null) {
             return cached;
         }
-        Optional<Identifier> result;
+        Optional<Identifier> result = Optional.empty();
         try {
-            // RenderType 没有公开取纹理的入口，纹理状态保存在私有字段里，
-            // 不受映射名影响地递归找 Identifier。
-            result = findTexture(type, 0, new IdentityHashMap<>());
-        } catch (Throwable t) {
-            result = Optional.empty();
+            // RenderType -> state(RenderSetup) -> textures 里才是真正绑定的贴图；
+            // 直接递归 RenderType 会先撞到 pipeline 里的标识符，导致实体全部丢面片。
+            result = directTexture(type);
+        } catch (Throwable ignored) {
+            // 继续走递归兜底
+        }
+        if (result.isEmpty()) {
+            try {
+                // RenderType 没有公开取纹理的入口，纹理状态保存在私有字段里，
+                // 不受映射名影响地递归找 Identifier。
+                result = findTexture(type, 0, new IdentityHashMap<>());
+            } catch (Throwable t) {
+                result = Optional.empty();
+            }
         }
         TEXTURES.put(type, result);
         return result;
+    }
+
+    private static Optional<Identifier> directTexture(Object renderType) {
+        try {
+
+            Object setup = null;
+            for (Class<?> c = renderType.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field field : c.getDeclaredFields()) {
+                    if ("state".equals(field.getName())) {
+                        field.setAccessible(true);
+                        setup = field.get(renderType);
+                        break;
+                    }
+                }
+                if (setup != null) {
+                    break;
+                }
+            }
+            if (setup == null) {
+                return Optional.empty();
+            }
+            Object map = null;
+            for (Field field : setup.getClass().getDeclaredFields()) {
+                if ("textures".equals(field.getName())) {
+                    field.setAccessible(true);
+                    map = field.get(setup);
+                    break;
+                }
+            }
+            if (map instanceof Map<?, ?> textures) {
+                for (Object binding : textures.values()) {
+                    if (binding == null) {
+                        continue;
+                    }
+                    for (Field field : binding.getClass().getDeclaredFields()) {
+                        field.setAccessible(true);
+                        Object value = field.get(binding);
+                        if (value instanceof Identifier id) {
+                            return Optional.of(id);
+                        }
+                    }
+                }
+            }
+            return Optional.empty();
+        } catch (Throwable ignored) {
+            return Optional.empty();
+        }
     }
 
     private static Optional<Identifier> findTexture(Object owner, int depth,
@@ -257,6 +313,37 @@ public final class BlockEntityModelCapture {
     private static final class Recorder implements SubmitNodeCollector {
         private final Map<Key, Buffer> buffers = new LinkedHashMap<>();
 
+        /** 附魔光效在原版是特殊着色器叠层，录成普通四边形会变成不透明紫块，必须跳过。 */
+        private static boolean isGlint(RenderType type) {
+            if (type == null) {
+                return false;
+            }
+            try {
+                Class<?> types = Class.forName("net.minecraft.client.renderer.rendertype.RenderTypes");
+                for (String name : new String[]{"armorEntityGlint", "entityGlint", "glint", "glintTranslucent"}) {
+                    try {
+                        if (types.getMethod(name).invoke(null) == type) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {
+                        // 不同版本方法名可能不同
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 取不到注册表时继续走贴图判断
+            }
+            Identifier texture = textureOf(type).orElse(null);
+            if (texture != null && texture.getPath().contains("glint")) {
+                return true;
+            }
+            try {
+                String text = String.valueOf(type).toLowerCase();
+                return text.contains("glint");
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
         private Buffer bufferFor(RenderType type) {
             Identifier texture = textureOf(type).orElse(TextureAtlas.LOCATION_BLOCKS);
             PrimitiveTopology mode = type != null ? type.primitiveTopology() : PrimitiveTopology.QUADS;
@@ -269,8 +356,16 @@ public final class BlockEntityModelCapture {
 
         private Buffer bufferForSprite(RenderType type, TextureAtlasSprite sprite) {
             if (sprite != null) {
-                PrimitiveTopology mode = type != null ? type.primitiveTopology() : PrimitiveTopology.QUADS;
-                return buffer(sprite.atlasLocation(), mode);
+                Identifier source = null;
+                try {
+                    source = sprite.contents().name();
+                } catch (Throwable ignored) {
+                    // 取不到源贴图就退回 RenderType 的纹理
+                }
+                if (source != null && !source.getPath().startsWith("textures/atlas/")) {
+                    PrimitiveTopology mode = type != null ? type.primitiveTopology() : PrimitiveTopology.QUADS;
+                    return buffer(source, mode);
+                }
             }
             return bufferFor(type);
         }
@@ -285,13 +380,16 @@ public final class BlockEntityModelCapture {
                                     RenderType renderType, int lightCoords, int overlayCoords,
                                     int tintedColor, net.minecraft.client.renderer.texture.UvMapping uvMapping,
                                     int outlineColor) {
-            if (model == null || renderType == null) {
+            if (model == null || renderType == null || isGlint(renderType)) {
                 return;
             }
             try {
-                Buffer buffer = uvMapping instanceof TextureAtlasSprite sprite
-                        ? bufferForSprite(renderType, sprite) : bufferFor(renderType);
-                VertexConsumer consumer = uvMapping == null ? buffer : uvMapping.wrap(buffer);
+                VertexConsumer consumer = bufferFor(renderType);
+                if (uvMapping instanceof TextureAtlasSprite sprite) {
+                    consumer = bufferForSprite(renderType, sprite);
+                } else if (uvMapping != null) {
+                    consumer = uvMapping.wrap(bufferFor(renderType));
+                }
                 poseStack.pushPose();
                 model.setupAnim(state);
                 model.renderToBuffer(poseStack, consumer, lightCoords, overlayCoords, tintedColor);
@@ -342,10 +440,83 @@ public final class BlockEntityModelCapture {
                 return;
             }
             try {
-                Buffer buffer = buffer(TextureAtlas.LOCATION_ITEMS, PrimitiveTopology.QUADS);
-                recordQuads(buffer, poseStack.last(), itemQuads.all(), tintLayers);
+                java.util.List<BakedQuad> list = itemQuads.all();
+                if (list == null) {
+                    return;
+                }
+                PoseStack.Pose pose = poseStack.last();
+                for (BakedQuad quad : list) {
+                    if (quad == null) {
+                        continue;
+                    }
+                    TextureAtlasSprite sprite = quad.materialInfo() != null
+                            ? quad.materialInfo().sprite() : null;
+                    Identifier texture = null;
+                    if (sprite != null) {
+                        try {
+                            texture = sprite.contents().name();
+                        } catch (Throwable ignored) {
+                            // 取不到源贴图时退回物品图集
+                        }
+                    }
+                    if (texture != null && !texture.getPath().startsWith("textures/atlas/")) {
+                        // 物品模型里的方块等可能来自方块图集或其它源贴图，
+                        // 统一按四边形自己的精灵把 UV 还原成源贴图局部 0~1。
+                        Buffer buffer = buffer(texture, PrimitiveTopology.QUADS);
+                        recordItemQuad(buffer, pose, quad, tintLayers, sprite);
+                    } else {
+                        Identifier atlas = texture != null ? texture : TextureAtlas.LOCATION_ITEMS;
+                        Buffer buffer = buffer(atlas, PrimitiveTopology.QUADS);
+                        recordQuads(buffer, pose, java.util.List.of(quad), tintLayers);
+                    }
+                }
             } catch (Throwable t) {
                 ExporterLog.LOG.debug("方块实体物品模型录制失败: {}", t.toString());
+            }
+        }
+
+        /** 物品四边形：UV 是所属精灵的图集坐标，按精灵矩形还原到源贴图局部 0~1。 */
+        private static void recordItemQuad(Buffer buffer, PoseStack.Pose pose, BakedQuad quad,
+                                           int[] tintLayers, TextureAtlasSprite sprite) {
+            BakedQuad.MaterialInfo info = quad.materialInfo();
+            int color = 0xFFFFFF;
+            if (tintLayers != null && info != null) {
+                int layer = info.tintIndex();
+                if (layer >= 0 && layer < tintLayers.length) {
+                    color = tintLayers[layer] & 0xFFFFFF;
+                }
+            }
+            int red = (color >> 16) & 0xFF;
+            int green = (color >> 8) & 0xFF;
+            int blue = color & 0xFF;
+            float u0 = 0.0F;
+            float v0 = 0.0F;
+            float du = 0.0F;
+            float dv = 0.0F;
+            if (sprite != null) {
+                try {
+                    u0 = sprite.getU0();
+                    v0 = sprite.getV0();
+                    du = sprite.getU1() - u0;
+                    dv = sprite.getV1() - v0;
+                } catch (Throwable ignored) {
+                    // 精灵坐标取不到时保留原始 UV
+                }
+            }
+            for (int i = 0; i < 4; i++) {
+                Vector3fc position = quad.position(i);
+                Vector3f transformed = pose.pose().transformPosition(position.x(), position.y(),
+                        position.z(), new Vector3f());
+                long packedUv = quad.packedUV(i);
+                float u = UVPair.unpackU(packedUv);
+                float v = UVPair.unpackV(packedUv);
+                if (du > 1.0E-6F && dv > 1.0E-6F) {
+                    u = (u - u0) / du;
+                    v = (v - v0) / dv;
+                }
+                buffer.addVertex(transformed.x(), transformed.y(), transformed.z());
+                buffer.setColor(red, green, blue, 255);
+                buffer.setUv(u, v);
             }
         }
 

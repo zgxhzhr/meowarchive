@@ -157,6 +157,26 @@ public final class BlockEntityModelCapture {
         }
     }
 
+    /** 附魔光效层只是叠在实体/物品上的光晕，不应被当成可见几何录下来。 */
+    private static boolean isGlint(RenderType type) {
+        if (type == null) {
+            return false;
+        }
+        try {
+            if (type == RenderType.glint() || type == RenderType.entityGlint()) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+            // 兼容不同版本的静态方法集合
+        }
+        String name = String.valueOf(type).toLowerCase(java.util.Locale.ROOT);
+        if (name.contains("glint")) {
+            return true;
+        }
+        Optional<ResourceLocation> texture = textureOf(type);
+        return texture.isPresent() && texture.get().getPath().contains("glint");
+    }
+
     /** 渲染类型用的贴图；没有纹理状态（纯色/整块着色器）时为空。 */
     private static Optional<ResourceLocation> textureOf(RenderType type) {
         Optional<ResourceLocation> cached = TEXTURES.get(type);
@@ -165,14 +185,83 @@ public final class BlockEntityModelCapture {
         }
         Optional<ResourceLocation> result;
         try {
-            // RenderType 没有公开取纹理的入口。这里不受映射名影响地在状态对象里找
-            // Optional<ResourceLocation>：纹理状态就是靠它保存 {@code textures/entity/...}。
-            result = findTexture(type, 0, new IdentityHashMap<>());
+            // RenderType 没有公开取纹理的入口。先按 CompositeRenderType -> CompositeState
+            // -> TextureStateShard 的固定层级直取，避开同层其它字段里的 ResourceLocation。
+            result = directTexture(type);
+            if (!result.isPresent()) {
+                // 兜底：不受映射名影响地在状态对象里找 Optional<ResourceLocation>：
+                // 纹理状态就是靠它保存 {@code textures/entity/...}。
+                result = findTexture(type, 0, new IdentityHashMap<>());
+            }
         } catch (Throwable t) {
             result = Optional.empty();
         }
         TEXTURES.put(type, result);
         return result;
+    }
+
+    private static List<Field> fieldsOf(Class<?> type) {
+        List<Field> out = new ArrayList<>();
+        for (Class<?> current = type; current != null && current != Object.class;
+             current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        && !field.getType().isPrimitive()) {
+                    out.add(field);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Optional<ResourceLocation> directTexture(Object owner) {
+        if (owner == null) {
+            return Optional.empty();
+        }
+        for (Field stateField : fieldsOf(owner.getClass())) {
+            Object state;
+            try {
+                stateField.setAccessible(true);
+                state = stateField.get(owner);
+            } catch (Throwable t) {
+                continue;
+            }
+            if (state == null || state instanceof String || state instanceof Number
+                    || state instanceof Boolean || state instanceof ResourceLocation) {
+                continue;
+            }
+            for (Field textureStateField : fieldsOf(state.getClass())) {
+                Object textureState;
+                try {
+                    textureStateField.setAccessible(true);
+                    textureState = textureStateField.get(state);
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (textureState == null || textureState instanceof String
+                        || textureState instanceof Number || textureState instanceof Boolean) {
+                    continue;
+                }
+                for (Field textureField : fieldsOf(textureState.getClass())) {
+                    Object value;
+                    try {
+                        textureField.setAccessible(true);
+                        value = textureField.get(textureState);
+                    } catch (Throwable t) {
+                        continue;
+                    }
+                    if (value instanceof Optional<?>) {
+                        Object raw = ((Optional<?>) value).orElse(null);
+                        if (raw instanceof ResourceLocation) {
+                            return Optional.of((ResourceLocation) raw);
+                        }
+                    } else if (value instanceof ResourceLocation) {
+                        return Optional.of((ResourceLocation) value);
+                    }
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     private static Optional<ResourceLocation> findTexture(Object owner, int depth,
@@ -229,6 +318,10 @@ public final class BlockEntityModelCapture {
 
         @Override
         public VertexConsumer getBuffer(RenderType type) {
+            if (isGlint(type)) {
+                // 附魔光效是叠加层，不是独立几何，丢弃写入即可
+                return NoopConsumer.INSTANCE;
+            }
             return buffers.computeIfAbsent(type, t -> new Buffer(t, fallbackTexture));
         }
 
@@ -238,6 +331,45 @@ public final class BlockEntityModelCapture {
                 buffer.emit(out);
             }
             return out;
+        }
+    }
+
+    /** 丢弃写入的占位消费者，用于跳过附魔光效等叠加层。 */
+    private static final class NoopConsumer implements VertexConsumer {
+        static final NoopConsumer INSTANCE = new NoopConsumer();
+
+        @Override
+        public VertexConsumer vertex(double x, double y, double z) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer color(int red, int green, int blue, int alpha) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer uv(float u, float v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer overlayCoords(int u, int v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer uv2(int u, int v) {
+            return this;
+        }
+
+        @Override
+        public VertexConsumer normal(float x, float y, float z) {
+            return this;
+        }
+
+        @Override
+        public void endVertex() {
         }
     }
 

@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    implementation files('libs/xz-1.10.jar')
     minecraft "com.mojang:minecraft:${minecraft_version}"
     mappings loom.officialMojangMappings()
     compileOnly group: 'org.spongepowered', name: 'mixin', version: '0.8.5'
