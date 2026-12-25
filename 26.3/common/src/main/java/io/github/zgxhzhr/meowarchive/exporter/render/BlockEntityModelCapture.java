@@ -440,10 +440,83 @@ public final class BlockEntityModelCapture {
                 return;
             }
             try {
-                Buffer buffer = buffer(TextureAtlas.LOCATION_ITEMS, PrimitiveTopology.QUADS);
-                recordQuads(buffer, poseStack.last(), itemQuads.all(), tintLayers);
+                java.util.List<BakedQuad> list = itemQuads.all();
+                if (list == null) {
+                    return;
+                }
+                PoseStack.Pose pose = poseStack.last();
+                for (BakedQuad quad : list) {
+                    if (quad == null) {
+                        continue;
+                    }
+                    TextureAtlasSprite sprite = quad.materialInfo() != null
+                            ? quad.materialInfo().sprite() : null;
+                    Identifier texture = null;
+                    if (sprite != null) {
+                        try {
+                            texture = sprite.contents().name();
+                        } catch (Throwable ignored) {
+                            // 取不到源贴图时退回物品图集
+                        }
+                    }
+                    if (texture != null && !texture.getPath().startsWith("textures/atlas/")) {
+                        // 物品模型里的方块等可能来自方块图集或其它源贴图，
+                        // 统一按四边形自己的精灵把 UV 还原成源贴图局部 0~1。
+                        Buffer buffer = buffer(texture, PrimitiveTopology.QUADS);
+                        recordItemQuad(buffer, pose, quad, tintLayers, sprite);
+                    } else {
+                        Identifier atlas = texture != null ? texture : TextureAtlas.LOCATION_ITEMS;
+                        Buffer buffer = buffer(atlas, PrimitiveTopology.QUADS);
+                        recordQuads(buffer, pose, java.util.List.of(quad), tintLayers);
+                    }
+                }
             } catch (Throwable t) {
                 ExporterLog.LOG.debug("方块实体物品模型录制失败: {}", t.toString());
+            }
+        }
+
+        /** 物品四边形：UV 是所属精灵的图集坐标，按精灵矩形还原到源贴图局部 0~1。 */
+        private static void recordItemQuad(Buffer buffer, PoseStack.Pose pose, BakedQuad quad,
+                                           int[] tintLayers, TextureAtlasSprite sprite) {
+            BakedQuad.MaterialInfo info = quad.materialInfo();
+            int color = 0xFFFFFF;
+            if (tintLayers != null && info != null) {
+                int layer = info.tintIndex();
+                if (layer >= 0 && layer < tintLayers.length) {
+                    color = tintLayers[layer] & 0xFFFFFF;
+                }
+            }
+            int red = (color >> 16) & 0xFF;
+            int green = (color >> 8) & 0xFF;
+            int blue = color & 0xFF;
+            float u0 = 0.0F;
+            float v0 = 0.0F;
+            float du = 0.0F;
+            float dv = 0.0F;
+            if (sprite != null) {
+                try {
+                    u0 = sprite.getU0();
+                    v0 = sprite.getV0();
+                    du = sprite.getU1() - u0;
+                    dv = sprite.getV1() - v0;
+                } catch (Throwable ignored) {
+                    // 精灵坐标取不到时保留原始 UV
+                }
+            }
+            for (int i = 0; i < 4; i++) {
+                Vector3fc position = quad.position(i);
+                Vector3f transformed = pose.pose().transformPosition(position.x(), position.y(),
+                        position.z(), new Vector3f());
+                long packedUv = quad.packedUV(i);
+                float u = UVPair.unpackU(packedUv);
+                float v = UVPair.unpackV(packedUv);
+                if (du > 1.0E-6F && dv > 1.0E-6F) {
+                    u = (u - u0) / du;
+                    v = (v - v0) / dv;
+                }
+                buffer.addVertex(transformed.x(), transformed.y(), transformed.z());
+                buffer.setColor(red, green, blue, 255);
+                buffer.setUv(u, v);
             }
         }
 
