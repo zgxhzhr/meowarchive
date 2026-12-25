@@ -35,6 +35,7 @@ import java.util.Set;
  * 因此不会出现滚动条错位、热区重叠或「界面高度不足」。来源列表与选项区各自独立滚动。
  */
 public final class ExporterScreen extends GuiScreen {
+    private static final String RESTRICTED_TIP = "由于喵呜机大手限制，相关功能暂不可用";
     private static final int ROW_STEP = 30;
     private static final int ROW_H = 28;
     private static final int LIST_PAD = 2;
@@ -308,8 +309,8 @@ public final class ExporterScreen extends GuiScreen {
             int w1 = tw("MeowArchive 导出器");
             text(" · 1.8.9", titleX + w1, titleY + 1, MeowArchiveStyle.SUBTEXT_COLOR);
         }
-        drawButton(l.selection, "选区导出…", "ghost", false, mx, my,
-                "框选一块区域，导出其中的结构 / 群系 / 维度");
+        drawButton(l.selection, "选区导出…", "disabled", false, mx, my,
+                RESTRICTED_TIP);
         MeowArchiveStyle.fill(l.panelX + l.pad, l.headerY + l.headerH + 1, l.panelX + l.panelW - l.pad,
                 l.headerY + l.headerH + 2, MeowArchiveStyle.SEPARATOR);
     }
@@ -601,7 +602,7 @@ public final class ExporterScreen extends GuiScreen {
                 continue;
             }
             if (c.type == OptControl.CHIP) {
-                drawChip(cx, cy, c.w, c.h, c.text, c.on, hover);
+                drawChip(cx, cy, c.w, c.h, c.text, c.on, hover, c.disabled);
             } else if (c.type == OptControl.SEG) {
                 drawSegButton(new Rect(cx, cy, c.w, c.h), c.text, c.on, mx, my, null);
             } else {
@@ -619,18 +620,18 @@ public final class ExporterScreen extends GuiScreen {
         renderScrollbar(info, "opt", mx, my);
     }
 
-    private void drawChip(int x, int y, int w, int h, String label, boolean on, boolean hover) {
-        int fill = on ? MeowArchiveStyle.CHECKED_BG
-                : (hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG);
-        int border = on ? MeowArchiveStyle.CHECKED_BORDER
-                : (hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER);
+    private void drawChip(int x, int y, int w, int h, String label, boolean on, boolean hover, boolean disabled) {
+        int fill = disabled ? MeowArchiveStyle.BUTTON_BG
+                : (on ? MeowArchiveStyle.CHECKED_BG : (hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG));
+        int border = disabled ? MeowArchiveStyle.BUTTON_BORDER
+                : (on ? MeowArchiveStyle.CHECKED_BORDER : (hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER));
         MeowArchiveStyle.box(x, y, w, h, 3, fill, border);
         int cbX = x + 5;
-        MeowArchiveStyle.checkBox(cbX, y + (h - 9) / 2, on);
+        MeowArchiveStyle.checkBox(cbX, y + (h - 9) / 2, on && !disabled);
         int tx = cbX + 9 + 4;
         int maxW = x + w - 4 - tx;
         text(MeowArchiveStyle.clamp(fontRendererObj, label, maxW), tx, y + (h - 9) / 2,
-                on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR);
+                (disabled ? MeowArchiveStyle.SUBTEXT_COLOR : (on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR)));
     }
 
     private void drawSegButton(Rect r, String label, boolean on, int mx, int my, String tip) {
@@ -665,6 +666,10 @@ public final class ExporterScreen extends GuiScreen {
             fill = hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG;
             border = hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER;
             color = MeowArchiveStyle.DANGER;
+        } else if ("disabled".equals(style)) {
+            fill = MeowArchiveStyle.BUTTON_BG;
+            border = MeowArchiveStyle.BUTTON_BORDER;
+            color = MeowArchiveStyle.SUBTEXT_COLOR;
         } else if ("ghost".equals(style)) {
             fill = hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG;
             border = hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER;
@@ -1247,6 +1252,9 @@ public final class ExporterScreen extends GuiScreen {
     }
 
     private void toggleField(String field) {
+        if ("structures".equals(field) || "biomes".equals(field) || "dimensions".equals(field)) {
+            return;
+        }
         if ("items".equals(field)) {
             items = !items;
         } else if ("entities".equals(field)) {
@@ -1499,8 +1507,6 @@ public final class ExporterScreen extends GuiScreen {
         Layout l = L;
         if (clickRect(l.selection, mx, my)) {
             searchFocused = false;
-            SelectionMode.begin();
-            mc.displayGuiScreen(null);
             return;
         }
         // 底部操作按钮
@@ -2097,6 +2103,7 @@ public final class ExporterScreen extends GuiScreen {
         String tip = "";
         String style = "";
         boolean on;
+        boolean disabled;
         Runnable action;
         float value;
         float min;
