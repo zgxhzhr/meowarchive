@@ -1,26 +1,32 @@
-build/
+# Gradle
 .gradle/
-runs/
-run/
-run-server/
+build/
 out/
+
+# IDE
 .idea/
-meowarchive-export/
-*.log
 *.iml
+*.ipr
+*.iws
+.vscode/
 .settings/
 .classpath
 .project
-local.properties
+bin/
+
+# ForgeGradle
+run/
+run-server/
+runs/
+logs/
+
+# 导出产物与本地测试资源
+meowarchive-export/
+*.log
+
+# 系统
 .DS_Store
 Thumbs.db
-*.hprof
-crash-reports/
 
-# 本地 fork 依赖（体积大，不进版本库；构建前需按 docs 放置）
-1.21.1/neoforge/libs/*.jar
-
-
-examples/
-
-build-progress.html
+# 离线构建用的本地依赖（体积大，不进版本库）
+libs/*.jar
