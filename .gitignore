@@ -1,26 +1,26 @@
-build/
-.gradle/
-runs/
-run/
-run-server/
-out/
-.idea/
-meowarchive-export/
-*.log
-*.iml
-.settings/
+# eclipse
+bin
+*.launch
+.settings
+.metadata
 .classpath
 .project
-local.properties
-.DS_Store
-Thumbs.db
-*.hprof
-crash-reports/
 
-# 本地 fork 依赖（体积大，不进版本库；构建前需按 docs 放置）
-1.21.1/neoforge/libs/*.jar
+# idea
+out
+*.ipr
+*.iws
+*.iml
+.idea/*
+!.idea/scopes
 
+# gradle
+build
+.gradle
 
-examples/
+# other
+eclipse
+run
 
-build-progress.html
+# 离线构建用的本地依赖（体积大，不进版本库）
+libs/*.jar
