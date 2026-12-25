@@ -459,7 +459,7 @@ public final class StructureHtmlWriter {
             uniform sampler2D uTex; uniform float uCut; uniform float uAlpha;
             out vec4 fragColor;
             void main() {
-              if (vY > uCut) discard;
+              if (vY > uCut + 0.001) discard;
               vec4 c = texture(uTex, vUV);
               if (c.a < 0.05) discard;
               fragColor = vec4(c.rgb * vCol, c.a * uAlpha);
@@ -731,7 +731,8 @@ public final class StructureHtmlWriter {
             }
 
             function cutPlane() {
-              return cutFraction >= 1 ? 1.0e9 : size[1] * cutFraction + 0.05;
+              if (cutLayer <= 0) return -1;
+              return cutLayer >= size[1] ? 1.0e9 : cutLayer;
             }
 
             function solidAt(x, y, z) {
@@ -776,7 +777,7 @@ public final class StructureHtmlWriter {
               rafId = requestAnimationFrame(frame);
             }
 
-            let cutFraction = 1;
+            let cutLayer = size[1];
             let xray = false;
             let noclip = false;
             let showEntities = false;
@@ -1144,12 +1145,16 @@ public final class StructureHtmlWriter {
 
             const cutEl = document.getElementById('cut');
             const cutLabel = document.getElementById('cutLabel');
-            cutEl.addEventListener('input', () => {
-              cutFraction = cutEl.value / 100;
-              cutLabel.textContent = cutFraction >= 1 ? '全部'
-                  : (Math.round(size[1] * cutFraction) + ' / ' + size[1]);
+            cutEl.max = String(size[1]);
+            cutEl.value = String(size[1]);
+            cutLayer = size[1];
+            function refreshCut() {
+              cutLayer = parseInt(cutEl.value, 10) || 0;
+              cutLabel.textContent = cutLayer >= size[1] ? '全部'
+                  : (cutLayer + ' / ' + size[1]);
               draw();
-            });
+            }
+            cutEl.addEventListener('input', refreshCut);
 
             // ===== 拾取 =====
             const panel = document.getElementById('panel');
