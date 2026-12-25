@@ -445,21 +445,24 @@ public final class StructureHtmlWriter {
 
             const VS = `#version 300 es
             in vec3 aPos; in vec2 aUV; in vec3 aCol; in vec3 aOff;
-            uniform mat4 uVP;
-            out vec2 vUV; out vec3 vCol; out float vY;
+            uniform mat4 uVP; uniform float uBlockMode;
+            out vec2 vUV; out vec3 vCol; out float vY; out float vLayer;
             void main() {
               vec3 p = aPos + aOff;
               vY = p.y; vUV = aUV; vCol = aCol;
+              vLayer = uBlockMode > 0.5 ? aOff.y : -1.0;
               gl_Position = uVP * vec4(p, 1.0);
             }`;
 
             const FS = `#version 300 es
             precision highp float;
-            in vec2 vUV; in vec3 vCol; in float vY;
-            uniform sampler2D uTex; uniform float uCut; uniform float uAlpha;
+            in vec2 vUV; in vec3 vCol; in float vY; in float vLayer;
+            uniform sampler2D uTex; uniform float uCut; uniform float uCutLayer; uniform float uAlpha;
             out vec4 fragColor;
             void main() {
-              if (vY > uCut + 0.001) discard;
+              if (vLayer >= 0.0) {
+                if (vLayer >= uCutLayer - 0.001) discard;
+              } else if (vY > uCut + 0.001) discard;
               vec4 c = texture(uTex, vUV);
               if (c.a < 0.05) discard;
               fragColor = vec4(c.rgb * vCol, c.a * uAlpha);
@@ -484,6 +487,8 @@ public final class StructureHtmlWriter {
               uv: gl.getAttribLocation(program, 'aUV'),
               col: gl.getAttribLocation(program, 'aCol'),
               off: gl.getAttribLocation(program, 'aOff'),
+              blockMode: gl.getUniformLocation(program, 'uBlockMode'),
+              cutLayer: gl.getUniformLocation(program, 'uCutLayer'),
               vp: gl.getUniformLocation(program, 'uVP'),
               tex: gl.getUniformLocation(program, 'uTex'),
               cut: gl.getUniformLocation(program, 'uCut'),
@@ -804,6 +809,7 @@ public final class StructureHtmlWriter {
               // 满层时不裁切：模型覆盖层常比方块高一点点（如 y=4.0006），
               // 直接用 size[1] 当切面会把最顶上那层贴图整片丢掉
               gl.uniform1f(loc.cut, cutPlane());
+              gl.uniform1f(loc.cutLayer, cutLayer);
               gl.uniform1i(loc.tex, 0);
               gl.activeTexture(gl.TEXTURE0);
               gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -832,12 +838,14 @@ public final class StructureHtmlWriter {
             }
 
             function drawPass(translucent) {
+              gl.uniform1f(loc.blockMode, 1.0);
               for (let i = 0; i < meshes.length; i++) {
                 const m = meshes[i];
                 if (!m.offsets || m.count === 0 || m.translucent !== translucent) continue;
                 gl.bindVertexArray(m.vao);
                 gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, m.offsets);
               }
+              gl.uniform1f(loc.blockMode, 0.0);
               for (const m of extraMeshes) {
                 if (m.count === 0 || m.translucent !== translucent) continue;
                 gl.bindVertexArray(m.vao);
