@@ -5,7 +5,7 @@ This project is licensed under the Mozilla Public License 2.0 (MPL-2.0).
 Full text: LICENSE (repository root) and META-INF/licenses/MPL-2.0.txt inside each jar.
 
 Bundled assets:
-- common/src/main/resources/assets/meowarchive/textures/item/miao_wu_ji.png
+- src/main/resources/assets/meowarchive/textures/item/miao_wu_ji.png
   Original artwork by the project author; distributed with this repository
   under the MPL-2.0.
 
