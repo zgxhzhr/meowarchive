@@ -12,7 +12,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -28,8 +28,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class SelectionExportService {
     private static final SelectionExportService INSTANCE = new SelectionExportService();
-    private static final com.google.gson.Gson GSON =
-            new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
     /** 和结构导出同量级的上限，防止误选整个区块群把内存打爆。 */
     private static final long MAX_VOLUME = 6_000_000L;
     /** 选区没有命名空间归属，统一放在这个伪命名空间下。 */
@@ -216,24 +214,19 @@ public final class SelectionExportService {
     }
 
     /** 写最终 jsonl：每个多方块结构独立一个文件，和物品/方块产物同级，kind 用 machine 区分。 */
-    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) {
-        try {
-            Path file = output.resolve(PREFIX + name + ".jsonl");
-            Files.createDirectories(file.getParent());
-            com.google.gson.JsonObject line = new com.google.gson.JsonObject();
-            line.addProperty("name", name);
-            line.addProperty("Englishname", name);
-            line.addProperty("registerName", snapshot.id.toString());
-            line.addProperty("kind", "machine");
-            line.addProperty("kindName", "多方块机器");
-            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
-            line.add("structure", result.json);
-            try (java.io.BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                GSON.toJson(line, writer);
-                writer.write('\n');
-            }
-        } catch (Exception e) {
-            ExporterLog.LOG.warn("多方块结构 jsonl 写入失败 {}: {}", name, e.toString());
+    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) throws IOException {
+        com.google.gson.JsonObject line = new com.google.gson.JsonObject();
+        line.addProperty("name", name);
+        line.addProperty("Englishname", name);
+        line.addProperty("registerName", snapshot.id.toString());
+        line.addProperty("kind", "machine");
+        line.addProperty("kindName", "多方块机器");
+        line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
+        line.add("structure", result.json);
+        Path file = output.resolve(PREFIX + name + ".jsonl");
+        try (var summary = new StructureSummary(file)) {
+            summary.append(line);
+            summary.commit();
         }
     }
 

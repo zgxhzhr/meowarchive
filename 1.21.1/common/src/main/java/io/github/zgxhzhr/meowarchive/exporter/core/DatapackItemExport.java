@@ -17,7 +17,6 @@ import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.network.chat.Component;
@@ -28,7 +27,6 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
 
@@ -60,34 +58,14 @@ import java.util.zip.ZipFile;
  *   <li>函数：{@code data/<ns>/function/**.mcfunction} 里的 {@code give}、{@code item replace}、
  *       {@code summon} 物品参数。</li>
  * </ul>
- * 三个来源的结果再按 {@code /give} 写法的身份键去重，就是这批"虚拟物品"。
- *
- * <p>1.21.1 还没有 RecipeDisplay/SlotDisplay，所以产出走 {@code getResultItem}；
- * 「带组件才有意义」用组件补丁是否为空判断。1.21.1 也没有 {@code minecraft:item_model} 组件，
- * 身份键只在有 {@code minecraft:custom_data} 时才按组件判定。
+ * 三类候选在各自的输出命名空间内按物品和完整组件判等，随后与注册表条目合并。
  */
 public final class DatapackItemExport {
-
-    /** 战利品表 JSON 缓存（解析引用时避免反复读盘）。 */
-    private static final Map<String, JsonObject> CACHE = new LinkedHashMap<>();
-
-    /** 与模组图标混选时，图标任务跑完后再依次启动的数据包物品导出队列。 */
-    private static final java.util.Deque<String> PENDING = new java.util.ArrayDeque<>();
-    private static String queueError = "";
-
-    /** 判定身份时忽略的组件：都是耐久状态 / 展示写法 / 可选强化，不构成新物品。 */
-    private static final String[] IGNORED_COMPONENTS = {
-            "minecraft:damage", "minecraft:lore", "minecraft:enchantments"
-    };
 
     /** 1.21 起数据包目录改名单数，旧版是复数；两种都扫，兼容 pack_format 不一致的数据包。 */
     private static final String[] LOOT_ROOTS = {"loot_table", "loot_tables"};
     private static final String[] FUNCTION_ROOTS = {"function", "functions"};
     private static final String[] RECIPE_ROOTS = {"recipe", "recipes"};
-
-    /** {@code minecraft:item_model} 是 1.21.2 才有的组件，用查表方式取，取不到就是 null。 */
-    private static final DataComponentType<?> ITEM_MODEL = BuiltInRegistries.DATA_COMPONENT_TYPE
-            .getOptional(ResourceLocation.parse("minecraft:item_model")).orElse(null);
 
     private DatapackItemExport() {
     }
@@ -116,12 +94,6 @@ public final class DatapackItemExport {
     private static DynamicOps<JsonElement> jsonOps() {
         HolderLookup.Provider registries = registries();
         return registries == null ? JsonOps.INSTANCE : RegistryOps.create(JsonOps.INSTANCE, registries);
-    }
-
-    /** 组件补丁编码成 NBT 用（身份键要拿可比较的字符串）。 */
-    private static DynamicOps<Tag> nbtOps() {
-        HolderLookup.Provider registries = registries();
-        return registries == null ? NbtOps.INSTANCE : RegistryOps.create(NbtOps.INSTANCE, registries);
     }
 
     /**
@@ -334,14 +306,20 @@ public final class DatapackItemExport {
      */
     private static Snapshot cachedSnapshot;
     private static long cachedSnapshotAt;
+    private static java.lang.ref.WeakReference<RecipeManager> cachedManager;
 
     /** 界面反复打开时复用快照，避免每次都重新遍历全部配方 / 战利品表 / 函数。 */
     public static synchronized Snapshot snapshot() {
         long now = System.currentTimeMillis();
-        if (cachedSnapshot != null && now - cachedSnapshotAt < 8_000L) {
+        RecipeManager manager = recipeManager();
+        if (manager == null) {
+            return new Snapshot(List.of(), Map.of(), Map.of());
+        }
+        if (cachedSnapshot != null && cachedManager.get() == manager && now - cachedSnapshotAt < 8_000L) {
             return cachedSnapshot;
         }
         Snapshot built = buildSnapshot();
+        cachedManager = new java.lang.ref.WeakReference<>(manager);
         cachedSnapshot = built;
         cachedSnapshotAt = now;
         return built;
@@ -361,7 +339,7 @@ public final class DatapackItemExport {
 
     private static Snapshot buildSnapshot() {
         Map<String, Integer> counts = new LinkedHashMap<>();
-        Map<String, Map<String, ItemStack>> byGive = new LinkedHashMap<>();
+        ItemBuckets buckets = new ItemBuckets();
         HolderLookup.Provider registries = registries();
         // 只有外部数据包（当前世界 / 全局 datapacks 目录）里存在的资源才算数据包物品；
         // 模组 jar 内自带 data/ 的配方、战利品表、函数一律跳过
@@ -386,12 +364,12 @@ public final class DatapackItemExport {
             if (stack == null || stack.isEmpty() || !hasComponents(stack)) {
                 continue;
             }
-            putDedup(byGive, ns, stack);
+            buckets.add(ns, stack);
         }
         // 第二个来源：数据包常用 loot_table 定义物品（铁剑 + set_components），这类没有配方
-        collectLootTables(counts, byGive, packFiles);
+        collectLootTables(counts, buckets, packFiles);
         // 第三个来源：function 里的 /give、/item replace、/summon（武器包常见做法）
-        collectFunctions(counts, byGive, packFiles);
+        collectFunctions(counts, buckets, packFiles);
         // 兜底：配方尚未同步到客户端时，至少把外部数据包里的配方命名空间列出来
         for (String ns : namespacesFromResources(packFiles)) {
             counts.putIfAbsent(ns, 0);
@@ -399,87 +377,54 @@ public final class DatapackItemExport {
         List<String> ordered = new ArrayList<>(counts.keySet());
         ordered.sort((a, b) -> Integer.compare(counts.get(b), counts.get(a)));
         Map<String, List<ItemStack>> items = new LinkedHashMap<>();
-        byGive.forEach((ns, m) -> items.put(ns, new ArrayList<>(m.values())));
+        buckets.items.forEach((ns, m) -> items.put(ns, List.copyOf(m.values())));
         ExporterLog.LOG.info("DPEXPORT|namespaces={}|{}", ordered.size(), counts);
         return new Snapshot(ordered, counts, items);
     }
 
-    public static List<String> namespaces() {
-        return snapshot().namespaces;
-    }
-
-    /** 收集该命名空间下所有带组件的产出入 ItemStack（按 /give 写法的身份键去重）。 */
-    public static List<ItemStack> collect(String namespace) {
-        List<ItemStack> list = snapshot().items.get(namespace);
-        return list == null ? List.of() : list;
-    }
-
-    /**
-     * 开始导出该命名空间的数据包物品。
-     *
-     * @return null 表示已开始；否则是错误说明
-     */
-    /** 排队等待 ExportService 空闲后依次导出这些命名空间的数据包物品。 */
-    public static synchronized void queue(java.util.Collection<String> namespaces) {
-        PENDING.clear();
-        queueError = "";
-        if (namespaces != null) {
-            PENDING.addAll(namespaces);
-        }
-    }
-
-    public static synchronized void clearQueue() {
-        PENDING.clear();
-    }
-
-    public static synchronized boolean hasPending() {
-        return !PENDING.isEmpty();
-    }
-
-    public static synchronized String queueError() {
-        return queueError;
-    }
-
-    /** 由 ExportService.tick 每帧驱动：当前没有任务在跑就启动队列里的下一个。 */
-    public static synchronized void tickPending() {
-        if (PENDING.isEmpty() || ExportService.get().isRunning()) {
+    /** 只收集本次请求的命名空间；注册表条目已先加入，完全相同的物品保留注册表元数据。 */
+    static void appendTargets(List<Target> targets, Set<String> namespaces, Snapshot snapshot) {
+        if (namespaces.stream().noneMatch(ns -> snapshot.count(ns) > 0)) {
             return;
         }
-        String ns = PENDING.poll();
-        if (ns == null) {
-            return;
+        Map<String, Map<ItemIdentity, Target>> seen = new LinkedHashMap<>();
+        Set<ResourceLocation> usedIds = new HashSet<>();
+        for (Target target : targets) {
+            if (!namespaces.contains(target.namespace()) || snapshot.count(target.namespace()) == 0) {
+                continue;
+            }
+            usedIds.add(target.id);
+            if (target.kind == Target.Kind.ITEM) {
+                seen.computeIfAbsent(target.namespace(), k -> new LinkedHashMap<>())
+                        .putIfAbsent(new ItemIdentity(target.stack), target);
+            }
         }
-        String err = start(ns);
-        if (err != null) {
-            queueError = err;
-            PENDING.clear();
-        }
-    }
-
-    public static String start(String namespace) {
-        if (recipeManager() == null) {
-            return "只能在单人游戏中导出数据包内容";
-        }
-        List<ItemStack> stacks = collect(namespace);
-        if (stacks.isEmpty()) {
-            return "该命名空间没有可导出的物品（配方、战利品表、函数里都没有带组件的东西）";
-        }
-        List<Target> targets = new ArrayList<>(stacks.size());
-        int i = 0;
-        for (ItemStack stack : stacks) {
-            // 用序号做 path，保证输出文件名唯一；registerName 仍然写完整 /give 写法
-            ResourceLocation id = ResourceLocation.fromNamespaceAndPath(namespace, "dp" + (++i));
-            Target target = Target.item(id, stack);
-            // 名字取物品自身的显示名（数据包通常用 item_name 组件指定）
-            // 数据包物品没有可查的翻译键：同一个显示名分别按 zh_cn / en_us 解析
-            String[] names = RegistryScanner.localizedDisplayName(stack::getHoverName);
-            if (!names[0].isEmpty() || !names[1].isEmpty()) {
+        for (String ns : namespaces) {
+            Map<ItemIdentity, Target> known = seen.computeIfAbsent(ns, k -> new LinkedHashMap<>());
+            int i = 0;
+            for (ItemStack stack : snapshot.items.getOrDefault(ns, List.of())) {
+                // 先预留编号，再跳过重复项，避免后续条目因去重而整体错位。
+                ResourceLocation id;
+                do {
+                    id = ResourceLocation.fromNamespaceAndPath(ns, "dp" + (++i));
+                } while (BuiltInRegistries.ITEM.containsKey(id) || !usedIds.add(id));
+                ItemIdentity key = new ItemIdentity(stack);
+                Target existing = known.get(key);
+                if (existing != null) {
+                    if (existing.itemSource == Target.ItemSource.REGISTRY) {
+                        existing.itemSource = Target.ItemSource.BOTH;
+                    }
+                    continue;
+                }
+                Target target = Target.item(id, stack.copyWithCount(1));
+                target.itemSource = Target.ItemSource.DATAPACK;
+                known.put(key, target);
+                String[] names = RegistryScanner.localizedDisplayName(target.stack::getHoverName);
                 target.nameZh = names[0];
                 target.nameEn = names[1];
+                targets.add(target);
             }
-            targets.add(target);
         }
-        return ExportService.get().startWithTargets(targets, namespace);
     }
 
     // ---------------------------------------------------------------- 战利品表
@@ -494,7 +439,7 @@ public final class DatapackItemExport {
      * 这里只处理能直接还原成 ItemStack 的部分：基底物品 + {@code set_components} / {@code set_name}。
      */
     private static void collectLootTables(Map<String, Integer> counts,
-            Map<String, Map<String, ItemStack>> byGive, Set<String> packFiles) {
+            ItemBuckets buckets, Set<String> packFiles) {
         try {
             ResourceManager rm = dataResourceManager();
             if (rm == null) {
@@ -520,7 +465,7 @@ public final class DatapackItemExport {
                         continue;
                     }
                     for (JsonElement pool : json.getAsJsonArray("pools")) {
-                        walkPool(pool, ns, byGive);
+                        walkPool(pool, ns, buckets);
                     }
                 }
             }
@@ -530,14 +475,14 @@ public final class DatapackItemExport {
     }
 
     private static void walkPool(JsonElement pool, String ns,
-            Map<String, Map<String, ItemStack>> byGive) {
+            ItemBuckets buckets) {
         if (pool == null || !pool.isJsonObject()) {
             return;
         }
         JsonObject obj = pool.getAsJsonObject();
         if (obj.has("entries") && obj.get("entries").isJsonArray()) {
             for (JsonElement e : obj.getAsJsonArray("entries")) {
-                walkEntry(e, ns, byGive, 0);
+                walkEntry(e, ns, buckets, 0);
             }
         }
     }
@@ -546,11 +491,10 @@ public final class DatapackItemExport {
      * 递归处理战利品表条目。
      *
      * <p>支持的形态：{@code minecraft:item}（含 set_components / set_name）、
-     * {@code minecraft:loot_table} 引用（递归、带深度限制防环）、
      * 以及 children/alternatives/group/sequence 组合。
      */
     private static void walkEntry(JsonElement element, String ns,
-            Map<String, Map<String, ItemStack>> byGive, int depth) {
+            ItemBuckets buckets, int depth) {
         if (element == null || !element.isJsonObject() || depth > 8) {
             return;
         }
@@ -560,31 +504,19 @@ public final class DatapackItemExport {
         // 组合类型（alternatives / group / sequence）：children 里继续找
         if (entry.has("children") && entry.get("children").isJsonArray()) {
             for (JsonElement child : entry.getAsJsonArray("children")) {
-                walkEntry(child, ns, byGive, depth + 1);
+                walkEntry(child, ns, buckets, depth + 1);
             }
             return;
         }
 
-        // 引用另一张战利品表：递归解析
-        if ("minecraft:loot_table".equals(type) && entry.has("value")) {
-            String ref = entry.get("value").getAsString();
-            String refNs = ref.contains(":") ? ref.substring(0, ref.indexOf(':')) : "minecraft";
-            String refPath = ref.contains(":") ? ref.substring(ref.indexOf(':') + 1) : ref;
-            JsonObject nested = lootTableJson(refNs, refPath);
-            if (nested != null && nested.has("pools")) {
-                for (JsonElement pool : nested.getAsJsonArray("pools")) {
-                    walkPool(pool, refNs, byGive);
-                }
-            }
-            return;
-        }
-
+        // 所有外部表都由 collectLootTables 独立扫描。不能顺着引用越过外部包过滤，
+        // 也不需要对循环引用的表进行递归。
         if (!"minecraft:item".equals(type) || !entry.has("name")) {
             return;
         }
         ItemStack built = buildStack(entry);
         if (built != null) {
-            putDedup(byGive, ns, built);
+            buckets.add(ns, built);
         }
     }
 
@@ -665,42 +597,11 @@ public final class DatapackItemExport {
         return ComponentSerialization.CODEC.parse(JsonOps.INSTANCE, json).result().orElse(null);
     }
 
-    /** 读取一张战利品表 JSON（带缓存；先占位再读，引用环不会无限递归）。 */
-    private static JsonObject lootTableJson(String ns, String path) {
-        String key = ns + ":" + path;
-        if (CACHE.containsKey(key)) {
-            return CACHE.get(key);
-        }
-        CACHE.put(key, null);
-        try {
-            ResourceManager rm = dataResourceManager();
-            if (rm == null) {
-                return null;
-            }
-            for (String root : LOOT_ROOTS) {
-                ResourceLocation rl = ResourceLocation.fromNamespaceAndPath(ns, root + "/" + path + ".json");
-                var res = rm.getResource(rl);
-                if (res.isEmpty()) {
-                    continue;
-                }
-                try (var in = res.get().open()) {
-                    JsonObject json = JsonParser.parseReader(
-                            new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
-                    CACHE.put(key, json);
-                    return json;
-                }
-            }
-            return null;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
     // ------------------------------------------------------------------ 函数
 
     /** 从 {@code data/<ns>/function/**} 的 {@code /give}、{@code /item replace}、{@code /summon} 里提取物品。 */
     private static void collectFunctions(Map<String, Integer> counts,
-            Map<String, Map<String, ItemStack>> byGive, Set<String> packFiles) {
+            ItemBuckets buckets, Set<String> packFiles) {
         try {
             ResourceManager rm = dataResourceManager();
             if (rm == null) {
@@ -723,7 +624,7 @@ public final class DatapackItemExport {
                         continue;
                     }
                     for (String line : lines) {
-                        scanCommand(line, ns, byGive);
+                        scanCommand(line, ns, buckets);
                     }
                 }
             }
@@ -734,7 +635,7 @@ public final class DatapackItemExport {
 
     /** 识别 give <target> <item>[组件]、item replace ... with <item>[组件] 与 summon ... {Item:{...}}。 */
     private static void scanCommand(String line, String ns,
-            Map<String, Map<String, ItemStack>> byGive) {
+            ItemBuckets buckets) {
         if (line == null) {
             return;
         }
@@ -743,7 +644,7 @@ public final class DatapackItemExport {
             return;
         }
         if (text.startsWith("summon ")) {
-            scanSummon(text, ns, byGive);
+            scanSummon(text, ns, buckets);
             return;
         }
         int start = -1;
@@ -764,7 +665,7 @@ public final class DatapackItemExport {
         }
         ItemStack stack = parseItemArgument(text.substring(start).trim());
         if (stack != null) {
-            putDedup(byGive, ns, stack);
+            buckets.add(ns, stack);
         }
     }
 
@@ -806,7 +707,7 @@ public final class DatapackItemExport {
      * {@code {id:"...",count:1,components:{...}}}，可以直接交给 {@link ItemStack#parseOptional}。
      */
     private static void scanSummon(String text, String ns,
-            Map<String, Map<String, ItemStack>> byGive) {
+            ItemBuckets buckets) {
         int brace = text.indexOf('{');
         if (brace <= 0) {
             return;
@@ -825,17 +726,17 @@ public final class DatapackItemExport {
             return;
         }
         // 主手物品
-        addItemTag(tag.get("Item"), ns, byGive, registries);
+        addItemTag(tag.get("Item"), ns, buckets, registries);
         // 1.20.5+ 的装备槽写法是 equipment:{mainhand:{...},...}
         if (tag.get("equipment") instanceof CompoundTag equipment) {
             for (String slot : equipment.getAllKeys()) {
-                addItemTag(equipment.get(slot), ns, byGive, registries);
+                addItemTag(equipment.get(slot), ns, buckets, registries);
             }
         }
     }
 
     private static void addItemTag(Tag tag, String ns,
-            Map<String, Map<String, ItemStack>> byGive, HolderLookup.Provider registries) {
+            ItemBuckets buckets, HolderLookup.Provider registries) {
         if (!(tag instanceof CompoundTag itemTag) || !itemTag.contains("components")) {
             return;
         }
@@ -844,7 +745,7 @@ public final class DatapackItemExport {
             if (stack == null || stack.isEmpty() || !hasComponents(stack)) {
                 return;
             }
-            putDedup(byGive, ns, stack);
+            buckets.add(ns, stack);
         } catch (Throwable ignored) {
             // 解析失败就算了
         }
@@ -861,62 +762,13 @@ public final class DatapackItemExport {
         return item == null || item == Items.AIR ? null : item;
     }
 
-    /**
-     * 物品身份键（组件版）。
-     *
-     * <p>同一件物品常被多个来源各定义一次，组件文本会因为写法不同而不同（Lore 文案、
-     * 是否附带附魔、耐久状态）。游戏里看是同一件物品，因此不能按组件全串去重：
-     * <ul>
-     *   <li>有 {@code minecraft:custom_data}（1.21.2 起还有 {@code minecraft:item_model}）时，
-     *       它们才是数据包给物品"起名"的地方，用「物品 id + 这些组件」判定；</li>
-     *   <li>都没有时退回「物品 id + 完整组件补丁」，但忽略 damage/lore/enchantments。</li>
-     * </ul>
-     */
-    private static String identityKey(ItemStack stack) {
-        String id = String.valueOf(BuiltInRegistries.ITEM.getKey(stack.getItem()));
-        StringBuilder key = new StringBuilder(id);
-        boolean identified = false;
-        CustomData custom = stack.get(DataComponents.CUSTOM_DATA);
-        if (custom != null && !custom.copyTag().isEmpty()) {
-            key.append("#custom_data:").append(custom.copyTag());
-            identified = true;
-        }
-        Object model = ITEM_MODEL == null ? null : stack.get(ITEM_MODEL);
-        if (model != null) {
-            key.append("#item_model:").append(model);
-            identified = true;
-        }
-        if (identified) {
-            return key.toString();
-        }
-        return id + filteredPatch(stack);
-    }
+    /** 配方、战利品表和函数共用一套规则。保留第一次出现的顺序。 */
+    static final class ItemBuckets {
+        final Map<String, Map<ItemIdentity, ItemStack>> items = new LinkedHashMap<>();
 
-    /** 组件补丁编码成 NBT 文本，去掉不影响身份的组件。 */
-    private static String filteredPatch(ItemStack stack) {
-        Tag encoded = DataComponentPatch.CODEC
-                .encodeStart(nbtOps(), stack.getComponentsPatch()).result().orElse(null);
-        if (encoded instanceof CompoundTag tag) {
-            for (String ignored : IGNORED_COMPONENTS) {
-                tag.remove(ignored);
-            }
-            return tag.toString();
-        }
-        return "{}";
-    }
-
-    /** 按身份键去重：重复时保留信息更完整的那份（/give 写法更长）。 */
-    private static void putDedup(Map<String, Map<String, ItemStack>> byGive, String ns,
-            ItemStack stack) {
-        Map<String, ItemStack> bucket = byGive.computeIfAbsent(ns, k -> new LinkedHashMap<>());
-        String key = identityKey(stack);
-        ItemStack old = bucket.get(key);
-        if (old == null) {
-            bucket.put(key, stack);
-            return;
-        }
-        if (PreviewWriter.giveName(stack).length() > PreviewWriter.giveName(old).length()) {
-            bucket.put(key, stack);
+        void add(String namespace, ItemStack stack) {
+            items.computeIfAbsent(namespace, k -> new LinkedHashMap<>())
+                    .putIfAbsent(new ItemIdentity(stack), stack);
         }
     }
 }

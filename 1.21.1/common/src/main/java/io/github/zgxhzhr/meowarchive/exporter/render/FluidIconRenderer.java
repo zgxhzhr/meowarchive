@@ -34,7 +34,7 @@ public final class FluidIconRenderer {
         return null;
     }
 
-    /** 供结构预览复用：读静止贴图首帧并按流体色着色，tint 传 -1 表示不染色。 */
+    /** 供结构预览复用：读静止贴图首帧并按流体色着色，tint 传 -1 表示不染色，size 为 0 保留原图分辨率。 */
     public static BufferedImage loadStillIcon(ResourceLocation texture, int tint, int size) {
         return loadTexture(texture, tint, size);
     }
@@ -62,7 +62,8 @@ public final class FluidIconRenderer {
             if (source == null) {
                 return null;
             }
-            BufferedImage scaled = ImageUtil.fit(firstFrame(source), size);
+            BufferedImage frame = firstFrame(source);
+            BufferedImage scaled = size == 0 ? frame : ImageUtil.fit(frame, size);
             return tint == -1 ? scaled : applyTint(scaled, tint);
         } catch (Throwable t) {
             return null;

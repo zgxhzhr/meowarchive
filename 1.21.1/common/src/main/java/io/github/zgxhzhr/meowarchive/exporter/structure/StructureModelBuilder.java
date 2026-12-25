@@ -13,11 +13,9 @@ import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ModelContextQuads;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockColors;
-import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.SpriteContents;
-import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
@@ -27,10 +25,12 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.Painting;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.AbstractSkullBlock;
 import net.minecraft.world.level.block.SkullBlock;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -134,6 +134,8 @@ public final class StructureModelBuilder {
 
     /** 图集：sprite → 序号，同时负责按需读图。 */
     private static final class Atlas {
+        final StructureMotion motion = new StructureMotion();
+        final StructureSprites lookup = new StructureSprites();
         final Map<TextureAtlasSprite, Integer> indices = new IdentityHashMap<>();
         final Map<ResourceLocation, Integer> textures = new HashMap<>();
         final List<Sprite> sprites = new ArrayList<>();
@@ -159,151 +161,20 @@ public final class StructureModelBuilder {
          * 再走和方块图集完全一样的「读源 PNG」路径。普通文件贴图的 UV 本来就是 0~1。
          */
         int resolve(ResourceLocation texture, float[] uv) {
+            return resolve(texture, uv, List.of());
+        }
+
+        int resolve(ResourceLocation texture, float[] uv, List<TextureAtlasSprite> preferred) {
             if (!texture.getPath().startsWith("textures/atlas/")) {
                 return indexOfTexture(texture);
             }
-            TextureAtlas atlas = textureAtlas(texture);
-            if (atlas == null) {
-                return -1;
-            }
-            TextureAtlasSprite sprite = findSprite(texture, atlas, uv);
+            TextureAtlasSprite sprite = lookup.find(texture, uv, preferred);
             if (sprite == null) {
                 return -1;
             }
             int index = indexOf(sprite);
             remapLocal(sprite, uv);
             return index;
-        }
-
-        private TextureAtlas textureAtlas(ResourceLocation location) {
-            Minecraft mc = Minecraft.getInstance();
-            try {
-                if (mc.getTextureManager().getTexture(location) instanceof TextureAtlas atlas) {
-                    return atlas;
-                }
-            } catch (Throwable ignored) {
-                // 继续尝试模型管理器与图集管理器
-            }
-            try {
-                Object modelManager = mc.getModelManager();
-                if (modelManager != null) {
-                    for (java.lang.reflect.Method method : modelManager.getClass().getMethods()) {
-                        if (!"getAtlas".equals(method.getName()) || method.getParameterCount() != 1
-                                || !TextureAtlas.class.isAssignableFrom(method.getReturnType())) {
-                            continue;
-                        }
-                        try {
-                            Object atlas = method.invoke(modelManager, location);
-                            if (atlas instanceof TextureAtlas found) {
-                                return found;
-                            }
-                        } catch (Throwable ignored) {
-                            // 换下一个候选方法
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-                // 没有模型管理器图集入口
-            }
-            try {
-                java.lang.reflect.Method getter = mc.getClass().getMethod("getAtlasManager");
-                Object manager = getter.invoke(mc);
-                if (manager != null) {
-                    for (java.lang.reflect.Field field : manager.getClass().getDeclaredFields()) {
-                        if (!java.util.Map.class.isAssignableFrom(field.getType())) {
-                            continue;
-                        }
-                        field.setAccessible(true);
-                        Object raw = field.get(manager);
-                        if (!(raw instanceof java.util.Map<?, ?> map)) {
-                            continue;
-                        }
-                        Object entry = map.get(location);
-                        if (entry == null) {
-                            continue;
-                        }
-                        if (entry instanceof TextureAtlas atlas) {
-                            return atlas;
-                        }
-                        for (java.lang.reflect.Method method : entry.getClass().getDeclaredMethods()) {
-                            if (method.getParameterCount() == 0
-                                    && TextureAtlas.class.isAssignableFrom(method.getReturnType())) {
-                                method.setAccessible(true);
-                                Object atlas = method.invoke(entry);
-                                if (atlas instanceof TextureAtlas found) {
-                                    return found;
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-                // 没有 AtlasManager 或图集尚未加载
-            }
-            return null;
-        }
-
-        /** 四个顶点都落在这张精灵的矩形里才认；图集里精灵互不重叠，命中即可。 */
-        private static TextureAtlasSprite findSprite(ResourceLocation texture, TextureAtlas atlas,
-                                                     float[] uv) {
-            float u0 = Math.min(Math.min(uv[0], uv[2]), Math.min(uv[4], uv[6]));
-            float u1 = Math.max(Math.max(uv[0], uv[2]), Math.max(uv[4], uv[6]));
-            float v0 = Math.min(Math.min(uv[1], uv[3]), Math.min(uv[5], uv[7]));
-            float v1 = Math.max(Math.max(uv[1], uv[3]), Math.max(uv[5], uv[7]));
-            for (TextureAtlasSprite sprite : allSprites(texture, atlas)) {
-                if (u0 >= sprite.getU0() - 1.0E-3F && u1 <= sprite.getU1() + 1.0E-3F
-                        && v0 >= sprite.getV0() - 1.0E-3F && v1 <= sprite.getV1() + 1.0E-3F) {
-                    return sprite;
-                }
-            }
-            return null;
-        }
-
-        /** 图集里的全部精灵。取精灵表的入口在 Fabric / NeoForge 两边名字不同，只能按签名反射。 */
-        private static final Map<ResourceLocation, List<TextureAtlasSprite>> ATLAS_SPRITES =
-                new HashMap<>();
-
-        private static List<TextureAtlasSprite> allSprites(ResourceLocation texture,
-                                                           TextureAtlas atlas) {
-            List<TextureAtlasSprite> cached = ATLAS_SPRITES.get(texture);
-            if (cached != null) {
-                return cached;
-            }
-            List<TextureAtlasSprite> list = new ArrayList<>();
-            for (java.lang.reflect.Method method : TextureAtlas.class.getMethods()) {
-                if (method.getParameterCount() != 0) {
-                    continue;
-                }
-                Class<?> returns = method.getReturnType();
-                if (!Map.class.isAssignableFrom(returns)
-                        && !Iterable.class.isAssignableFrom(returns)) {
-                    continue;
-                }
-                try {
-                    method.setAccessible(true);
-                    Object value = method.invoke(atlas);
-                    if (value instanceof Map<?, ?> map) {
-                        for (Object element : map.values()) {
-                            if (element instanceof TextureAtlasSprite sprite) {
-                                list.add(sprite);
-                            }
-                        }
-                    } else if (value instanceof Iterable<?> iterable) {
-                        for (Object element : iterable) {
-                            if (element instanceof TextureAtlasSprite sprite) {
-                                list.add(sprite);
-                            }
-                        }
-                    }
-                } catch (Throwable ignored) {
-                    // 换下一个候选方法
-                }
-                if (!list.isEmpty()) {
-                    break;
-                }
-            }
-            ATLAS_SPRITES.put(texture, list);
-            return list;
         }
 
         /** 图集坐标 → 精灵内 0~1；方块图集那条路用的是同一套换算。 */
@@ -372,6 +243,8 @@ public final class StructureModelBuilder {
                 }
                 image = placeholder();
             }
+            motion.capture(sprites.size(), StructureSprites.textureFile(sprite.atlasLocation(), sprite.contents().name()),
+                    image.getWidth(), image.getHeight(), -1, 255);
             indices.put(sprite, sprites.size());
             sprites.add(new Sprite(image));
             return sprites.size() - 1;
@@ -431,25 +304,24 @@ public final class StructureModelBuilder {
         List<Quad> extraQuads = new ArrayList<>();
         List<Quad> entityQuads = new ArrayList<>();
         java.util.Set<Integer> hiddenCells = new java.util.HashSet<>();
-        java.util.Set<Integer> fluidStateIndices = new java.util.HashSet<>();
-        Map<String, Integer> fluidSpriteCache = new HashMap<>();
+        FluidState[] fluids = new FluidState[data.states.size()];
         captureSkullBlockEntities(data, atlas, extraQuads, hiddenCells);
         if (worldOrigin != null) {
             captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
         }
-        appendLiveEntityModels(data, worldOrigin, atlas, entityQuads);
+        appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads);
         JsonArray statesJson = new JsonArray();
         for (int si = 0; si < data.states.size(); si++) {
             BlockState state = data.states.get(si);
             List<Quad> quads = new ArrayList<>();
-            boolean liquidBlock = false;
-            if (!state.getFluidState().isEmpty()) {
-                // 纯流体走逐格流体几何；含水方块仍要画自身模型，再额外叠加流体
-                fluidStateIndices.add(si);
-                liquidBlock = state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock;
+            FluidState fluid = state.getFluidState();
+            if (!fluid.isEmpty()) {
+                fluids[si] = fluid;
             }
+            // 气泡柱也由流体渲染器负责。给空模型补粒子贴图会把灰色水立方体叠到水面上。
+            boolean fluidOnly = StructureFluids.fluidOnly(state);
             try {
-                BakedModel model = liquidBlock ? null : dispatcher.getBlockModel(state);
+                BakedModel model = fluidOnly ? null : dispatcher.getBlockModel(state);
                 if (model != null) {
                     RandomSource random = RandomSource.create(42L);
                     List<BakedQuad> all = new ArrayList<>();
@@ -462,10 +334,11 @@ public final class StructureModelBuilder {
                     }
                     // 方块实体渲染器画出来的几何（箱子、头颅、旗帜、告示牌、附魔台的书等）：
                     // 方块模型里没有这些面片，靠现场录制补进来；录制不到时下面再兜底
-                    appendBlockEntityGeometry(quads, state, stateTags.get(si), atlas);
+                    if (!StructureSpawners.handles(state)) {
+                        appendBlockEntityGeometry(quads, state, stateTags.get(si), atlas);
+                    }
                     if (quads.isEmpty()) {
-                        // 模型没有四边形、录制也失败：流体（水/岩浆）用流体静止贴图拼立方体并着色；
-                        // 旗帜/头颅这类不成块的整体走交叉竖面；其余交给方块实体渲染器
+                        // 非流体模型没有面片时，旗帜/头颅这类不成块的整体走交叉竖面；其余交给方块实体渲染器
                         // 六面离屏渲染；都不行才退回粒子图标
                         boolean live = worldOrigin != null && stateTags.containsKey(si);
                         if (live) {
@@ -484,9 +357,8 @@ public final class StructureModelBuilder {
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", state.toString());
-            // 是否走半透明通道只看贴图本身：有半透明像素（玻璃、水、冰）才需要，
-            // 树叶这类只有「全透明/不透明」的应该按镂空处理，否则会透视叠色
-            boolean translucent = false;
+            // 纯水面保存在 extraAlpha。状态仍需标明可穿过，避免自由视角撞上空气墙。
+            boolean translucent = fluidOnly && fluid.getType().isSame(Fluids.WATER);
             for (Quad quad : quads) {
                 Sprite sprite = atlas.sprites.get(quad.sprite);
                 if (sprite != null && sprite.semiTransparent) {
@@ -502,9 +374,21 @@ public final class StructureModelBuilder {
         if (worldOrigin != null) {
             captureWorldModels(data, worldOrigin, atlas, blockColors, stateQuads, extraQuads, hiddenCells);
         }
-        appendFluidCells(data, atlas, fluidStateIndices, fluidSpriteCache, extraQuads);
+        appendFluidCells(data, atlas, fluids, extraQuads);
 
+        var spawners = StructureSpawners.collect(data, mc.level == null ? 0 : mc.level.getGameTime());
+        Map<StructureSpawners.Key, List<Quad>> displays = new java.util.LinkedHashMap<>();
+        spawners.forEach((key, group) -> {
+            List<Quad> display = new ArrayList<>();
+            appendBlockEntityGeometry(display, key.state(), group.tag(), atlas);
+            if (!display.isEmpty()) displays.put(key, display);
+        });
         BufferedImage atlasImage = packAtlas(atlas.sprites);
+        displays.forEach((key, display) -> {
+            JsonArray q = new JsonArray(), alpha = new JsonArray();
+            appendQuadList(display, q, alpha, atlasImage, atlas);
+            atlas.motion.spawner(spawners.get(key).offsets(), key.speed(), key.delay(), q, alpha);
+        });
         ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
                 data.states.size(), atlas.sprites.size(), atlasImage.getWidth(), atlasImage.getHeight(),
                 atlas.failed > 0 ? "，读取失败 " + atlas.failed + " 张" : "");
@@ -571,6 +455,15 @@ public final class StructureModelBuilder {
         atlasJson.addProperty("w", atlasImage.getWidth());
         atlasJson.addProperty("h", atlasImage.getHeight());
         root.add("atlas", atlasJson);
+        atlas.motion.write(root, index -> {
+            Sprite sprite = atlas.sprites.get(index);
+            JsonArray tile = new JsonArray();
+            tile.add(sprite.x);
+            tile.add(sprite.y);
+            tile.add(sprite.w);
+            tile.add(sprite.h);
+            return tile;
+        });
         root.add("states", statesJson);
         root.add("blocks", blocksJson);
         if (!extraJson.isEmpty() || !extraAlphaJson.isEmpty()) {
@@ -619,11 +512,11 @@ public final class StructureModelBuilder {
     }
 
     /**
-     * 选区导出时把选区内实体真实还原进预览：按服务端保存的实体 NBT 复原实体，
+     * 从结构或选区快照的 NBT 恢复实体。画是常显装饰，其余实体保留生物开关。
      * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
      */
     private static void appendLiveEntityModels(StructureData data, BlockPos origin, Atlas atlas,
-                                               List<Quad> out) {
+                                               List<Quad> decorations, List<Quad> entities) {
         if (data.entities.isEmpty()) {
             return;
         }
@@ -684,12 +577,17 @@ public final class StructureModelBuilder {
             }
             List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.captureEntity(entity);
             if (quads.isEmpty() && best >= 0 && entity != live.get(best)) {
-                quads = BlockEntityModelCapture.captureEntity(live.get(best));
+                entity = live.get(best);
+                quads = BlockEntityModelCapture.captureEntity(entity);
             }
             if (quads.isEmpty()) {
                 failed++;
                 continue;
             }
+            List<Quad> out = entity instanceof Painting ? decorations : entities;
+            List<TextureAtlasSprite> preferred = entity instanceof Painting painting
+                    ? StructureSprites.paintingSprites(painting) : List.of();
+            int previousSize = out.size();
             float ox = (float) snap.x;
             float oy = (float) snap.y;
             float oz = (float) snap.z;
@@ -701,7 +599,7 @@ public final class StructureModelBuilder {
                     quad.xyz[v * 3 + 2] = source.xyz[v * 3 + 2] + oz;
                 }
                 System.arraycopy(source.uv, 0, quad.uv, 0, quad.uv.length);
-                int sprite = atlas.resolve(source.texture, quad.uv);
+                int sprite = atlas.resolve(source.texture, quad.uv, preferred);
                 if (sprite < 0) {
                     continue;
                 }
@@ -711,7 +609,11 @@ public final class StructureModelBuilder {
                 quad.sprite = sprite;
                 out.add(quad);
             }
-            rendered++;
+            if (out.size() > previousSize) {
+                rendered++;
+            } else {
+                failed++;
+            }
         }
         if (rendered > 0 || failed > 0) {
             ExporterLog.LOG.info("结构实体预览：{} 个实体录制成功，{} 个失败", rendered, failed);
@@ -723,8 +625,9 @@ public final class StructureModelBuilder {
             out.add(round(quad.xyz[v * 3]));
             out.add(round(quad.xyz[v * 3 + 1]));
             out.add(round(quad.xyz[v * 3 + 2]));
-            out.add(round((sprite.x + quad.uv[v * 2] * sprite.w) / atlasImage.getWidth()));
-            out.add(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h) / atlasImage.getHeight()));
+            // UV 保留浮点精度。四位小数只用于 HTML 压缩，避免 JSON 读到相邻贴图。
+            out.add((sprite.x + quad.uv[v * 2] * sprite.w) / atlasImage.getWidth());
+            out.add((sprite.y + quad.uv[v * 2 + 1] * sprite.h) / atlasImage.getHeight());
         }
         out.add(round(quad.r));
         out.add(round(quad.g));
@@ -1005,6 +908,9 @@ public final class StructureModelBuilder {
             if (cell < 0 || cell >= data.cells.length || hidden.contains(cell)) {
                 continue;
             }
+            // 刷怪笼的渲染器只输出内部生物。隐藏整格会连静止的笼体一起丢失。
+            int si = data.cells[cell];
+            if (si >= 0 && StructureSpawners.handles(data.states.get(si))) continue;
             int x = cell % data.sizeX;
             int z = (cell / data.sizeX) % data.sizeZ;
             int y = cell / (data.sizeX * data.sizeZ);
@@ -1070,18 +976,19 @@ public final class StructureModelBuilder {
         BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
         List<List<Integer>> cellsByState = new ArrayList<>();
         for (int i = 0; i < data.states.size(); i++) {
-            cellsByState.add(new ArrayList<>());
+            // 纯流体不交给连接纹理采集，避免选区导出时再次补画。
+            cellsByState.add(StructureFluids.fluidOnly(data.states.get(i)) ? null : new ArrayList<>());
         }
         for (int cell = 0; cell < data.cells.length; cell++) {
             int state = data.cells[cell];
-            if (state >= 0 && !hidden.contains(cell)) {
+            if (state >= 0 && cellsByState.get(state) != null && !hidden.contains(cell)) {
                 cellsByState.get(state).add(cell);
             }
         }
         int expanded = 0;
         for (int si = 0; si < data.states.size(); si++) {
             List<Integer> cells = cellsByState.get(si);
-            if (cells.isEmpty()) {
+            if (cells == null || cells.isEmpty()) {
                 continue;
             }
             BlockState state = data.states.get(si);
@@ -1198,6 +1105,10 @@ public final class StructureModelBuilder {
             } catch (Throwable ignored) {
                 // 取不到染色就按白色
             }
+        }
+        // 炼药锅等模型也会直接使用灰度水贴图，资源包可能没有提供 tintIndex。
+        if (tint == 0xFFFFFF && StructureFluids.waterTexture(sprite.contents().name())) {
+            tint = StructureFluids.tint(Fluids.WATER, Services.PLATFORM.fluidTint(Fluids.WATER));
         }
         float shade = shadeOf(quad.getDirection());
         Quad target = new Quad();
@@ -1558,80 +1469,118 @@ public final class StructureModelBuilder {
     }
 
 
-    /** 逐格生成纯流体几何：按自身液量高度、相邻高差裁侧面，按同种流体邻格剔除内部面。 */
-    private static void appendFluidCells(StructureData data, Atlas atlas,
-                                         java.util.Set<Integer> fluidStateIndices,
-                                         Map<String, Integer> fluidSpriteCache,
-                                         List<Quad> out) {
-        if (fluidStateIndices.isEmpty()) {
+    private record FluidSprites(int top, int side) {
+    }
+
+    /** 每种流体只查一次平台纹理与着色。不同液位共享贴图，几何仍逐格计算。 */
+    private static FluidSprites loadFluidSprites(Fluid fluid, Atlas atlas, Map<String, Integer> cache) {
+        boolean water = fluid.isSame(Fluids.WATER);
+        int tint = StructureFluids.tint(fluid, Services.PLATFORM.fluidTint(fluid));
+        ResourceLocation still = Services.PLATFORM.fluidStillTexture(fluid);
+        if (still == null) {
+            still = StructureFluids.stillTexture(fluid);
+        }
+        int top = fluidSprite(atlas, cache, still, tint);
+        ResourceLocation flowing = Services.PLATFORM.fluidFlowingTexture(fluid);
+        if (flowing == null && (water || fluid.isSame(Fluids.LAVA))) {
+            flowing = ResourceLocation.withDefaultNamespace(water ? "block/water_flow" : "block/lava_flow");
+        }
+        int side = flowing == null || flowing.equals(still) ? top : fluidSprite(atlas, cache, flowing, tint);
+        return new FluidSprites(top < 0 ? side : top, side < 0 ? top : side);
+    }
+
+    private static void appendFluidCells(StructureData data, Atlas atlas, FluidState[] fluids, List<Quad> out) {
+        Map<Fluid, FluidSprites> byFluid = new IdentityHashMap<>();
+        Map<String, Integer> cache = new HashMap<>();
+        FluidSprites[] sprites = new FluidSprites[fluids.length];
+        for (int i = 0; i < fluids.length; i++) {
+            if (fluids[i] != null) {
+                sprites[i] = byFluid.computeIfAbsent(fluids[i].getType(), f -> loadFluidSprites(f, atlas, cache));
+            }
+        }
+        if (byFluid.isEmpty()) {
             return;
+        }
+        // 浏览器从状态表重建水和岩浆，其他流体仍由导出端生成网格。
+        FluidView view = new FluidView(data);
+        int overlay = -1;
+        if (byFluid.keySet().stream().anyMatch(f -> f.isSame(Fluids.WATER))
+                && data.states.stream().anyMatch(StructureFluids::waterOverlay)) {
+            overlay = fluidSprite(atlas, cache, ResourceLocation.withDefaultNamespace("block/water_overlay"),
+                    StructureFluids.tint(Fluids.WATER, Services.PLATFORM.fluidTint(Fluids.WATER)));
+        }
+        atlas.motion.shapes(view);
+        atlas.motion.overlay = overlay;
+        for (int i = 0; i < fluids.length; i++) {
+            if (sprites[i] == null || sprites[i].top() < 0) continue;
+            Fluid fluid = fluids[i].getType();
+            if (!fluid.isSame(Fluids.WATER) && !fluid.isSame(Fluids.LAVA)) continue;
+            if (data.states.get(i).is(Blocks.BUBBLE_COLUMN)) {
+                atlas.motion.bubble = atlas.indexOfTexture(ResourceLocation.withDefaultNamespace("textures/particle/bubble.png"));
+            }
+            // -1 保留含水方块本身，0 水源，1..7 水平流，8 下落。
+            int level = !StructureFluids.fluidOnly(data.states.get(i)) ? -1
+                    : fluids[i].isSource() ? 0 : fluids[i].getAmount() == 8 ? 8 : 8 - fluids[i].getAmount();
+            atlas.motion.fluid(fluid.isSame(Fluids.WATER) ? "water" : "lava", i, level,
+                    sprites[i].top(), sprites[i].side());
+            sprites[i] = null;
         }
         for (int cell = 0; cell < data.cells.length; cell++) {
             int si = data.cells[cell];
-            if (si < 0 || !fluidStateIndices.contains(si)) {
+            if (si < 0 || sprites[si] == null || sprites[si].top() < 0) {
                 continue;
             }
             int x = cell % data.sizeX;
             int z = (cell / data.sizeX) % data.sizeZ;
             int y = cell / (data.sizeX * data.sizeZ);
-            BlockState state = data.states.get(si);
-            FluidState fluidState = state.getFluidState();
-            if (fluidState.isEmpty()) {
-                continue;
-            }
+            FluidState fluidState = fluids[si];
             Fluid fluid = fluidState.getType();
-            int tint = Services.PLATFORM.fluidTint(fluid);
-            if ((tint & 0xFFFFFF) == 0xFFFFFF) {
-                tint = -1;
-            }
-            if (fluid.isSame(Fluids.WATER) && tint < 0) {
-                tint = 0xFF3F76E4;
-            }
-            ResourceLocation still = Services.PLATFORM.fluidStillTexture(fluid);
-            if (still == null) {
-                still = ResourceLocation.fromNamespaceAndPath(
-                        BuiltInRegistries.FLUID.getKey(fluid).getNamespace(),
-                        "block/" + BuiltInRegistries.FLUID.getKey(fluid).getPath() + "_still");
-            }
-            ResourceLocation sideTexture = Services.PLATFORM.fluidFlowingTexture(fluid);
-            if (sideTexture == null || sideTexture.equals(still)) {
-                sideTexture = still;
-            }
-            boolean waterLike = fluid.isSame(Fluids.WATER);
-            int topSprite = fluidSprite(atlas, fluidSpriteCache, still, tint, waterLike);
-            int sideSprite = fluidSprite(atlas, fluidSpriteCache, sideTexture, tint, waterLike);
-            if (topSprite < 0 || sideSprite < 0) {
-                continue;
-            }
+            int topSprite = sprites[si].top();
+            int sideSprite = sprites[si].side();
             boolean above = sameFluidCell(data, x, y + 1, z, fluid);
             float own = Math.max(1.0F / 16.0F, Math.min(1.0F, fluidState.getOwnHeight()));
             float height = above ? 1.0F : own;
             float[] corners = fluidCorners(data, x, y, z, fluid, height);
-            boolean below = sameFluidCell(data, x, y - 1, z, fluid);
-            if (!above && !isFullBlockAt(data, x, y + 1, z)) {
-                appendFluidFace(out, 0, x, y, z, height, 0.0F, topSprite, false, corners);
+            BlockPos pos = new BlockPos(x, y, z);
+            boolean bottom = !sameFluidCell(data, x, y - 1, z, fluid)
+                    && view.visible(pos, Direction.DOWN, 8 / 9F);
+            float inset = bottom ? 0.001F : 0;
+            float min = Math.min(Math.min(corners[0], corners[1]), Math.min(corners[2], corners[3]));
+            if (!above && !view.occluded(pos.above(), Direction.UP, min)) {
+                for (int i = 0; i < corners.length; i++) corners[i] -= 0.001F;
+                var flow = fluidState.getFlow(view, pos);
+                Quad top = appendFluidFace(out, 0, x, y, z, topSprite, corners, inset);
+                if (flow.x != 0 || flow.z != 0) {
+                    top.sprite = sideSprite;
+                    double angle = Math.atan2(flow.z, flow.x) - Math.PI / 2;
+                    float sin = (float) Math.sin(angle) / 4, cos = (float) Math.cos(angle) / 4;
+                    for (int v = 0; v < 4; v++) {
+                        float u = top.uv[v * 2] * 2 - 1, t = top.uv[v * 2 + 1] * 2 - 1;
+                        top.uv[v * 2] = 0.5F + u * cos + t * sin;
+                        top.uv[v * 2 + 1] = 0.5F + t * cos - u * sin;
+                    }
+                }
             }
-            if (!below && !isFullBlockAt(data, x, y - 1, z)) {
-                appendFluidFace(out, 1, x, y, z, height, 0.0F, topSprite, false, corners);
+            if (bottom) appendFluidFace(out, 1, x, y, z, topSprite, corners, inset);
+            for (int face = 2; face < 6; face++) {
+                Direction dir = FLUID_FACES[face];
+                if (sameFluidCell(data, x + dir.getStepX(), y, z + dir.getStepZ(), fluid)) continue;
+                float edge = Math.max(corners[corner(face, 0)], corners[corner(face, 1)]);
+                if (view.visible(pos, dir, edge)) {
+                    boolean glass = overlay >= 0 && fluid.isSame(Fluids.WATER)
+                            && StructureFluids.waterOverlay(view.getBlockState(pos.relative(dir)));
+                    appendFluidFace(out, face, x, y, z, glass ? overlay : sideSprite, corners, inset);
+                }
             }
-            appendFluidSide(data, out, x, y, z, fluid, 4, sideSprite, corners);
-            appendFluidSide(data, out, x, y, z, fluid, 5, sideSprite, corners);
-            appendFluidSide(data, out, x, y, z, fluid, 2, sideSprite, corners);
-            appendFluidSide(data, out, x, y, z, fluid, 3, sideSprite, corners);
         }
     }
 
-    private static void appendFluidSide(StructureData data, List<Quad> out, int x, int y, int z,
-                                        Fluid fluid, int faceIndex, int sprite, float[] corners) {
-        int dx = faceIndex == 4 ? 1 : faceIndex == 5 ? -1 : 0;
-        int dz = faceIndex == 2 ? 1 : faceIndex == 3 ? -1 : 0;
-        if (sameFluidCell(data, x + dx, y, z + dz, fluid)) {
-            return;
-        }
-        if (isFullBlockAt(data, x + dx, y, z + dz)) {
-            return;
-        }
-        appendFluidFace(out, faceIndex, x, y, z, 1.0F, 0.0F, sprite, true, corners);
+    private static final Direction[] FLUID_FACES = {Direction.UP, Direction.DOWN, Direction.SOUTH,
+            Direction.NORTH, Direction.EAST, Direction.WEST};
+
+    private static int corner(int face, int vertex) {
+        float[] v = CUBE_FACES[face][vertex];
+        return (int) v[0] * 2 + (int) v[2];
     }
 
     /** 水面四角高度，按原版 FluidRenderer 的加权平均规则计算，非固体邻格按 0 参与。 */
@@ -1656,7 +1605,7 @@ public final class StructureModelBuilder {
 
     private static float averageCornerHeight(StructureData data, float own, float sideA, float sideB,
                                              int diagX, int y, int diagZ, Fluid fluid) {
-        if (sideA >= 1.0F && sideB >= 1.0F) {
+        if (sideA >= 1.0F || sideB >= 1.0F) {
             return 1.0F;
         }
         float[] acc = new float[2];
@@ -1683,32 +1632,6 @@ public final class StructureModelBuilder {
         }
     }
 
-    /** 完整固体方块会把那一侧的流体面完全遮住；再画就会和固体表面共面闪烁。 */
-    private static boolean isFullBlockAt(StructureData data, int x, int y, int z) {
-        if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) {
-            return false;
-        }
-        int si = data.cells[data.index(x, y, z)];
-        if (si < 0 || si >= data.states.size()) {
-            return false;
-        }
-        BlockState state = data.states.get(si);
-        if (state.isAir()) {
-            return false;
-        }
-        net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(
-                net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
-        if (shape.isEmpty()) {
-            return false;
-        }
-        return shape.min(net.minecraft.core.Direction.Axis.X) <= 0.001F
-                && shape.max(net.minecraft.core.Direction.Axis.X) >= 0.999F
-                && shape.min(net.minecraft.core.Direction.Axis.Y) <= 0.001F
-                && shape.max(net.minecraft.core.Direction.Axis.Y) >= 0.999F
-                && shape.min(net.minecraft.core.Direction.Axis.Z) <= 0.001F
-                && shape.max(net.minecraft.core.Direction.Axis.Z) >= 0.999F;
-    }
-
     private static float fluidHeightAt(StructureData data, int x, int y, int z, Fluid fluid) {
         if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) {
             return 0.0F;
@@ -1729,15 +1652,15 @@ public final class StructureModelBuilder {
     }
 
     private static int fluidSprite(Atlas atlas, Map<String, Integer> fluidSpriteCache,
-                                   ResourceLocation texture, int tint, boolean translucent) {
-        String key = texture + "|" + tint + "|" + (translucent ? "t" : "o");
+                                   ResourceLocation texture, int tint) {
+        String key = texture + "|" + tint;
         Integer cached = fluidSpriteCache.get(key);
         if (cached != null) {
             return cached;
         }
         BufferedImage image;
         try {
-            image = FluidIconRenderer.loadStillIcon(texture, tint, 16);
+            image = FluidIconRenderer.loadStillIcon(texture, tint, 0);
         } catch (Throwable t) {
             image = null;
         }
@@ -1745,10 +1668,11 @@ public final class StructureModelBuilder {
             fluidSpriteCache.put(key, -1);
             return -1;
         }
-        if (translucent) {
-            image = withOpacity(image, 158);
-        }
         int index = atlas.add(image);
+        String path = texture.getPath();
+        ResourceLocation file = texture.withPath((path.startsWith("textures/") ? "" : "textures/")
+                + path + (path.endsWith(".png") ? "" : ".png"));
+        atlas.motion.capture(index, file, image.getWidth(), image.getHeight(), tint, 255);
         fluidSpriteCache.put(key, index);
         return index;
     }
@@ -1765,105 +1689,30 @@ public final class StructureModelBuilder {
         return !other.isEmpty() && other.getType().isSame(fluid);
     }
 
-    private static BufferedImage withOpacity(BufferedImage source, int alpha) {
-        BufferedImage target = new BufferedImage(source.getWidth(), source.getHeight(),
-                BufferedImage.TYPE_INT_ARGB);
-        for (int py = 0; py < source.getHeight(); py++) {
-            for (int px = 0; px < source.getWidth(); px++) {
-                int argb = source.getRGB(px, py);
-                int a = ((argb >>> 24) & 0xFF) * alpha / 255;
-                target.setRGB(px, py, (a << 24) | (argb & 0xFFFFFF));
-            }
-        }
-        return target;
-    }
-
-    /** 流体单面：顶/底面整面映射，侧面 v 段按液面高度裁剪。 */
-    private static void appendFluidFace(List<Quad> out, int faceIndex, int bx, int by, int bz,
-                                        float topHeight, float bottomHeight, int spriteIndex,
-                                        boolean side, float[] corners) {
+    private static Quad appendFluidFace(List<Quad> out, int faceIndex, int bx, int by, int bz,
+                                        int spriteIndex, float[] corners, float bottom) {
         Quad quad = new Quad();
         float[][] face = CUBE_FACES[faceIndex];
+        Direction dir = FLUID_FACES[faceIndex];
+        boolean side = faceIndex >= 2;
         for (int v = 0; v < 4; v++) {
-            int corner = (face[v][0] > 0.5F ? 2 : 0) + (face[v][2] > 0.5F ? 1 : 0);
-            float vertexTop = corners == null ? topHeight : corners[corner];
-            boolean upper = face[v][1] > 0.5F;
-            quad.xyz[v * 3] = bx + face[v][0];
-            quad.xyz[v * 3 + 1] = by + (side ? (upper ? vertexTop : bottomHeight)
-                    : (faceIndex == 0 ? vertexTop : bottomHeight));
-            quad.xyz[v * 3 + 2] = bz + face[v][2];
-            quad.uv[v * 2] = face[v][3];
-            quad.uv[v * 2 + 1] = side ? (upper ? 1.0F - vertexTop : 1.0F - bottomHeight)
-                    : face[v][4];
+            float height = face[v][1] > 0 ? corners[corner(faceIndex, v)] : bottom;
+            quad.xyz[v * 3] = bx + face[v][0] - dir.getStepX() * 0.001F;
+            quad.xyz[v * 3 + 1] = by + height;
+            quad.xyz[v * 3 + 2] = bz + face[v][2] - dir.getStepZ() * 0.001F;
+            quad.uv[v * 2] = side ? (1 - face[v][3]) * 0.5F : face[v][3];
+            quad.uv[v * 2 + 1] = side ? (1 - (face[v][1] > 0 ? height : 0)) * 0.5F : face[v][4];
         }
-        float shade = CUBE_SHADES[faceIndex];
-        quad.r = shade;
-        quad.g = shade;
-        quad.b = shade;
+        quad.r = quad.g = quad.b = CUBE_SHADES[faceIndex];
         quad.sprite = spriteIndex;
         out.add(quad);
-    }
-
-    /**
-     * 流体方块（水、岩浆、模组流体）：方块模型是空的，贴图也不带颜色——
-     * 水在原版里是靠群系水色染出来的，直接拿粒子图标就是这个灰白样子。
-     * 这里跟单方块导出走同一套逻辑：流体静止贴图首帧 + 流体色（水退回群系水色）。
-     */
-    private static boolean appendFluidCube(List<Quad> out, BlockState state, Atlas atlas) {
-        FluidState fluidState;
-        try {
-            fluidState = state.getFluidState();
-        } catch (Throwable t) {
-            return false;
-        }
-        if (fluidState.isEmpty()) {
-            return false;
-        }
-        Fluid fluid = fluidState.getType();
-        ResourceLocation still = Services.PLATFORM.fluidStillTexture(fluid);
-        if (still == null) {
-            still = ResourceLocation.fromNamespaceAndPath(
-                    BuiltInRegistries.FLUID.getKey(fluid).getNamespace(),
-                    "block/" + BuiltInRegistries.FLUID.getKey(fluid).getPath() + "_still");
-        }
-        int tint = Services.PLATFORM.fluidTint(fluid);
-        if ((tint & 0xFFFFFF) == 0xFFFFFF) {
-            // 纯白等于没指定颜色
-            tint = -1;
-        }
-        if (fluid.isSame(Fluids.WATER) && tint < 0) {
-            tint = waterColor();
-        }
-        BufferedImage image;
-        try {
-            image = FluidIconRenderer.loadStillIcon(still, tint, 16);
-        } catch (Throwable t) {
-            return false;
-        }
-        if (image == null) {
-            return false;
-        }
-        int sprite = atlas.add(image);
-        for (int f = 0; f < CUBE_FACES.length; f++) {
-            appendCubeFace(out, f, sprite, CUBE_SHADES[f]);
-        }
-        return true;
-    }
-
-    /** 水的颜色跟着群系走，取当前所在群系的平均水色，取不到再用默认蓝。 */
-    private static int waterColor() {
-        Minecraft mc = Minecraft.getInstance();
-        try {
-            BlockPos pos = mc.player == null ? BlockPos.ZERO : BlockPos.containing(mc.player.position());
-            return 0xFF000000 | (BiomeColors.getAverageWaterColor(mc.level, pos) & 0xFFFFFF);
-        } catch (Throwable t) {
-            return 0xFF3F76E4;
-        }
+        return quad;
     }
 
     /** 模型没有面片时的兜底立方体：用粒子图标把六个面贴上。 */
     private static void appendFallbackCube(List<Quad> out, TextureAtlasSprite sprite, Atlas atlas) {
-        if (sprite == null) {
+        // 粒子图标是水时，不能把它当成方块外壳。
+        if (sprite == null || StructureFluids.waterTexture(sprite.contents().name())) {
             return;
         }
         int spriteIndex = atlas.indexOf(sprite);
@@ -1899,8 +1748,7 @@ public final class StructureModelBuilder {
                 return null;
             }
             ResourceLocation name = contents.name();
-            BufferedImage full = readTexture(ResourceLocation.fromNamespaceAndPath(name.getNamespace(),
-                    "textures/" + name.getPath() + ".png"));
+            BufferedImage full = readTexture(StructureSprites.textureFile(sprite.atlasLocation(), name));
             if (full == null) {
                 // 少数资源包把贴图放在非标准位置，再按原路径直接找一次
                 full = readTexture(ResourceLocation.fromNamespaceAndPath(name.getNamespace(),

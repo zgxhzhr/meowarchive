@@ -3,15 +3,11 @@ package io.github.zgxhzhr.meowarchive.exporter.recipe;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportFiles;
 
-import java.io.BufferedWriter;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -100,7 +96,7 @@ public final class RecipeArchiveWriter {
         java.util.Map<String, RecipeRecord> firstOfLayout = new java.util.LinkedHashMap<>();
         java.util.Map<String, java.util.Map<String, RecipeRecord>> variantsOf = new java.util.LinkedHashMap<>();
         for (RecipeRecord record : normalized) {
-            if (record.background == null || record.background.isBlank()) {
+            if (!wantGuis || record.background == null || record.background.isBlank()) {
                 continue;
             }
             RecipeAsset asset = assets.get(record.background);
@@ -194,12 +190,13 @@ public final class RecipeArchiveWriter {
                             ? null : assets.get(animKeyForHash);
                     RecipeAsset chosen = animAsset != null ? animAsset : assets.get(hash);
                     byte[] payload = bytesOf(chosen);
-                    if (chosen == null || payload == null) {
+                    if (payload == null) {
+                        errors.add("gui-asset-unreadable:" + hash);
                         continue;
                     }
                     String stem = hash.replaceAll("[^A-Za-z0-9_-]", "_");
                     String fileName = stem + (animAsset != null ? ".gif" : ".png");
-                    java.nio.file.Files.write(guiDir.resolve(fileName), payload);
+                    ExportFiles.writeBytes(guiDir.resolve(fileName), payload);
                     com.google.gson.JsonObject vo = new com.google.gson.JsonObject();
                     vo.addProperty("hash", hash);
                     vo.addProperty("file", "guis/" + fileName);
@@ -210,8 +207,8 @@ public final class RecipeArchiveWriter {
                     }
                     variants.add(vo);
                 }
-            } catch (Throwable ignored) {
-                // 写文件失败时仍保留 id 与几何
+            } catch (IOException e) {
+                errors.add("gui-write-failed:" + semantic + ":" + e.getMessage());
             }
             if (variants.size() > 0) {
                 gui.add("variants", variants);
@@ -235,7 +232,7 @@ public final class RecipeArchiveWriter {
         }
 
         List<JsonObject> assetObjects = new ArrayList<>();
-        if (layout != Layout.INLINE) {
+        if (!guisOnly && layout != Layout.INLINE) {
             for (RecipeAsset asset : assets.sorted()) {
                 assetObjects.add(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(asset.toJson()));
             }
@@ -247,35 +244,29 @@ public final class RecipeArchiveWriter {
         Path guisFile = dir.resolve(namespace + "_guis.json");
         Path assetsFile = null;
 
-        long recipeBytes;
+        long recipeBytes = 0;
         long assetBytes = 0;
-        switch (layout) {
-            case DUAL -> {
-                List<String> all = new ArrayList<>(recipeLines.size() + assetObjects.size());
-                for (JsonObject o : assetObjects) {
-                    all.add(GSON.toJson(o));
+        // 只导出 GUI 时，已有配方和资产文件必须保持原样。
+        if (!guisOnly) {
+            switch (layout) {
+                case DUAL -> {
+                    List<String> all = new ArrayList<>(recipeLines.size() + assetObjects.size());
+                    for (JsonObject o : assetObjects) {
+                        all.add(GSON.toJson(o));
+                    }
+                    all.addAll(recipeLines);
+                    recipeBytes = writeAtomic(recipesFile, all);
                 }
-                all.addAll(recipeLines);
-                recipeBytes = writeAtomic(recipesFile, all);
-            }
-            case SIDECAR -> {
-                assetsFile = dir.resolve(namespace + "_recipe_assets.json");
-                List<String> assetLines = new ArrayList<>(assetObjects.size());
-                for (JsonObject o : assetObjects) {
-                    assetLines.add(GSON.toJson(o));
+                case SIDECAR -> {
+                    assetsFile = dir.resolve(namespace + "_recipe_assets.json");
+                    List<String> assetLines = new ArrayList<>(assetObjects.size());
+                    for (JsonObject o : assetObjects) {
+                        assetLines.add(GSON.toJson(o));
+                    }
+                    assetBytes = writeAtomic(assetsFile, assetLines);
+                    recipeBytes = writeAtomic(recipesFile, recipeLines);
                 }
-                assetBytes = writeAtomic(assetsFile, assetLines);
-                recipeBytes = writeAtomic(recipesFile, recipeLines);
-            }
-            default -> recipeBytes = writeAtomic(recipesFile, recipeLines);
-        }
-
-        // GUI 导出不产出配方文件：避免留下 0 字节的 recipes.json
-        if (guisOnly) {
-            try {
-                java.nio.file.Files.deleteIfExists(recipesFile);
-            } catch (Throwable ignored) {
-                // 删不掉就算了
+                default -> recipeBytes = writeAtomic(recipesFile, recipeLines);
             }
         }
 
@@ -284,11 +275,11 @@ public final class RecipeArchiveWriter {
         }
         try {
             writeAtomic(dir.resolve(namespace + "_animated-report.txt"), reportLines);
-        } catch (Throwable ignored) {
-            // 报告写失败不影响导出
+        } catch (IOException e) {
+            warnings.add("animated-report-write-failed:" + e.getMessage());
         }
 
-        return new Result(recipesFile, assetsFile, normalized.size(),
+        return new Result(guisOnly ? null : recipesFile, assetsFile, normalized.size(),
                 layout == Layout.INLINE ? 0 : assetObjects.size(),
                 prepared.merged(), recipeBytes, assetBytes, errors, warnings, prepared.records());
     }
@@ -482,23 +473,11 @@ public final class RecipeArchiveWriter {
     // ---------------------------------------------------------------- 落盘
 
     private static long writeAtomic(Path file, List<String> lines) throws IOException {
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        long bytes = 0;
-        try (BufferedWriter writer = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+        return ExportFiles.writeText(file, writer -> {
             for (String line : lines) {
-                bytes += line.getBytes(StandardCharsets.UTF_8).length + 1;
                 writer.write(line);
                 writer.write('\n');
             }
-            writer.flush();
-        }
-        try {
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-        }
-        return bytes;
+        });
     }
 }
-
