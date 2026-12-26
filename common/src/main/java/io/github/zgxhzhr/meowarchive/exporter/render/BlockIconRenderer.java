@@ -111,6 +111,8 @@ public final class BlockIconRenderer {
                             }
                         });
                     });
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("方块渲染异常: " + state, t);
             done.accept(null);
@@ -139,6 +141,8 @@ public final class BlockIconRenderer {
                         }
                         submitBlockEntity(blockEntity, pose, collector, mc);
                     }, done);
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("方块离屏绘制异常: " + state, t);
             done.accept(null);
@@ -219,6 +223,8 @@ public final class BlockIconRenderer {
         }
         try {
             draw(state, pos, blockEntity, size, size / 2.0F, size / 2.0F, size, yaw, pitch, done);
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("方块面渲染异常: " + state, t);
             done.accept(null);
@@ -249,6 +255,8 @@ public final class BlockIconRenderer {
         try {
             draw(state, pos, blockEntity, size, size / 2.0F, size * 0.75F, size / 2.0F,
                     yaw, 0.0F, done);
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("方块面渲染异常: " + state, t);
             done.accept(null);
