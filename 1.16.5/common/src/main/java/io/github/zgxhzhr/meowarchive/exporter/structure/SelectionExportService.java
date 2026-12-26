@@ -6,13 +6,12 @@ import io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud;
 import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -28,8 +27,6 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class SelectionExportService {
     private static final SelectionExportService INSTANCE = new SelectionExportService();
-    private static final com.google.gson.Gson GSON =
-            new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
     /** 和结构导出同量级的上限，防止误选整个区块群把内存打爆。 */
     private static final long MAX_VOLUME = 6_000_000L;
     /** 选区没有命名空间归属，统一放在这个伪命名空间下。 */
@@ -172,10 +169,10 @@ public final class SelectionExportService {
         phase = Phase.IDLE;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            mc.player.displayClientMessage(new TextComponent(message), false);
+            mc.player.displayClientMessage(new net.minecraft.network.chat.TextComponent(message), false);
             String hint = borderHint(snapshot);
             if (hint != null) {
-                mc.player.displayClientMessage(new TextComponent(hint), false);
+                mc.player.displayClientMessage(new net.minecraft.network.chat.TextComponent(hint), false);
             }
         }
     }
@@ -194,24 +191,12 @@ public final class SelectionExportService {
         for (int face : snapshot.borderFaces) {
             String label;
             switch (face) {
-                case 0:
-                    label = "西";
-                    break;
-                case 1:
-                    label = "东";
-                    break;
-                case 2:
-                    label = "下";
-                    break;
-                case 3:
-                    label = "上";
-                    break;
-                case 4:
-                    label = "北";
-                    break;
-                default:
-                    label = "南";
-                    break;
+                case 0: label = "西"; break;
+                case 1: label = "东"; break;
+                case 2: label = "下"; break;
+                case 3: label = "上"; break;
+                case 4: label = "北"; break;
+                default: label = "南"; break;
             }
             if (faces.indexOf(label) < 0) {
                 faces.append(faces.length() == 0 ? "" : "/").append(label);
@@ -228,26 +213,20 @@ public final class SelectionExportService {
                 + "），机器外观可能不完整——需要的话把选区向" + faces + "各扩一格再导一次";
     }
 
-
     /** 写最终 jsonl：每个多方块结构独立一个文件，和物品/方块产物同级，kind 用 machine 区分。 */
-    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) {
-        try {
-            Path file = output.resolve(PREFIX + name + ".jsonl");
-            Files.createDirectories(file.getParent());
-            com.google.gson.JsonObject line = new com.google.gson.JsonObject();
-            line.addProperty("name", name);
-            line.addProperty("Englishname", name);
-            line.addProperty("registerName", snapshot.id.toString());
-            line.addProperty("kind", "machine");
-            line.addProperty("kindName", "多方块机器");
-            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
-            line.add("structure", result.json);
-            try (java.io.BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                GSON.toJson(line, writer);
-                writer.write('\n');
-            }
-        } catch (Exception e) {
-            ExporterLog.LOG.warn("多方块结构 jsonl 写入失败 {}: {}", name, e.toString());
+    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) throws IOException {
+        com.google.gson.JsonObject line = new com.google.gson.JsonObject();
+        line.addProperty("name", name);
+        line.addProperty("Englishname", name);
+        line.addProperty("registerName", snapshot.id.toString());
+        line.addProperty("kind", "machine");
+        line.addProperty("kindName", "多方块机器");
+        line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
+        line.add("structure", result.json);
+        Path file = output.resolve(PREFIX + name + ".jsonl");
+        try (StructureSummary summary = new StructureSummary(file)) {
+            summary.append(line);
+            summary.commit();
         }
     }
 
@@ -258,7 +237,7 @@ public final class SelectionExportService {
         ExporterLog.LOG.warn(text);
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            mc.player.displayClientMessage(new TextComponent(text), false);
+            mc.player.displayClientMessage(new net.minecraft.network.chat.TextComponent(text), false);
         }
     }
 

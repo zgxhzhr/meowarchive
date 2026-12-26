@@ -52,7 +52,7 @@ public final class FluidIconRenderer {
                 if (resource == null) {
                     continue;
                 }
-                try (InputStream in = resource.getInputStream()) {
+                try (Resource opened = resource; InputStream in = opened.getInputStream()) {
                     source = ImageIO.read(in);
                 }
                 if (source != null) {
@@ -62,7 +62,7 @@ public final class FluidIconRenderer {
             if (source == null) {
                 return null;
             }
-            BufferedImage scaled = ImageUtil.fit(firstFrame(source), size);
+            BufferedImage scaled = size > 0 ? ImageUtil.fit(firstFrame(source), size) : firstFrame(source);
             return tint == -1 ? scaled : applyTint(scaled, tint);
         } catch (Throwable t) {
             return null;

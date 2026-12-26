@@ -78,6 +78,7 @@ public final class WorldCapture {
     private static final ResourceKey<Level> END = Level.END;
 
     /** 每个群系第一次被扫到时的位置；同一次运行里复用，不重复扫描。 */
+    private static java.lang.ref.WeakReference<MinecraftServer> scannedServer = new java.lang.ref.WeakReference<>(null);
     private static final Map<ResourceLocation, Spot> SPOTS = new HashMap<>();
     /** 已扫描过的采样维度。 */
     private static final Set<ResourceLocation> SCANNED = new HashSet<>();
@@ -265,6 +266,12 @@ public final class WorldCapture {
 
     /** 找群系位置：先扫三个原版采样维度，再扫所有模组维度自己的群系源。 */
     private static Spot spotFor(MinecraftServer server, ResourceLocation biome) {
+        if (scannedServer.get() != server) {
+            SPOTS.clear();
+            SCANNED.clear();
+            WIDE_SCANNED.clear();
+            scannedServer = new java.lang.ref.WeakReference<>(server);
+        }
         Spot known = SPOTS.get(biome);
         if (known != null) {
             return known;
@@ -454,7 +461,7 @@ public final class WorldCapture {
         StructureData data = new StructureData(id, span, height, span);
         StructureCapture.readRegion(level, new BlockPos(blockX, minY, blockZ), span, height, span,
                 data, new ArrayList<>());
-        return StructureCapture.compact(data);
+        return StructureVolume.compact(data);
     }
 
     /** 只有元数据、没有地形时的占位数据（1×1×1 空体素，预览页只显示信息卡）。 */

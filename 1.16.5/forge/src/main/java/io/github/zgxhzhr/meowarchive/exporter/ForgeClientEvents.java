@@ -32,8 +32,6 @@ public final class ForgeClientEvents {
         // 虚空实体拍照后端：安装后实体图标导出走游戏内完整渲染
         io.github.zgxhzhr.meowarchive.exporter.render.EntityCapture
                 .install(io.github.zgxhzhr.meowarchive.exporter.render.VoidEntityCapture.INSTANCE);
-        MinecraftForge.EVENT_BUS.register(
-                new io.github.zgxhzhr.meowarchive.exporter.render.VoidCaptureEvents());
     }
 
     private static void clientSetup(FMLClientSetupEvent event) {
