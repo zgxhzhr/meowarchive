@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.client.ClientPlatform;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportFiles;
 import io.github.zgxhzhr.meowarchive.exporter.world.VoidDimension;
 import net.minecraftforge.common.DimensionManager;
 import io.github.zgxhzhr.meowarchive.exporter.world.VoidTeleporter;
@@ -712,7 +713,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             json.addProperty("next", slot);
             Path path = ClientPlatform.configDir().resolve(POSITION_FILE);
             Files.createDirectories(path.getParent());
-            Files.write(path, GSON.toJson(json).getBytes(StandardCharsets.UTF_8));
+            ExportFiles.writeText(path, writer -> GSON.toJson(json, writer));
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] write position counter failed: {}", t.toString());
         }
@@ -1539,7 +1540,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             json.addProperty("ts", System.currentTimeMillis());
             Path path = sessionPath();
             Files.createDirectories(path.getParent());
-            Files.write(path, GSON.toJson(json).getBytes(StandardCharsets.UTF_8));
+            ExportFiles.writeText(path, writer -> GSON.toJson(json, writer));
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] write session marker failed: {}", t.toString());
         }
@@ -1594,7 +1595,7 @@ public final class VoidEntityCapture implements EntityCapture.Backend {
             array.add(new com.google.gson.JsonPrimitive(entityType));
             Path path = quarantinePath();
             Files.createDirectories(path.getParent());
-            Files.write(path, GSON.toJson(array).getBytes(StandardCharsets.UTF_8));
+            ExportFiles.writeText(path, writer -> GSON.toJson(array, writer));
         } catch (Throwable t) {
             ExporterLog.LOG.warn("[VoidCap] write quarantine failed: {}", t.toString());
         }

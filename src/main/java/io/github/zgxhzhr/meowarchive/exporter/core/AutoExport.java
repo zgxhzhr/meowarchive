@@ -180,6 +180,9 @@ public final class AutoExport {
         }
         if (!finished && !ExportService.get().isRunning()
                 && !StructureExportService.get().isRunning()) {
+            if (structureIndex > 0 && StructureExportService.get().lastFailed()) {
+                structureFailed = true;
+            }
             if (structureIndex < structureTasks.size()) {
                 // 图标导出跑完接着导结构/群系/维度，一个命名空间一个任务
                 String[] task = structureTasks.get(structureIndex++);
@@ -271,6 +274,10 @@ public final class AutoExport {
             ExporterLog.LOG.warn("自动导出超时（{} 秒），取消导出", timeoutSeconds);
             try {
                 ExportService.get().cancel();
+            } catch (Throwable ignored) {
+            }
+            try {
+                StructureExportService.get().cancel();
             } catch (Throwable ignored) {
             }
             markFinished(EXIT_TIMEOUT);

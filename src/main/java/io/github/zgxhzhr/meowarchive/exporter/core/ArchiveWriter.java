@@ -8,16 +8,12 @@ import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.item.ItemBlock;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.TreeSet;
 
 /**
  * 按命名空间分目录输出导出 JSON：&lt;ns&gt;/&lt;ns&gt;_items.json、&lt;ns&gt;/&lt;ns&gt;_entities.json、
@@ -31,121 +27,39 @@ public final class ArchiveWriter {
 
     public static void write(Path root, List<Target> targets, boolean includeIcons, String neutralAs)
             throws IOException {
-        Map<String, List<Target>> items = new LinkedHashMap<>();
-        Map<String, List<Target>> entities = new LinkedHashMap<>();
-        Map<String, List<Target>> effects = new LinkedHashMap<>();
-        Map<String, List<Target>> fluids = new LinkedHashMap<>();
+        Map<Path, List<Target>> groups = new LinkedHashMap<>();
         for (Target target : targets) {
-            if (target.kind == Target.Kind.ITEM) {
-                group(items, target.namespace()).add(target);
-            } else if (target.kind == Target.Kind.ENTITY) {
-                group(entities, target.namespace()).add(target);
-            } else if (target.kind == Target.Kind.EFFECT) {
-                group(effects, target.namespace()).add(target);
-            } else if (target.kind == Target.Kind.FLUID) {
-                group(fluids, target.namespace()).add(target);
-            }
+            String ns = target.namespace();
+            Path file = root.resolve(ns).resolve(ns + "_" + target.kind.key + ".json");
+            groups.computeIfAbsent(file, ignored -> new ArrayList<>()).add(target);
         }
-        for (Map.Entry<String, List<Target>> entry : items.entrySet()) {
-            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_items.json"),
-                    itemLines(entry.getValue(), includeIcons));
+        for (Map.Entry<Path, List<Target>> group : groups.entrySet()) {
+            List<Target> entries = group.getValue();
+            entries.sort(Comparator.comparing(Target::registerName)
+                    .thenComparingInt(t -> t.stack == null ? 0 : t.stack.getItemDamage()));
+            // 保留老版本的效果数组，其余按行写入，避免同时保留所有图标的 Base64。
+            boolean array = entries.get(0).kind == Target.Kind.EFFECT;
+            ExportFiles.writeText(group.getKey(), writer -> {
+                if (array) writer.write("[\n");
+                for (int i = 0; i < entries.size(); i++) {
+                    if (array && i != 0) writer.write(",\n");
+                    JsonObject entry = entryJson(entries.get(i), includeIcons, neutralAs);
+                    io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(entry);
+                    GSON.toJson(entry, writer);
+                    if (!array) writer.write('\n');
+                }
+                if (array) writer.write("\n]");
+            });
         }
-        for (Map.Entry<String, List<Target>> entry : entities.entrySet()) {
-            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_entities.json"),
-                    entityLines(entry.getValue(), includeIcons));
-        }
-        for (Map.Entry<String, List<Target>> entry : effects.entrySet()) {
-            writeJsonArray(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"),
-                    effectLines(entry.getValue(), includeIcons, neutralAs));
-        }
-        for (Map.Entry<String, List<Target>> entry : fluids.entrySet()) {
-            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_fluids.json"),
-                    fluidLines(entry.getValue(), includeIcons));
-        }
-        // 合并文件：物品 → 实体 → 效果依次排列，每条补 kind 字段
-//         // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
-//         if (!ExporterConfig.get().writeAllJson) {
-//             return;
-//         }
-//         TreeSet<String> namespaces = new TreeSet<>();
-//         namespaces.addAll(items.keySet());
-//         namespaces.addAll(entities.keySet());
-//         namespaces.addAll(effects.keySet());
-//         for (String ns : namespaces) {
-//             List<JsonObject> lines = new ArrayList<>();
-//             appendMerged(lines, items.get(ns), includeIcons, neutralAs);
-//             appendMerged(lines, entities.get(ns), includeIcons, neutralAs);
-//             appendMerged(lines, effects.get(ns), includeIcons, neutralAs);
-//             writeJsonl(root.resolve(ns).resolve(ns + "_all.json"), lines);
-//         }
     }
 
-    private static List<Target> group(Map<String, List<Target>> map, String ns) {
-        List<Target> list = map.get(ns);
-        if (list == null) {
-            list = new ArrayList<>();
-            map.put(ns, list);
-        }
-        return list;
-    }
-
-    private static List<JsonObject> itemLines(List<Target> targets, boolean includeIcons) {
-        List<JsonObject> lines = new ArrayList<>();
-        for (Target t : sorted(targets)) {
-            lines.add(itemJson(t, includeIcons));
-        }
-        return lines;
-    }
-
-    private static List<JsonObject> entityLines(List<Target> targets, boolean includeIcons) {
-        List<JsonObject> lines = new ArrayList<>();
-        for (Target t : sorted(targets)) {
-            lines.add(entityJson(t, includeIcons));
-        }
-        return lines;
-    }
-
-    private static List<JsonObject> effectLines(List<Target> targets, boolean includeIcons, String neutralAs) {
-        List<JsonObject> lines = new ArrayList<>();
-        for (Target t : sorted(targets)) {
-            lines.add(effectJson(t, includeIcons, neutralAs));
-        }
-        return lines;
-    }
-
-    private static List<JsonObject> fluidLines(List<Target> targets, boolean includeIcons) {
-        List<JsonObject> lines = new ArrayList<>();
-        for (Target t : sorted(targets)) {
-            lines.add(fluidJson(t, includeIcons));
-        }
-        return lines;
-    }
-
-    private static List<Target> sorted(List<Target> targets) {
-        List<Target> copy = new ArrayList<>(targets);
-        copy.sort(Comparator.comparing((Target t) -> t.registerName())
-                .thenComparingInt(t -> t.stack == null ? 0 : t.stack.getItemDamage()));
-        return copy;
-    }
-
-    private static void appendMerged(List<JsonObject> lines, List<Target> targets,
-                                     boolean includeIcons, String neutralAs) {
-        if (targets == null) {
-            return;
-        }
-        for (Target t : sorted(targets)) {
-            JsonObject o;
-            if (t.kind == Target.Kind.ITEM) {
-                o = itemJson(t, includeIcons);
-            } else if (t.kind == Target.Kind.ENTITY) {
-                o = entityJson(t, includeIcons);
-            } else if (t.kind == Target.Kind.FLUID) {
-                o = fluidJson(t, includeIcons);
-            } else {
-                o = effectJson(t, includeIcons, neutralAs);
-            }
-            o.addProperty("kind", t.kind.name().toLowerCase(Locale.ROOT));
-            lines.add(o);
+    private static JsonObject entryJson(Target t, boolean icons, String neutralAs) {
+        switch (t.kind) {
+            case ITEM: return itemJson(t, icons);
+            case ENTITY: return entityJson(t, icons);
+            case EFFECT: return effectJson(t, icons, neutralAs);
+            case FLUID: return fluidJson(t, icons);
+            default: throw new IllegalArgumentException(t.kind.name());
         }
     }
 
@@ -226,17 +140,18 @@ public final class ArchiveWriter {
         o.addProperty("mod", t.namespace());
         o.addProperty("registerName", t.registerName());
         o.addProperty("color", t.fluidColor);
-        o.addProperty("bucket", bucketName(t));
+        o.addProperty("bucket", bucketId(t));
         o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
         o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
-        o.addProperty("Icon", itemIcon(t, 128, includeIcons));
+        o.addProperty("Icon", fluidIcon(t, 128, includeIcons));
         o.addProperty("IconSmall", fluidIcon(t, 32, includeIcons));
         o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
         o.addProperty("iconMode", "nearest");
         return o;
     }
 
-    private static String bucketName(Target t) {
+    /** 桶物品的注册名；没有桶时为空串。 */
+    private static String bucketId(Target t) {
         if (t.bucket == null || t.bucket.getItem() == null) {
             return "";
         }
@@ -249,7 +164,32 @@ public final class ArchiveWriter {
         }
     }
 
-    /** 流体主图标：动画流体的 GIF 优先，其余维持 PNG。 */
+    /** 优先中文名，缺失时回退英文名，避免只有 en_us 的模组导出空 name。 */
+    private static String displayName(Target t) {
+        return t.nameZh.isEmpty() ? t.nameEn : t.nameZh;
+    }
+
+    /** 物品图标：动画物品优先输出动图裸 base64，其余维持 PNG。 */
+    private static String itemIcon(Target t, int size, boolean includeIcons) {
+        if (!includeIcons) {
+            return "";
+        }
+        byte[] animated = t.animatedGifs.get(size);
+        if (animated != null) {
+            return ImageUtil.base64Animated(animated);
+        }
+        return base64(t, size, true);
+    }
+
+    private static String base64(Target t, int size, boolean includeIcons) {
+        if (!includeIcons) {
+            return "";
+        }
+        java.awt.image.BufferedImage image = t.icons.get(size);
+        return image == null ? "" : ImageUtil.base64(image);
+    }
+
+    /** 流体主图标：动画流体的动图优先，其余维持 PNG。 */
     private static String fluidIcon(Target t, int size, boolean includeIcons) {
         return itemIcon(t, size, includeIcons);
     }
@@ -270,53 +210,5 @@ public final class ArchiveWriter {
     private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
         String still = stillBase64(t, size, includeIcons);
         return still.isEmpty() ? fluidIcon(t, size, includeIcons) : still;
-    }
-
-    /** 优先中文名，缺失时回退英文名，避免只有 en_us 的模组导出空 name。 */
-    private static String displayName(Target t) {
-        return t.nameZh.isEmpty() ? t.nameEn : t.nameZh;
-    }
-
-    /** 物品图标：动画物品优先输出动图裸 base64，其余维持 PNG。 */
-    private static String itemIcon(Target t, int size, boolean includeIcons) {
-        if (!includeIcons) {
-            return "";
-        }
-        byte[] animated = t.animatedGifs.get(size);
-        if (animated != null) {
-            return ImageUtil.base64Animated(animated);
-        }
-        java.awt.image.BufferedImage image = t.icons.get(size);
-        return image == null ? "" : ImageUtil.base64(image);
-    }
-
-    private static String base64(Target t, int size, boolean includeIcons) {
-        if (!includeIcons) {
-            return "";
-        }
-        java.awt.image.BufferedImage image = t.icons.get(size);
-        return image == null ? "" : ImageUtil.base64(image);
-    }
-
-    private static void writeJsonl(Path file, List<JsonObject> lines) throws IOException {
-        Files.createDirectories(file.getParent());
-        StringBuilder sb = new StringBuilder();
-        for (JsonObject line : lines) {
-            io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(line);
-            sb.append(GSON.toJson(line)).append('\n');
-        }
-        Files.write(file, sb.toString().getBytes(StandardCharsets.UTF_8));
-    }
-
-    /** 写成缩进良好的 JSON 数组，效果列表整份读取更方便。 */
-    private static void writeJsonArray(Path file, List<JsonObject> entries) throws IOException {
-        Files.createDirectories(file.getParent());
-        JsonArray array = new JsonArray();
-        for (JsonObject entry : entries) {
-            array.add(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(entry));
-        }
-        Files.write(file,
-                new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(array)
-                        .getBytes(StandardCharsets.UTF_8));
     }
 }

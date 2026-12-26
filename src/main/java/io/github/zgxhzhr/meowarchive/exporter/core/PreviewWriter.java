@@ -11,7 +11,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -76,12 +75,18 @@ public final class PreviewWriter {
                 }
             });
             Path dir = root.resolve(ns);
-            Files.createDirectories(dir);
-            Files.write(dir.resolve("preview.html"), html(ns, list).getBytes(StandardCharsets.UTF_8));
+            ExportFiles.writeText(dir.resolve("preview.html"), writer -> {
+                String page = template(ns, list);
+                int split = page.indexOf("__CARDS__");
+                if (split < 0) throw new IOException("预览模板缺少 __CARDS__ 占位符");
+                writer.write(page, 0, split);
+                for (Target target : list) writer.write(card(target));
+                writer.write(page.substring(split + "__CARDS__".length()));
+            });
         }
     }
 
-    private static String html(String ns, List<Target> targets) {
+    private static String template(String ns, List<Target> targets) {
         int items = 0;
         int blocks = 0;
         int entities = 0;
@@ -90,7 +95,6 @@ public final class PreviewWriter {
         int withIcon = 0;
         int suspects = 0;
         List<String> noVisual = new ArrayList<>();
-        StringBuilder cards = new StringBuilder();
         for (Target t : targets) {
             if (t.kind == Target.Kind.ITEM) {
                 items++;
@@ -110,13 +114,12 @@ public final class PreviewWriter {
             } else {
                 effects++;
             }
-            if (t.icons.containsKey(128) || t.icons.containsKey(32)) {
+            if (!t.icons.isEmpty() || !t.animatedGifs.isEmpty()) {
                 withIcon++;
             }
             if (t.suspect) {
                 suspects++;
             }
-            cards.append(card(t));
         }
         StringBuilder noVisualLine = new StringBuilder();
         if (noVisual.isEmpty()) {
@@ -141,8 +144,7 @@ public final class PreviewWriter {
                 .replace("__WITHICON__", String.valueOf(withIcon))
                 .replace("__SUSPECTS__", String.valueOf(suspects))
                 .replace("__NOVISUAL__", esc(noVisualLine.toString()))
-                .replace("__FIELDS__", FIELDS)
-                .replace("__CARDS__", cards.toString());
+                .replace("__FIELDS__", FIELDS);
     }
 
     private static String card(Target t) {
@@ -159,8 +161,8 @@ public final class PreviewWriter {
         String thumb = "<div class=\"thumbs\">"
                 + (img == null
                         ? "<div class=\"noicon\">无图标</div>"
-                        : "<img src=\"data:image/" + img.mime() + ";base64," + img.base64() + "\" alt=\"\">")
-                + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
+                        : "<img src=\"data:image/" + img.mime + ";base64," + img.base64 + "\" alt=\"\">")
+                + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime + ";base64," + small.base64 + "\" alt=\"\">")
                 + "</div>";
         String meta = meta(t);
         String regName = t.kind == Target.Kind.ITEM ? giveName(t.stack) : t.registerName();
@@ -202,17 +204,20 @@ public final class PreviewWriter {
                     t.renderer.isEmpty() ? "" : " · 渲染器 " + t.renderer);
         }
         if (t.kind == Target.Kind.FLUID) {
+            String bucket = t.bucket == null || t.bucket.getItem() == null ? ""
+                    : " · 容器 " + bucketId(t);
             return String.format("Fluid · %s · %s%s", t.registerName(),
-                    t.fluidColor < 0 ? "颜色未知"
-                            : String.format("颜色 #%06X", t.fluidColor & 0xFFFFFF),
-                    t.bucket == null || t.bucket.getItem() == null ? ""
-                            : " · 容器 " + bucketId(t));
+                    t.fluidColor < 0 ? "颜色未知" : String.format("颜色 #%06X", t.fluidColor & 0xFFFFFF),
+                    bucket);
         }
         return String.format("Effect · %s · %s%s", t.registerName(),
                 t.effectCategory, t.instant ? " · 瞬间" : "");
     }
 
     private static String bucketId(Target t) {
+        if (t.bucket == null || t.bucket.getItem() == null) {
+            return "";
+        }
         try {
             net.minecraft.util.ResourceLocation id =
                     net.minecraft.item.Item.itemRegistry.getNameForObject(t.bucket.getItem());
@@ -255,7 +260,7 @@ public final class PreviewWriter {
             }
         } else if (t.kind == Target.Kind.FLUID) {
             o.addProperty("color", t.fluidColor);
-            o.addProperty("bucket", t.bucket == null || t.bucket.getItem() == null ? "" : bucketId(t));
+            o.addProperty("bucket", bucketId(t));
             o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
             o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
             o.addProperty("Icon", folded(t, 128));
@@ -379,7 +384,6 @@ public final class PreviewWriter {
         return image == null ? null : new Icon("png", ImageUtil.base64(image));
     }
 
-    /** 动图 / PNG 内嵌信息（Java 8 无 record，用普通静态类）。 */
     /** 小图标：流体用单面静止动图（退回平面 PNG / 主图标），其余用 32px 主图标。 */
     private static Icon smallIcon(Target t) {
         if (t.kind == Target.Kind.FLUID) {
@@ -400,20 +404,12 @@ public final class PreviewWriter {
         return image == null ? null : new Icon("png", ImageUtil.base64(image));
     }
     private static final class Icon {
-        private final String mime;
-        private final String base64;
+        final String mime;
+        final String base64;
 
         Icon(String mime, String base64) {
             this.mime = mime;
             this.base64 = base64;
-        }
-
-        String mime() {
-            return mime;
-        }
-
-        String base64() {
-            return base64;
         }
     }
 
