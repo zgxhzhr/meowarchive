@@ -274,7 +274,13 @@ public final class StructureExportService {
                 if (type != Job.STRUCTURE || (whole && listed.isEmpty())) {
                     return new Listing(listed, java.util.Collections.emptyList());
                 }
-                List<InjectedParts.Injection> found = InjectedParts.scan(server, ns);
+                List<InjectedParts.Injection> found;
+                try {
+                    found = InjectedParts.scan(server, ns);
+                } catch (Throwable t) {
+                    ExporterLog.LOG.warn("{}追加部件扫描失败，跳过：{}", ns, t.toString());
+                    found = java.util.Collections.emptyList();
+                }
                 for (InjectedParts.Injection injection : found) {
                     ExporterLog.LOG.info("追加部件：{} +{} {}", injection.pool(),
                             injection.count(), injection.template());
@@ -399,6 +405,23 @@ public final class StructureExportService {
                         : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
                                 + " · " + snapshot.nonAirCount + " 方块"});
         doneCount++;
+        advance();
+    }
+
+    /** 单个结构烘焙失败只跳过这一条，记录失败并继续后面的结构，不终止整批导出。 */
+    private void failBuild(Throwable t) {
+        ResourceLocation failed = index < ids.size() ? ids.get(index) : null;
+        String label = failed == null ? current : failed.toString();
+        failures.add(label + "：" + rootMessage(t));
+        ExporterLog.LOG.warn("{}构建失败 {}: {}", job.label, label, rootMessage(t), t);
+        if (job == Job.STRUCTURE && failed != null && summary != null) {
+            try {
+                summary.append(summaryLine(failed, "", new JsonObject()));
+            } catch (Throwable e) {
+                ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, failed, e.toString());
+            }
+        }
+        data = null;
         advance();
     }
 
@@ -588,9 +611,8 @@ public final class StructureExportService {
             try {
                 tickBuild();
             } catch (Throwable t) {
-                ExporterLog.LOG.error("结构导出异常", t);
-                finish("结构导出失败：" + t.getMessage());
-                return;
+                ExporterLog.LOG.error("{}构建失败 {}: {}", job.label, current, t.toString(), t);
+                failBuild(t);
             }
             if (!running) {
                 return;
