@@ -264,6 +264,16 @@ public final class RecipeBatchExport {
         try {
             RecipeArchiveWriter.Result written = RecipeArchiveWriter.write(
                     s.root, s.namespace, s.records, s.assets, Layout.INLINE);
+            if (!written.ok()) {
+                ExporterLog.LOG.warn("配方导出遇到 {} 个问题，首个问题为 {}", written.errors().size(), written.errors().getFirst());
+            }
+            if (!written.warnings().isEmpty()) {
+                ExporterLog.LOG.warn("配方导出警告 {} 条，首条为 {}", written.warnings().size(), written.warnings().getFirst());
+            }
+            String issues = written.ok() ? "" : "，数据或写入错误 " + written.errors().size() + " 个，详见日志";
+            if (written.recipesFile() == null) {
+                return "配方底图导出结束" + issues;
+            }
             Path preview = RecipePreviewWriter.write(
                     s.root, s.namespace, written.records(), s.assets, Layout.INLINE);
             int skipped = 0;
@@ -273,7 +283,7 @@ public final class RecipeBatchExport {
             }
             String msg = "配方导出完成：%d 条（跳过 %d，失败 %d），%d 字节，预览 %s"
                     .formatted(written.recipeCount(), skipped, s.failed,
-                            written.totalBytes(), preview.getFileName());
+                            written.totalBytes(), preview.getFileName()) + issues;
             ExporterLog.LOG.info(msg);
             return msg;
         } catch (Exception e) {
