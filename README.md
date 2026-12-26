@@ -24,7 +24,7 @@ Mozilla Public License 2.0（MPL-2.0）。
 
 ## 使用
 
-1. 把 jar 放进 `mods/`。Fabric 端需要 Fabric API，Forge 端无需额外前置。
+1. 把 jar 放进 `mods/`。Fabric 端需要 Fabric API（此版本的模组 ID 为 `fabric`），Forge 端无需额外前置。
 2. 进入一个世界。
 3. 输入 `/meowarchive` 或手持喵呜机右键打开导出器。
 4. 左侧点选命名空间；右侧选择模式、类型、尺寸。
@@ -90,7 +90,7 @@ meowarchive-export/
   "iconBrightness": 1.0,
   "autoConfirm": true,
   "exitWhenDone": false,
-  "requiredMods": ["fabric-api"],
+  "requiredMods": ["fabric"],
   "loader": "fabric",
   "minMemoryMb": 1024,
   "timeoutSeconds": 0,
@@ -144,7 +144,7 @@ meowarchive-export/
 
 退出码：`0` 成功，`1` 导出失败，`2` 进世界失败，`3` 超时，`4` 预检失败。仅当 `exitWhenDone` 为 `true` 时关闭客户端；预检失败但未开启退出时，只停用自动导出并保留客户端。
 
-启动前预检会检查 Java 版本、加载器、必需前置模组、最大堆和输出目录，结果写入 `events.jsonl` 的 `preflight` / `preflight_failed` 事件。`requiredMods`、`loader`、`minMemoryMb` 也可用系统属性 `-Dmeowarchive.requiredMods=fabric-api,forge`、`-Dmeowarchive.loader=fabric`、`-Dmeowarchive.minMemoryMb=2048` 覆盖。
+启动前预检会检查 Java 版本、加载器、必需前置模组、最大堆和输出目录，结果写入 `events.jsonl` 的 `preflight` / `preflight_failed` 事件。`requiredMods`、`loader`、`minMemoryMb` 也可用系统属性 `-Dmeowarchive.requiredMods=fabric`、`-Dmeowarchive.loader=fabric`、`-Dmeowarchive.minMemoryMb=2048` 覆盖。
 
 虚空拍照相关配置在 `config/meowarchive.json`：`voidCapture`（默认 `true`）控制是否启用真实实体拍照，关闭后实体全部走离屏渲染；`voidCaptureQuality`（默认 `false`）为 `false` 时固定机位（速度优先），为 `true` 时每次拍照换槽位并逐 tick 清理（质量优先）。拍照期间会锁定第一人称、FOV、动态 FOV、视角摇晃并释放鼠标，导出结束自动还原。
 

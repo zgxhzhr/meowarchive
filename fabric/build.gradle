@@ -25,6 +25,8 @@ jar {
         exclude 'META-INF/*.DSA'
         exclude 'META-INF/*.RSA'
         exclude 'META-INF/maven/**'
+        // Java 8 只使用 XZ 的基础实现，平铺依赖时跳过多版本 JAR 的覆盖类。
+        exclude 'META-INF/versions/**'
     }
 }
 
