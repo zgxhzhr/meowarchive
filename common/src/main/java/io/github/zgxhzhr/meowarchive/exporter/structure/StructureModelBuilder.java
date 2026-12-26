@@ -111,6 +111,7 @@ public final class StructureModelBuilder {
         private final List<List<Quad>> stateQuads = new ArrayList<>();
         private final List<Quad> extraQuads = new ArrayList<>();
         private final List<Quad> entityQuads = new ArrayList<>();
+        private final Map<StructureData.EntitySnap, JsonArray> entityBounds = new java.util.IdentityHashMap<>();
         private final java.util.Set<Integer> hiddenCells = new java.util.HashSet<>();
         private final FluidState[] fluids;
         private final JsonArray statesJson = new JsonArray();
@@ -152,7 +153,7 @@ public final class StructureModelBuilder {
                 if (worldOrigin != null) {
                     captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
                 }
-                appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads);
+                appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads, entityBounds);
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("结构模型初始化失败: {}", t.toString());
                 done.accept(null);
@@ -479,6 +480,8 @@ public final class StructureModelBuilder {
                 pos.add(round((float) snap.y));
                 pos.add(round((float) snap.z));
                 entity.add("pos", pos);
+                // 空数组表示未录到模型，旧版没有 box 字段。
+                entity.add("box", entityBounds.getOrDefault(snap, new JsonArray()));
                 entity.addProperty("nbt", snap.nbt);
                 entities.add(entity);
             }
@@ -501,7 +504,8 @@ public final class StructureModelBuilder {
      * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
      */
     private static void appendLiveEntityModels(StructureData data, BlockPos origin, StructureAtlas atlas,
-                                               List<Quad> decorations, List<Quad> out) {
+                                               List<Quad> decorations, List<Quad> out,
+                                               java.util.Map<StructureData.EntitySnap, JsonArray> bounds) {
         if (data.entities.isEmpty()) {
             return;
         }
@@ -576,8 +580,22 @@ public final class StructureModelBuilder {
                     ? decorations : out;
             List<TextureAtlasSprite> preferred = entity instanceof net.minecraft.world.entity.decoration.painting.Painting painting
                     ? StructureSprites.paintingSprites(painting) : List.of();
+            int before = target.size();
             if (StructureMesh.appendCaptured(target, quads, atlas,
                     (float) snap.x, (float) snap.y, (float) snap.z, preferred)) {
+                float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE,
+                        -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
+                for (int q = before; q < target.size(); q++) {
+                    Quad added = target.get(q);
+                    for (int k = 0; k < 12; k++) {
+                        int axis = k % 3;
+                        box[axis] = Math.min(box[axis], added.xyz[k]);
+                        box[axis + 3] = Math.max(box[axis + 3], added.xyz[k]);
+                    }
+                }
+                JsonArray limits = new JsonArray();
+                for (float value : box) limits.add(round(value));
+                bounds.put(snap, limits);
                 rendered++;
             } else {
                 failed++;
