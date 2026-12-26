@@ -142,13 +142,16 @@ public final class AutoExport {
             }
             request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
             request.itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
-            String error;
-            if (datapack != null && !datapack.trim().isEmpty()) {
-                // 数据包导出：按命名空间从配方里提取"物品 + NBT"虚拟物品
-                error = DatapackItemExport.start(datapack);
-            } else {
-                error = ExportService.get().start(request);
+            if (!datapack.trim().isEmpty()) {
+                // 显式 datapack 仍表示只导数据包，沿用 job 指定的尺寸和渲染方式。
+                request.namespaces.clear();
+                request.kinds.clear();
+                request.kinds.add(Target.Kind.ITEM);
+                request.datapackNamespaces.add(datapack);
+            } else if (request.kinds.contains(Target.Kind.ITEM)) {
+                request.datapackNamespaces.add(namespace);
             }
+            String error = ExportService.get().start(request);
             if (error != null) {
                 ExporterLog.LOG.error("自动导出启动失败: {}", error);
                 JsonObject detail = new JsonObject();
@@ -175,6 +178,9 @@ public final class AutoExport {
         if (!finished && !ExportService.get().isRunning()
                 && !io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
                         .isRunning()) {
+            if (structureIndex > 0 && io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().lastFailed()) {
+                structureFailed = true;
+            }
             if (structureIndex < structureTasks.size()) {
                 // 图标导出跑完接着导结构/群系/维度，一个命名空间一个任务
                 String[] task = structureTasks.get(structureIndex++);
@@ -211,6 +217,10 @@ public final class AutoExport {
 
     /** 追加一行 events.jsonl。写失败只记日志，绝不影响导出。 */
     static void event(String name, JsonObject detail) {
+        event(ExporterConfig.get().outputPath(), name, detail);
+    }
+
+    static void event(Path dir, String name, JsonObject detail) {
         JsonObject line = new JsonObject();
         line.addProperty("ts", Instant.now().toString());
         line.addProperty("run", RUN_ID);
@@ -222,7 +232,6 @@ public final class AutoExport {
             }
         }
         try {
-            Path dir = ExporterConfig.get().outputPath();
             Files.createDirectories(dir);
             Files.write(dir.resolve(EVENTS_FILE), (GSON.toJson(line) + System.lineSeparator())
                             .getBytes(StandardCharsets.UTF_8),
@@ -271,6 +280,7 @@ public final class AutoExport {
                     timeoutSeconds, started, ExportService.get().isRunning());
             writeTimeoutStatus();
             try {
+                io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().cancel();
                 ExportService.get().cancel();
             } catch (Throwable ignored) {
             }
