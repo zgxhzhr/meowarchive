@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.core;
 
+import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.entity.Entity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.potion.Potion;
@@ -89,6 +90,62 @@ public final class Target {
 
     public static Target fluid(ResourceLocation id, Fluid fluid) {
         return new Target(Kind.FLUID, id, null, null, null, fluid);
+    }
+
+    private static final class StoredIcon {
+        final boolean animated;
+        final BatchIconStore.Bytes bytes;
+
+        StoredIcon(boolean animated, BatchIconStore.Bytes bytes) {
+            this.animated = animated;
+            this.bytes = bytes;
+        }
+    }
+
+    private final Map<Integer, StoredIcon> stored = new LinkedHashMap<>();
+    private int largeColors;
+
+    void rememberPng(int size, BufferedImage image, BatchIconStore.Bytes png) {
+        if (size == 128 && (kind == Kind.ENTITY || kind == Kind.EFFECT)) {
+            largeColors = ImageUtil.colorCount(image);
+        }
+        stored.put(size, new StoredIcon(false, png));
+    }
+
+    void rememberAnimation(int size, BatchIconStore.Bytes bytes) {
+        stored.put(size, new StoredIcon(true, bytes));
+    }
+
+    boolean hasPng(int size) {
+        StoredIcon cached = stored.get(size);
+        return icons.containsKey(size) || cached != null && !cached.animated;
+    }
+
+    boolean hasAnimation(int size) {
+        StoredIcon cached = stored.get(size);
+        return animatedGifs.containsKey(size) || cached != null && cached.animated;
+    }
+
+    byte[] iconBytes(int size) {
+        StoredIcon cached = stored.get(size);
+        if (cached != null) return cached.bytes.read();
+        byte[] animated = animatedGifs.get(size);
+        if (animated != null) return animated;
+        BufferedImage image = icons.get(size);
+        return image == null ? null : ImageUtil.png(image);
+    }
+
+    int largeColorCount() {
+        return icons.containsKey(128) ? ImageUtil.colorCount(icons.get(128)) : largeColors;
+    }
+
+    void forgetStoredIcons() {
+        stored.clear();
+        largeColors = 0;
+    }
+
+    public boolean hasIcon() {
+        return !stored.isEmpty() || !icons.isEmpty() || !animatedGifs.isEmpty();
     }
 
     public String path() {

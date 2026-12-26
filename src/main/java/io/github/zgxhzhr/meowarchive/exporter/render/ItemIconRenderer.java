@@ -44,6 +44,7 @@ public final class ItemIconRenderer {
         OffscreenTarget target = null;
         boolean depthWrites = false;
         boolean lighting = false;
+        boolean matrixPushed = false;
         try {
             // 清掉上一次渲染可能留在共享 Tessellator 里的几何，避免串进本张图标
             RenderUtil.resetTessellator();
@@ -71,9 +72,11 @@ public final class ItemIconRenderer {
             GlStateManager.depthMask(false);
             depthWrites = true;
             GlStateManager.pushMatrix();
+            matrixPushed = true;
             GlStateManager.scale(size / 16.0F, size / 16.0F, 1.0F);
             mc.getRenderItem().renderItemIntoGUI(stack, 0, 0);
             GlStateManager.popMatrix();
+            matrixPushed = false;
             GlStateManager.depthMask(true);
             depthWrites = false;
 
@@ -108,12 +111,17 @@ public final class ItemIconRenderer {
                         stack.getItem(), GL11.glGetError(), dbg);
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
             if (lighting) {
                 RenderHelper.disableStandardItemLighting();
+            }
+            if (matrixPushed) {
+                GlStateManager.popMatrix();
             }
             if (depthWrites) {
                 GlStateManager.depthMask(true);
