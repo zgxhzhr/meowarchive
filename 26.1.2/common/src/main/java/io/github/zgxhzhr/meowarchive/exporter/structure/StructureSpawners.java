@@ -32,7 +32,7 @@ final class StructureSpawners {
             if (!handles(state)) return;
             boolean trial = state.is(Blocks.TRIAL_SPAWNER);
             CompoundTag spawn = tag.getCompound(trial ? "spawn_data" : "SpawnData").orElse(null);
-            if (spawn.isEmpty()) return;
+            if (spawn == null || spawn.isEmpty()) return;
             double speed = trial ? state.getValue(BlockStateProperties.TRIAL_SPAWNER_STATE).spinningMobSpeed() : 1000;
             if (speed < 0) return;
             long delay = trial ? tag.getLong("next_mob_spawns_at").orElse(gameTime) - gameTime : tag.getShort("Delay").orElse((short) 0);

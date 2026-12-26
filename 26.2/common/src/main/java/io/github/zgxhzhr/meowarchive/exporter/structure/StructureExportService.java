@@ -256,7 +256,13 @@ public final class StructureExportService {
                 if (job != Job.STRUCTURE) {
                     return listed;
                 }
-                List<InjectedParts.Injection> found = InjectedParts.scan(server, namespace);
+                List<InjectedParts.Injection> found;
+                try {
+                    found = InjectedParts.scan(server, namespace);
+                } catch (Throwable t) {
+                    ExporterLog.LOG.warn("{}追加部件扫描失败，跳过：{}", namespace, t.toString());
+                    found = List.of();
+                }
                 synchronized (injected) {
                     injected.clear();
                     injected.addAll(found);
@@ -430,6 +436,23 @@ public final class StructureExportService {
     }
 
     /** 结构抓取或展开失败时也占一行汇总，保留名称与注册名，后续字段留空。 */
+    /** 单个结构烘焙失败只跳过这一条，记录失败并继续后面的结构，不终止整批导出。 */
+    private void failBuild(Throwable t) {
+        Identifier failed = index < ids.size() ? ids.get(index) : null;
+        String label = failed == null ? current : failed.toString();
+        failures.add(label + "：" + rootMessage(t));
+        ExporterLog.LOG.warn("{}失败：{}", job.label, label + "：" + rootMessage(t), t);
+        if (job == Job.STRUCTURE && failed != null) {
+            writeFailedSummaryLine(failed);
+        }
+        build = null;
+        buildData = null;
+        data = null;
+        index++;
+        phase = Phase.CAPTURE;
+        progressHint();
+    }
+
     private void writeFailedSummaryLine(Identifier id) {
         try {
             if (summary == null) {
@@ -618,9 +641,8 @@ public final class StructureExportService {
             try {
                 tickBuild();
             } catch (Throwable t) {
-                ExporterLog.LOG.error("结构导出异常", t);
-                finish("结构导出失败：" + t.getMessage());
-                return;
+                ExporterLog.LOG.error("{}构建失败 {}: {}", job.label, current, t.toString(), t);
+                failBuild(t);
             }
             if (!running) {
                 return;
