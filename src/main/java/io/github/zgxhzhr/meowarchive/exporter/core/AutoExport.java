@@ -100,7 +100,7 @@ public final class AutoExport {
             }
             return;
         }
-        if (namespace.isEmpty() && world.isEmpty()) {
+        if (namespace.isEmpty() && world.isEmpty() && structureTasks.isEmpty()) {
             return;
         }
         checkHeartbeat(mc);
@@ -127,9 +127,12 @@ public final class AutoExport {
                 return;
             }
             if (namespace.isEmpty()) {
-                // 只配置了 world 时只负责进世界，不做导出
+                // 只配置了 world（或只配了结构/群系/维度）时先只负责进世界，
+                // 结构任务由下面的收尾分支依次启动，不会被这里提前结束掉
                 started = true;
-                finish(EXIT_OK);
+                if (structureTasks.isEmpty()) {
+                    finish(EXIT_OK);
+                }
                 return;
             }
             started = true;
@@ -173,6 +176,10 @@ public final class AutoExport {
         if (!finished && !ExportService.get().isRunning()
                 && !io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
                         .isRunning()) {
+            if (structureIndex > 0 && io.github.zgxhzhr.meowarchive.exporter.structure
+                    .StructureExportService.get().lastFailed()) {
+                structureFailed = true;
+            }
             if (structureIndex < structureTasks.size()) {
                 // 图标导出跑完接着导结构/群系/维度，一个命名空间一个任务
                 String[] task = structureTasks.get(structureIndex++);
@@ -268,6 +275,10 @@ public final class AutoExport {
             ExporterLog.LOG.warn("自动导出超时（{} 秒），取消导出", timeoutSeconds);
             try {
                 ExportService.get().cancel();
+            } catch (Throwable ignored) {
+            }
+            try {
+                io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().cancel();
             } catch (Throwable ignored) {
             }
             markFinished(EXIT_TIMEOUT);
@@ -492,7 +503,7 @@ public final class AutoExport {
             return;
         }
 
-        if (!namespace.isEmpty() || !world.isEmpty()) {
+        if (!namespace.isEmpty() || !world.isEmpty() || !structureTasks.isEmpty()) {
             runStartedAt = System.currentTimeMillis();
             lastHeartbeatAt = runStartedAt;
             ExporterLog.LOG.info("自动导出已配置：namespace={}, world={}, exit={}, source={}",
