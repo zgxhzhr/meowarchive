@@ -90,7 +90,8 @@ public final class StructureModelBuilder {
         if (worldOrigin != null) {
             captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
         }
-        appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads);
+        java.util.Map<StructureData.EntitySnap, JsonArray> entityBounds = new java.util.IdentityHashMap<>();
+        appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads, entityBounds);
         JsonArray statesJson = new JsonArray();
         for (int si = 0; si < data.states.size(); si++) {
             BlockState state = data.states.get(si);
@@ -267,6 +268,8 @@ public final class StructureModelBuilder {
             pos.add(round((float) snap.y));
             pos.add(round((float) snap.z));
             entity.add("pos", pos);
+            // 空数组表示未录到模型，旧版没有 box 字段。
+            entity.add("box", entityBounds.getOrDefault(snap, new JsonArray()));
             entity.addProperty("nbt", snap.nbt);
             entities.add(entity);
         }
@@ -289,7 +292,8 @@ public final class StructureModelBuilder {
      * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
      */
     private static void appendLiveEntityModels(StructureData data, BlockPos origin, StructureAtlas atlas,
-                                               List<Quad> decorations, List<Quad> entities) {
+                                               List<Quad> decorations, List<Quad> entities,
+                                               java.util.Map<StructureData.EntitySnap, JsonArray> bounds) {
         if (data.entities.isEmpty()) {
             return;
         }
@@ -361,8 +365,22 @@ public final class StructureModelBuilder {
             List<Quad> out = entity instanceof Painting ? decorations : entities;
             List<TextureAtlasSprite> preferred = entity instanceof Painting painting
                     ? StructureSprites.paintingSprites(painting) : List.of();
+            int before = out.size();
             if (StructureMesh.appendCaptured(out, quads, atlas,
                     (float) snap.x, (float) snap.y, (float) snap.z, preferred)) {
+                float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE,
+                        -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
+                for (int q = before; q < out.size(); q++) {
+                    Quad added = out.get(q);
+                    for (int k = 0; k < 12; k++) {
+                        int axis = k % 3;
+                        box[axis] = Math.min(box[axis], added.xyz[k]);
+                        box[axis + 3] = Math.max(box[axis + 3], added.xyz[k]);
+                    }
+                }
+                JsonArray limits = new JsonArray();
+                for (float value : box) limits.add(round(value));
+                bounds.put(snap, limits);
                 rendered++;
             } else {
                 failed++;
