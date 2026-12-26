@@ -59,6 +59,10 @@ final class OrderedBufferSource extends MultiBufferSource.BufferSource {
         lastState = Optional.empty();
     }
 
+    void close() {
+        builders.clear();
+    }
+
     private static boolean isTranslucent(RenderType type) {
         return type.toString().toLowerCase(Locale.ROOT).contains("translucent");
     }
