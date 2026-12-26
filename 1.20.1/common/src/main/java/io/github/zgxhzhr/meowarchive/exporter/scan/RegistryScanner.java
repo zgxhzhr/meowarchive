@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.scan;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemIdentity;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.ClientLanguage;
@@ -33,15 +34,11 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import net.minecraft.nbt.CompoundTag;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 public final class RegistryScanner {
     private static final int MAX_VARIANTS = 256;
-    /** 只改状态/展示、不影响物品身份或外观的 NBT，生成变体时忽略并从变体栈里剔除。 */
-    private static final Set<String> IGNORED_NBT = new HashSet<>(Arrays.asList(
-            "Damage", "RepairCost", "Enchantments", "StoredEnchantments", "AttributeModifiers",
-            "display", "Unbreakable", "HideFlags", "ForgeCaps"));
+    private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> creativeLevel;
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
 
@@ -61,8 +58,7 @@ public final class RegistryScanner {
                 if (item == Items.AIR || !request.namespaces.contains(id.getNamespace())) {
                     continue;
                 }
-                creativeTab(item, mc);
-                List<Variant> variants = itemVariants(item);
+                List<Variant> variants = itemVariants(item, mc);
                 if (variants.size() > 1) {
                     ExporterLog.LOG.info("创造栏变体 {}: {} 个", id, variants.size());
                 }
@@ -168,7 +164,7 @@ public final class RegistryScanner {
                 }
                 t.flowingTexture = Services.PLATFORM.fluidFlowingTexture(fluid);
                 t.fluidColor = Services.PLATFORM.fluidTint(fluid);
-                if (fluid == Fluids.WATER && (t.fluidColor < 0 || (t.fluidColor & 0xFFFFFF) == 0xFFFFFF)) {
+                if (fluid == Fluids.WATER && (t.fluidColor & 0xFFFFFF) == 0xFFFFFF) {
                     // 原版水靠群系着色，无状态接口常返回白色或未知，用默认水色
                     t.fluidColor = 0xFF3F76E4;
                 }
@@ -197,7 +193,7 @@ public final class RegistryScanner {
                             vt.nameEn = t.nameEn + " (" + en + ")";
                         }
                     }
-                    if (v.length > 1 && v[1] instanceof Integer tint) {
+                    if (v.length > 1 && v[1] instanceof Integer tint && tint != -1) {
                         vt.fluidTint = tint;
                         // 变体自带颜色：图标与 color 字段都用它
                         vt.fluidColor = tint;
@@ -443,8 +439,12 @@ public final class RegistryScanner {
             return languageCache;
         }
         LanguagePair pair = new LanguagePair();
+        Minecraft client = Minecraft.getInstance();
+        if (client == null) {
+            return pair;
+        }
         try {
-            var rm = Minecraft.getInstance().getResourceManager();
+            var rm = client.getResourceManager();
             pair.zh = ClientLanguage.loadFrom(rm, List.of("zh_cn"), false);
             pair.en = ClientLanguage.loadFrom(rm, List.of("en_us"), false);
         } catch (Throwable e) {
@@ -456,93 +456,78 @@ public final class RegistryScanner {
     }
 
     private static String creativeTab(Item item, Minecraft mc) {
-        if (creativeTabs == null) {
-            creativeTabs = new HashMap<>();
-            creativeVariants = new HashMap<>();
-            // 原版只在打开创造模式物品栏时才构建标签页内容，自动导出前先手动构建一次
-            try {
-                if (mc.level != null && mc.player != null) {
-                    CreativeModeTabs.tryRebuildTabContents(
-                            mc.level.enabledFeatures(),
-                            mc.player.canUseGameMasterBlocks(),
-                            mc.level.registryAccess());
-                }
-            } catch (Throwable e) {
-                ExporterLog.LOG.warn("构建创造模式标签页失败: {}", e.toString());
-            }
-            for (CreativeModeTab tab : BuiltInRegistries.CREATIVE_MODE_TAB) {
-                // 搜索页包含所有物品，会把真实分类覆盖掉
-                if (tab.getType() == CreativeModeTab.Type.SEARCH) {
-                    continue;
-                }
-                String name;
-                try {
-                    name = tab.getDisplayName().getString();
-                } catch (Throwable e) {
-                    name = "未知";
-                }
-                try {
-                    for (ItemStack stack : tab.getDisplayItems()) {
-                            if (stack == null || stack.isEmpty()) {
-                                continue;
-                            }
-                            creativeTabs.putIfAbsent(stack.getItem(), name);
-                            creativeVariants.computeIfAbsent(stack.getItem(), k -> new ArrayList<>()).add(stack.copy());
-                        }
-                } catch (Throwable e) {
-                    ExporterLog.LOG.warn("读取标签页 {} 失败: {}", name, e.toString());
-                }
-            }
-        }
+        ensureCreativeCache(mc);
         return creativeTabs.getOrDefault(item, "未知");
     }
 
-    /** 物品本体 + 该物品在创造物品栏里实际出现的 NBT 变体。 */
-    private static List<Variant> itemVariants(Item item) {
+    private static void ensureCreativeCache(Minecraft mc) {
+        if (creativeTabs != null && creativeLevel.get() == mc.level) {
+            return;
+        }
+        creativeLevel = new java.lang.ref.WeakReference<>(mc.level);
+        creativeTabs = new HashMap<>();
+        creativeVariants = new HashMap<>();
+        // 原版只在打开创造模式物品栏时才构建标签页内容，自动导出前先手动构建一次
+        try {
+            if (mc.level != null && mc.player != null) {
+                CreativeModeTabs.tryRebuildTabContents(
+                        mc.level.enabledFeatures(),
+                        mc.player.canUseGameMasterBlocks(),
+                        mc.level.registryAccess());
+            }
+        } catch (Throwable e) {
+            ExporterLog.LOG.warn("构建创造模式标签页失败: {}", e.toString());
+        }
+        for (CreativeModeTab tab : BuiltInRegistries.CREATIVE_MODE_TAB) {
+            // 搜索页包含所有物品，会把真实分类覆盖掉
+            if (tab.getType() == CreativeModeTab.Type.SEARCH) {
+                continue;
+            }
+            String name;
+            try {
+                name = tab.getDisplayName().getString();
+            } catch (Throwable e) {
+                name = "未知";
+            }
+            try {
+                for (ItemStack stack : tab.getDisplayItems()) {
+                    if (stack == null || stack.isEmpty()) {
+                        continue;
+                    }
+                    creativeTabs.putIfAbsent(stack.getItem(), name);
+                    creativeVariants.computeIfAbsent(stack.getItem(), k -> new ArrayList<>())
+                            .add(stack.copy());
+                }
+            } catch (Throwable e) {
+                ExporterLog.LOG.warn("读取标签页 {} 失败: {}", name, e.toString());
+            }
+        }
+    }
+
+    /** 物品本体 + 该物品在创造物品栏里实际出现的NBT 变体。 */
+    private static List<Variant> itemVariants(Item item, Minecraft mc) {
+        ensureCreativeCache(mc);
         List<Variant> out = new ArrayList<>();
         out.add(new Variant(new ItemStack(item), ""));
-        List<ItemStack> candidates = creativeVariants == null ? null : creativeVariants.get(item);
+        List<ItemStack> candidates = creativeVariants.get(item);
         if (candidates == null || candidates.isEmpty()) {
             return out;
         }
-        Set<String> seen = new HashSet<>();
+        Set<ItemIdentity> seen = new HashSet<>();
+        seen.add(new ItemIdentity(out.get(0).stack()));
         Set<String> labels = new HashSet<>();
-        int ordinal = 0;
         for (ItemStack creative : candidates) {
-            if (creative == null || creative.isEmpty()) {
+            if (creative == null || creative.isEmpty() || !seen.add(new ItemIdentity(creative))) {
                 continue;
             }
-            CompoundTag cleaned = cleanTag(creative.getTag());
-            if (cleaned == null) {
-                continue;
-            }
-            if (!seen.add(cleaned.toString())) {
-                continue;
-            }
-            ItemStack stack = new ItemStack(item);
-            stack.setTag(cleaned.copy());
-            ordinal++;
-            String label = uniqueLabel(labelOf(cleaned, ordinal), labels);
-            out.add(new Variant(stack, label));
+            // 标签只用于文件名，完整 NBT 参与判等。
+            String label = uniqueLabel(labelOf(creative.hasTag() ? creative.getTag() : new CompoundTag(), out.size()), labels);
+            out.add(new Variant(creative.copyWithCount(1), label));
             if (out.size() >= MAX_VARIANTS) {
                 break;
             }
         }
         return out;
-    }
-
-    /** 去掉耐久/附魔/名称等非身份 NBT，避免创造页里的多余 NBT 被带出去。 */
-    private static CompoundTag cleanTag(CompoundTag tag) {
-        if (tag == null) {
-            return null;
-        }
-        CompoundTag copy = tag.copy();
-        for (String key : IGNORED_NBT) {
-            if (copy.contains(key)) {
-                copy.remove(key);
-            }
-        }
-        return copy.isEmpty() ? null : copy;
     }
 
     private static String labelOf(CompoundTag tag, int ordinal) {

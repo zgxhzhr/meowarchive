@@ -47,6 +47,47 @@ Mozilla Public License 2.0（MPL-2.0）。
 - 维度：直接使用真实维度生成 2×2 区块地形切片，并导出定义与维度类型元数据。
 - 1.7.10~1.13.2 没有数据驱动群系/维度定义，地形切片按群系表层方块或维度特征合成。
 
+每个结构预览只需复制对应的一个 HTML 文件，图片、脚本、样式都在文件里。画作作为固定装饰默认显示，生物开关不会隐藏画作。已导出的旧页面需要重新生成。
+
+#### 结构动态预览
+
+导出时会自动收集结构中的动画和流体，无需启动参数或配置。双击单文件 HTML 即可离线播放。点击左上角「暂停动画」可定格查看，点击「继续播放」从原处恢复。暂停只影响当前页面，刷新后会从导出时的状态重新播放。没有动态内容的结构会省略动画数据、播放脚本和按钮。
+
+- 方块贴图按资源包 `.png.mcmeta` 中的帧序、时长和插值设置播放。
+- 水和岩浆在结构边界内按主世界规则模拟流动，气泡柱会产生粒子。
+- 普通刷怪笼按生成数据展示生物，笼内模型根据冷却时间旋转。隐藏「生物」不会隐藏笼内模型。
+
+预览不会修改存档，拾取仍显示导出时的方块。当前未模拟水火反应、方块破坏、红石更新和模组自定义渲染逻辑。旧文件需要重新导出才能包含新增动画。
+
+#### 在网站复用结构预览
+
+结构、群系、维度和选区预览仍可离线打开。页面中只有 `#blob` 存放压缩数据，内容为模型与纹理共用的一个数据段。页面布局、样式和脚本按原文内联，保留注释。含动态内容的独立结构 JSON 会增加 `motion` 字段。网站复用动态预览时需要同时加载 `motion.js`。
+
+网页源码放在 [common/src/main/resources/meowarchive/structure](common/src/main/resources/meowarchive/structure/)。修改布局和样式时编辑 `preview.html`、`preview.css`，修改渲染与交互时编辑 `viewer.js`。二进制格式的读写分别在 `codec.js` 和 `StructureHtmlPacker.java`。方块由 `StructureBlocks.java` 按层或按列编码，站点需同步使用能识别编码 0 和 12 的解码器。
+
+网站可以复用一份页面控件、样式与脚本。每个结构只需传输 `StructureHtmlPacker.pack(model, texture)` 返回的字符串，也可以从导出的 HTML 中读取 `document.getElementById('blob').textContent`。请按 UTF-8 原样传递，首尾空白也是数据，不能调用 `trim()`。
+
+```js
+// packedText 是单个结构的数据段。解码不需要 DOM 或 WebGL。
+const { model, texture } = decodeStructure(packedText);
+// texture 是 RGBA 字节数组，尺寸为 model.atlas.w × model.atlas.h。
+renderStructure(model, texture);
+```
+
+`renderStructure` 依赖模板中的控件 ID 和 WebGL2，当前用于每页初始化一个预览。上传显存后会释放部分模型数组，需要重复使用时请保留原始数据段。
+
+### 图标文件与断点续跑
+
+同批导出时，多个种类、流体变体或带子目录的注册名可能对应同一个图标文件名。发生冲突时，基础物品优先沿用旧文件名，其他条目用 `~` 区分路径和种类。断点续跑会重新生成同批次有歧义的图标，跳过尺寸不符或明显损坏的缓存。读取缓存不会删除已有文件。
+
+### 物品去重
+
+导出器在同一轮、同一输出命名空间内合并注册表、创造栏和外部数据包物品。物品及其完整 NBT 相同才合并，忽略堆叠数量。名称、模型、药水内容等 NBT 字段不同时保留为独立变体。跨命名空间的资料各自保留。
+
+重复条目优先沿用模组的名称、分类和标签。`status.json` 的 `mergedDatapackItems` 列出同时来自数据包的注册表导出条目 ID。数据包独有条目使用本轮的 `dpN` 编号，不复用上次同编号的图片。
+
+中断图标任务时，已落盘的图标保留，物品等清单和预览页不会被未完成的数据重写。`status.json` 使用 `state: "FAILED"`、`cancelled: true`，`processed` 表示已处理条数。
+
 ### 输出
 
 默认在 `.minecraft/meowarchive-export/`，可在 `config/meowarchive.json` 改 `outputDir`。
