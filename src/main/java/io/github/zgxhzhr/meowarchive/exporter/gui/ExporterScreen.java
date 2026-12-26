@@ -2,7 +2,6 @@ package io.github.zgxhzhr.meowarchive.exporter.gui;
 
 import io.github.zgxhzhr.meowarchive.exporter.SelectionMode;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
-import io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
@@ -729,8 +728,7 @@ public final class ExporterScreen extends GuiScreen {
         boolean serviceRunning = service.isRunning();
         boolean selectionRunning = selection.isRunning();
         boolean structPending = !structRunning && structure.hasPending();
-        boolean waitingPack = !serviceRunning && DatapackItemExport.hasPending();
-        boolean job = structRunning || serviceRunning || selectionRunning || waitingPack
+        boolean job = structRunning || serviceRunning || selectionRunning
                 || structPending;
 
         String label;
@@ -755,8 +753,6 @@ public final class ExporterScreen extends GuiScreen {
             fraction = selection.progressFraction();
             label = "选区导出中";
             detail = selection.message();
-        } else if (waitingPack) {
-            label = "准备导出数据包物品…";
         } else if (structPending) {
             label = "准备导出结构 / 群系 / 维度…";
         } else {
@@ -783,10 +779,6 @@ public final class ExporterScreen extends GuiScreen {
                 bestAt = structure.lastResultAt();
                 bestColor = structure.lastResult().contains("失败") ? MeowArchiveStyle.DANGER
                         : MeowArchiveStyle.ACCENT;
-            }
-            if (!DatapackItemExport.queueError().isEmpty() && best.isEmpty()) {
-                best = DatapackItemExport.queueError();
-                bestColor = MeowArchiveStyle.DANGER;
             }
             if (best.isEmpty()) {
                 best = "就绪 · 手持喵呜机中键点击实体可单独渲染";
@@ -1476,7 +1468,7 @@ public final class ExporterScreen extends GuiScreen {
 
     private boolean isBusy() {
         return ExportService.get().isRunning() || StructureExportService.get().isRunning()
-                || StructureExportService.get().hasPending() || DatapackItemExport.hasPending()
+                || StructureExportService.get().hasPending()
                 || SelectionExportService.get().isRunning();
     }
 
@@ -1863,9 +1855,8 @@ public final class ExporterScreen extends GuiScreen {
         boolean service = ExportService.get().isRunning();
         boolean structureBusy = StructureExportService.get().isRunning()
                 || StructureExportService.get().hasPending();
-        boolean datapack = DatapackItemExport.hasPending();
         boolean selectionBusy = SelectionExportService.get().isRunning();
-        if (!service && !structureBusy && !datapack && !selectionBusy) {
+        if (!service && !structureBusy && !selectionBusy) {
             setMessage("当前没有进行中的导出");
             return;
         }
@@ -1877,7 +1868,6 @@ public final class ExporterScreen extends GuiScreen {
             // 同时清掉排队中的结构 / 群系 / 维度任务，避免图标中断后它们又重新开始
             StructureExportService.get().cancel();
         }
-        DatapackItemExport.clearQueue();
         if (anyRunning) {
             setMessage("正在中断导出…");
         } else {
@@ -1964,33 +1954,6 @@ public final class ExporterScreen extends GuiScreen {
             }
         }
 
-        // 3. 数据包虚拟物品：ExportService 正被图标占用时排队，空闲时立刻启动
-        List<String> packNs = new ArrayList<String>();
-        if (items) {
-            for (String ns : selected) {
-                if (data.hasPackItems(java.util.Collections.singletonList(ns))) {
-                    packNs.add(ns);
-                }
-            }
-        }
-        if (!packNs.isEmpty()) {
-            if (ExportService.get().isRunning()) {
-                DatapackItemExport.queue(packNs);
-                started = true;
-            } else {
-                List<String> remaining = new ArrayList<String>(packNs);
-                String first = remaining.remove(0);
-                String err = DatapackItemExport.start(first);
-                if (err != null) {
-                    setMessage(err);
-                } else {
-                    started = true;
-                    if (!remaining.isEmpty()) {
-                        DatapackItemExport.queue(remaining);
-                    }
-                }
-            }
-        }
         if (!started && jobs.isEmpty() && message.isEmpty()) {
             setMessage("所选来源没有可导出的内容");
         }

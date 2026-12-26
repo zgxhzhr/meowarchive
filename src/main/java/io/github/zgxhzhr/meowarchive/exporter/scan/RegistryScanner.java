@@ -17,7 +17,6 @@ import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.passive.EntityTameable;
 import net.minecraft.init.Items;
 import net.minecraft.item.Item;
-import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemBucket;
 import net.minecraft.item.ItemStack;
 import net.minecraft.potion.Potion;
@@ -49,16 +48,13 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 import net.minecraft.nbt.NBTTagCompound;
-import java.util.Arrays;
 import java.util.HashSet;
 public final class RegistryScanner {
     private static final int MAX_VARIANTS = 256;
     /** 只改状态/展示、不影响物品身份或外观的 NBT，生成变体时忽略并从变体栈里剔除。 */
-    private static final Set<String> IGNORED_NBT = new HashSet<>(java.util.Arrays.asList(
-            "Damage", "RepairCost", "Enchantments", "StoredEnchantments", "AttributeModifiers",
-            "display", "Unbreakable", "HideFlags", "ForgeCaps"));
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
+    private static java.lang.ref.WeakReference<net.minecraft.world.World> creativeWorld;
     private static Map<Item, String> oreDict;
     /** 创造栏名的解析依赖扫描时构建的语言表，避免依赖客户端 I18n（部分环境读不到模组语言）。 */
     private static LanguagePair scanLang;
@@ -891,9 +887,12 @@ public final class RegistryScanner {
 
     @SuppressWarnings("unchecked")
     private static void ensureCreativeCache() {
-        if (creativeTabs != null) {
+        Minecraft mc = Minecraft.getMinecraft();
+        net.minecraft.world.World world = mc == null ? null : mc.theWorld;
+        if (creativeTabs != null && creativeWorld != null && creativeWorld.get() == world) {
             return;
         }
+        creativeWorld = new java.lang.ref.WeakReference<>(world);
         creativeTabs = new HashMap<>();
         creativeVariants = new HashMap<>();
         for (CreativeTabs tab : CreativeTabs.creativeTabArray) {
@@ -992,7 +991,7 @@ public final class RegistryScanner {
         if (candidates == null || candidates.isEmpty()) {
             return out;
         }
-        Set<String> seen = new HashSet<>();
+        Map<Integer, Set<NBTTagCompound>> seen = new HashMap<>();
         Set<String> labels = new HashSet<>();
         int ordinal = 0;
         for (ItemStack creative : candidates) {
@@ -1001,40 +1000,21 @@ public final class RegistryScanner {
             }
             // 可损坏物品的损伤值是耐久，不是变体身份；其余物品的损伤值就是老版本的元数据。
             int meta = creative.getMaxDamage() > 0 ? 0 : creative.getItemDamage();
-            NBTTagCompound cleaned = cleanTag(creative.getTagCompound());
-            if (meta == 0 && cleaned == null) {
-                continue;
-            }
-            String key = meta + "|" + (cleaned == null ? "" : cleaned.toString());
-            if (!seen.add(key)) {
-                continue;
-            }
+            NBTTagCompound tag = creative.getTagCompound();
+            if (tag != null && tag.hasNoTags()) tag = null;
+            if (meta == 0 && tag == null) continue;
+            // 保留展示名、附魔、模组自定义字段，按 NBT 内容判等，忽略堆叠数量。
+            if (!seen.computeIfAbsent(meta, ignored -> new HashSet<>()).add(tag)) continue;
             ItemStack stack = new ItemStack(item, 1, meta);
-            if (cleaned != null) {
-                stack.setTagCompound((NBTTagCompound) cleaned.copy());
-            }
+            if (tag != null) stack.setTagCompound((NBTTagCompound) tag.copy());
             ordinal++;
-            String label = uniqueLabel(labelOf(cleaned, meta, ordinal), labels);
+            String label = uniqueLabel(labelOf(tag, meta, ordinal), labels);
             out.add(new Variant(stack, label));
             if (out.size() >= MAX_VARIANTS) {
                 break;
             }
         }
         return out;
-    }
-
-    /** 去掉耐久/附魔/名称等非身份 NBT，避免创造页里的多余 NBT 被带出去。 */
-    private static NBTTagCompound cleanTag(NBTTagCompound tag) {
-        if (tag == null) {
-            return null;
-        }
-        NBTTagCompound copy = (NBTTagCompound) tag.copy();
-        for (String key : IGNORED_NBT) {
-            if (copy.hasKey(key)) {
-                copy.removeTag(key);
-            }
-        }
-        return copy.hasNoTags() ? null : copy;
     }
 
     private static String labelOf(NBTTagCompound tag, int meta, int ordinal) {

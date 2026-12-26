@@ -1,7 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
-import io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport;
 import io.github.zgxhzhr.meowarchive.exporter.scan.NamespaceIndex;
 import io.github.zgxhzhr.meowarchive.exporter.structure.StructureCapture;
 import cpw.mods.fml.common.registry.GameData;
@@ -70,7 +69,6 @@ final class SourceCatalog {
         final Set<String> kinds = new LinkedHashSet<String>();
         final List<String> itemContents = new ArrayList<String>();
         int itemCount;
-        int packCount;
         int structureCount;
 
         Part(String origin) {
@@ -92,9 +90,6 @@ final class SourceCatalog {
                     labels.add(kind);
                 }
             }
-            if (packCount > 0) {
-                labels.add("物品 " + packCount + "(数据包)");
-            }
             if (labels.isEmpty()) {
                 return origin;
             }
@@ -112,9 +107,6 @@ final class SourceCatalog {
             StringBuilder sb = new StringBuilder(origin);
             List<String> labels = new ArrayList<String>();
             labels.addAll(kinds);
-            if (packCount > 0 && !kinds.contains(KIND_ITEM)) {
-                labels.add("数据包物品");
-            }
             if (labels.isEmpty()) {
                 sb.append("：无内容");
             } else {
@@ -274,7 +266,6 @@ final class SourceCatalog {
         final Set<String> registryBiomes = new LinkedHashSet<String>();
         final Set<String> registryDimensions = new LinkedHashSet<String>();
         final Map<String, Integer> itemCounts = new HashMap<String, Integer>();
-        final DatapackItemExport.Snapshot packItems = DatapackItemExport.snapshot();
 
         int registrySize(String kind) {
             if (KIND_ITEM.equals(kind)) {
@@ -300,23 +291,7 @@ final class SourceCatalog {
 
         int itemCount(String ns) {
             int registry = itemCounts.containsKey(ns) ? itemCounts.get(ns) : 0;
-            return registry + packItems.count(ns);
-        }
-
-        int packCount(String ns) {
-            return packItems.count(ns);
-        }
-
-        boolean hasPackItems(Collection<String> selected) {
-            if (selected == null || packItems.namespaces.isEmpty()) {
-                return false;
-            }
-            for (String ns : selected) {
-                if (packItems.count(ns) > 0) {
-                    return true;
-                }
-            }
-            return false;
+            return registry;
         }
 
         /** 选中的命名空间里，哪些带有指定来源标签（原版 / 模组 / 数据包）。 */
@@ -393,7 +368,6 @@ final class SourceCatalog {
             ExporterLog.LOG.debug("读取命名空间索引失败: {}", t.toString());
         }
         try {
-            allNamespaces.addAll(data.packItems.namespaces);
         } catch (Throwable t) {
             ExporterLog.LOG.debug("读取数据包快照失败: {}", t.toString());
         }
@@ -410,7 +384,7 @@ final class SourceCatalog {
             String origin;
             if (ns.equals("minecraft")) {
                 origin = ORIGIN_VANILLA;
-            } else if (packOwned || data.packItems.namespaces.contains(ns)) {
+            } else if (packOwned) {
                 origin = ORIGIN_PACK;
             } else {
                 origin = ORIGIN_MOD;
@@ -460,27 +434,15 @@ final class SourceCatalog {
                 part.kinds.addAll(kinds);
                 if (kinds.contains(KIND_ITEM)) {
                     int count = itemCounts.containsKey(ns) ? itemCounts.get(ns) : 0;
-                    int packCount = data.packItems.count(ns);
                     part.itemCount = Math.max(part.itemCount, count);
-                    part.packCount = Math.max(part.packCount, packCount);
                     if (count > 0) {
                         part.itemContents.add(ns + "(" + count + ")");
-                    }
-                    if (packCount > 0) {
-                        part.itemContents.add(ns + "(数据包 " + packCount + ")");
                     }
                 }
                 if (kinds.contains(KIND_STRUCTURE)) {
                     int templates = countTemplates(ns);
                     part.structureCount = Math.max(part.structureCount, templates);
                 }
-            }
-            // 数据包物品可能落在纯数据包命名空间里（旧版恒为空）
-            if (data.packItems.count(ns) > 0) {
-                Part part = getOrCreatePart(source, ORIGIN_PACK);
-                part.kinds.add(KIND_ITEM);
-                part.packCount = Math.max(part.packCount, data.packItems.count(ns));
-                part.itemContents.add(ns + "(数据包 " + data.packItems.count(ns) + ")");
             }
         }
 

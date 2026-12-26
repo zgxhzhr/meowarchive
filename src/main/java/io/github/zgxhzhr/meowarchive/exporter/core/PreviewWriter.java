@@ -11,7 +11,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -76,12 +75,18 @@ public final class PreviewWriter {
                 }
             });
             Path dir = root.resolve(ns);
-            Files.createDirectories(dir);
-            Files.write(dir.resolve("preview.html"), html(ns, list).getBytes(StandardCharsets.UTF_8));
+            ExportFiles.writeText(dir.resolve("preview.html"), writer -> {
+                String page = template(ns, list);
+                int split = page.indexOf("__CARDS__");
+                if (split < 0) throw new IOException("预览模板缺少 __CARDS__ 占位符");
+                writer.write(page, 0, split);
+                for (Target target : list) writer.write(card(target));
+                writer.write(page.substring(split + "__CARDS__".length()));
+            });
         }
     }
 
-    private static String html(String ns, List<Target> targets) {
+    private static String template(String ns, List<Target> targets) {
         int items = 0;
         int blocks = 0;
         int entities = 0;
@@ -90,7 +95,6 @@ public final class PreviewWriter {
         int withIcon = 0;
         int suspects = 0;
         List<String> noVisual = new ArrayList<>();
-        StringBuilder cards = new StringBuilder();
         for (Target t : targets) {
             if (t.kind == Target.Kind.ITEM) {
                 items++;
@@ -110,13 +114,12 @@ public final class PreviewWriter {
             } else {
                 effects++;
             }
-            if (t.icons.containsKey(128) || t.icons.containsKey(32)) {
+            if (!t.icons.isEmpty() || !t.animatedGifs.isEmpty()) {
                 withIcon++;
             }
             if (t.suspect) {
                 suspects++;
             }
-            cards.append(card(t));
         }
         StringBuilder noVisualLine = new StringBuilder();
         if (noVisual.isEmpty()) {
@@ -141,8 +144,7 @@ public final class PreviewWriter {
                 .replace("__WITHICON__", String.valueOf(withIcon))
                 .replace("__SUSPECTS__", String.valueOf(suspects))
                 .replace("__NOVISUAL__", esc(noVisualLine.toString()))
-                .replace("__FIELDS__", FIELDS)
-                .replace("__CARDS__", cards.toString());
+                .replace("__FIELDS__", FIELDS);
     }
 
     private static String card(Target t) {
