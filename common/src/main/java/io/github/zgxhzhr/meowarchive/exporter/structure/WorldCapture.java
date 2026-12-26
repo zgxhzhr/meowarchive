@@ -33,6 +33,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * 群系与维度的导出：注册表元数据 + 一块真实地形切片。
@@ -83,11 +84,18 @@ public final class WorldCapture {
     private static final ResourceKey<Level> END = ResourceKey.create(Registries.DIMENSION,
             new ResourceLocation("minecraft", "the_end"));
 
-    /** 每个群系第一次被扫到时的位置；同一次运行里复用，不重复扫描。 */
-    private static final Map<ResourceLocation, Spot> SPOTS = new HashMap<>();
-    /** 已扫描过的采样维度。 */
-    private static final Set<ResourceLocation> SCANNED = new HashSet<>();
-    private static final Set<ResourceLocation> WIDE_SCANNED = new HashSet<>();
+    // 每个服务器在自己的服务端线程上扫描。值仅保存资源键和坐标，不持有世界引用。
+    private static final Map<MinecraftServer, Samples> SAMPLES = new WeakHashMap<>();
+
+    private static final class Samples {
+        final Map<ResourceLocation, Spot> spots = new HashMap<>();
+        final Set<ResourceLocation> scanned = new HashSet<>();
+        final Set<ResourceLocation> wideScanned = new HashSet<>();
+    }
+
+    private static synchronized Samples samplesFor(MinecraftServer server) {
+        return SAMPLES.computeIfAbsent(server, ignored -> new Samples());
+    }
 
     private record Spot(ResourceKey<Level> dimension, int x, int z) {
     }
@@ -248,7 +256,8 @@ public final class WorldCapture {
 
     /** 找群系位置：先扫三个原版采样维度，再扫所有模组维度自己的群系源。 */
     private static Spot spotFor(MinecraftServer server, ResourceLocation biome) {
-        Spot known = SPOTS.get(biome);
+        Samples samples = samplesFor(server);
+        Spot known = samples.spots.get(biome);
         if (known != null) {
             return known;
         }
@@ -257,8 +266,8 @@ public final class WorldCapture {
             if (level == null) {
                 continue;
             }
-            scan(level);
-            Spot found = SPOTS.get(biome);
+            scan(level, SCAN_RADIUS, SCAN_STEP, samples.scanned, samples.spots, "地形采样");
+            Spot found = samples.spots.get(biome);
             if (found != null) {
                 return found;
             }
@@ -269,8 +278,8 @@ public final class WorldCapture {
             if (level == null) {
                 continue;
             }
-            scanWide(level);
-            Spot found = SPOTS.get(biome);
+            scan(level, WIDE_SCAN_RADIUS, WIDE_SCAN_STEP, samples.wideScanned, samples.spots, "地形补扫");
+            Spot found = samples.spots.get(biome);
             if (found != null) {
                 return found;
             }
@@ -308,17 +317,8 @@ public final class WorldCapture {
     }
 
     /** 扫一遍该采样维度的多噪声采样器，记录每个群系第一次出现的位置。 */
-    private static void scan(ServerLevel level) {
-        scan(level, SCAN_RADIUS, SCAN_STEP, SCANNED, "地形采样");
-    }
-
-    /** 大范围粗步长补扫，只用来找常规扫描漏掉的稀有群系。 */
-    private static void scanWide(ServerLevel level) {
-        scan(level, WIDE_SCAN_RADIUS, WIDE_SCAN_STEP, WIDE_SCANNED, "地形补扫");
-    }
-
     private static void scan(ServerLevel level, int radius, int step,
-                             Set<ResourceLocation> scanned, String label) {
+                             Set<ResourceLocation> scanned, Map<ResourceLocation, Spot> spots, String label) {
         ResourceLocation dimensionId = level.dimension().location();
         if (!scanned.add(dimensionId)) {
             return;
@@ -337,8 +337,8 @@ public final class WorldCapture {
                     if (key == null) {
                         continue;
                     }
-                    if (SPOTS.putIfAbsent(key.location(),
-                            new Spot(level.dimension(), qx << 2, qz << 2)) == null) {
+                    if (!spots.containsKey(key.location())) {
+                        spots.put(key.location(), new Spot(level.dimension(), qx << 2, qz << 2));
                         found++;
                     }
                 }
@@ -363,17 +363,23 @@ public final class WorldCapture {
         return keys;
     }
 
-    /** 首点为空时在原点附近重试；仍为空则返回 null（由调用方标记为仅元数据）。 */
+    /** 首点为空时只在同一群系的候选点重试；仍为空则返回 null（由调用方标记为仅元数据）。 */
     private static StructureData sliceBiomeWithFallback(ServerLevel level, ResourceLocation id, int x, int z) {
         StructureData data = slice(level, id, new BlockPos(x, 0, z));
         if (data.nonAirCount > 0) {
             return data;
         }
+        BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
+        Climate.Sampler sampler = level.getChunkSource().randomState().sampler();
+        ResourceKey<Biome> target = ResourceKey.create(Registries.BIOME, id);
         for (int[] retry : EMPTY_SLICE_RETRY_SPOTS) {
             if (retry[0] == x && retry[1] == z) {
                 continue;
             }
             try {
+                if (!source.getNoiseBiome(retry[0] >> 2, 16, retry[1] >> 2, sampler).is(target)) {
+                    continue;
+                }
                 StructureData retryData = slice(level, id, new BlockPos(retry[0], 0, retry[1]));
                 if (retryData.nonAirCount > 0) {
                     return retryData;
@@ -412,7 +418,7 @@ public final class WorldCapture {
         StructureData data = new StructureData(id, span, height, span);
         StructureCapture.readRegion(level, new BlockPos(blockX, minY, blockZ), span, height, span,
                 data, new ArrayList<>());
-        return StructureCapture.compact(data);
+        return StructureVolume.compact(data);
     }
 
     /** 只有元数据、没有地形时的占位数据（1×1×1 空体素，预览页只显示信息卡）。 */

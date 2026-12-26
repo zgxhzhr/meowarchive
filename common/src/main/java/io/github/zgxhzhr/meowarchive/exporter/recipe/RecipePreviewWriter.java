@@ -3,9 +3,9 @@ package io.github.zgxhzhr.meowarchive.exporter.recipe;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportFiles;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -175,7 +175,7 @@ public final class RecipePreviewWriter {
         Path dir = root.resolve(namespace);
         Files.createDirectories(dir);
         Path file = dir.resolve(namespace + "_recipes_preview.html");
-        Files.writeString(file, html.toString(), StandardCharsets.UTF_8);
+        ExportFiles.writeText(file, writer -> writer.append(html));
         return file;
     }
 
@@ -198,7 +198,7 @@ public final class RecipePreviewWriter {
         // 产出名：registerName → name → fluid 依次回退（流体产出没有 registerName）
         String firstOutputName = null;
         if (!record.outputs.isEmpty()) {
-            RecipeOutput first = record.outputs.getFirst();
+            RecipeOutput first = record.outputs.get(0);
             firstOutputName = first.registerName;
             if (firstOutputName == null || firstOutputName.isBlank()) {
                 firstOutputName = first.name;
@@ -207,8 +207,8 @@ public final class RecipePreviewWriter {
                 firstOutputName = first.fluid;
             }
         }
-        String firstOutputIcon = record.outputs.isEmpty() ? null : record.outputs.getFirst().icon32;
-        int firstOutputCount = record.outputs.isEmpty() ? 1 : record.outputs.getFirst().count;
+        String firstOutputIcon = record.outputs.isEmpty() ? null : record.outputs.get(0).icon32;
+        int firstOutputCount = record.outputs.isEmpty() ? 1 : record.outputs.get(0).count;
         for (RecipeSlot slot : record.slots) {
             // 槽位是独立单元：名称优先用槽位自带，图标取自 inputs/outputs 的 icon32
             String name = slot.name() != null && !slot.name().isBlank()
@@ -271,7 +271,7 @@ public final class RecipePreviewWriter {
         if (record.outputs.isEmpty()) {
             return record.recipeId;
         }
-        RecipeOutput output = record.outputs.getFirst();
+        RecipeOutput output = record.outputs.get(0);
         String name = output.name == null || output.name.isBlank() ? output.registerName : output.name;
         return output.count > 1 ? name + " ×" + output.count : name;
     }

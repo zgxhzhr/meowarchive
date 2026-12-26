@@ -48,7 +48,7 @@ final class SourceCatalog {
         final Set<String> kinds = new LinkedHashSet<>();
         /** 模组 / 原版的注册表物品数量（避免把数据包追加物品数误当成模组物品总数）。 */
         int registryItemCount;
-        /** 数据包追加的额外组件物品数量（不含模组注册物品）。 */
+        /** 外部数据包候选物品数，尚未与注册表合并。 */
         int packItemCount;
         int packStructureCount;
 
@@ -126,7 +126,7 @@ final class SourceCatalog {
                     first = false;
                     if (KIND_ITEM.equals(kind)) {
                         if (ORIGIN_PACK.equals(part.origin)) {
-                            sb.append("追加物品 ").append(part.packItemCount).append(" 个");
+                            sb.append("数据包物品 ").append(part.packItemCount).append(" 个");
                         } else {
                             sb.append("物品 ").append(part.registryItemCount).append(" 个");
                         }
@@ -135,7 +135,7 @@ final class SourceCatalog {
                     }
                 }
                 if (ORIGIN_PACK.equals(part.origin) && part.packItemCount > 0) {
-                    sb.append("\n  （来自外部数据包的额外组件物品，与模组物品分开导出）");
+                    sb.append("\n  （外部数据包物品，混选时按物品和组件去重）");
                 }
             }
             return sb.toString();
