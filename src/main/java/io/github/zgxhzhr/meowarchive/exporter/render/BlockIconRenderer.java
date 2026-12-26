@@ -106,6 +106,7 @@ public final class BlockIconRenderer {
                                       int size, float tx, float ty, float scale, float yaw,
                                       float pitch, float brightness) {
         OffscreenTarget target = null;
+        boolean matrixPushed = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -122,6 +123,7 @@ public final class BlockIconRenderer {
                     .bindTexture(TextureMap.locationBlocksTexture);
 
             GL11.glPushMatrix();
+            matrixPushed = true;
             GL11.glTranslatef(tx, ty, 0.0F);
             // 与实体渲染一致：外层 -Y 翻转，把世界坐标里向上的 +Y 对到屏幕上方。
             GL11.glScalef(scale, -scale, scale);
@@ -142,6 +144,9 @@ public final class BlockIconRenderer {
                             .renderBlock(state, BlockPos.ORIGIN, access, worldRenderer);
                     tessellator.draw();
                 }
+            } catch (OutOfMemoryError oom) {
+                RenderUtil.flushTessellator();
+                throw oom;
             } catch (Throwable t) {
                 // 单个模组方块的渲染器出错时，至少保留方块实体部分
                 ExporterLog.LOG.warn("方块模型渲染失败: {}", state, t);
@@ -149,6 +154,7 @@ public final class BlockIconRenderer {
             }
             renderTileEntity(tileEntity);
             GL11.glPopMatrix();
+            matrixPushed = false;
             // 方块实体渲染器可能把几何留在立即模式缓冲里，读像素前先提交到本离屏帧缓冲。
             RenderUtil.flushTessellator();
 
@@ -157,11 +163,17 @@ public final class BlockIconRenderer {
                 brighten(image, clamp(brightness, 0.1F, 2.0F));
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            RenderUtil.flushTessellator();
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("方块离屏绘制异常: " + state, t);
             RenderUtil.flushTessellator();
             return null;
         } finally {
+            if (matrixPushed) {
+                GL11.glPopMatrix();
+            }
             if (target != null) {
                 target.close();
             }

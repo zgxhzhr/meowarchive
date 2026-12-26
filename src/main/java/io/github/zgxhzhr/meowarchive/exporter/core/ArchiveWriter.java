@@ -77,8 +77,8 @@ public final class ArchiveWriter {
         o.addProperty("maxDurability", t.stack.getMaxDamage());
         o.addProperty("CreativeTabName", t.creativeTab);
         o.addProperty("OredictList", t.tags);
-        o.addProperty("smallIcon", itemIcon(t, 32, includeIcons));
-        o.addProperty("largeIcon", itemIcon(t, 128, includeIcons));
+        o.addProperty("smallIcon", icon(t, 32, includeIcons));
+        o.addProperty("largeIcon", icon(t, 128, includeIcons));
         return o;
     }
 
@@ -88,9 +88,9 @@ public final class ArchiveWriter {
         o.addProperty("Englishname", t.nameEn);
         o.addProperty("mod", t.namespace());
         o.addProperty("registerName", t.registerName());
-        o.addProperty("Icon", base64(t, 128, includeIcons));
-        o.addProperty("IconSmall", base64(t, 32, includeIcons));
-        o.addProperty("iconSource", t.icons.isEmpty() ? "" : "render");
+        o.addProperty("Icon", icon(t, 128, includeIcons));
+        o.addProperty("IconSmall", icon(t, 32, includeIcons));
+        o.addProperty("iconSource", !t.hasIcon() ? "" : "render");
         o.addProperty("noVisual", t.noVisual);
         o.addProperty("suspect", t.suspect);
         if (t.suspect && !t.suspectReason.isEmpty()) {
@@ -120,11 +120,11 @@ public final class ArchiveWriter {
         o.addProperty("effectCategory", t.effectCategory);
         o.addProperty("color", t.color);
         o.addProperty("instant", t.instant);
-        o.addProperty("Icon", base64(t, 128, includeIcons));
-        o.addProperty("IconSmall", base64(t, 32, includeIcons));
+        o.addProperty("Icon", icon(t, 128, includeIcons));
+        o.addProperty("IconSmall", icon(t, 32, includeIcons));
         o.addProperty("iconSource", "sprite");
         o.addProperty("iconMode", "nearest");
-        int actual = t.icons.containsKey(128) ? ImageUtil.colorCount(t.icons.get(128)) : 0;
+        int actual = t.largeColorCount();
         o.addProperty("iconColorCount", actual);
         o.addProperty("iconExpectedColorCount", t.expectedColorCount);
         o.addProperty("nameSource", !t.nameZh.isEmpty() ? "zh_cn" : (!t.nameEn.isEmpty() ? "en_us" : "none"));
@@ -143,9 +143,9 @@ public final class ArchiveWriter {
         o.addProperty("bucket", bucketId(t));
         o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
         o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
-        o.addProperty("Icon", fluidIcon(t, 128, includeIcons));
-        o.addProperty("IconSmall", fluidIcon(t, 32, includeIcons));
-        o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
+        o.addProperty("Icon", icon(t, 128, includeIcons));
+        o.addProperty("IconSmall", icon(t, 32, includeIcons));
+        o.addProperty("iconSource", !t.hasIcon() ? "" : t.fluidIconSource);
         o.addProperty("iconMode", "nearest");
         return o;
     }
@@ -169,29 +169,13 @@ public final class ArchiveWriter {
         return t.nameZh.isEmpty() ? t.nameEn : t.nameZh;
     }
 
-    /** 物品图标：动画物品优先输出动图裸 base64，其余维持 PNG。 */
-    private static String itemIcon(Target t, int size, boolean includeIcons) {
+    /** 物品和流体优先使用动图，其余使用 PNG。 */
+    private static String icon(Target t, int size, boolean includeIcons) {
         if (!includeIcons) {
             return "";
         }
-        byte[] animated = t.animatedGifs.get(size);
-        if (animated != null) {
-            return ImageUtil.base64Animated(animated);
-        }
-        return base64(t, size, true);
-    }
-
-    private static String base64(Target t, int size, boolean includeIcons) {
-        if (!includeIcons) {
-            return "";
-        }
-        java.awt.image.BufferedImage image = t.icons.get(size);
-        return image == null ? "" : ImageUtil.base64(image);
-    }
-
-    /** 流体主图标：动画流体的动图优先，其余维持 PNG。 */
-    private static String fluidIcon(Target t, int size, boolean includeIcons) {
-        return itemIcon(t, size, includeIcons);
+        byte[] bytes = t.iconBytes(size);
+        return bytes == null ? "" : java.util.Base64.getEncoder().encodeToString(bytes);
     }
 
     private static String stillBase64(Target t, int size, boolean includeIcons) {
@@ -209,6 +193,6 @@ public final class ArchiveWriter {
     /** 流体小图标：动画静止贴图优先输出动图，其次平面 PNG，最后退回主图标。 */
     private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
         String still = stillBase64(t, size, includeIcons);
-        return still.isEmpty() ? fluidIcon(t, size, includeIcons) : still;
+        return still.isEmpty() ? icon(t, size, includeIcons) : still;
     }
 }
