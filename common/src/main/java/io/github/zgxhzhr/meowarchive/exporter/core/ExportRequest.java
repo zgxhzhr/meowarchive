@@ -17,6 +17,10 @@ public final class ExportRequest {
     public Target singleTarget;
 
     /** 归档和预览需要两种尺寸，只有独立的图标文件受尺寸选项限制。 */
+    boolean needsIcon(int size) {
+        return mode == ExportMode.FULL || mode == ExportMode.JSON_ONLY || sizes.contains(size);
+    }
+
     boolean writesIcon(int size) {
         return mode != ExportMode.JSON_ONLY && sizes.contains(size);
     }
