@@ -8,7 +8,6 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
-import net.minecraft.core.Registry;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -19,6 +18,9 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.BiomeSpecialEffects;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -33,6 +35,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.WeakHashMap;
 
 /**
@@ -123,18 +126,18 @@ public final class WorldCapture {
 
     /** 列出命名空间里的维度；本模组自己的采样维度不算玩家可见内容，跳过。 */
     public static List<ResourceLocation> listDimensions(MinecraftServer server, String namespace) {
-        Registry<LevelStem> registry = server.registryAccess().registryOrThrow(Registry.LEVEL_STEM_REGISTRY);
-        List<ResourceLocation> out = new ArrayList<>();
-        for (ResourceLocation id : registry.keySet()) {
-            if (id.getNamespace().equals("meowarchive")) {
-                continue;
-            }
-            if (namespace == null || namespace.isBlank() || id.getNamespace().equals(namespace)) {
-                out.add(id);
-            }
-        }
-        out.sort(Comparator.comparing(ResourceLocation::toString));
-        return out;
+        // 1.19.2 的维度表属于 WorldGenSettings，registryAccess() 里不一定有 minecraft:dimension。
+        return dimensionIds(server.getWorldData().worldGenSettings().dimensions().keySet(), server.levelKeys(), namespace);
+    }
+
+    static List<ResourceLocation> dimensionIds(Set<ResourceLocation> defined, Set<ResourceKey<Level>> loaded,
+                                               String namespace) {
+        Set<ResourceLocation> ids = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
+        ids.addAll(defined);
+        for (var key : loaded) ids.add(key.location());
+        ids.removeIf(id -> id.getNamespace().equals("meowarchive")
+                || (namespace != null && !namespace.isBlank() && !namespace.equals(id.getNamespace())));
+        return List.copyOf(ids);
     }
 
     public static StructureData captureBiome(MinecraftServer server, ResourceLocation id) {
@@ -149,7 +152,7 @@ public final class WorldCapture {
         StructureData data;
         Spot spot = spotFor(server, id);
         if (spot == null) {
-            // 采样维度里扫不到（一般只属于其它维度的群系），只导元数据
+            // 没有可信位置时保留定义和色卡。
             data = empty(id);
             meta.addProperty("terrain", "未在采样维度里找到该群系");
             ExporterLog.LOG.info("群系 {}：没找到地形样本，只导出元数据", id);
@@ -173,8 +176,12 @@ public final class WorldCapture {
     }
 
     public static StructureData captureDimension(MinecraftServer server, ResourceLocation id) {
-        Registry<LevelStem> registry = server.registryAccess().registryOrThrow(Registry.LEVEL_STEM_REGISTRY);
-        LevelStem stem = registry.get(id);
+        ResourceKey<Level> key = ResourceKey.create(Registry.DIMENSION_REGISTRY, id);
+        ServerLevel level = server.getLevel(key);
+        // 动态加入的维度可能只存在于服务端。使用实际运行的生成器，保留模组的修改。
+        LevelStem stem = level != null
+                ? new LevelStem(level.dimensionTypeRegistration(), level.getChunkSource().getGenerator())
+                : server.getWorldData().worldGenSettings().dimensions().get(id);
         if (stem == null) {
             throw new IllegalStateException("维度不存在：" + id);
         }
@@ -183,15 +190,18 @@ public final class WorldCapture {
         encode(meta, "definition", LevelStem.CODEC, stem, ops);
         encode(meta, "dimensionType", DimensionType.CODEC, stem.typeHolder(), ops);
 
-        ResourceKey<Level> key = ResourceKey.create(Registry.DIMENSION_REGISTRY, id);
-        // 维度切片直接用真实维度：地形、群系分布、模组对生成器的改动都和游戏里一致
-        ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, key);
-        if (level == null) {
-            level = server.overworld();
-        }
         StructureData data;
         try {
-            data = slice(level, id, dimensionSpot(level));
+            if (level == null) {
+                data = empty(id);
+                meta.addProperty("terrain", "该维度未加载");
+            } else {
+                data = slice(level, id, dimensionSpot(level));
+                if (data.nonAirCount == 0) {
+                    data = empty(id);
+                    meta.addProperty("terrain", "该维度取样点没有可读取的地表");
+                }
+            }
         } catch (Throwable t) {
             data = empty(id);
             meta.addProperty("terrain", "地形生成失败：" + t.getMessage());
@@ -278,6 +288,7 @@ public final class WorldCapture {
             if (level == null) {
                 continue;
             }
+            if (!shouldScanWide(level.getChunkSource().getGenerator().getBiomeSource(), biome)) continue;
             scan(level, WIDE_SCAN_RADIUS, WIDE_SCAN_STEP, samples.wideScanned, samples.spots, "地形补扫");
             Spot found = samples.spots.get(biome);
             if (found != null) {
@@ -287,33 +298,29 @@ public final class WorldCapture {
         return null;
     }
 
-    /**
-     * 需要扫描的维度：三个原版采样维度 + 注册表里其它维度（模组维度）。
-     * 原版三维度用镜像维度采样，避免在玩家存档里生成区块；模组维度只能用它自己。
-     */
+    /** 镜像优先，再查实际加载的原版与模组维度，避免为采样创建未加载的模组世界。 */
     private static List<ResourceKey<Level>> sampleDimensions(MinecraftServer server) {
-        List<ResourceKey<Level>> keys = new ArrayList<>(List.of(TERRAIN, TERRAIN_NETHER, TERRAIN_END));
-        // 真实原版维度排在镜像之后：用于发现按维度注入群系的模组（如 Lithostitched），
-        // 常规镜像能扫到的群系仍优先用镜像。
-        keys.add(OVERWORLD);
-        keys.add(NETHER);
-        keys.add(END);
-        try {
-            for (ResourceLocation id : server.registryAccess()
-                    .registryOrThrow(Registry.LEVEL_STEM_REGISTRY).keySet()) {
-                if (id.getNamespace().equals("meowarchive")) {
-                    continue;
-                }
-                if (id.equals(OVERWORLD.location()) || id.equals(NETHER.location())
-                        || id.equals(END.location())) {
-                    continue;
-                }
-                keys.add(ResourceKey.create(Registry.DIMENSION_REGISTRY, id));
-            }
-        } catch (Throwable t) {
-            ExporterLog.LOG.warn("枚举采样维度失败: {}", t.toString());
+        List<ResourceKey<Level>> keys = new ArrayList<>(wideSampleDimensions());
+        for (ResourceLocation id : dimensionIds(Set.of(), server.levelKeys(), null)) {
+            ResourceKey<Level> key = ResourceKey.create(Registry.DIMENSION_REGISTRY, id);
+            if (!keys.contains(key)) keys.add(key);
         }
         return keys;
+    }
+
+    // 常规扫描仍查实际噪声，以覆盖动态注入。只对已知原版源跳过不可能命中的百万点补扫。
+    static boolean shouldScanWide(BiomeSource source, ResourceLocation target) {
+        Class<?> type = source.getClass();
+        if (type != FixedBiomeSource.class && type != MultiNoiseBiomeSource.class && type != TheEndBiomeSource.class) {
+            return true;
+        }
+        var possible = source.possibleBiomes();
+        if (possible.isEmpty()) return true;
+        for (Holder<Biome> biome : possible) {
+            var key = biome.unwrapKey();
+            if (key.isEmpty() || key.get().location().equals(target)) return true;
+        }
+        return false;
     }
 
     /** 扫一遍该采样维度的多噪声采样器，记录每个群系第一次出现的位置。 */
@@ -353,14 +360,7 @@ public final class WorldCapture {
 
     /** 大范围补扫只覆盖原版三维度的镜像与真实维度，避免对模组维度做高成本广域采样。 */
     private static List<ResourceKey<Level>> wideSampleDimensions() {
-        List<ResourceKey<Level>> keys = new ArrayList<>();
-        keys.add(TERRAIN);
-        keys.add(TERRAIN_NETHER);
-        keys.add(TERRAIN_END);
-        keys.add(OVERWORLD);
-        keys.add(NETHER);
-        keys.add(END);
-        return keys;
+        return List.of(TERRAIN, TERRAIN_NETHER, TERRAIN_END, OVERWORLD, NETHER, END);
     }
 
     /** 首点为空时只在同一群系的候选点重试；仍为空则返回 null（由调用方标记为仅元数据）。 */
