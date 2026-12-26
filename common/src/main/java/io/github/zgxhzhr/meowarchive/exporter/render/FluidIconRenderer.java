@@ -49,7 +49,15 @@ public final class FluidIconRenderer {
         return loadTexture(texture, tint, size);
     }
 
-    /** 读取贴图：补全资源路径 → 取动画首帧 → 缩放到目标尺寸 → 着色。 */
+    /**
+     * 读取流体流动贴图首帧并保留原始帧尺寸（原版 32×32）。
+     * 流水/熔岩侧面只采样贴图左上角 1/4，若先缩到 16×16 会再损失一半分辨率。
+     */
+    public static BufferedImage loadFlowIcon(Identifier texture, int tint) {
+        return loadTexture(texture, tint, 0);
+    }
+
+    /** 读取贴图：补全资源路径 → 取动画首帧 → 按需缩放到目标尺寸 → 着色。 */
     private static BufferedImage loadTexture(Identifier texture, int tint, int size) {
         if (texture == null) {
             return null;
@@ -72,7 +80,8 @@ public final class FluidIconRenderer {
             if (source == null) {
                 return null;
             }
-            BufferedImage scaled = ImageUtil.fit(firstFrame(source), size);
+            BufferedImage frame = firstFrame(source);
+            BufferedImage scaled = size > 0 ? ImageUtil.fit(frame, size) : frame;
             return tint == -1 ? scaled : applyTint(scaled, tint);
         } catch (Throwable t) {
             return null;

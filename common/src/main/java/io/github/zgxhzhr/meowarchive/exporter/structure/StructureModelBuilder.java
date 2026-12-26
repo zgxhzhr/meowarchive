@@ -504,8 +504,8 @@ public final class StructureModelBuilder {
                 if (sideTexture == null || sideTexture.equals(still)) {
                     sideTexture = Identifier.fromNamespaceAndPath("minecraft", water ? "block/water_flow" : "block/lava_flow");
                 }
-                int topSprite = fluidSprite(still, tint, water);
-                int sideSprite = fluidSprite(sideTexture, tint, water);
+                int topSprite = fluidSprite(still, tint, water, false);
+                int sideSprite = fluidSprite(sideTexture, tint, water, true);
                 if (topSprite < 0 || sideSprite < 0) {
                     continue;
                 }
@@ -555,8 +555,8 @@ public final class StructureModelBuilder {
                 if (sideTexture == null || sideTexture.equals(still)) {
                     sideTexture = still;
                 }
-                int topSprite = fluidSprite(still, tint, false);
-                int sideSprite = fluidSprite(sideTexture, tint, false);
+                int topSprite = fluidSprite(still, tint, false, false);
+                int sideSprite = fluidSprite(sideTexture, tint, false, false);
                 if (topSprite < 0 || sideSprite < 0) {
                     continue;
                 }
@@ -687,15 +687,17 @@ public final class StructureModelBuilder {
             return state.isSolid() ? -1.0F : 0.0F;
         }
 
-        private int fluidSprite(Identifier texture, int tint, boolean translucent) {
-            String key = texture + "|" + tint + "|" + (translucent ? "t" : "o");
+        private int fluidSprite(Identifier texture, int tint, boolean translucent, boolean nativeFrame) {
+            String key = texture + "|" + tint + "|" + (translucent ? "t" : "o") + "|" + (nativeFrame ? "n" : "s");
             Integer cached = fluidSpriteCache.get(key);
             if (cached != null) {
                 return cached;
             }
             BufferedImage image;
             try {
-                image = FluidIconRenderer.loadStillIcon(texture, tint, 16);
+                image = nativeFrame
+                        ? FluidIconRenderer.loadFlowIcon(texture, tint)
+                        : FluidIconRenderer.loadStillIcon(texture, tint, 16);
             } catch (Throwable t) {
                 image = null;
             }
@@ -712,7 +714,7 @@ public final class StructureModelBuilder {
                 if (!path.startsWith("textures/")) path = "textures/" + path;
                 if (!path.endsWith(".png")) path += ".png";
                 atlas.motion.capture(index, Identifier.fromNamespaceAndPath(texture.getNamespace(), path),
-                        16, 16, tint, translucent ? 158 : 255);
+                        image.getWidth(), image.getHeight(), tint, translucent ? 158 : 255);
             } catch (Throwable ignored) {
                 // 原版动画元数据缺失时保留静态贴图
             }
