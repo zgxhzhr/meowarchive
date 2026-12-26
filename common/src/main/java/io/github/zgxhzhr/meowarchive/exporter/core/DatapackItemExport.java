@@ -1033,6 +1033,50 @@ public final class DatapackItemExport {
     // 对外入口
     // ------------------------------------------------------------------
 
+    /** 只收集本次请求的命名空间；注册表条目已先加入，完全相同的物品保留注册表元数据。 */
+    static void appendTargets(List<Target> targets, Set<String> namespaces, Snapshot snapshot) {
+        if (namespaces.stream().noneMatch(ns -> snapshot.count(ns) > 0)) {
+            return;
+        }
+        Map<String, Map<ItemIdentity, Target>> seen = new LinkedHashMap<>();
+        Set<Identifier> usedIds = new java.util.HashSet<>();
+        for (Target target : targets) {
+            if (!namespaces.contains(target.namespace()) || snapshot.count(target.namespace()) == 0) {
+                continue;
+            }
+            usedIds.add(target.id);
+            if (target.kind == Target.Kind.ITEM) {
+                seen.computeIfAbsent(target.namespace(), k -> new LinkedHashMap<>())
+                        .putIfAbsent(new ItemIdentity(target.stack), target);
+            }
+        }
+        for (String ns : namespaces) {
+            Map<ItemIdentity, Target> known = seen.computeIfAbsent(ns, k -> new LinkedHashMap<>());
+            int i = 0;
+            for (ItemStack stack : snapshot.items.getOrDefault(ns, List.of())) {
+                Identifier id;
+                do {
+                    id = Identifier.fromNamespaceAndPath(ns, "dp" + (++i));
+                } while (BuiltInRegistries.ITEM.getOptional(id).isPresent() || !usedIds.add(id));
+                ItemIdentity key = new ItemIdentity(stack);
+                Target existing = known.get(key);
+                if (existing != null) {
+                    if (existing.itemSource == Target.ItemSource.REGISTRY) {
+                        existing.itemSource = Target.ItemSource.BOTH;
+                    }
+                    continue;
+                }
+                Target target = Target.item(id, stack.copyWithCount(1));
+                target.itemSource = Target.ItemSource.DATAPACK;
+                known.put(key, target);
+                String[] names = RegistryScanner.localizedDisplayName(target.stack::getHoverName);
+                target.nameZh = names[0];
+                target.nameEn = names[1];
+                targets.add(target);
+            }
+        }
+    }
+
     /** 收集该命名空间下所有带组件的产出入 ItemStack（按身份键去重）。 */
     public static List<ItemStack> collect(String namespace) {
         List<ItemStack> list = snapshot().items.get(namespace);

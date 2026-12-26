@@ -244,9 +244,9 @@ public final class SelectionExportService {
             line.addProperty("kindName", "多方块机器");
             line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
             line.add("structure", result.json);
-            try (java.io.BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                GSON.toJson(line, writer);
-                writer.write('\n');
+            try (StructureSummary summary = new StructureSummary(file)) {
+                summary.append(line);
+                summary.commit();
             }
         } catch (Exception e) {
             ExporterLog.LOG.warn("多方块结构 jsonl 写入失败 {}: {}", name, e.toString());
