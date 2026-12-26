@@ -17,7 +17,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.system.MemoryUtil;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -281,12 +280,8 @@ public final class EntityIconRenderer {
     private static BufferedImage draw(Entity entity, int size, float yaw, float pitch,
                                       float tx, float ty, float scale, float brightness) {
         Minecraft mc = Minecraft.getInstance();
-        TextureTarget target = null;
-        ByteBuffer buffer = null;
-        OrderedBufferSource buffers = null;
-        boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
-        try {
-            target = new TextureTarget(size, size, true, Minecraft.ON_OSX);
+        try (EntityRenderScope scope = new EntityRenderScope(mc, size)) {
+            TextureTarget target = scope.target;
             target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
             target.clear(Minecraft.ON_OSX);
             target.bindWrite(true);
@@ -305,7 +300,7 @@ public final class EntityIconRenderer {
             // Fabulous 图形下 translucent 的 RenderType 会把输出切到主渲染目标，
             // 之后的绘制就会跑到屏幕上；临时进入全景模式，让它留在离屏纹理里。
             mc.gameRenderer.setPanoramicMode(true);
-            buffers = new OrderedBufferSource();
+            OrderedBufferSource buffers = scope.buffers;
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
@@ -329,7 +324,7 @@ public final class EntityIconRenderer {
             }
             pose.popPose();
 
-            buffer = MemoryUtil.memAlloc(size * size * 4);
+            ByteBuffer buffer = scope.allocatePixels(size);
             GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
             GL11.glReadPixels(0, 0, size, size, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buffer);
 
@@ -362,31 +357,6 @@ public final class EntityIconRenderer {
         } catch (Throwable t) {
             lastError = t;
             return null;
-        } finally {
-            if (buffers != null) {
-                try {
-                    buffers.endBatch();
-                    buffers.close();
-                } catch (Throwable ignored) {
-                }
-            }
-            if (buffer != null) {
-                MemoryUtil.memFree(buffer);
-            }
-            if (target != null) {
-                target.unbindWrite();
-                target.destroyBuffers();
-            }
-            Minecraft main = Minecraft.getInstance();
-            main.gameRenderer.setPanoramicMode(wasPanoramic);
-            main.getMainRenderTarget().bindWrite(true);
-            RenderSystem.setProjectionMatrix(
-                    new Matrix4f().setOrtho(0.0F,
-                            main.getWindow().getGuiScaledWidth(),
-                            main.getWindow().getGuiScaledHeight(),
-                            0.0F, 1000.0F, 21000.0F),
-                    VertexSorting.ORTHOGRAPHIC_Z);
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
 
