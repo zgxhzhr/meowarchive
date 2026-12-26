@@ -73,42 +73,47 @@ public final class ItemIconRenderer {
             GuiGraphics graphics = new GuiGraphics(mc, iconBuffers);
             PoseStack pose = graphics.pose();
             pose.pushPose();
-            // GUI modelview 已由 GameRenderer 平移，这里只负责居中与缩放
-            pose.translate(size / 2.0F, size / 2.0F, 0.0F);
-            pose.scale(size / 16.0F, size / 16.0F, 1.0F);
-            // 走原版 GuiGraphics.renderItem：光照、镜头变换、层叠都和物品栏完全一致，
-            // 自己摆 pose / 换打光会得到与游戏内不同（过曝或偏暗）的图标。
-            if (mode == ItemRenderMode.OFFSCREEN) {
-                // 线路二：旧的离屏自绘。平面打光 + 3D 方块补 1.3 倍亮度，
-                // 3D 方块（如炼药锅）会比原版亮，仅在需要旧效果时手动选择。
-                Lighting.setupForFlatItems();
-                pose.pushPose();
-                pose.translate(0.0F, 0.0F, 150.0F);
-                pose.scale(16.0F, -16.0F, 16.0F);
-                var model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
-                if (model.isGui3d()) {
-                    RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
-                }
-                mc.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose,
-                        iconBuffers, 15728880, OverlayTexture.NO_OVERLAY, model);
-                graphics.flush();
-                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-                pose.popPose();
-            } else {
-                // 线路一（默认）：原版物品栏渲染路径；立体方块按 1.4 倍补亮度，其余仍用平面光照。
-                var model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
-                if (model.usesBlockLight()) {
-                    Lighting.setupFor3DItems();
-                    RenderSystem.setShaderColor(LINE_ONE_BLOCK_GAIN, LINE_ONE_BLOCK_GAIN,
-                            LINE_ONE_BLOCK_GAIN, 1.0F);
-                } else {
+            try {
+                // GUI modelview 已由 GameRenderer 平移，这里只负责居中与缩放
+                pose.translate(size / 2.0F, size / 2.0F, 0.0F);
+                pose.scale(size / 16.0F, size / 16.0F, 1.0F);
+                // 走原版 GuiGraphics.renderItem：光照、镜头变换、层叠都和物品栏完全一致，
+                // 自己摆 pose / 换打光会得到与游戏内不同（过曝或偏暗）的图标。
+                if (mode == ItemRenderMode.OFFSCREEN) {
+                    // 线路二：旧的离屏自绘。平面打光 + 3D 方块补 1.3 倍亮度，
+                    // 3D 方块（如炼药锅）会比原版亮，仅在需要旧效果时手动选择。
                     Lighting.setupForFlatItems();
+                    pose.pushPose();
+                    pose.translate(0.0F, 0.0F, 150.0F);
+                    pose.scale(16.0F, -16.0F, 16.0F);
+                    var model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
+                    if (model.isGui3d()) {
+                        RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
+                    }
+                    mc.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose,
+                            iconBuffers, 15728880, OverlayTexture.NO_OVERLAY, model);
+                    graphics.flush();
+                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                    pose.popPose();
+                } else {
+                    // 线路一（默认）：原版物品栏渲染路径；立体方块按 1.4 倍补亮度，其余仍用平面光照。
+                    var model = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
+                    if (model.usesBlockLight()) {
+                        Lighting.setupFor3DItems();
+                        RenderSystem.setShaderColor(LINE_ONE_BLOCK_GAIN, LINE_ONE_BLOCK_GAIN,
+                                LINE_ONE_BLOCK_GAIN, 1.0F);
+                    } else {
+                        Lighting.setupForFlatItems();
+                    }
+                    graphics.renderItem(stack, -8, -8);
+                    graphics.flush();
+                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
                 }
-                graphics.renderItem(stack, -8, -8);
-                graphics.flush();
+            } finally {
+                pose.popPose();
                 RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                Lighting.setupFor3DItems();
             }
-            pose.popPose();
 
             buffer = MemoryUtil.memAlloc(size * size * 4);
             GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
@@ -159,6 +164,8 @@ public final class ItemIconRenderer {
                         stack.getItem(), GL11.glGetError(), dbg);
             }
             return any ? image : null;
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
@@ -168,8 +175,7 @@ public final class ItemIconRenderer {
             }
             Minecraft.getInstance().gameRenderer.setPanoramicMode(wasPanoramic);
             if (iconBuffers != null) {
-                iconBuffers.endBatch();
-                iconBuffers.close();
+                iconBuffers.discardBatch();
             }
             if (target != null) {
                 target.unbindWrite();
