@@ -306,7 +306,11 @@ class ItemExportTest {
         assertEquals("resume", event.get("event").getAsString());
         assertEquals(1, event.get("reusedTargets").getAsInt());
         assertTrue(target.animatedGifs.isEmpty());
-        assertEquals(Set.of(32, 128), target.icons.keySet());
+        assertTrue(target.icons.isEmpty(), "续跑不应保留解码像素");
+        for (int size : request.sizes) {
+            assertTrue(target.hasPng(size));
+            assertArrayEquals(Files.readAllBytes(dir.resolve("lamp_" + size + ".png")), target.iconBytes(size));
+        }
         assertTrue(Files.isRegularFile(dir.resolve("lamp_32.png")));
         service.onHudRender(null);
         assertFalse(service.isRunning());
@@ -354,5 +358,48 @@ class ItemExportTest {
         assertTrue(names.ambiguous(egg));
         assertFalse(names.ambiguous(still));
         for (Target t : batch) assertEquals(names.base(t), reverse.base(t));
+    }
+
+    @Test
+    void spilledIconsRoundTripThroughBothWriters(@TempDir Path output) throws IOException {
+        Target target = item("lamp", lamp(11));
+        var image = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, 0xffabcdef);
+        byte[] png = ImageUtil.png(image);
+        byte[] animation = new byte[65537];
+        new java.util.Random(1).nextBytes(animation);
+        System.arraycopy("GIF89a".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, animation, 0, 6);
+        try (var store = new BatchIconStore(output, 1)) {
+            byte[] first = {1};
+            assertSame(first, store.keep(first).read());
+            target.rememberPng(128, image, store.keep(png));
+            target.rememberAnimation(32, store.keep(animation));
+            try (var files = Files.list(output)) {
+                assertEquals(1, files.count());
+            }
+            ArchiveWriter.write(output, List.of(target), true, "BUFF");
+            PreviewWriter.write(output, List.of(target));
+            String json = Files.readString(output.resolve("demo/demo_items.json"));
+            String html = Files.readString(output.resolve("demo/preview.html"));
+            for (byte[] bytes : List.of(png, animation)) {
+                String encoded = java.util.Base64.getEncoder().encodeToString(bytes);
+                assertTrue(json.contains(encoded));
+                assertTrue(html.contains(encoded));
+                assertTrue(html.contains(encoded.length() + " chars"));
+            }
+        }
+        try (var files = Files.list(output)) {
+            assertTrue(files.noneMatch(path -> path.toString().endsWith(".tmp")));
+        }
+    }
+
+    @Test
+    void onlyStandaloneIconsSkipUnselectedSizes() {
+        for (var mode : ExportMode.values()) {
+            var request = new ExportRequest(mode);
+            request.sizes.add(32);
+            assertTrue(request.needsIcon(32));
+            assertEquals(mode == ExportMode.FULL || mode == ExportMode.JSON_ONLY, request.needsIcon(128));
+        }
     }
 }
