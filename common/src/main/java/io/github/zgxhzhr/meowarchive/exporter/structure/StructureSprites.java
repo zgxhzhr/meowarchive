@@ -1,0 +1,89 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.decoration.Painting;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 一次模型构建内反查动态图集。资源包重载后不能继续使用旧的精灵或 UV。 */
+final class StructureSprites {
+    private static final ResourceLocation PAINTINGS =
+            ResourceLocation.withDefaultNamespace("textures/atlas/paintings.png");
+    private final Map<ResourceLocation, List<TextureAtlasSprite>> byAtlas = new HashMap<>();
+
+    static ResourceLocation textureFile(ResourceLocation atlas, ResourceLocation name) {
+        // paintings.json 的 directory source 使用空前缀，精灵名里没有 painting/。
+        String folder = PAINTINGS.equals(atlas) ? "textures/painting/" : "textures/";
+        return name.withPath(folder + name.getPath() + ".png");
+    }
+
+    /** 先通过变体直接取得正面和框背，避免依赖加载器是否公开画的图集。 */
+    static List<TextureAtlasSprite> paintingSprites(Painting painting) {
+        var textures = Minecraft.getInstance().getPaintingTextures();
+        return List.of(textures.get(painting.getVariant().value()), textures.getBackSprite());
+    }
+
+    TextureAtlasSprite find(ResourceLocation texture, float[] uv, List<TextureAtlasSprite> preferred) {
+        for (TextureAtlasSprite sprite : preferred) {
+            if (texture.equals(sprite.atlasLocation()) && contains(sprite, uv)) {
+                return sprite;
+            }
+        }
+        for (TextureAtlasSprite sprite : byAtlas.computeIfAbsent(texture, StructureSprites::loadSprites)) {
+            if (contains(sprite, uv)) {
+                return sprite;
+            }
+        }
+        return null;
+    }
+
+    private static boolean contains(TextureAtlasSprite sprite, float[] uv) {
+        for (int i = 0; i < 8; i += 2) {
+            if (uv[i] < sprite.getU0() - 1e-6F || uv[i] > sprite.getU1() + 1e-6F
+                    || uv[i + 1] < sprite.getV0() - 1e-6F || uv[i + 1] > sprite.getV1() + 1e-6F) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<TextureAtlasSprite> loadSprites(ResourceLocation location) {
+        Minecraft mc = Minecraft.getInstance();
+        TextureAtlas atlas;
+        try {
+            atlas = mc.getTextureManager().getTexture(location) instanceof TextureAtlas found
+                    ? found : mc.getModelManager().getAtlas(location);
+        } catch (RuntimeException missing) {
+            // AtlasSet 对未注册的图集会抛异常。只跳过对应面，不能让整个结构失败。
+            return List.of();
+        }
+        if (atlas == null) {
+            return List.of();
+        }
+        // 1.21.1 原版没有公开精灵集合。按字段类型找 texturesByName，兼容两个加载器的映射名。
+        for (Field field : TextureAtlas.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || !Map.class.isAssignableFrom(field.getType())) {
+                continue;
+            }
+            try {
+                if (field.trySetAccessible() && field.get(atlas) instanceof Map<?, ?> map) {
+                    var sprites = map.values().stream().filter(TextureAtlasSprite.class::isInstance)
+                            .map(TextureAtlasSprite.class::cast).toList();
+                    if (!sprites.isEmpty()) {
+                        return sprites;
+                    }
+                }
+            } catch (IllegalAccessException | SecurityException ignored) {
+                // 继续检查其他候选字段。
+            }
+        }
+        return List.of();
+    }
+}

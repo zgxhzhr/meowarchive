@@ -1,7 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.gui;
 
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
-import io.github.zgxhzhr.meowarchive.exporter.core.DatapackItemExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.EntityRenderMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportMode;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
@@ -11,7 +10,6 @@ import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -19,11 +17,9 @@ import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -756,8 +752,7 @@ public final class ExporterScreen extends Screen {
         boolean structRunning = structure.isRunning();
         boolean serviceRunning = service.isRunning();
         boolean structPending = !structRunning && structure.hasPending();
-        boolean waitingPack = !serviceRunning && DatapackItemExport.hasPending();
-        boolean job = structRunning || serviceRunning || waitingPack || structPending;
+        boolean job = structRunning || serviceRunning || structPending;
 
         String label;
         String detail = "";
@@ -773,12 +768,10 @@ public final class ExporterScreen extends Screen {
             label = "导出中：" + service.currentLabel();
             detail = service.done() + " / " + service.total() + "  "
                     + String.format(Locale.ROOT, "%.2f%%", fraction * 100.0);
-            List<String> log = service.recentLog();
-            if (!log.isEmpty()) {
-                detail += " · " + log.get(log.size() - 1);
+            String latest = service.latestLog();
+            if (latest != null) {
+                detail += " · " + latest;
             }
-        } else if (waitingPack) {
-            label = "准备导出数据包物品…";
         } else if (structPending) {
             label = "准备导出结构 / 群系 / 维度…";
         } else {
@@ -805,10 +798,6 @@ public final class ExporterScreen extends Screen {
                 bestAt = structure.lastResultAt();
                 bestColor = structure.lastResult().contains("失败") ? MeowArchiveStyle.DANGER
                         : MeowArchiveStyle.ACCENT;
-            }
-            if (!DatapackItemExport.queueError().isEmpty() && best.isEmpty()) {
-                best = DatapackItemExport.queueError();
-                bestColor = MeowArchiveStyle.DANGER;
             }
             if (best.isEmpty()) {
                 best = "就绪 · 手持喵呜机中键点击实体可单独渲染";
@@ -1481,7 +1470,7 @@ public final class ExporterScreen extends Screen {
 
     private boolean isBusy() {
         return ExportService.get().isRunning() || StructureExportService.get().isRunning()
-                || StructureExportService.get().hasPending() || DatapackItemExport.hasPending();
+                || StructureExportService.get().hasPending();
     }
 
     private void setMessage(String text) {
@@ -1863,8 +1852,7 @@ public final class ExporterScreen extends Screen {
         boolean service = ExportService.get().isRunning();
         boolean structureBusy = StructureExportService.get().isRunning()
                 || StructureExportService.get().hasPending();
-        boolean datapack = DatapackItemExport.hasPending();
-        if (!service && !structureBusy && !datapack) {
+        if (!service && !structureBusy) {
             setMessage("当前没有进行中的导出");
             return;
         }
@@ -1876,12 +1864,10 @@ public final class ExporterScreen extends Screen {
             // 同时清掉排队中的结构 / 群系 / 维度任务，避免图标中断后它们又重新开始
             StructureExportService.get().cancel();
         }
-        DatapackItemExport.clearQueue();
         if (anyRunning) {
             setMessage("正在中断导出…");
         } else {
-            setMessage(structureBusy ? "已中断排队中的结构 / 群系 / 维度导出"
-                    : "已中断排队中的数据包物品导出");
+            setMessage("已中断排队中的结构 / 群系 / 维度导出");
         }
     }
 
@@ -1909,114 +1895,14 @@ public final class ExporterScreen extends Screen {
         }
         setMessage("");
         ExporterConfig.save();
-        SourceCatalog.Data data = catalog;
-
-        // 1. 结构 / 群系 / 维度：按来源实际是否提供该内容筛出对应命名空间后排队
-        Map<StructureExportService.Job, List<String>> jobs = new LinkedHashMap<>();
-        if (structures) {
-            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_STRUCTURE);
-            if (!ns.isEmpty()) {
-                jobs.put(StructureExportService.Job.STRUCTURE, ns);
-            }
-        }
-        if (biomes) {
-            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_BIOME);
-            if (!ns.isEmpty()) {
-                jobs.put(StructureExportService.Job.BIOME, ns);
-            }
-        }
-        if (dimensions) {
-            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_DIMENSION);
-            if (!ns.isEmpty()) {
-                jobs.put(StructureExportService.Job.DIMENSION, ns);
-            }
-        }
-        if (!jobs.isEmpty()) {
-            StructureExportService.get().queueAfterIcons(jobs);
-        }
-
-        // 2. 注册表图标：只把实际注册了对应内容的命名空间交给 ExportService
-        Set<String> iconNs = new LinkedHashSet<>();
-        if (items) {
-            iconNs.addAll(selectedMatching(data.registryItems));
-        }
-        if (entities) {
-            iconNs.addAll(selectedMatching(data.registryEntities));
-        }
-        if (effects) {
-            iconNs.addAll(selectedMatching(data.registryEffects));
-        }
-        if (fluids) {
-            iconNs.addAll(selectedMatching(data.registryFluids));
-        }
-        boolean started = false;
-        if (!iconNs.isEmpty()) {
-            String err = ExportService.get().start(baseRequest(iconNs));
-            if (err != null) {
-                setMessage(err);
-            } else {
-                started = true;
-            }
-        }
-
-        // 3. 数据包虚拟物品：ExportService 正被图标占用时排队，空闲时立刻启动
-        List<String> packNs = new ArrayList<>();
-        if (items) {
-            for (String ns : selected) {
-                if (data.hasPackItems(ns)) {
-                    packNs.add(ns);
-                }
-            }
-        }
-        if (!packNs.isEmpty()) {
-            if (ExportService.get().isRunning()) {
-                DatapackItemExport.queue(packNs);
-                started = true;
-            } else {
-                List<String> remaining = new ArrayList<>(packNs);
-                String first = remaining.remove(0);
-                String err = DatapackItemExport.start(first);
-                if (err != null) {
-                    setMessage(err);
-                } else {
-                    started = true;
-                    if (!remaining.isEmpty()) {
-                        DatapackItemExport.queue(remaining);
-                    }
-                }
-            }
-        }
-        if (!started && jobs.isEmpty() && message.isEmpty()) {
-            setMessage("所选来源没有可导出的内容");
-        }
+        String error = ExportPlan.start(catalog, selected, baseRequest(), structures, biomes, dimensions);
+        if (error != null) setMessage(error);
     }
 
-    private List<String> selectedWithKind(SourceCatalog.Data data, String kind) {
-        List<String> out = new ArrayList<>();
-        for (String ns : selected) {
-            SourceCatalog.Source src = data.byNs.get(ns);
-            if (src != null && src.hasKind(kind)) {
-                out.add(ns);
-            }
-        }
-        return out;
-    }
-
-    private Set<String> selectedMatching(Set<String> registryNs) {
-        Set<String> out = new LinkedHashSet<>();
-        for (String ns : selected) {
-            if (registryNs.contains(ns)) {
-                out.add(ns);
-            }
-        }
-        return out;
-    }
-
-    private ExportRequest baseRequest(Set<String> namespaces) {
+    private ExportRequest baseRequest() {
         ExportRequest request = new ExportRequest(mode);
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
-        request.namespaces.addAll(namespaces);
         if (items) {
             request.kinds.add(Target.Kind.ITEM);
         }
