@@ -35,14 +35,9 @@ public final class ForgeClientEvents {
 
     /**
      * Forge 1.21.4 移除了 RenderLevelStageEvent，世界渲染改由帧图（FrameGraph）编排。
-     * 这里在全部原版 pass 之后追加一个只做读回的 pass，把“世界画面已完成”转发给拍照实现。
-     * 注意：该时机拿不到天空绘制前的清屏点，若读到不透明背景，拍照会判定失败并回退离屏渲染。
+     * 这里在全部原版 pass 之后追加选区框线 pass。
      */
     private static void addFramePass(AddFramePassEvent event) {
-        FramePass pass = event.createPass(
-                ResourceLocation.fromNamespaceAndPath("meowarchive", "void_capture"));
-        pass.executes(() -> VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL));
-
         // 选区模式的世界空间框线：帧图最后一个 pass 结束后直接画到主目标上
         FramePass selection = event.createPass(
                 ResourceLocation.fromNamespaceAndPath("meowarchive", "selection_outline"));
