@@ -129,18 +129,23 @@ function advanceSpawner(group) {
 // 液位沿用原版约定。0 是源，1..7 逐级变浅，8 下落，-1 为含水方块。
 // 用独立的稀疏表保留预览时的变化，拾取仍能查看导出时的原始方块。
 function createFluidField(model, name, spec, occupied) {
-  const {grid, size:[width, height, depth]} = model;
-  const layer = width*depth, water = name === 'water';
+  const {grid} = model;
+  const width = model.size[0], layer = width*model.size[2];
+  const water = name === 'water';
   const drop = water ? 1 : 2, search = water ? 4 : 2;
-  const cells = new Map(), original = new Set();
-  const shape = model.motion.shapes || [];
+  const cells = new Map(), original = new Set(), cleared = new Set(), fixed = new Set();
+  const shape = model.motion.shapes || [], states = model.states || [];
   for (let i=0; i<grid.length; i++) {
     if (grid[i]<0) continue;
     const level = spec.levels[grid[i]];
     if (level===undefined) continue;
     cells.set(i, level);
     original.add(i);
-    occupied.add(i);
+    if (occupied) occupied.add(i);
+    // 气泡柱、含水方块等不是纯水/岩浆方块：游戏里不会主动向外流动，仅作为固定水体参与高度和邻接判断。
+    const id = states[grid[i]]?.id || '';
+    const pure = id.startsWith('Block{minecraft:water') || id.startsWith('Block{minecraft:lava');
+    if (level<0 || (id && !pure)) fixed.add(i);
   }
   const horizontal = [2,3,4,5];
   const offset = [-layer,layer,-width,width,-1,1];
@@ -150,15 +155,22 @@ function createFluidField(model, name, spec, occupied) {
     const j = i+offset[dir];
     return j<0 || j>=grid.length ? -1 : j;
   }
-  // 每个状态的低六位为遮挡面，接下来六位为阻水面，方向同 Direction 的序号。
-  const flags = i => i<0 || i>=grid.length || grid[i]<0 ? 0 : shape[grid[i]] ?? 8191;
+  // 每个状态的低六位为遮挡面，接下来六位为碰撞面，方向同 Direction 的序号。
+  const flags = i => i<0 || i>=grid.length || grid[i]<0 || cleared.has(i) ? 0 : shape[grid[i]] ?? 8191;
   const solid = i => !!(flags(i)&4096);
-  const open = (i,d) => !(flags(i)&(64<<d));
+  const open = (i,d) => i>=0 && !(flags(i)&(64<<d));
   const source = i => cells.get(i)<=0;
   const amount = i => !cells.has(i) ? 0 : cells.get(i)>0 && cells.get(i)<8 ? 8-cells.get(i) : 8;
-  const empty = i => i>=0 && !occupied.has(i) && (grid[i]<0 || original.has(i));
-  const hole = i => i>=layer && open(i,0) && (empty(i-layer) || (cells.has(i-layer) && open(i-layer,1)));
-  function connected(i, d) {
+  // 与原版 canHoldFluid 一致：空气和可被水替换的非实体方块可以接纳流体。
+  function canHold(i) {
+    if (i<0 || i>=grid.length) return false;
+    if (cleared.has(i) || grid[i]<0) return true;
+    const f = flags(i);
+    if (f&4096 || f&(63<<6)) return false;
+    const id = (states[grid[i]]?.id || '').replace(/^.*minecraft:/, '').replace(/[}\[].*$/, '');
+    return !(/(?:^|_)door$/.test(id) || /sign|ladder|sugar_cane|bubble_column|portal|gateway|structure_void/.test(id));
+  }
+  function connected(i,d) {
     const j = neighbor(i,d);
     return j>=0 && open(i,d) && open(j,d^1) ? j : -1;
   }
@@ -167,13 +179,46 @@ function createFluidField(model, name, spec, occupied) {
     for (const d of horizontal) {
       const j = connected(i,d);
       max = Math.max(max, amount(j));
-      if (source(j)) sources++;
+      if (j>=0 && source(j)) sources++;
     }
     if (water && sources>=2 && (solid(i-layer) || source(i-layer))) return 0;
     if (cells.has(connected(i,1))) return 8;
     return max>drop ? 8-max+drop : null;
   }
-  // 搜索最近的落差。所有同距离的方向都流，平地四向摊开。
+  // 结构导出可能缺失结构下方的地形：四周被实心方块或相邻水体围住、
+  // 但下方整列都是空气的孤立水源，按有地形承托处理，避免虚幻地漏到结构底部。
+  function enclosed(i) {
+    for (const d of horizontal) {
+      const j = connected(i,d);
+      if (j>=0 && !cells.has(j) && canHold(j)) return false;
+    }
+    return true;
+  }
+  function supported(i) {
+    for (let b=i-layer; b>=0; b-=layer) {
+      if (cells.has(b) || !canHold(b)) return true;
+    }
+    return false;
+  }
+  // 导出结构可能缺少承托方块：被同层实心方块围住的悬空水源，或落在这种
+  // 平台孔洞里、上方还在下落的最底端流体，按下方有缺失方块处理，不再继续下漏。
+  function capped(i) {
+    const b = i-layer;
+    if (b<0 || !enclosed(i) || cells.has(b) || !canHold(b)) return false;
+    if (source(i) && !supported(i)) return true;
+    return cells.has(neighbor(i,1));
+  }
+  // 与原版 isWaterHole 一致：下方能继续接纳同种流体，且中间可通过。
+  function hole(i) {
+    if (i<layer || capped(i)) return false;
+    const b = i-layer;
+    if (!open(i,0) || !open(b,1)) return false;
+    return cells.has(b) || canHold(b);
+  }
+  function passable(j) {
+    return cells.has(j) ? !source(j) : canHold(j);
+  }
+  // 搜索最近的落差。与原版一致，可穿过非源流体和可替换方块，源和实心方块会挡住搜索。
   function slope(first, from) {
     const seen = new Set([from,first]);
     let queue = [first];
@@ -181,9 +226,10 @@ function createFluidField(model, name, spec, occupied) {
       const next = [];
       for (const i of queue) {
         if (hole(i)) return n;
+        if (n === search) continue;
         for (const d of horizontal) {
           const j = connected(i,d);
-          if (seen.has(j) || !(empty(j) || cells.get(j)>0)) continue;
+          if (j<0 || seen.has(j) || !passable(j)) continue;
           seen.add(j);
           next.push(j);
         }
@@ -197,12 +243,13 @@ function createFluidField(model, name, spec, occupied) {
     if (!active.size) return false;
     const changes = new Map();
     for (const i of active) {
-      if (!cells.has(i)) continue;
+      if (!cells.has(i) || fixed.has(i)) continue;
       const level = source(i) ? cells.get(i) : incoming(i);
-      if (level!==cells.get(i)) changes.set(i,level);
+      if (level!==cells.get(i)) changes.set(i, level);
       if (level===null) continue;
-      if (hole(i) && empty(i-layer)) {
-        changes.set(i-layer,8);
+      const b = i-layer;
+      if (hole(i) && b>=0 && !cells.has(b) && canHold(b)) {
+        changes.set(b, 8);
         if (horizontal.filter(d=>source(connected(i,d))).length<3) continue;
       } else if (level>0 && hole(i)) continue;
       if (level>0 && level<8 && level+drop>=8) continue;
@@ -210,23 +257,38 @@ function createFluidField(model, name, spec, occupied) {
       const targets = [];
       for (const d of horizontal) {
         const j = connected(i,d);
-        if (!empty(j)) continue;
+        if (j<0) continue;
+        const existing = cells.has(j);
+        if (existing ? source(j) : !canHold(j)) continue;
+        // 有承托的平台边缘不向整列悬空的空气扩散，避免结构外缺失地形处漏出新的流体瀑布。
+        if (!existing && supported(i) && !supported(j)) continue;
         const distance = slope(j,i);
-        if (distance<best) targets.length = 0;
-        if (distance<=best) {
+        if (distance<best) {
           best = distance;
+          targets.length = 0;
           targets.push(j);
-        }
+        } else if (distance===best) targets.push(j);
       }
       for (const j of targets) {
+        if (cells.has(j)) {
+          active.add(j);
+          continue;
+        }
         const next = incoming(j);
-        if (next!==null && !changes.has(j)) changes.set(j,next);
+        if (next!==null) changes.set(j,next);
       }
     }
     active = new Set();
     for (const [i,level] of changes) {
-      if (level===null) {cells.delete(i); occupied.delete(i)}
-      else {cells.set(i,level); occupied.add(i); active.add(i)}
+      if (level===null) {
+        cells.delete(i);
+        if (occupied) occupied.delete(i);
+      } else {
+        if (!cells.has(i) && grid[i]>=0 && !original.has(i)) cleared.add(i);
+        cells.set(i,level);
+        if (occupied) occupied.add(i);
+        active.add(i);
+      }
       for (let d=0; d<6; d++) {
         const j = neighbor(i,d);
         if (cells.has(j)) active.add(j);
@@ -234,12 +296,12 @@ function createFluidField(model, name, spec, occupied) {
     }
     return changes.size>0;
   }
-  return {cells, neighbor, amount, solid, flags, width, layer, spec, step, delay:water ? 5 : 30};
+  return {cells, neighbor, amount, solid, flags, width, layer, spec, name, step, delay:water ? 5 : 30};
 }
 
 // 流体面按当前液位重建。四角、坡面旋转及侧面半幅 UV 对应 LiquidBlockRenderer。
 function fluidGeometry(field, atlas) {
-  const {cells,neighbor,amount,solid,flags,width,layer,spec} = field;
+  const {cells,neighbor,amount,solid,flags,width,layer,spec,name} = field;
   const faces = [];
   function height(i) {
     if (!cells.has(i)) return solid(i) ? -1 : 0;
@@ -293,7 +355,8 @@ function fluidGeometry(field, atlas) {
     }
     if (bottom) {
       for (const k of [1,0,3,2]) vertex(x+dx[k], y+bottom, z+dz[k], spec.still, dx[k], 1-dz[k]);
-      faces.push(.5,.5,.5);
+      const glow = name==='lava' ? 1 : .5;
+      faces.push(glow,glow,glow);
     }
     for (const [dir,a,b] of sides) {
       if (!visible(dir)) continue;
@@ -304,7 +367,7 @@ function fluidGeometry(field, atlas) {
       vertex(px+dx[b], y+bottom, pz+dz[b], side, 0, .5);
       vertex(px+dx[b], y+h[b], pz+dz[b], side, 0, (1-h[b])*.5);
       vertex(px+dx[a], y+h[a], pz+dz[a], side, .5, (1-h[a])*.5);
-      const shade = dir<4 ? .8 : .6;
+      const shade = name==='lava' ? 1 : dir<4 ? .8 : .6;
       faces.push(shade,shade,shade);
     }
   }
