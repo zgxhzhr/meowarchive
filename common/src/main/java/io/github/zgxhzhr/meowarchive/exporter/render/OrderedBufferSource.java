@@ -42,26 +42,43 @@ final class OrderedBufferSource extends MultiBufferSource.BufferSource {
 
     @Override
     public void endBatch() {
-        List<RenderType> opaque = new ArrayList<>();
-        List<RenderType> translucent = new ArrayList<>();
-        for (RenderType type : builders.keySet()) {
-            (type.sortOnUpload() ? translucent : opaque).add(type);
+        if (builders.isEmpty()) return;
+        boolean complete = false;
+        try {
+            List<RenderType> opaque = new ArrayList<>();
+            List<RenderType> translucent = new ArrayList<>();
+            for (RenderType type : builders.keySet()) {
+                (type.sortOnUpload() ? translucent : opaque).add(type);
+            }
+            Collections.reverse(translucent);
+            for (RenderType type : opaque) {
+                draw(type);
+            }
+            for (RenderType type : translucent) {
+                draw(type);
+            }
+            complete = true;
+        } finally {
+            if (complete) {
+                builders.clear();
+            } else {
+                discardBatch();
+            }
         }
-        Collections.reverse(translucent);
-        for (RenderType type : opaque) {
-            draw(type);
-        }
-        for (RenderType type : translucent) {
-            draw(type);
-        }
-        builders.clear();
     }
 
-    void close() {
+    /** 丢弃尚未提交的批次并释放底层 native 缓冲；异常路径可重复调用。 */
+    void discardBatch() {
+        builders.clear();
         for (ByteBufferBuilder allocator : allocators.values()) {
             allocator.close();
         }
         allocators.clear();
+    }
+
+    void close() {
+        discardBatch();
+        sharedBuffer.close();
     }
 
     private void draw(RenderType type) {
@@ -73,9 +90,13 @@ final class OrderedBufferSource extends MultiBufferSource.BufferSource {
         if (mesh == null) {
             return;
         }
-        if (type.sortOnUpload()) {
-            mesh.sortQuads(allocators.get(type), RenderSystem.getProjectionType().vertexSorting());
+        try {
+            if (type.sortOnUpload()) {
+                mesh.sortQuads(allocators.get(type), RenderSystem.getProjectionType().vertexSorting());
+            }
+            type.draw(mesh);
+        } finally {
+            mesh.close();
         }
-        type.draw(mesh);
     }
 }
