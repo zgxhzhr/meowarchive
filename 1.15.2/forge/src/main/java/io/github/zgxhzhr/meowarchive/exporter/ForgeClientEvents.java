@@ -91,7 +91,17 @@ public final class ForgeClientEvents {
 
     /** 选区模式的世界空间发光框线。实体图标改走离屏渲染，不再读取世界渲染帧缓冲。 */
     private static void renderWorldLast(RenderWorldLastEvent event) {
-        SelectionMode.renderWorldLast();
+        if (!SelectionMode.isActive()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null && mc.level != null) {
+            net.minecraft.client.renderer.IRenderTypeBuffer.Impl buffers =
+                    mc.renderBuffers().bufferSource();
+            SelectionMode.renderWorld(event.getMatrixStack(), buffers,
+                    mc.gameRenderer.getMainCamera().getPosition());
+            buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
+        }
     }
 
     private static void renderGui(RenderGameOverlayEvent.Post event) {

@@ -51,6 +51,7 @@ tasks.named('remapJar') {
 loom {
     mixin {
         defaultRefmapName = 'meowarchive.refmap.json'
+        useLegacyMixinAp = true
     }
     runs {
         client {

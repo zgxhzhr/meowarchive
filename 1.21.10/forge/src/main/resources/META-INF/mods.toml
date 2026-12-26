@@ -26,4 +26,4 @@ ordering = "NONE"
 side = "CLIENT"
 
 [[mixins]]
-config = "meowarchive.mixins.json"
+config = "meowarchive.structure.mixins.json"

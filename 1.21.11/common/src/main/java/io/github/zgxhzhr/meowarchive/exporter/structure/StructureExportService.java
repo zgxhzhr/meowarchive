@@ -310,8 +310,24 @@ public final class StructureExportService {
                 finish(job.label + "导出完成：" + doneCount + " 个 → " + output, true);
                 return;
             }
+            if (wholeStructure && !partMode && doneCount == 0 && !fallbackTried) {
+                // 自定义 worldgen 和模板可能不同名。仅在整体结构一条都没产出时，
+                // 以模板自身的 ID 另行导出，避免把无关模板冒充为某座结构。
+                fallbackTried = true;
+                wholeStructure = false;
+                index = 0;
+                phase = Phase.LIST;
+                message = "整体结构生成失败，尝试直接读取模板";
+                return;
+            }
             if (!partsTried) {
                 partsTried = true;
+                List<Identifier> parts = new ArrayList<>();
+                for (Identifier template : this.parts) {
+                    if ((wholeStructure || !ids.contains(template)) && !parts.contains(template)) {
+                        parts.add(template);
+                    }
+                }
                 if (!parts.isEmpty()) {
                     // 整体结构不动，追加件单独成页
                     partMode = true;
@@ -391,55 +407,95 @@ public final class StructureExportService {
         final Path dir = targetDir;
         building = true;
         buildSnapshot = snapshot;
-        // 1.21.5 起模型烘焙需要异步离屏渲染，结果在后续帧回调里到达
-        StructureModelBuilder.build(snapshot, result -> {
-            if (buildSnapshot != snapshot) {
-                return;
-            }
+        try {
+            // 1.21.5 起模型烘焙需要异步离屏渲染，结果在后续帧回调里到达
+            StructureModelBuilder.build(snapshot, result -> {
+                if (buildSnapshot != snapshot) {
+                    return;
+                }
+                buildSnapshot = null;
+                building = false;
+                if (!running) {
+                    return;
+                }
+                writeBuild(snapshot, dir, rel, result);
+            });
+        } catch (Throwable t) {
             buildSnapshot = null;
             building = false;
             if (!running) {
                 return;
             }
+            ExporterLog.LOG.warn("{}模型构建异常 {}，改从资源合成", job.label, current, t);
+            StructureModelBuilder.Result fallback = null;
             try {
-                if (result == null) {
-                    throw new IllegalStateException("模型烘焙失败");
-                }
-                Path html = dir.resolve(rel + ".html");
-                Files.createDirectories(html.getParent());
-                StructureHtmlWriter.write(html, dir.resolve(rel + ".json"), result);
-            } catch (Throwable t) {
-                failures.add(current + "：" + rootMessage(t));
-                ExporterLog.LOG.warn("{}写入失败 {}: {}", job.label, current, rootMessage(t));
-                if (job == Job.STRUCTURE && summary != null) {
-                    try {
-                        summary.append(summaryLine(snapshot.id, "", new JsonObject()));
-                    } catch (Throwable e) {
-                        ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
-                    }
-                }
-                advance();
+                fallback = StructureModelBuilder.fromResources(snapshot,
+                        Minecraft.getInstance().getResourceManager());
+            } catch (Throwable e) {
+                ExporterLog.LOG.warn("{}资源合成失败 {}: {}", job.label, current, rootMessage(e));
+            }
+            if (fallback == null) {
+                failBuild(t);
                 return;
             }
-            // 汇总流一旦写坏就中止整批，不能继续追加到半行后面。
+            writeBuild(snapshot, dir, rel, fallback);
+        }
+    }
+
+    /** 写入单个结构的页面与汇总；构建异常或零面片时改从资源包合成。 */
+    private void writeBuild(StructureData snapshot, Path dir, String rel,
+                            StructureModelBuilder.Result result) {
+        if (result == null) {
             try {
-                if (summary == null) {
-                    throw new IOException("汇总输出未初始化");
-                }
-                summary.append(summaryLine(snapshot.id, kindOf(snapshot), result.json));
+                ExporterLog.LOG.warn("{}模型烘焙失败 {}，改从资源合成", job.label, current, snapshot.id);
+                result = StructureModelBuilder.fromResources(snapshot,
+                        Minecraft.getInstance().getResourceManager());
             } catch (Throwable t) {
-                ExporterLog.LOG.error("{}汇总写入失败", job.label, t);
-                finish(job.label + "导出失败：" + rootMessage(t));
-                return;
+                ExporterLog.LOG.warn("{}资源合成失败 {}: {}", job.label, current, rootMessage(t));
             }
-            written.add(new String[]{rel + ".html", snapshot.id.toString(),
-                    snapshot.terrainMissing
-                            ? job.label + "定义（无地形样本）"
-                            : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
-                                    + " · " + snapshot.nonAirCount + " 方块"});
-            doneCount++;
+        }
+        try {
+            if (result == null) {
+                throw new IllegalStateException("模型烘焙失败");
+            }
+            Path html = dir.resolve(rel + ".html");
+            Files.createDirectories(html.getParent());
+            StructureHtmlWriter.write(html, dir.resolve(rel + ".json"), result);
+            if (result.json.has("missingModels")) {
+                ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
+                        result.json.getAsJsonArray("missingModels").size());
+            }
+        } catch (Throwable t) {
+            failures.add(current + "：" + rootMessage(t));
+            ExporterLog.LOG.warn("{}写入失败 {}: {}", job.label, current, rootMessage(t));
+            if (job == Job.STRUCTURE && summary != null) {
+                try {
+                    summary.append(summaryLine(snapshot.id, "", new JsonObject()));
+                } catch (Throwable e) {
+                    ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
+                }
+            }
             advance();
-        });
+            return;
+        }
+        // 汇总流一旦写坏就中止整批，不能继续追加到半行后面。
+        try {
+            if (summary == null) {
+                throw new IOException("汇总输出未初始化");
+            }
+            summary.append(summaryLine(snapshot.id, kindOf(snapshot), result.json));
+        } catch (Throwable t) {
+            ExporterLog.LOG.error("{}汇总写入失败", job.label, t);
+            finish(job.label + "导出失败：" + rootMessage(t));
+            return;
+        }
+        written.add(new String[]{rel + ".html", snapshot.id.toString(),
+                snapshot.terrainMissing
+                        ? job.label + "定义（无地形样本）"
+                        : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
+                                + " · " + snapshot.nonAirCount + " 方块"});
+        doneCount++;
+        advance();
     }
 
     /** 单个结构烘焙失败只跳过这一条，记录失败并继续后面的结构，不终止整批导出。 */
@@ -559,7 +615,7 @@ public final class StructureExportService {
             ExporterLog.LOG.error(text, e);
         }
         summary = null;
-        if (completed && !written.isEmpty()) {
+        if (completed && (!written.isEmpty() || job == Job.STRUCTURE)) {
             try {
                 Path dir = output.resolve(namespace).resolve(job.folder);
                 Files.createDirectories(dir);

@@ -26,6 +26,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
@@ -296,6 +297,11 @@ public final class StructureModelBuilder {
         return new Build(data, worldOrigin);
     }
 
+    /** 不访问客户端模型、世界或离屏渲染器。无法还原的状态保留坐标和 NBT，并列入缺失清单。 */
+    public static Result fromResources(StructureData data, ResourceProvider resources) {
+        return new Build(data, null, resources, true).tick();
+    }
+
     /** 一次异步图标渲染任务（交叉竖面两图 / 六面立方体六图）。回调可能来自后续帧。 */
     private static final class Pending {
         final BlockState state;
@@ -336,6 +342,10 @@ public final class StructureModelBuilder {
     public static final class Build {
         private final StructureData data;
         private final BlockPos worldOrigin;
+        private final ResourceProvider resources;
+        private final boolean resourcesOnly;
+        private final JsonArray missingModels = new JsonArray();
+        private int resourceModels;
         private final Atlas atlas = new Atlas();
         private final Map<Integer, CompoundTag> stateTags = new HashMap<>();
         private final List<List<Quad>> stateQuads = new ArrayList<>();
@@ -350,8 +360,15 @@ public final class StructureModelBuilder {
         private Pending pending;
 
         Build(StructureData data, BlockPos worldOrigin) {
+            this(data, worldOrigin, Minecraft.getInstance().getResourceManager(), false);
+        }
+
+        private Build(StructureData data, BlockPos worldOrigin, ResourceProvider resources, boolean resourcesOnly) {
+            this.resourcesOnly = resourcesOnly;
+            this.resources = resources;
             this.data = data;
             this.worldOrigin = worldOrigin;
+            if (resourcesOnly) return;
             // 每种状态挑一份方块实体 NBT 当代表：模型几何按状态共享，做不到逐块贴不同内容
             for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
                 int cell = entry.getKey();
@@ -412,6 +429,10 @@ public final class StructureModelBuilder {
         }
 
         private Pending beginState(BlockState state, List<Quad> quads) {
+            if (resourcesOnly) {
+                if (!appendResourceCube(state, quads)) missingModels.add(stateIndex);
+                return null;
+            }
             Minecraft mc = Minecraft.getInstance();
             BlockPos tintPos = mc.player == null ? BlockPos.ZERO
                     : BlockPos.containing(mc.player.position());
@@ -422,10 +443,11 @@ public final class StructureModelBuilder {
                     return null;
                 }
             }
-            BlockStateModel model;
+            BlockStateModel model = null;
             try {
                 BlockStateModelSet models = modelSet(mc);
                 model = models == null ? null : models.get(state);
+                if (models != null && model == models.missingModel() && appendResourceCube(state, quads)) return null;
                 if (model != null) {
                     RandomSource random = RandomSource.create(42L);
                     List<BlockStateModelPart> parts = new ArrayList<>();
@@ -446,11 +468,14 @@ public final class StructureModelBuilder {
                         appendBlockEntityGeometry(quads, state, stateTags.get(stateIndex), atlas);
                     }
                 }
-            } catch (Throwable t) {
+            } catch (RuntimeException | LinkageError t) {
                 ExporterLog.LOG.warn("结构方块模型烘焙失败 {}: {}", state, t.toString());
+                if (!appendResourceCube(state, quads) && quads.isEmpty()) missingModels.add(stateIndex);
                 return null;
             }
-            if (model == null || !quads.isEmpty()) {
+            if (!quads.isEmpty() || appendResourceCube(state, quads)) return null;
+            if (model == null) {
+                missingModels.add(stateIndex);
                 return null;
             }
             // 模型没有四边形、录制也失败：流体（水/岩浆）用流体静止贴图拼立方体并着色；
@@ -469,6 +494,45 @@ public final class StructureModelBuilder {
                 startCube(job);
             }
             return job;
+        }
+
+        /** 所有面都读到后才替换残缺模型。一次构建内按资源路径共享贴图。 */
+        private boolean appendResourceCube(BlockState state, List<Quad> out) {
+            if (state.hasBlockEntity() || !state.getFluidState().isEmpty()) return false;
+            try {
+                Identifier[] files = StructureCubeResources.faces(resources, state, CUBE_DIRECTIONS);
+                if (files == null) return false;
+                int[] indices = new int[files.length];
+                for (int i = 0; i < files.length; i++) {
+                    Identifier file = files[i];
+                    Integer index = atlas.textures.get(file);
+                    if (index == null) {
+                        try (var in = resources.open(file)) {
+                            BufferedImage image = ImageIO.read(in);
+                            if (image == null) return false;
+                            var animation = resources.getResourceOrThrow(file).metadata()
+                                    .getSection(net.minecraft.client.resources.metadata.animation.AnimationMetadataSection.TYPE);
+                            if (animation.isPresent()) {
+                                var size = animation.get().calculateFrameSize(image.getWidth(), image.getHeight());
+                                index = atlas.add(image.getSubimage(0, 0, size.width(), size.height()));
+                                atlas.motion.add(index, image, animation.get(), size.width(), size.height(), -1, 255);
+                            } else {
+                                index = atlas.add(image);
+                            }
+                            atlas.textures.put(file, index);
+                        }
+                    }
+                    if (index < 0) return false;
+                    indices[i] = index;
+                }
+                out.clear();
+                for (int i = 0; i < files.length; i++) appendCubeFace(out, i, indices[i], CUBE_SHADES[i]);
+                resourceModels++;
+                return true;
+            } catch (java.io.IOException | RuntimeException e) {
+                ExporterLog.LOG.debug("标准方块资源不可用 {}", state, e);
+                return false;
+            }
         }
 
         /** 逐格生成纯流体几何：水和岩浆交给浏览器模拟，其它模组流体仍在这里生成静态面片。 */
@@ -827,13 +891,14 @@ public final class StructureModelBuilder {
         }
 
         private Result finishBuild() {
-            Minecraft mc = Minecraft.getInstance();
+            Minecraft mc = resourcesOnly ? null : Minecraft.getInstance();
             // 连接纹理/覆盖率这类外观取决于邻居，按状态共享的几何画不出来，逐格补录
             if (worldOrigin != null) {
                 captureWorldModels(mc, data, worldOrigin, atlas, stateQuads, extraQuads, hiddenCells);
             }
             appendFluidCells();
-            var spawners = StructureSpawners.collect(data, mc.level == null ? 0 : mc.level.getGameTime());
+            Map<StructureSpawners.Key, StructureSpawners.Group> spawners = resourcesOnly ? Map.of()
+                    : StructureSpawners.collect(data, mc.level == null ? 0 : mc.level.getGameTime());
             Map<StructureSpawners.Key, List<Quad>> displays = new java.util.LinkedHashMap<>();
             spawners.forEach((key, group) -> {
                 List<Quad> display = new ArrayList<>();
@@ -904,6 +969,10 @@ public final class StructureModelBuilder {
 
             JsonObject root = new JsonObject();
             root.addProperty("id", data.id.toString());
+            if (resourcesOnly) root.addProperty("resourcesOnly", true);
+            if (!missingModels.isEmpty()) root.add("missingModels", missingModels);
+            if (resourceModels > 0) root.addProperty("resourceModels", resourceModels);
+            if (data.templateSource != null) root.add("templateSource", data.templateSource);
             JsonArray size = new JsonArray();
             size.add(data.sizeX);
             size.add(data.sizeY);
@@ -1485,6 +1554,16 @@ public final class StructureModelBuilder {
                     all = false;
                     continue;
                 }
+                int x = cell % data.sizeX;
+                int z = (cell / data.sizeX) % data.sizeZ;
+                int y = cell / (data.sizeX * data.sizeZ);
+                for (Quad quad : quads) {
+                    for (int v = 0; v < 4; v++) {
+                        quad.xyz[v * 3] += x;
+                        quad.xyz[v * 3 + 1] += y;
+                        quad.xyz[v * 3 + 2] += z;
+                    }
+                }
                 out.addAll(quads);
                 hidden.add(cell);
             }
@@ -1499,7 +1578,7 @@ public final class StructureModelBuilder {
         }
     }
 
-    /** @return 这一格的绝对坐标四边形；取不到模型时返回 null */
+    /** @return 这一格的局部坐标四边形；取不到模型时返回 null */
     private static List<Quad> captureCell(Minecraft mc, StructureData data, BlockPos origin,
                                           BlockState state, int cell, Atlas atlas) {
         int x = cell % data.sizeX;
@@ -1516,16 +1595,7 @@ public final class StructureModelBuilder {
                 return null;
             }
             for (BakedQuad quad : all) {
-                int before = quads.size();
                 appendQuad(quads, quad, state, mc, pos, atlas);
-                for (int i = before; i < quads.size(); i++) {
-                    Quad built = quads.get(i);
-                    for (int v = 0; v < 4; v++) {
-                        built.xyz[v * 3] += x;
-                        built.xyz[v * 3 + 1] += y;
-                        built.xyz[v * 3 + 2] += z;
-                    }
-                }
             }
         } catch (Throwable t) {
             ExporterLog.LOG.debug("选区方块模型烘焙失败 {}: {}", pos, t.toString());
@@ -2043,8 +2113,14 @@ public final class StructureModelBuilder {
         out.add(quad);
     }
 
-    /** 图集里的一块精灵：按贴图名从资源包读 PNG，动画贴图只取第一帧。 */
+    /** 优先读取客户端已处理的像素；不可用时再按资源包路径读取。 */
     private static BufferedImage toImage(TextureAtlasSprite sprite) {
+        try {
+            BufferedImage frame = StructureSprites.firstFrame(sprite.contents());
+            if (frame != null) return frame;
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.debug("精灵像素不可读，转用资源包", e);
+        }
         try {
             SpriteContents contents = sprite.contents();
             int w = contents.width();

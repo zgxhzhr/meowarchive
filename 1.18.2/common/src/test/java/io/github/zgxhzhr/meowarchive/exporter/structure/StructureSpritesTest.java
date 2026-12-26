@@ -18,6 +18,17 @@ class StructureSpritesTest {
     }
 
     @Test
+    void atlasFrameIsAnIndependentArgbCopy() {
+        try (var pixels = new com.mojang.blaze3d.platform.NativeImage(4, 4, true)) {
+            pixels.setPixelRGBA(2, 2, 0x7f123456);
+            var copy = StructureSprites.copyFrame(pixels, 2, 2, 3);
+            pixels.setPixelRGBA(2, 2, 0);
+            assertEquals(0x7f563412, copy.getRGB(0, 0));
+            org.junit.jupiter.api.Assertions.assertNull(StructureSprites.copyFrame(pixels, 2, 2, 4));
+        }
+    }
+
+    @Test
     void otherAtlasesKeepTheirOriginalPrefixes() {
         var atlas = new ResourceLocation("textures/atlas/blocks.png");
         assertEquals("minecraft:textures/block/stone.png",

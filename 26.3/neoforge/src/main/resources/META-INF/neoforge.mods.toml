@@ -4,6 +4,9 @@ license = "${license}"
 issueTrackerURL = "https://github.com/zgxhzhr/meowarchive/issues"
 displayTest = "IGNORE_ALL_VERSION"
 
+[[mixins]]
+config = "meowarchive.structure.mixins.json"
+
 [[mods]]
 modId = "${mod_id}"
 version = "${version}"

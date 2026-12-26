@@ -26,6 +26,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.AbstractSkullBlock;
@@ -92,6 +93,16 @@ public final class StructureModelBuilder {
         new BuildSession(data, worldOrigin, done).start();
     }
 
+    /** 不访问客户端模型、世界或离屏渲染器。无法还原的状态保留坐标和 NBT，并列入缺失清单。 */
+    public static Result fromResources(StructureData data, ResourceProvider resources) {
+        if (data == null) {
+            return null;
+        }
+        Result[] holder = new Result[1];
+        new BuildSession(data, null, resources, true, result -> holder[0] = result).start();
+        return holder[0];
+    }
+
     /**
      * 1.21.5 起方块/方块实体的离屏渲染是异步的（读回结果在后续帧回调），
      * 所以烘焙过程拆成状态机：同步部分照旧一次做完，遇到需要离屏渲染的状态时
@@ -101,11 +112,14 @@ public final class StructureModelBuilder {
         private final StructureData data;
         private final BlockPos worldOrigin;
         private final java.util.function.Consumer<Result> done;
-        private final Minecraft mc = Minecraft.getInstance();
-        private final BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
-        private final BlockColors blockColors = mc.getBlockColors();
-        private final BlockPos tintPos = mc.player == null ? BlockPos.ZERO
-                : BlockPos.containing(mc.player.position());
+        private final boolean resourcesOnly;
+        private final ResourceProvider resources;
+        private final JsonArray missingModels = new JsonArray();
+        private int resourceModels;
+        private final Minecraft mc;
+        private final BlockRenderDispatcher dispatcher;
+        private final BlockColors blockColors;
+        private final BlockPos tintPos;
         private final StructureAtlas atlas = new StructureAtlas();
         private final Map<Integer, CompoundTag> stateTags = new HashMap<>();
         private final List<List<Quad>> stateQuads = new ArrayList<>();
@@ -131,15 +145,38 @@ public final class StructureModelBuilder {
 
         BuildSession(StructureData data, BlockPos worldOrigin,
                      java.util.function.Consumer<Result> done) {
+            this(data, worldOrigin, Minecraft.getInstance().getResourceManager(), false, done);
+        }
+
+        BuildSession(StructureData data, BlockPos worldOrigin, ResourceProvider resources,
+                     boolean resourcesOnly, java.util.function.Consumer<Result> done) {
             this.data = data;
             this.worldOrigin = worldOrigin;
             this.done = done;
-            this.fluids = data == null ? new FluidState[0] : new FluidState[data.states.size()];
+            this.resourcesOnly = resourcesOnly;
+            this.resources = resources;
+            this.fluids = data == null || resourcesOnly ? new FluidState[0] : new FluidState[data.states.size()];
+            if (resourcesOnly) {
+                this.mc = null;
+                this.dispatcher = null;
+                this.blockColors = null;
+                this.tintPos = BlockPos.ZERO;
+            } else {
+                this.mc = Minecraft.getInstance();
+                this.dispatcher = mc.getBlockRenderer();
+                this.blockColors = mc.getBlockColors();
+                this.tintPos = mc.player == null ? BlockPos.ZERO
+                        : BlockPos.containing(mc.player.position());
+            }
         }
 
         void start() {
             if (data == null) {
                 done.accept(null);
+                return;
+            }
+            if (resourcesOnly) {
+                advance();
                 return;
             }
             try {
@@ -250,6 +287,14 @@ public final class StructureModelBuilder {
 
         private boolean processState() {
             BlockState state = data.states.get(si);
+            if (resourcesOnly) {
+                currentQuads = new ArrayList<>();
+                if (!appendResourceCube(state, currentQuads)) {
+                    missingModels.add(si);
+                }
+                completeState(state);
+                return true;
+            }
             if (stage == 0) {
                 currentQuads = new ArrayList<>();
                 currentModel = null;
@@ -261,7 +306,10 @@ public final class StructureModelBuilder {
                 boolean pureFluid = StructureFluids.fluidOnly(state);
                 try {
                     BlockStateModel model = pureFluid ? null : dispatcher.getBlockModel(state);
-                    if (model != null) {
+                    boolean skipRest = model != null
+                            && model == mc.getModelManager().getMissingBlockStateModel()
+                            && appendResourceCube(state, currentQuads);
+                    if (!skipRest && model != null) {
                         currentModel = model;
                         List<BakedQuad> all = allQuads(model);
                         for (BakedQuad quad : all) {
@@ -270,9 +318,16 @@ public final class StructureModelBuilder {
                         if (!StructureSpawners.handles(state)) {
                             appendBlockEntityGeometry(currentQuads, state, stateTags.get(si), atlas);
                         }
-                        if (currentQuads.isEmpty()) {
-                            boolean live = worldOrigin != null && stateTags.containsKey(si);
-                            if (!live) {
+                    }
+                    if (!skipRest && !pureFluid) {
+                        boolean live = worldOrigin != null && stateTags.containsKey(si);
+                        if (currentQuads.isEmpty() && !live) {
+                            if (!appendResourceCube(state, currentQuads)) {
+                                if (model == null) {
+                                    missingModels.add(si);
+                                    completeState(state);
+                                    return true;
+                                }
                                 if (prefersBillboard(state)) {
                                     stage = 1;
                                     requestBillboard(state, stateTags.get(si));
@@ -283,20 +338,16 @@ public final class StructureModelBuilder {
                                 if (waiting) {
                                     return false;
                                 }
-                            } else {
-                                completeState(state);
-                                return true;
                             }
-                        } else {
-                            completeState(state);
-                            return true;
                         }
-                    } else {
-                        completeState(state);
-                        return true;
                     }
+                    completeState(state);
+                    return true;
                 } catch (Throwable t) {
                     ExporterLog.LOG.warn("结构方块模型烘焙失败 {}: {}", state, t.toString());
+                    if (!appendResourceCube(state, currentQuads) && currentQuads.isEmpty()) {
+                        missingModels.add(si);
+                    }
                     completeState(state);
                     return true;
                 }
@@ -338,6 +389,36 @@ public final class StructureModelBuilder {
             return false;
         }
 
+        /** 标准立方体资源兜底：模型缺失或烘焙异常时沿资源包状态/模型父链/纹理还原六面。 */
+        private boolean appendResourceCube(BlockState state, List<Quad> out) {
+            if (state.hasBlockEntity() || !state.getFluidState().isEmpty()) {
+                return false;
+            }
+            try {
+                ResourceLocation[] files = StructureCubeResources.faces(resources, state, CUBE_DIRECTIONS);
+                if (files == null) {
+                    return false;
+                }
+                int[] indices = new int[files.length];
+                for (int i = 0; i < files.length; i++) {
+                    int index = atlas.resourceTexture(files[i], resources);
+                    if (index < 0) {
+                        return false;
+                    }
+                    indices[i] = index;
+                }
+                out.clear();
+                for (int i = 0; i < files.length; i++) {
+                    appendCubeFace(out, i, indices[i], CUBE_SHADES[i]);
+                }
+                resourceModels++;
+                return true;
+            } catch (java.io.IOException | RuntimeException e) {
+                ExporterLog.LOG.debug("标准方块资源不可用 {}", state, e);
+                return false;
+            }
+        }
+
         private void completeState(BlockState state) {
             stateQuads.add(currentQuads);
             JsonObject stateJson = new JsonObject();
@@ -362,9 +443,12 @@ public final class StructureModelBuilder {
                 captureWorldModels(data, worldOrigin, atlas, blockColors, stateQuads, extraQuads,
                         hiddenCells);
             }
-            StructureFluidMesh.append(data, atlas, fluids, extraQuads);
+            if (!resourcesOnly) {
+                StructureFluidMesh.append(data, atlas, fluids, extraQuads);
+            }
 
-            var spawners = StructureSpawners.collect(data, mc.level == null ? 0 : mc.level.getGameTime());
+            var spawners = resourcesOnly ? Map.<StructureSpawners.Key, StructureSpawners.Group>of()
+                    : StructureSpawners.collect(data, mc.level == null ? 0 : mc.level.getGameTime());
             Map<StructureSpawners.Key, List<Quad>> displays = new java.util.LinkedHashMap<>();
             spawners.forEach((key, group) -> {
                 List<Quad> display = new ArrayList<>();
@@ -432,6 +516,18 @@ public final class StructureModelBuilder {
 
             JsonObject root = new JsonObject();
             root.addProperty("id", data.id.toString());
+            if (resourcesOnly) {
+                root.addProperty("resourcesOnly", true);
+            }
+            if (!missingModels.isEmpty()) {
+                root.add("missingModels", missingModels);
+            }
+            if (resourceModels > 0) {
+                root.addProperty("resourceModels", resourceModels);
+            }
+            if (data.templateSource != null) {
+                root.add("templateSource", data.templateSource);
+            }
             JsonArray size = new JsonArray();
             size.add(data.sizeX);
             size.add(data.sizeY);
@@ -747,6 +843,16 @@ public final class StructureModelBuilder {
                     all = false;
                     continue;
                 }
+                int cx = cell % data.sizeX;
+                int cz = (cell / data.sizeX) % data.sizeZ;
+                int cy = cell / (data.sizeX * data.sizeZ);
+                for (Quad quad : quads) {
+                    for (int v = 0; v < 4; v++) {
+                        quad.xyz[v * 3] += cx;
+                        quad.xyz[v * 3 + 1] += cy;
+                        quad.xyz[v * 3 + 2] += cz;
+                    }
+                }
                 out.addAll(quads);
                 hidden.add(cell);
             }
@@ -761,7 +867,7 @@ public final class StructureModelBuilder {
         }
     }
 
-    /** @return 这一格的绝对坐标四边形；取不到模型时返回 null */
+    /** @return 这一格的局部坐标四边形；取不到模型时返回 null */
     private static List<Quad> captureCell(Minecraft mc, BlockRenderDispatcher dispatcher,
                                           BlockColors blockColors, StructureData data, BlockPos origin,
                                           BlockState state, int cell, StructureAtlas atlas) {
@@ -778,16 +884,7 @@ public final class StructureModelBuilder {
                 return null;
             }
             for (BakedQuad quad : all) {
-                int before = quads.size();
                 appendQuad(quads, quad, state, blockColors, mc, pos, atlas);
-                for (int i = before; i < quads.size(); i++) {
-                    Quad built = quads.get(i);
-                    for (int v = 0; v < 4; v++) {
-                        built.xyz[v * 3] += x;
-                        built.xyz[v * 3 + 1] += y;
-                        built.xyz[v * 3 + 2] += z;
-                    }
-                }
             }
         } catch (Throwable t) {
             ExporterLog.LOG.debug("选区方块模型烘焙失败 {}: {}", pos, t.toString());

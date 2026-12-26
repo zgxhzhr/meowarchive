@@ -42,6 +42,9 @@ dependencies {
 }
 
 jar {
+    manifest {
+        attributes(['MixinConfigs': 'meowarchive.structure.mixins.json'])
+    }
     from({ configurations.webpEmbed.collect { zipTree(it) } }) {
         exclude 'META-INF/MANIFEST.MF'
         exclude 'META-INF/*.SF'

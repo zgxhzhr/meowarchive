@@ -1,0 +1,94 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.ResourceProvider;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/** 游戏模型不可用时，沿资源包的方块状态、模型父链和纹理引用找回标准立方体。
+ * 不推测文件名，也不把楼梯、植物和自定义几何替换成实心方块。
+ */
+final class StructureCubeResources {
+    private static final Identifier CUBE = Identifier.withDefaultNamespace("block/cube");
+
+    private StructureCubeResources() {}
+
+    static Identifier[] faces(ResourceProvider resources, BlockState state, Direction[] directions) throws IOException {
+        Identifier id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        var variants = json(resources, id.withPath("blockstates/" + id.getPath() + ".json")).getAsJsonObject("variants");
+        if (variants == null) return null;
+        for (var entry : variants.entrySet()) {
+            if (!matches(state, entry.getKey())) continue;
+            JsonElement variant = entry.getValue();
+            if (!variant.isJsonArray()) return resolve(resources, variant.getAsJsonObject(), directions);
+            for (var candidate : variant.getAsJsonArray()) {
+                var textures = resolve(resources, candidate.getAsJsonObject(), directions);
+                if (textures != null) return textures;
+            }
+        }
+        return null;
+    }
+
+    private static boolean matches(BlockState state, String condition) {
+        if (condition.isEmpty()) return true;
+        for (String pair : condition.split(",")) {
+            int equals = pair.indexOf('=');
+            if (equals <= 0) return false;
+            var property = state.getBlock().getStateDefinition().getProperty(pair.substring(0, equals));
+            if (property == null || !matches(state, property, pair.substring(equals + 1))) return false;
+        }
+        return true;
+    }
+
+    private static <T extends Comparable<T>> boolean matches(BlockState state, Property<T> property, String value) {
+        return property.getName(state.getValue(property)).equals(value);
+    }
+
+    private static Identifier[] resolve(ResourceProvider resources, JsonObject variant, Direction[] directions) throws IOException {
+        if (!variant.has("model") || variant.has("x") && variant.get("x").getAsInt() != 0
+                || variant.has("y") && variant.get("y").getAsInt() != 0) return null;
+        Identifier model = Identifier.parse(variant.get("model").getAsString());
+        Set<Identifier> visited = new HashSet<>();
+        Map<String, String> slots = new HashMap<>();
+        while (!model.equals(CUBE)) {
+            if (!visited.add(model)) return null;
+            JsonObject obj = json(resources, model.withPath("models/" + model.getPath() + ".json"));
+            if (obj.has("elements") || !obj.has("parent") || obj.has("loader")) return null;
+            if (obj.has("textures")) {
+                for (var e : obj.getAsJsonObject("textures").entrySet()) {
+                    slots.putIfAbsent(e.getKey(), e.getValue().getAsString());
+                }
+            }
+            model = Identifier.parse(obj.get("parent").getAsString());
+        }
+        Identifier[] result = new Identifier[directions.length];
+        for (int i = 0; i < directions.length; i++) {
+            String name = "#" + directions[i].getSerializedName();
+            for (int remaining = slots.size(); name.startsWith("#"); remaining--) {
+                if (remaining == 0) return null;
+                name = slots.get(name.substring(1));
+                if (name == null) return null;
+            }
+            Identifier texture = Identifier.parse(name);
+            result[i] = texture.withPath("textures/" + texture.getPath() + ".png");
+        }
+        return result;
+    }
+
+    private static JsonObject json(ResourceProvider resources, Identifier location) throws IOException {
+        try (var reader = resources.openAsReader(location)) {
+            return JsonParser.parseReader(reader).getAsJsonObject();
+        }
+    }
+}

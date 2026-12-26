@@ -29,6 +29,8 @@ public final class StructureData {
     /** 结构自带的实体。 */
     public final List<EntitySnap> entities = new ArrayList<>();
     public int nonAirCount;
+    /** 直接由模板布局合成时的来源信息；游戏内放置生成的结构为 null。 */
+    public com.google.gson.JsonObject templateSource;
     /** 群系/维度的定义 JSON，普通结构为 null。 */
     public com.google.gson.JsonObject meta;
     /** 群系色卡（名称 → #RRGGBB），普通结构为 null。 */

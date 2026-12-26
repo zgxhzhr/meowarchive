@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.mixin.TemplatePieceAccess;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -98,8 +99,10 @@ public final class StructureCapture {
         }
     }
 
-    private static final int MAX_VOLUME = 32_000_000;
+    static final int MAX_VOLUME = 32_000_000;
     private static final int MAX_HEIGHT = 384;
+    /** 结构展开搜索上限：避免自定义结构不匹配时遍历数万次组合把服务端线程卡死。 */
+    private static final long MAX_SEARCH_NANOS = 1_200_000_000L;
 
     private StructureCapture() {
     }
@@ -226,7 +229,11 @@ public final class StructureCapture {
             }
         }
         int tries = 0;
+        long deadline = System.nanoTime() + MAX_SEARCH_NANOS;
         for (ResourceLocation key : biomeRegistry.keySet()) {
+            if (System.nanoTime() > deadline) {
+                break;
+            }
             Biome biome = biomeRegistry.get(key);
             if (biome == null || !isValidStart(biome, structure)) {
                 continue;
@@ -252,7 +259,11 @@ public final class StructureCapture {
 
         ChunkPos chunkPos = new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4);
         ChunkGenerator generator = level.getChunkSource().getGenerator();
-        BiomeSource biomeSource = generator.getBiomeSource();
+        // 优先用平台提供的真实地形维度做群系判定；没有时退回工作维度。
+        ServerLevel terrain = Services.PLATFORM.terrainLevel(server);
+        ServerLevel sourceLevel = terrain == null ? level : terrain;
+        ChunkGenerator expansion = sourceLevel.getChunkSource().getGenerator();
+        BiomeSource biomeSource = expansion.getBiomeSource();
         Biome originBiome = null;
         try {
             originBiome = biomeSource.getNoiseBiome(ORIGIN_X >> 2, ORIGIN_Z >> 2);
@@ -260,13 +271,23 @@ public final class StructureCapture {
             // 取不到群系时走重试列表
         }
         StructureStart start = originBiome == null ? null : tryGenerate(structure, manager,
-                level, chunkPos, originBiome);
+                sourceLevel, chunkPos, originBiome);
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
             // 有些结构自己会查群系（海底神殿要深海环绕、林地府邸要黑森林），
             // 专用维度的单一群系过不了这关，就换群系再生成一次
-            start = retryGeneration(structure, manager, level, chunkPos, biomeSource);
+            start = retryGeneration(structure, manager, sourceLevel, chunkPos, biomeSource);
         }
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
+            StructureData fallback = null;
+            try {
+                fallback = fallbackTemplate(server, id);
+            } catch (RuntimeException e) {
+                ExporterLog.LOG.debug("结构 {} 模板兜底失败: {}", id, e.toString());
+            }
+            if (fallback != null) {
+                ExporterLog.LOG.warn("结构 {} 生成失败，使用模板兜底：{}", id, fallback.templateSource);
+                return fallback;
+            }
             throw new IllegalStateException("结构没有展开出任何部件：" + id);
         }
         // 原版 postProcess 会把放置失败的部件从列表里摘掉，先留一份快照给后续重试
@@ -292,8 +313,7 @@ public final class StructureCapture {
                 box.x1 + PAD_XZ,
                 Math.min(box.y1 + PAD_Y, 256 - 1),
                 box.z1 + PAD_XZ);
-        long volume = (long) placeBox.getXSpan() * placeBox.getYSpan() * placeBox.getZSpan();
-        if (volume > MAX_VOLUME) {
+        if ((long) placeBox.getXSpan() * placeBox.getYSpan() > MAX_VOLUME / placeBox.getZSpan()) {
             // 太大就不留余量，按原包围盒放
             placeBox = box;
         }
@@ -306,7 +326,7 @@ public final class StructureCapture {
         if (sy > MAX_HEIGHT) {
             throw new IllegalStateException("结构高 " + sy + " 超过可用高度，跳过");
         }
-        if ((long) sx * sy * sz > MAX_VOLUME) {
+        if ((long) sx * sy > MAX_VOLUME / sz) {
             throw new IllegalStateException("结构过大（" + sx + "x" + sy + "x" + sz + "），跳过");
         }
 
@@ -324,8 +344,7 @@ public final class StructureCapture {
             // 1 = 逐部件 postProcess，每个部件用自己那圈包围盒
             // 2 = 模板件兜底：直接贴它自己的模板
             for (int strategy = 0; strategy < 3 && data == null; strategy++) {
-                clear(level, origin, px, py, pz);
-                discardInBox(level, origin, px, py, pz);
+                resetWorkspace(level, origin, px, pz);
                 List<BlockPos> footholds = layPlatform(level, placeBox, pieces);
                 discard(placedEntities);
                 placedEntities.clear();
@@ -347,7 +366,7 @@ public final class StructureCapture {
                         int ax = actual.getXSpan();
                         int ay = actual.getYSpan();
                         int az = actual.getZSpan();
-                        if ((long) ax * ay * az <= MAX_VOLUME) {
+                        if ((long) ax * ay <= MAX_VOLUME / az) {
                             StructureData deep = new StructureData(id, ax, ay, az);
                             readRegion(level, new BlockPos(actual.x0, actual.y0, actual.z0),
                                     ax, ay, az, deep, placedEntities);
@@ -365,14 +384,25 @@ public final class StructureCapture {
                 }
             }
             if (data == null) {
+                try {
+                    StructureData fallback = TemplateSnapshot.pieces(id, pieces, manager);
+                    if (fallback != null) {
+                        ExporterLog.LOG.warn("结构 {} 放置失败，已按模板布局合成 {} 个部件：{}", id,
+                                fallback.templateSource, pieces.size());
+                        data = fallback;
+                    }
+                } catch (RuntimeException layoutFailure) {
+                    ExporterLog.LOG.debug("结构 {} 模板布局合成失败: {}", id, layoutFailure.toString());
+                }
+            }
+            if (data == null) {
                 throw new IllegalStateException("结构放置后没有留下任何方块：" + id);
             }
             // 海底神殿会把周围海水一起写进来，那属于环境不是结构，去掉
             StructureVolume.trimOpenFluid(data);
         } finally {
             discard(placedEntities);
-            clear(level, origin, px, py, pz);
-            discardInBox(level, origin, px, py, pz);
+            resetWorkspace(level, origin, px, pz);
         }
         ExporterLog.LOG.info("结构 {} 展开完成：{} / {} 个部件（失败 {}），尺寸 {}x{}x{}", id,
                 placed, totalPieces, failed, sx, sy, sz);
@@ -393,13 +423,26 @@ public final class StructureCapture {
             // 模板件兜底：直接拿它自己那份模板贴，轴心取模板位置、不裁剪。
             // 原版那套「轴心 + 裁剪盒」对单模板结构经常把方块全裁掉。
             for (StructurePiece piece : pieces) {
-                if (!(piece instanceof TemplateStructurePiece) || F_TEMPLATE == null) {
+                if (!(piece instanceof TemplateStructurePiece)) {
+                    continue;
+                }
+                if (!(piece instanceof TemplatePieceAccess) && F_TEMPLATE == null) {
                     continue;
                 }
                 try {
-                    StructureTemplate template = (StructureTemplate) F_TEMPLATE.get(piece);
-                    BlockPos position = (BlockPos) F_POSITION.get(piece);
-                    StructurePlaceSettings settings = (StructurePlaceSettings) F_SETTINGS.get(piece);
+                    StructureTemplate template;
+                    BlockPos position;
+                    StructurePlaceSettings settings;
+                    if (piece instanceof TemplatePieceAccess) {
+                        TemplatePieceAccess access = (TemplatePieceAccess) piece;
+                        template = access.meowarchive$template();
+                        position = access.meowarchive$templatePosition();
+                        settings = access.meowarchive$placeSettings();
+                    } else {
+                        template = (StructureTemplate) F_TEMPLATE.get(piece);
+                        position = (BlockPos) F_POSITION.get(piece);
+                        settings = (StructurePlaceSettings) F_SETTINGS.get(piece);
+                    }
                     String name = F_NAME == null ? "?" : String.valueOf(F_NAME.get(piece));
                     if (template == null || position == null || settings == null) {
                         ExporterLog.LOG.warn("结构模板缺失：{}（{}）", name, piece.getClass().getSimpleName());
@@ -489,7 +532,8 @@ public final class StructureCapture {
         for (int x = area.x0; x <= area.x1; x++) {
             for (int z = area.z0; z <= area.z1; z++) {
                 for (int y = 0; y < 256; y++) {
-                    if (level.getBlockState(cursor.set(x, y, z)).isAir()) {
+                    BlockState state = level.getBlockState(cursor.set(x, y, z));
+                    if (state.isAir() || state.getBlock() == Blocks.BARRIER) {
                         continue;
                     }
                     if (x < minX) {
@@ -524,6 +568,11 @@ public final class StructureCapture {
         if (template == null) {
             throw new IllegalStateException("结构模板不存在：" + id);
         }
+        try {
+            return directTemplate(id, template, "template");
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.warn("模板 {} 直读失败，尝试游戏放置：{}", id, failure.toString());
+        }
         Vec3i size = template.getSize();
         int sx = size.getX();
         int sy = size.getY();
@@ -531,7 +580,7 @@ public final class StructureCapture {
         if (sx <= 0 || sy <= 0 || sz <= 0) {
             throw new IllegalStateException("结构尺寸非法：" + id + " " + sx + "x" + sy + "x" + sz);
         }
-        if ((long) sx * sy * sz > MAX_VOLUME) {
+        if ((long) sx * sy > MAX_VOLUME / sz) {
             throw new IllegalStateException("结构过大（" + sx + "x" + sy + "x" + sz + "），跳过");
         }
         if (sy > MAX_HEIGHT) {
@@ -571,7 +620,7 @@ public final class StructureCapture {
         if (sx <= 0 || sy <= 0 || sz <= 0) {
             throw new IllegalStateException("选区尺寸非法：" + sx + "x" + sy + "x" + sz);
         }
-        if ((long) sx * sy * sz > MAX_VOLUME) {
+        if ((long) sx * sy > MAX_VOLUME / sz) {
             throw new IllegalStateException("选区过大（" + sx + "x" + sy + "x" + sz + "）");
         }
         StructureData data = new StructureData(id, sx, sy, sz);
@@ -807,9 +856,35 @@ public final class StructureCapture {
 
     /**
      * 结构放置用的工作维度：优先平台提供的虚空维度，没有时回退主世界。
-     * 1.15.2 没有数据包维度，Forge 侧用 ModDimension 建了虚空维度；Fabric 侧没有，
+     * 1.14.4 没有数据包维度，Forge 侧用 ModDimension 建了虚空维度；Fabric 侧没有，
      * 回退主世界并在远离出生点的槽位区操作，读完清空。
      */
+    /** 整座结构无法生成时优先同名模板直接读取；1.14.4 没有可读取起始池的配置结构接口。 */
+    private static StructureData fallbackTemplate(MinecraftServer server, ResourceLocation id) {
+        StructureManager manager = workLevel(server).getStructureManager();
+        StructureTemplate sameName = manager.get(id);
+        if (sameName == null) {
+            return null;
+        }
+        return directTemplate(id, sameName, "sameName");
+    }
+
+    private static StructureData directTemplate(ResourceLocation id, StructureTemplate template, String mode) {
+        BlockPos origin = new BlockPos(ORIGIN_X, ORIGIN_Y, ORIGIN_Z);
+        TemplateSnapshot.Part part = TemplateSnapshot.read(id, template, origin,
+                new StructurePlaceSettings(), false);
+        return TemplateSnapshot.compose(id, java.util.Collections.singletonList(part), mode);
+    }
+
+    /** 清理临时工作区：覆盖 scanHeight 会读取的整个高度，避免残留旧结构。 */
+    private static void resetWorkspace(ServerLevel level, BlockPos origin, int sx, int sz) {
+        int x0 = origin.getX();
+        int z0 = origin.getZ();
+        // 1.14.4 世界高度固定 0..255
+        clear(level, new BlockPos(x0, 0, z0), sx, 256, sz);
+        discardInBox(level, new BlockPos(x0, 0, z0), sx, 256, sz);
+    }
+
     private static ServerLevel workLevel(MinecraftServer server) {
         ServerLevel level = Services.PLATFORM.voidLevel(server);
         if (level != null) {

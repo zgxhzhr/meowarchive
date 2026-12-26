@@ -82,7 +82,7 @@ function renderStructure(model, pixels) {
   void main() {
     if (vLayer >= 0.0) {
       if (vLayer >= uCutLayer - 0.001) discard;
-    } else if (vY > uCut + 0.001) discard;
+    } else if (vY >= uCut - 0.001) discard;
     vec4 c = texture(uTex, vUV);
     if (c.a < 0.05) discard;
     fragColor = vec4(c.rgb * vCol, c.a * uAlpha);
@@ -246,7 +246,7 @@ function renderStructure(model, pixels) {
       }
     }
   }
-  const cubes = model.states.map(cubeFaces);
+  const cubes = model.states.map(st => cubeFaces(st));
   function visibleFaces(q, a, dirs) {
     const [w,h,d]=size, stride=w*d;
     const delta=[-1,1,-stride,stride,-w,w];
@@ -476,7 +476,9 @@ function renderStructure(model, pixels) {
 
   function moveFree(dt) {
     let speed = maxDim * 0.55 * flySpeed * dt;
-    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) speed *= 3;
+    const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const moving = keys.has('KeyW') || keys.has('KeyA') || keys.has('KeyS') || keys.has('KeyD');
+    if (shift && moving) speed *= 3;
     const d = viewDir();
     const rx = Math.cos(fy), rz = -Math.sin(fy);
     let mx = 0, my = 0, mz = 0;
@@ -485,6 +487,7 @@ function renderStructure(model, pixels) {
     if (keys.has('KeyD') || keys.has('ArrowRight')) { mx += rx; mz += rz; }
     if (keys.has('KeyA') || keys.has('ArrowLeft')) { mx -= rx; mz -= rz; }
     if (keys.has('Space')) my += 1;
+    if (shift && !moving) my -= 1;
     // 摇杆：向上推沿视线方向前进（抬头/低头时自然升降），左右为平移
     if (joyActive) {
       mx += d[0] * -joyY + rx * joyX;
@@ -1023,7 +1026,7 @@ function renderStructure(model, pixels) {
   const speedLabel = document.getElementById('speedLabel');
   function updateSpeedLabel() {
     speedLabel.innerHTML = '速度 ' + flySpeed.toFixed(2)
-        + '× <span class="key">滚轮</span> 变速 <span class="key">Shift</span> 加速';
+        + '× <span class="key">滚轮</span> 变速 <span class="key">Shift</span> + WASD 加速 / 单独下降';
   }
   updateModeLabel();
   updateModeTitle();

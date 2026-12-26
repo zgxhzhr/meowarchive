@@ -22,6 +22,9 @@
             "io.github.zgxhzhr.meowarchive.exporter.MeowArchiveExporter"
         ]
     },
+    "mixins": [
+        "meowarchive.structure.mixins.json"
+    ],
     "depends": {
         "fabricloader": ">=0.14.12",
         "fabric-api": "*",

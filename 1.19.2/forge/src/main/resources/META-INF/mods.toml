@@ -11,6 +11,9 @@ authors = "${mod_author}"
 logoFile = "icon.png"
 description = '''${description}'''
 
+[[mixins]]
+config = "meowarchive.structure.mixins.json"
+
 [[dependencies.${mod_id}]]
 modId = "forge"
 mandatory = true

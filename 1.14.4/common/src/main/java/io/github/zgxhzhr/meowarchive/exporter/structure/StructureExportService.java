@@ -322,14 +322,30 @@ public final class StructureExportService {
                 finish(job.label + "导出完成：" + doneCount + " 个 → " + output, true);
                 return;
             }
+            if (wholeStructure && !partMode && doneCount == 0 && !fallbackTried) {
+                // 自定义 worldgen 和模板可能不同名。仅在整体结构一条都没产出时，
+                // 以模板自身的 ID 另行导出，避免把无关模板冒充为某座结构。
+                fallbackTried = true;
+                wholeStructure = false;
+                index = 0;
+                phase = Phase.LIST;
+                message = "整体结构生成失败，尝试直接读取模板";
+                return;
+            }
             if (!partsTried) {
                 partsTried = true;
-                if (!parts.isEmpty()) {
+                List<ResourceLocation> uniqueParts = new ArrayList<>();
+                for (ResourceLocation template : parts) {
+                    if ((wholeStructure || !ids.contains(template)) && !uniqueParts.contains(template)) {
+                        uniqueParts.add(template);
+                    }
+                }
+                if (!uniqueParts.isEmpty()) {
                     // 整体结构不动，追加件单独成页
                     partMode = true;
-                    ids = parts;
+                    ids = uniqueParts;
                     index = 0;
-                    message = "共 " + parts.size() + " 个追加部件";
+                    message = "共 " + uniqueParts.size() + " 个追加部件";
                     phase = Phase.CAPTURE;
                     return;
                 }
@@ -364,7 +380,7 @@ public final class StructureExportService {
             captureFuture = null;
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}抓取失败 {}: {}", job.label, current, rootMessage(t));
-            if (job == Job.STRUCTURE) {
+            if (job == Job.STRUCTURE && summary != null) {
                 summary.append(summaryLine(ids.get(index), "", new JsonObject()));
             }
             index++;
@@ -383,15 +399,26 @@ public final class StructureExportService {
                 + snapshot.id.getPath().replace('/', '_');
         StructureModelBuilder.Result result;
         try {
+            result = StructureModelBuilder.build(snapshot);
+        } catch (RuntimeException | LinkageError failure) {
+            if (job != Job.STRUCTURE) throw failure;
+            // 丢弃本次失败的半成品，重新构造图集与面片，不复用上条记录或磁盘旧文件。
+            ExporterLog.LOG.warn("结构 {} 模型构建失败，改从资源合成", current, failure);
+            result = StructureModelBuilder.fromResources(snapshot, Minecraft.getInstance().getResourceManager());
+        }
+        try {
             Path dir = output.resolve(namespace).resolve(job.folder);
             Path html = dir.resolve(rel + ".html");
             Files.createDirectories(html.getParent());
-            result = StructureModelBuilder.build(snapshot);
             StructureHtmlWriter.write(html, dir.resolve(rel + ".json"), result);
+            if (result.json.has("missingModels")) {
+                ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
+                        result.json.getAsJsonArray("missingModels").size());
+            }
         } catch (Throwable t) {
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}写入失败 {}: {}", job.label, current, rootMessage(t));
-            if (job == Job.STRUCTURE) {
+            if (job == Job.STRUCTURE && summary != null) {
                 summary.append(summaryLine(snapshot.id, "", new JsonObject()));
             }
             advance();
@@ -521,7 +548,7 @@ public final class StructureExportService {
 
     private void finish(String text, boolean completed) {
         try (StructureSummary pendingSummary = summary) {
-            if (completed) {
+            if (completed && pendingSummary != null) {
                 pendingSummary.commit();
             }
         } catch (Exception e) {
@@ -530,7 +557,7 @@ public final class StructureExportService {
             ExporterLog.LOG.error(text, e);
         }
         summary = null;
-        if (completed && !written.isEmpty()) {
+        if (completed && (!written.isEmpty() || job == Job.STRUCTURE)) {
             try {
                 Path dir = output.resolve(namespace).resolve(job.folder);
                 Files.createDirectories(dir);

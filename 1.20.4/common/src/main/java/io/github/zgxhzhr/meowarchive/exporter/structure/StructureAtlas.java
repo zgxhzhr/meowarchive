@@ -83,7 +83,7 @@ final class StructureAtlas {
     /**
      * 方块实体录到的贴图 + UV → 图集里的精灵序号，同时把 UV 改成该精灵内的 0~1。
      *
-     * <p>箱子、床、旗帜、告示牌走动态图集（{@code textures/atlas/...}），
+     * <p>箱子、床、旗帜、告示牌在 1.21 走动态图集（{@code textures/atlas/...}），
      * 资源包里没有拼好的整图，但录到的 UV 是图集坐标，可以按坐标反查精灵，
      * 再走和方块图集完全一样的「读源 PNG」路径。普通文件贴图的 UV 本来就是 0~1。
      */
@@ -133,6 +133,33 @@ final class StructureAtlas {
             index = add(image);
         }
         textures.put(texture, index);
+        return index;
+    }
+
+    /** 从资源包读取一张贴图并缓存；供标准立方体兜底和纯资源合成使用。 */
+    int resourceTexture(ResourceLocation file, net.minecraft.server.packs.resources.ResourceProvider resources) {
+        Integer existing = textures.get(file);
+        if (existing != null) {
+            return existing;
+        }
+        int index = -1;
+        try (var in = resources.open(file)) {
+            BufferedImage image = ImageIO.read(in);
+            if (image != null) {
+                var animation = resources.getResourceOrThrow(file).metadata()
+                        .getSection(net.minecraft.client.resources.metadata.animation.AnimationMetadataSection.SERIALIZER);
+                if (animation.isPresent()) {
+                    var size = animation.get().calculateFrameSize(image.getWidth(), image.getHeight());
+                    index = add(image.getSubimage(0, 0, size.width(), size.height()));
+                    motion.add(index, image, animation.get(), size.width(), size.height(), -1, 255);
+                } else {
+                    index = add(image);
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            ExporterLog.LOG.debug("标准方块资源不可用 {}", file, e);
+        }
+        textures.put(file, index);
         return index;
     }
 
@@ -193,8 +220,14 @@ final class StructureAtlas {
         return image;
     }
 
-    /** 图集里的一块精灵：按贴图名从资源包读 PNG，动画贴图只取第一帧。 */
+    /** 优先读取客户端已处理的像素；不可用时再按资源包路径读取。 */
     private static BufferedImage toImage(TextureAtlasSprite sprite) {
+        try {
+            BufferedImage frame = StructureSprites.firstFrame(sprite.contents());
+            if (frame != null) return frame;
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.debug("精灵像素不可读，转用资源包", e);
+        }
         try {
             SpriteContents contents = sprite.contents();
             int w = contents.width();

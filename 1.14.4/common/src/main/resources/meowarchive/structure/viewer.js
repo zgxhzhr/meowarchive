@@ -82,7 +82,7 @@ function renderStructure(model, pixels) {
   void main() {
     if (vLayer >= 0.0) {
       if (vLayer >= uCutLayer - 0.001) discard;
-    } else if (vY > uCut + 0.001) discard;
+    } else if (vY >= uCut - 0.001) discard;
     vec4 c = texture(uTex, vUV);
     if (c.a < 0.05) discard;
     fragColor = vec4(c.rgb * vCol, c.a * uAlpha);
@@ -246,7 +246,7 @@ function renderStructure(model, pixels) {
       }
     }
   }
-  const cubes = model.states.map(cubeFaces);
+  const cubes = model.states.map(st => cubeFaces(st));
   function visibleFaces(q, a, dirs) {
     const [w,h,d]=size, stride=w*d;
     const delta=[-1,1,-stride,stride,-w,w];
@@ -334,6 +334,25 @@ function renderStructure(model, pixels) {
     entityMeshes.push(mesh);
   }
 
+  // 1.14.4 固定管线实体兜底：离屏渲染图作为始终朝向相机的公告板
+  const entitySprites = model.entitySprites || [];
+  let spriteVao = null, spriteVbo = null, spriteData = null;
+  if (entitySprites.length) {
+    spriteData = new Float32Array(entitySprites.length * 6 * 8);
+    spriteVao = gl.createVertexArray();
+    spriteVbo = gl.createBuffer();
+    gl.bindVertexArray(spriteVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, spriteVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, spriteData.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(loc.pos);
+    gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(loc.uv);
+    gl.vertexAttribPointer(loc.uv, 2, gl.FLOAT, false, 32, 12);
+    gl.enableVertexAttribArray(loc.col);
+    gl.vertexAttribPointer(loc.col, 3, gl.FLOAT, false, 32, 20);
+    gl.bindVertexArray(null);
+  }
+
   // 展示生物属于方块本身，不受工具栏「生物」开关控制。
   const displays = [];
   for (const group of model.motion?.spawners || []) {
@@ -349,7 +368,7 @@ function renderStructure(model, pixels) {
     }
     group.q = group.qAlpha = group.offsets = null;
   }
-  model.extra=model.extraAlpha=model.entityExtra=model.entityAlpha=null;
+  model.extra=model.extraAlpha=model.entityExtra=model.entityAlpha=model.entitySprites=null;
   // 第五字段标记的额外几何恢复为普通状态索引，供拾取和碰撞使用。
   for (let i of model.hidden) grid[i]-=model.states.length;
   model.hidden=null;
@@ -476,7 +495,9 @@ function renderStructure(model, pixels) {
 
   function moveFree(dt) {
     let speed = maxDim * 0.55 * flySpeed * dt;
-    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) speed *= 3;
+    const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const moving = keys.has('KeyW') || keys.has('KeyA') || keys.has('KeyS') || keys.has('KeyD');
+    if (shift && moving) speed *= 3;
     const d = viewDir();
     const rx = Math.cos(fy), rz = -Math.sin(fy);
     let mx = 0, my = 0, mz = 0;
@@ -485,6 +506,7 @@ function renderStructure(model, pixels) {
     if (keys.has('KeyD') || keys.has('ArrowRight')) { mx += rx; mz += rz; }
     if (keys.has('KeyA') || keys.has('ArrowLeft')) { mx -= rx; mz -= rz; }
     if (keys.has('Space')) my += 1;
+    if (shift && !moving) my -= 1;
     // 摇杆：向上推沿视线方向前进（抬头/低头时自然升降），左右为平移
     if (joyActive) {
       mx += d[0] * -joyY + rx * joyX;
@@ -583,6 +605,7 @@ function renderStructure(model, pixels) {
 
     const proj = perspective(mat4(), Math.PI / 4, cw / ch, 0.1, maxDim * 12);
     const cam = camera();
+    updateEntitySprites(cam);
     const view = lookAt(mat4(), cam.eye, cam.at, [0, 1, 0]);
     const vp = multiply(mat4(), proj, view);
     gl.uniformMatrix4fv(loc.vp, false, vp);
@@ -622,6 +645,28 @@ function renderStructure(model, pixels) {
     drawPass(true,batch,cam.eye);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+  }
+
+  function updateEntitySprites(cam) {
+    if (!spriteVao || !showEntities) return;
+    let fx = cam.at[0] - cam.eye[0], fz = cam.at[2] - cam.eye[2];
+    const fl = Math.hypot(fx, fz) || 1;
+    fx /= fl; fz /= fl;
+    const rx = -fz, rz = fx;
+    let p = 0;
+    function put(x, y, z, u, v) {
+      spriteData[p++] = x; spriteData[p++] = y; spriteData[p++] = z;
+      spriteData[p++] = u; spriteData[p++] = v;
+      spriteData[p++] = 1; spriteData[p++] = 1; spriteData[p++] = 1;
+    }
+    for (const s of entitySprites) {
+      const cx=s[0], y=s[1], cz=s[2], hw=s[3]/2, hh=s[4];
+      const xl=cx-rx*hw, zl=cz-rz*hw, xr=cx+rx*hw, zr=cz+rz*hw;
+      put(xl, y, zl, s[5], s[8]); put(xr, y, zr, s[7], s[8]); put(xr, y+hh, zr, s[7], s[6]);
+      put(xl, y, zl, s[5], s[8]); put(xr, y+hh, zr, s[7], s[6]); put(xl, y+hh, zl, s[5], s[6]);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, spriteVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, spriteData);
   }
 
   const planes=new Float32Array(24);
@@ -680,6 +725,10 @@ function renderStructure(model, pixels) {
         if (m.count === 0 || m.translucent !== translucent) continue;
         gl.bindVertexArray(m.vao);
         gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, 1);
+      }
+      if (translucent && spriteVao) {
+        gl.bindVertexArray(spriteVao);
+        gl.drawArrays(gl.TRIANGLES, 0, entitySprites.length * 6);
       }
     }
     gl.bindVertexArray(null);
@@ -1023,7 +1072,7 @@ function renderStructure(model, pixels) {
   const speedLabel = document.getElementById('speedLabel');
   function updateSpeedLabel() {
     speedLabel.innerHTML = '速度 ' + flySpeed.toFixed(2)
-        + '× <span class="key">滚轮</span> 变速 <span class="key">Shift</span> 加速';
+        + '× <span class="key">滚轮</span> 变速 <span class="key">Shift</span> + WASD 加速 / 单独下降';
   }
   updateModeLabel();
   updateModeTitle();
