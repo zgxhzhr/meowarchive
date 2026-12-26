@@ -39,6 +39,8 @@ configurations {
 }
 
 dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.9.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.9.2'
     webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
 }
 
@@ -69,4 +71,8 @@ jar {
         exclude 'META-INF/*.RSA'
         exclude 'META-INF/maven/**'
     }
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
 }

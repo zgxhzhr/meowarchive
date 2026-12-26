@@ -10,7 +10,6 @@ import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -18,11 +17,9 @@ import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -1942,91 +1939,14 @@ public final class ExporterScreen extends Screen {
         }
         setMessage("");
         ExporterConfig.save();
-        SourceCatalog.Data data = catalog;
-
-        // 1. 结构 / 群系 / 维度：按来源实际是否提供该内容筛出对应命名空间后排队
-        Map<StructureExportService.Job, List<String>> jobs = new LinkedHashMap<>();
-        if (structures) {
-            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_STRUCTURE);
-            if (!ns.isEmpty()) {
-                jobs.put(StructureExportService.Job.STRUCTURE, ns);
-            }
-        }
-        if (biomes) {
-            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_BIOME);
-            if (!ns.isEmpty()) {
-                jobs.put(StructureExportService.Job.BIOME, ns);
-            }
-        }
-        if (dimensions) {
-            List<String> ns = selectedWithKind(data, SourceCatalog.KIND_DIMENSION);
-            if (!ns.isEmpty()) {
-                jobs.put(StructureExportService.Job.DIMENSION, ns);
-            }
-        }
-        // 2. 注册表图标：只把实际注册了对应内容的命名空间交给 ExportService
-        Set<String> iconNs = new LinkedHashSet<>();
-        if (items) {
-            iconNs.addAll(selectedMatching(data.registryItems));
-        }
-        if (entities) {
-            iconNs.addAll(selectedMatching(data.registryEntities));
-        }
-        if (effects) {
-            iconNs.addAll(selectedMatching(data.registryEffects));
-        }
-        if (fluids) {
-            iconNs.addAll(selectedMatching(data.registryFluids));
-        }
-        // 注册表和数据包共用同一请求、进度与收尾，避免同名清单被第二次写入覆盖。
-        ExportRequest request = baseRequest(iconNs);
-        if (items) {
-            for (String ns : selected) {
-                if (data.hasPackItems(ns)) {
-                    request.datapackNamespaces.add(ns);
-                }
-            }
-        }
-        if (!iconNs.isEmpty() || !request.datapackNamespaces.isEmpty()) {
-            String err = ExportService.get().start(request);
-            if (err != null) {
-                setMessage(err);
-                return;
-            }
-        } else if (jobs.isEmpty()) {
-            setMessage("所选来源没有可导出的内容");
-        }
-        if (!jobs.isEmpty()) {
-            StructureExportService.get().queueAfterIcons(jobs);
-        }
+        String error = ExportPlan.start(catalog, selected, baseRequest(), structures, biomes, dimensions);
+        if (error != null) setMessage(error);
     }
 
-    private List<String> selectedWithKind(SourceCatalog.Data data, String kind) {
-        List<String> out = new ArrayList<>();
-        for (String ns : selected) {
-            SourceCatalog.Source src = data.byNs.get(ns);
-            if (src != null && src.hasKind(kind)) {
-                out.add(ns);
-            }
-        }
-        return out;
-    }
-
-    private Set<String> selectedMatching(Set<String> registryNs) {
-        Set<String> out = new LinkedHashSet<>();
-        for (String ns : selected) {
-            if (registryNs.contains(ns)) {
-                out.add(ns);
-            }
-        }
-        return out;
-    }
-
-    private ExportRequest baseRequest(Set<String> namespaces) {
+    private ExportRequest baseRequest() {
         ExportRequest request = new ExportRequest(mode);
         request.entityRenderMode = entityRenderMode;
         request.itemRenderMode = itemRenderMode;
-        request.namespaces.addAll(namespaces);
         if (items) {
             request.kinds.add(Target.Kind.ITEM);
         }

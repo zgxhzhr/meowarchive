@@ -418,7 +418,7 @@ public final class WorldCapture {
         StructureData data = new StructureData(id, span, height, span);
         StructureCapture.readRegion(level, new BlockPos(blockX, minY, blockZ), span, height, span,
                 data, new ArrayList<>());
-        return StructureCapture.compact(data);
+        return StructureVolume.compact(data);
     }
 
     /** 只有元数据、没有地形时的占位数据（1×1×1 空体素，预览页只显示信息卡）。 */
