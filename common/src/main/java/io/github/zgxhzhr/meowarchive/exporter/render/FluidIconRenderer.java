@@ -22,7 +22,7 @@ public final class FluidIconRenderer {
      * 26.2 的物品渲染是提交节点 + GPU 回读的异步管线，桶回退只能通过回调交付。
      */
     public static void renderFlat(Target target, int size, Consumer<BufferedImage> done) {
-        BufferedImage still = loadTexture(target.stillTexture, target.fluidColor, size);
+        BufferedImage still = loadTexture(target.stillTexture, target.effectiveFluidColor(), size);
         if (still != null && !ImageUtil.blank(still)) {
             target.fluidStillIconSource = "texture";
             done.accept(still);
