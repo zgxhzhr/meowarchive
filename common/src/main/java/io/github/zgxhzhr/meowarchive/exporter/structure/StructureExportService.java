@@ -1,17 +1,17 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
+import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterVersion;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
 import io.github.zgxhzhr.meowarchive.exporter.gui.ExportHud;
 import net.minecraft.client.Minecraft;
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 
-import java.io.BufferedWriter;
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -53,21 +53,27 @@ public final class StructureExportService {
     }
 
     private static final class Task {
-        private final Job job;
-        private final String namespace;
+        final Job job;
+        final String namespace;
 
         Task(Job job, String namespace) {
             this.job = job;
             this.namespace = namespace;
         }
+        Job job() { return job; }
+        String namespace() { return namespace; }
+    }
 
-        Job job() {
-            return job;
-        }
+    private static final class Listing {
+        final List<ResourceLocation> ids;
+        final List<ResourceLocation> parts;
 
-        String namespace() {
-            return namespace;
+        Listing(List<ResourceLocation> ids, List<ResourceLocation> parts) {
+            this.ids = ids;
+            this.parts = parts;
         }
+        List<ResourceLocation> ids() { return ids; }
+        List<ResourceLocation> parts() { return parts; }
     }
 
     private Phase phase = Phase.IDLE;
@@ -77,14 +83,14 @@ public final class StructureExportService {
     private long lastResultAt;
     private Job job = Job.STRUCTURE;
     private String namespace = "";
-    private CompletableFuture<List<ResourceLocation>> listFuture;
+    private CompletableFuture<Listing> listFuture;
     private CompletableFuture<StructureData> captureFuture;
     private List<ResourceLocation> ids = new ArrayList<>();
     /** true = 整体结构（worldgen/structure 展开），false = 裸模板（structures/*.nbt）。 */
     private boolean wholeStructure = true;
     private boolean fallbackTried;
     /** 整体结构跑完后接着导出的「被追加进现有池子」的部件。 */
-    private final List<InjectedParts.Injection> injected = new ArrayList<>();
+    private List<ResourceLocation> parts = java.util.Collections.emptyList();
     private boolean partMode;
     private boolean partsTried;
     private int index;
@@ -98,10 +104,12 @@ public final class StructureExportService {
     private StructureData data;
     /** 勾选结构/群系/维度导出时，等图标导出跑完再依次开始的任务队列。 */
     private final ArrayDeque<Task> pending = new ArrayDeque<>();
-    /** 汇总 jsonl：逐条追加，不把整份结构表攒在内存里。 */
-    private BufferedWriter jsonl;
-    private static final com.google.gson.Gson GSON =
-            new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
+    private StructureSummary summary;
+    private boolean lastFailed;
+
+    public synchronized boolean lastFailed() {
+        return lastFailed;
+    }
 
     private StructureExportService() {
     }
@@ -163,7 +171,6 @@ public final class StructureExportService {
         job = type;
         namespace = ns;
         running = true;
-        closeSummary();
         cancelRequested = false;
         phase = Phase.LIST;
         listFuture = null;
@@ -171,7 +178,7 @@ public final class StructureExportService {
         ids = new ArrayList<>();
         wholeStructure = true;
         fallbackTried = false;
-        injected.clear();
+        parts = java.util.Collections.emptyList();
         partMode = false;
         partsTried = false;
         written.clear();
@@ -182,6 +189,7 @@ public final class StructureExportService {
         message = "正在枚举" + job.label + "…";
         startedAt = System.currentTimeMillis();
         output = ExporterConfig.get().outputPath();
+        summary = new StructureSummary(output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl"));
         ExporterLog.LOG.info("{}导出开始：{}", job.label, namespace);
         return null;
     }
@@ -235,12 +243,13 @@ public final class StructureExportService {
             return;
         }
         try {
-            if (phase == Phase.LIST) {
-                tickList(server);
-            } else if (phase == Phase.CAPTURE) {
-                tickCapture(server);
+            switch (phase) {
+                case LIST: tickList(server); break;
+                case CAPTURE: tickCapture(server); break;
+                // BUILD 需要离屏渲染，挪到渲染阶段（onHudRender）做
+                default: {
+                }
             }
-            // BUILD 需要离屏渲染，挪到渲染阶段（onHudRender）做
         } catch (Throwable t) {
             ExporterLog.LOG.error("{}导出异常", job.label, t);
             finish(job.label + "导出失败：" + t.getMessage());
@@ -249,39 +258,39 @@ public final class StructureExportService {
 
     private void tickList(MinecraftServer server) {
         if (listFuture == null) {
+            // 服务端任务可能在取消后才返回，只使用本次请求的快照，不修改客户端队列。
+            Job type = job;
+            String ns = namespace;
+            boolean whole = wholeStructure;
             listFuture = server.submit(() -> {
                 List<ResourceLocation> listed;
-                if (job == Job.STRUCTURE) {
-                    listed = wholeStructure
-                            ? StructureCapture.listStructures(server, namespace)
-                            : StructureCapture.listTemplates(server, namespace);
-                } else if (job == Job.BIOME) {
-                    listed = WorldCapture.listBiomes(server, namespace);
-                } else {
-                    listed = WorldCapture.listDimensions(server, namespace);
+                switch (type) {
+                    case STRUCTURE: listed = whole
+                            ? StructureCapture.listStructures(server, ns)
+                            : StructureCapture.listTemplates(server, ns); break;
+                    case BIOME: listed = WorldCapture.listBiomes(server, ns); break;
+                    default: listed = WorldCapture.listDimensions(server, ns); break;
                 }
-                if (job != Job.STRUCTURE) {
-                    return listed;
+                if (type != Job.STRUCTURE || (whole && listed.isEmpty())) {
+                    return new Listing(listed, java.util.Collections.emptyList());
                 }
-                List<InjectedParts.Injection> found = InjectedParts.scan(server, namespace);
-                synchronized (injected) {
-                    injected.clear();
-                    injected.addAll(found);
-                }
+                List<InjectedParts.Injection> found = InjectedParts.scan(server, ns);
                 for (InjectedParts.Injection injection : found) {
                     ExporterLog.LOG.info("追加部件：{} +{} {}", injection.pool(),
                             injection.count(), injection.template());
                 }
-                return listed;
+                return new Listing(listed, found.stream().map(InjectedParts.Injection::template).distinct().collect(java.util.stream.Collectors.toList()));
             });
             return;
         }
         if (!listFuture.isDone()) {
             return;
         }
-        ids = listFuture.join();
+        Listing listing = listFuture.join();
+        ids = listing.ids();
+        parts = listing.parts();
         listFuture = null;
-        if (ids.isEmpty()) {
+        if (ids.isEmpty() && parts.isEmpty()) {
             if (job == Job.STRUCTURE && wholeStructure && !fallbackTried) {
                 // 没有 worldgen 定义的模组只能退回到裸模板
                 fallbackTried = true;
@@ -289,36 +298,26 @@ public final class StructureExportService {
                 message = "没有整体结构定义，改用裸模板";
                 return;
             }
-            finish("命名空间 " + namespace + " 里没有可导出的" + job.label);
+            finish("命名空间 " + namespace + " 里没有可导出的" + job.label, true);
             return;
         }
-        if (job == Job.STRUCTURE) {
-            message = wholeStructure ? "共 " + ids.size() + " 个整体结构"
-                    : "共 " + ids.size() + " 个裸模板";
-        } else if (job == Job.BIOME) {
-            message = "共 " + ids.size() + " 个群系";
-        } else {
-            message = "共 " + ids.size() + " 个维度";
+        switch (job) {
+            case STRUCTURE: message = wholeStructure ? "共 " + ids.size() + " 个整体结构"
+                    : "共 " + ids.size() + " 个裸模板"; break;
+            case BIOME: message = "共 " + ids.size() + " 个群系"; break;
+            default: message = "共 " + ids.size() + " 个维度"; break;
         }
         phase = Phase.CAPTURE;
     }
 
-    private void tickCapture(MinecraftServer server) {
+    private void tickCapture(MinecraftServer server) throws IOException {
         if (index >= ids.size()) {
             if (job != Job.STRUCTURE) {
-                finish(job.label + "导出完成：" + doneCount + " 个 → " + output);
+                finish(job.label + "导出完成：" + doneCount + " 个 → " + output, true);
                 return;
             }
             if (!partsTried) {
                 partsTried = true;
-                List<ResourceLocation> parts = new ArrayList<>();
-                synchronized (injected) {
-                    for (InjectedParts.Injection injection : injected) {
-                        if (!parts.contains(injection.template())) {
-                            parts.add(injection.template());
-                        }
-                    }
-                }
                 if (!parts.isEmpty()) {
                     // 整体结构不动，追加件单独成页
                     partMode = true;
@@ -329,23 +328,22 @@ public final class StructureExportService {
                     return;
                 }
             }
-            finish(job.label + "导出完成：" + doneCount + " 个 → " + output);
+            finish(job.label + "导出完成：" + doneCount + " 个 → " + output, true);
             return;
         }
         if (captureFuture == null) {
             current = ids.get(index).toString();
             ResourceLocation id = ids.get(index);
             boolean whole = wholeStructure && !partMode;
+            Job type = job;
             captureFuture = server.submit(() -> {
-                if (job == Job.STRUCTURE) {
-                    return whole
-                            ? StructureCapture.captureStructure(server, id)
-                            : StructureCapture.captureTemplate(server, id);
+                switch (type) {
+                case STRUCTURE: return whole
+                        ? StructureCapture.captureStructure(server, id)
+                        : StructureCapture.captureTemplate(server, id);
+                case BIOME: return WorldCapture.captureBiome(server, id);
+                default: return WorldCapture.captureDimension(server, id);
                 }
-                if (job == Job.BIOME) {
-                    return WorldCapture.captureBiome(server, id);
-                }
-                return WorldCapture.captureDimension(server, id);
             });
             return;
         }
@@ -361,7 +359,7 @@ public final class StructureExportService {
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}抓取失败 {}: {}", job.label, current, rootMessage(t));
             if (job == Job.STRUCTURE) {
-                writeFailedSummaryLine(ids.get(index));
+                summary.append(summaryLine(ids.get(index), "", new JsonObject()));
             }
             index++;
             phase = Phase.CAPTURE;
@@ -375,89 +373,51 @@ public final class StructureExportService {
         }
         StructureData snapshot = data;
         data = null;
+        String rel = (partMode ? "parts/" + snapshot.id.getNamespace() + "/" : "")
+                + snapshot.id.getPath().replace('/', '_');
+        StructureModelBuilder.Result result;
         try {
             Path dir = output.resolve(namespace).resolve(job.folder);
-            Files.createDirectories(dir);
-            String rel = partMode
-                    ? "parts/" + snapshot.id.getNamespace() + "/"
-                            + snapshot.id.getPath().replace('/', '_') + ".html"
-                    : snapshot.id.getPath().replace('/', '_') + ".html";
-            String name = rel.substring(0, rel.length() - ".html".length());
-            Path html = dir.resolve(rel);
+            Path html = dir.resolve(rel + ".html");
             Files.createDirectories(html.getParent());
-            StructureModelBuilder.Result result = StructureModelBuilder.build(snapshot);
-            StructureHtmlWriter.write(html, dir.resolve(name + ".json"), result);
-            writeSummaryLine(snapshot, result);
-            written.add(new String[]{rel, snapshot.id.toString(),
-                    snapshot.terrainMissing
-                            ? job.label + "定义（无地形样本）"
-                            : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
-                                    + " · " + snapshot.nonAirCount + " 方块"});
-            doneCount++;
+            result = StructureModelBuilder.build(snapshot);
+            StructureHtmlWriter.write(html, dir.resolve(rel + ".json"), result);
         } catch (Throwable t) {
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}写入失败 {}: {}", job.label, current, rootMessage(t));
+            if (job == Job.STRUCTURE) {
+                summary.append(summaryLine(snapshot.id, "", new JsonObject()));
+            }
+            advance();
+            return;
         }
+        // 汇总流一旦写坏就中止整批，不能继续追加到半行后面。
+        summary.append(summaryLine(snapshot.id, kindOf(snapshot), result.json));
+        written.add(new String[]{rel + ".html", snapshot.id.toString(),
+                snapshot.terrainMissing
+                        ? job.label + "定义（无地形样本）"
+                        : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
+                                + " · " + snapshot.nonAirCount + " 方块"});
+        doneCount++;
+        advance();
+    }
+
+    private void advance() {
         index++;
         phase = Phase.CAPTURE;
         progressHint();
     }
 
-    /**
-     * 追加一行汇总 jsonl：名称、英文名、注册名、类别，外加这份内容自身的 json。
-     *
-     * <p>逐条写盘，不缓存整张表；单条含内联图集，结构大时可能几 MB，
-     * 边生成边写能避免峰值内存翻倍。
-     */
-    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) {
-        try {
-            if (jsonl == null) {
-                // 和 _items.json / _entities.json 放在同一层，方便按命名空间整体取用
-                Path file = output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl");
-                Files.createDirectories(file.getParent());
-                jsonl = Files.newBufferedWriter(file, StandardCharsets.UTF_8);
-            }
-            com.google.gson.JsonObject line = new com.google.gson.JsonObject();
-            line.addProperty("name", localizedName(snapshot.id));
-            line.addProperty("Englishname", snapshot.id.getPath());
-            line.addProperty("registerName", snapshot.id.toString());
-            // 区分来源：整体结构 / 拼图结构 / 裸模板 / 附加部件 / 群系 / 维度
-            String kind = kindOf(snapshot);
-            line.addProperty("kind", kind);
-            line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
-            // 结构沿用 structure 键，群系与维度用 data，避免和方块体素混淆
-            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
-            line.add(job == Job.STRUCTURE ? "structure" : "data", result.json);
-            GSON.toJson(line, jsonl);
-            jsonl.write('\n');
-            jsonl.flush();
-        } catch (Exception e) {
-            ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
-        }
-    }
-
-    /** 结构抓取或展开失败时也占一行汇总，保留名称与注册名，后续字段留空。 */
-    private void writeFailedSummaryLine(ResourceLocation id) {
-        try {
-            if (jsonl == null) {
-                Path file = output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl");
-                Files.createDirectories(file.getParent());
-                jsonl = Files.newBufferedWriter(file, StandardCharsets.UTF_8);
-            }
-            com.google.gson.JsonObject line = new com.google.gson.JsonObject();
-            line.addProperty("name", localizedName(id));
-            line.addProperty("Englishname", id.getPath());
-            line.addProperty("registerName", id.toString());
-            line.addProperty("kind", "");
-            line.addProperty("kindName", "");
-            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
-            line.add("structure", new com.google.gson.JsonObject());
-            GSON.toJson(line, jsonl);
-            jsonl.write('\n');
-            jsonl.flush();
-        } catch (Exception e) {
-            ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, id, e.toString());
-        }
+    private JsonObject summaryLine(ResourceLocation id, String kind, JsonObject content) {
+        JsonObject line = new JsonObject();
+        line.addProperty("name", localizedName(id));
+        line.addProperty("Englishname", id.getPath());
+        line.addProperty("registerName", id.toString());
+        line.addProperty("kind", kind);
+        line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
+        line.addProperty(ExporterVersion.FIELD, ExporterVersion.VERSION);
+        line.add(job == Job.STRUCTURE ? "structure" : "data", content);
+        return line;
     }
 
     /** kind 的中文可读名，机器筛选用 kind，人看用 kindName。 */
@@ -508,12 +468,10 @@ public final class StructureExportService {
     private String localizedName(ResourceLocation id) {
         String path = id.getPath();
         String key;
-        if (job == Job.STRUCTURE) {
-            key = "structure." + path.replace('/', '.');
-        } else if (job == Job.BIOME) {
-            key = "biome." + id.getNamespace() + "." + path.replace('/', '.');
-        } else {
-            key = "dimension." + id.getNamespace() + "." + path.replace('/', '.');
+        switch (job) {
+            case STRUCTURE: key = "structure." + path.replace('/', '.'); break;
+            case BIOME: key = "biome." + id.getNamespace() + "." + path.replace('/', '.'); break;
+            default: key = "dimension." + id.getNamespace() + "." + path.replace('/', '.'); break;
         }
         try {
             String value = net.minecraft.locale.Language.getInstance().getOrDefault(key);
@@ -523,40 +481,46 @@ public final class StructureExportService {
         }
     }
 
-    private void closeSummary() {
-        if (jsonl == null) {
-            return;
-        }
-        try {
-            jsonl.close();
-        } catch (Exception e) {
-            ExporterLog.LOG.warn("汇总 jsonl 关闭失败: {}", e.toString());
-        }
-        jsonl = null;
-    }
-
     /** 底栏/动作栏提示当前进度。 */
     private void progressHint() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) {
             return;
         }
-        mc.player.displayClientMessage(new TextComponent(
+        mc.player.displayClientMessage(new net.minecraft.network.chat.TextComponent(
                 job.label + "导出 " + doneCount + "/" + ids.size() + "：" + current), true);
     }
 
     private void finish(String text) {
-        closeSummary();
-        if (!written.isEmpty()) {
+        finish(text, false);
+    }
+
+    private void finish(String text, boolean completed) {
+        try (StructureSummary pendingSummary = summary) {
+            if (completed) {
+                pendingSummary.commit();
+            }
+        } catch (Exception e) {
+            completed = false;
+            text = job.label + "汇总处理失败：" + rootMessage(e);
+            ExporterLog.LOG.error(text, e);
+        }
+        summary = null;
+        if (completed && !written.isEmpty()) {
             try {
                 Path dir = output.resolve(namespace).resolve(job.folder);
                 Files.createDirectories(dir);
                 StructureHtmlWriter.writeIndex(dir.resolve("index.html"), namespace,
                         job.label, written);
             } catch (Exception e) {
-                ExporterLog.LOG.warn("{}索引页写入失败: {}", job.label, e.toString());
+                completed = false;
+                text = job.label + "索引页写入失败：" + rootMessage(e);
+                ExporterLog.LOG.error(text, e);
             }
         }
+        lastFailed = !completed || !failures.isEmpty();
+        data = null;
+        parts = java.util.Collections.emptyList();
         message = text;
         String suffix = failures.isEmpty() ? "" : "，失败 " + failures.size() + " 个";
         lastResult = text + suffix;
@@ -575,7 +539,7 @@ public final class StructureExportService {
         }
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
-            mc.player.displayClientMessage(new TextComponent(text + suffix), false);
+            mc.player.displayClientMessage(new net.minecraft.network.chat.TextComponent(text + suffix), false);
         }
     }
 
@@ -615,8 +579,8 @@ public final class StructureExportService {
      * 结构烘焙放在渲染阶段：方块实体渲染器要真的走一遍离屏绘制，
      * 而在 tick 阶段读回的 framebuffer 是空的，只能在这一帧里做。
      */
-    public synchronized void onHudRender(PoseStack pose) {
-        if (!running) {
+    public synchronized void onHudRender(PoseStack graphics) {
+        if (!running || cancelRequested) {
             return;
         }
         if (phase == Phase.BUILD) {
@@ -636,7 +600,7 @@ public final class StructureExportService {
             return;
         }
         double fraction = progressFraction();
-        ExportHud.draw(pose, 10, 10, 320, "导出中：" + currentLabel(), fraction,
+        ExportHud.draw(graphics, 10, 10, 320, "导出中：" + currentLabel(), fraction,
                 ExportHud.detail(doneCount, ids.size(), fraction, message));
     }
 }

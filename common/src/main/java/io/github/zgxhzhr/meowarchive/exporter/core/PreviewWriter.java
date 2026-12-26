@@ -10,7 +10,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,11 +37,17 @@ public final class PreviewWriter {
         }
         for (Map.Entry<String, List<Target>> entry : byNamespace.entrySet()) {
             String ns = entry.getKey();
-            List<Target> list = new ArrayList<>(entry.getValue());
+            List<Target> list = entry.getValue();
             list.sort(Comparator.comparing((Target t) -> t.kind).thenComparing(t -> t.id.toString()));
             Path dir = root.resolve(ns);
-            Files.createDirectories(dir);
-            Files.write(dir.resolve("preview.html"), html(ns, list).getBytes(StandardCharsets.UTF_8));
+            ExportFiles.writeText(dir.resolve("preview.html"), writer -> {
+                String page = html(ns, list);
+                int split = page.indexOf("__CARDS__");
+                if (split < 0) throw new IOException("预览模板缺少 __CARDS__ 占位符");
+                writer.write(page, 0, split);
+                for (Target target : list) writer.write(card(target));
+                writer.write(page.substring(split + "__CARDS__".length()));
+            });
         }
     }
 
@@ -76,7 +81,6 @@ public final class PreviewWriter {
         int withIcon = 0;
         int suspects = 0;
         List<String> noVisual = new ArrayList<>();
-        StringBuilder cards = new StringBuilder();
         for (Target t : targets) {
             switch (t.kind) {
                 case ITEM:
@@ -101,13 +105,12 @@ public final class PreviewWriter {
                     effects++;
                     break;
             }
-            if (t.icons.containsKey(128) || t.icons.containsKey(32)) {
+            if (!t.icons.isEmpty() || !t.animatedGifs.isEmpty()) {
                 withIcon++;
             }
             if (t.suspect) {
                 suspects++;
             }
-            cards.append(card(t));
         }
         String fields = "<table><tbody>"
                 + "<tr><th>物品/方块</th><td>name、englishName、registerName、type、maxStacksSize、maxDurability、"
@@ -143,8 +146,7 @@ public final class PreviewWriter {
                 .replace("__WITHICON__", String.valueOf(withIcon))
                 .replace("__SUSPECTS__", String.valueOf(suspects))
                 .replace("__NOVISUAL__", esc(noVisualLine.toString()))
-                .replace("__FIELDS__", fields)
-                .replace("__CARDS__", cards.toString());
+                .replace("__FIELDS__", fields);
     }
 
     private static String card(Target t) {
