@@ -582,7 +582,7 @@ public final class EntityIconRenderer {
         } finally {
             if (buffers != null) {
                 try {
-                    buffers.endBatch();
+                    buffers.discardBatch();
                 } catch (Throwable ignored) {
                 }
             }
