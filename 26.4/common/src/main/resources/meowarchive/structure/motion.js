@@ -54,6 +54,8 @@ function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera}) 
   const button = document.createElement('button');
   button.id = 'motion';
   button.type = 'button';
+  button.dataset.key = 'P';
+  button.title = '暂停或继续播放动画（P）';
   button.style.cssText = 'display:block;margin-top:6px;padding:5px 10px;background:#232c36;border:1px solid #3a4450;border-radius:6px;color:#8ec2ff;cursor:pointer';
   document.getElementById('hud').append(button);
   function advance() {

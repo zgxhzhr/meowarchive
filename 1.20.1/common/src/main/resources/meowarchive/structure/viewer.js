@@ -31,9 +31,9 @@ function renderStructure(model, pixels) {
   const isTouch = !!(window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches);
 
   // 仅完整、六面不透明的单位立方体可遮挡相邻面。镂空材质和自定义几何保留原模型。
-  function cubeFaces(st) {
-    const q = st.q, {w,h} = model.atlas;
-    if (st.translucent || st.qAlpha?.length || q.length !== 138) return null;
+  function cubeFaces(st, transparent=false) {
+    const q=transparent ? st.qAlpha : st.q, {w,h}=model.atlas;
+    if (!q || q.length!==138 || (transparent ? st.q?.length : st.translucent || st.qAlpha?.length)) return null;
     const dirs = [];
     for (let i=0; i<138; i+=23) {
       let mask=0, first, left=w, top=h, right=0, bottom=0;
@@ -50,7 +50,7 @@ function renderStructure(model, pixels) {
       }
       const dir=[85,170,51,204,15,240].indexOf(mask);
       if ((right-left+1)*(bottom-top+1)>65536 || dir<0 || dirs.includes(dir) || left<0 || top<0 || right>=w || bottom>=h) return null;
-      for (let y=top; y<=bottom; y++) for (let x=left; x<=right; x++) {
+      if (!transparent) for (let y=top; y<=bottom; y++) for (let x=left; x<=right; x++) {
         if (pixels[(y*w+x)*4+3]!==255) return null;
       }
       dirs.push(dir);
@@ -192,7 +192,60 @@ function renderStructure(model, pixels) {
     }
     return true;
   }
+  // 花草的交叉面通常有两份反向顶点，UV 各自独立。只绘制朝向相机的一份。
+  // 单面模型仍双面显示。仅检查小模型，不扫描整座建筑的附加几何。
+  function pairedFaces(q) {
+    if (!q.length || q.length%46 || q.length>32*23) return false;
+    const pairs=new Set();
+    for (let i=0; i<q.length; i+=23) {
+      const points=[];
+      for (let j=i; j<i+20; j+=5) points.push(q[j]+','+q[j+1]+','+q[j+2]);
+      const first=points.indexOf(points.slice().sort()[0]);
+      const [a,b,c,d]=points.slice(first).concat(points.slice(0,first));
+      if (!pairs.delete([a,d,c,b].join('|'))) pairs.add([a,b,c,d].join('|'));
+    }
+    return !pairs.size;
+  }
+
   const meshes = [], surface = [];
+  // 透明整方块只保留外壳。同材质的内部顶面在对应剖切层才出现。
+  function transparentShell(state, q, a, dirs) {
+    const [w,h,d]=size, stride=w*d;
+    const delta=[-1,1,-stride,stride,-w,w];
+    const offsets=new Float32Array(a.length);
+    for (let j=0; j<6; j++) {
+      const dir=dirs[j], axis=dir>>1, edge=dir%2 ? size[axis]-1 : 0;
+      const face=q.slice(j*23,j*23+23), levels=new Uint32Array(h+1);
+      const caps=new Map();
+      let n=0;
+      for (let k=0; k<a.length; k+=3) {
+        const x=a[k], y=a[k+1], z=a[k+2];
+        if (a[k+axis]!==edge && grid[y*stride+z*w+x+delta[dir]]===state) {
+          if (dir===3) {
+            if (!caps.has(y+1)) caps.set(y+1,[]);
+            caps.get(y+1).push(x,y,z);
+          }
+          continue;
+        }
+        offsets[n++]=x; offsets[n++]=y; offsets[n++]=z;
+        levels[y+1]++;
+      }
+      if (n) {
+        for (let y=1; y<=h; y++) levels[y]+=levels[y-1];
+        const m=makeMesh(face,offsets.subarray(0,n));
+        m.levels=levels;
+        m.translucent=m.cull=true;
+        meshes.push(m);
+        surface.push(m);
+      }
+      for (const [layer,coords] of caps) {
+        const cap=makeMesh(face,new Float32Array(coords));
+        cap.translucent=cap.cull=true;
+        cap.capLayer=layer;
+        meshes.push(cap);
+      }
+    }
+  }
   const cubes = model.states.map(cubeFaces);
   function visibleFaces(q, a, dirs) {
     const [w,h,d]=size, stride=w*d;
@@ -225,7 +278,25 @@ function renderStructure(model, pixels) {
   }
   for (let i=0; i<model.states.length; i++) {
     const st=model.states[i], a=model.instances[i];
+    // 上传后会释放顶点，只保留每种状态的局部边界，台阶和花草按模型高度拾取。
+    const box=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];
+    for (const q of [st.q,st.qAlpha]) {
+      if (!q) continue;
+      for (let j=0; j<q.length; j+=23) for (let v=j; v<j+20; v+=5) {
+        for (let axis=0; axis<3; axis++) {
+          box[axis]=Math.min(box[axis],q[v+axis]);
+          box[axis+3]=Math.max(box[axis+3],q[v+axis]);
+        }
+      }
+    }
+    st.pickBox=Number.isFinite(box[0]) ? box : [0,0,0,1,1,1];
     if (!a.length) continue;
+    const shell=cubeFaces(st,true);
+    if (shell) {
+      transparentShell(i,st.qAlpha,a,shell);
+      st.q=st.qAlpha=null;
+      continue;
+    }
     // 坐标按层排列。剖切时直接截断实例数，不再把上方所有方块送进 GPU。
     const levels=new Uint32Array(size[1]+1);
     for (let k=1; k<a.length; k+=3) levels[a[k]+1]++;
@@ -234,10 +305,11 @@ function renderStructure(model, pixels) {
       if (!q || !q.length) continue;
       const m=makeMesh(q,a);
       m.translucent=q!==st.q;
+      m.cull=pairedFaces(q) || /^Block\{minecraft:chorus_(flower|plant)\}/.test(st.id);
       m.levels=levels;
       meshes.push(m);
       if (cubes[i] && a.length>=384) visibleFaces(q,a,cubes[i]);
-      else if (m.translucent || !mergeSmall(q,a)) surface.push(m);
+      else if (m.translucent || m.cull || !mergeSmall(q,a)) surface.push(m);
     }
     st.q=st.qAlpha=null;
   }
@@ -304,7 +376,7 @@ function renderStructure(model, pixels) {
   let mode = 'orbit';
   const eye = [0, 0, 0];
   let fy = 0, fp = 0;
-  let locked = false;
+  let locked = false, mouseReleased = false, releasedLockAt = 0;
   let rafId = 0;
   let lastT = 0;
   const keys = new Set();
@@ -373,6 +445,8 @@ function renderStructure(model, pixels) {
 
   function setMode(next) {
     if (next === mode) return;
+    hoverPoint=null;
+    clearSelection();
     if (next === 'free') {
       const e = orbitEye();
       eye[0] = e[0]; eye[1] = e[1]; eye[2] = e[2];
@@ -382,16 +456,18 @@ function renderStructure(model, pixels) {
       fp = Math.asin(Math.max(-1, Math.min(1, dy)));
       fy = Math.atan2(-dx, -dz);
       mode = 'free';
-      modeBtn.textContent = isTouch ? '自由视角' : '自由视角 · Esc 退出';
-      modeBtn.title = isTouch ? '拖动屏幕环视，左下摇杆移动' : 'WASD 移动，空格/Shift 升降，鼠标环视，滚轮调速，Esc 回到轨道视角';
+      mouseReleased = false;
+      updateModeLabel();
+      updateModeTitle();
       speedLabel.style.display = isTouch ? 'none' : 'inline';
       updateSpeedLabel();
     } else {
       mode = 'orbit';
       keys.clear();
+      mouseReleased = false;
       if (document.pointerLockElement) document.exitPointerLock();
-      modeBtn.textContent = '轨道视角';
-      modeBtn.title = '点击切换自由飞行视角';
+      updateModeLabel();
+      updateModeTitle();
       speedLabel.style.display = 'none';
     }
     updateStick();
@@ -400,7 +476,7 @@ function renderStructure(model, pixels) {
 
   function moveFree(dt) {
     let speed = maxDim * 0.55 * flySpeed * dt;
-    if (keys.has('ControlLeft') || keys.has('ControlRight')) speed *= 3;
+    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) speed *= 3;
     const d = viewDir();
     const rx = Math.cos(fy), rz = -Math.sin(fy);
     let mx = 0, my = 0, mz = 0;
@@ -409,7 +485,6 @@ function renderStructure(model, pixels) {
     if (keys.has('KeyD') || keys.has('ArrowRight')) { mx += rx; mz += rz; }
     if (keys.has('KeyA') || keys.has('ArrowLeft')) { mx -= rx; mz -= rz; }
     if (keys.has('Space')) my += 1;
-    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) my -= 1;
     // 摇杆：向上推沿视线方向前进（抬头/低头时自然升降），左右为平移
     if (joyActive) {
       mx += d[0] * -joyY + rx * joyX;
@@ -466,6 +541,7 @@ function renderStructure(model, pixels) {
   }
   function motion() {
     interacting=true;
+    if (hoverPoint && !locked && !dragging && !rightLook) hoverAt(hoverPoint);
     draw();
   }
   function frame(t) {
@@ -510,6 +586,7 @@ function renderStructure(model, pixels) {
     const view = lookAt(mat4(), cam.eye, cam.at, [0, 1, 0]);
     const vp = multiply(mat4(), proj, view);
     gl.uniformMatrix4fv(loc.vp, false, vp);
+    drawOutline(vp,cw,ch);
     // 视锥的六个平面。包围盒整体在任一平面外时才跳过，允许跨边界的模型。
     let plane=0;
     for (let i=0; i<3; i++) for (let s=-1; s<=1; s+=2) {
@@ -561,7 +638,9 @@ function renderStructure(model, pixels) {
   }
   function drawPass(translucent,batch,eye) {
     gl.uniform1f(loc.blockMode, 1.0);
+    let culling=false;
     for (const m of batch) {
+      if (m.capLayer && m.capLayer!==cutLayer) continue;
       if (m.translucent !== translucent || outside(m.box)) continue;
       let count=m.levels ? m.levels[cutLayer] : m.offsets;
       if (m.counts) {
@@ -570,9 +649,16 @@ function renderStructure(model, pixels) {
         count=m.counts[Math.min(size[axis],Math.floor(d))-1];
       }
       if (!count) continue;
+      const cull=!!m.cull;
+      if (cull!==culling) {
+        if (cull) gl.enable(gl.CULL_FACE);
+        else gl.disable(gl.CULL_FACE);
+        culling=cull;
+      }
       gl.bindVertexArray(m.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, count);
     }
+    if (culling) gl.disable(gl.CULL_FACE);
     if (displays.length) {
       gl.uniform1f(loc.blockMode, 2.0);
       for (const m of displays) {
@@ -602,30 +688,71 @@ function renderStructure(model, pixels) {
   // ===== 交互 =====
   let dragging = 0, lastX = 0, lastY = 0, moved = 0;
   let lastTouchTime = 0;
+  let hoverPoint=null, hoverFrame=0, rightLook=false, lockWanted=false;
+  function hoverAt(e) {
+    hoverPoint={clientX:e.clientX,clientY:e.clientY};
+    if (hoverFrame) return;
+    hoverFrame=requestAnimationFrame(()=>{
+      hoverFrame=0;
+      if (hoverPoint && !dragging && !locked && !rightLook) pick(hoverPoint,false);
+    });
+  }
+  canvas.addEventListener('mouseleave',()=>{ if (!rightLook) hoverPoint=null; });
+  function endRightLook() {
+    if (!rightLook) return;
+    rightLook=false;
+    lockWanted=false;
+    if (document.pointerLockElement===canvas) document.exitPointerLock();
+    else if (hoverPoint) hoverAt(hoverPoint);
+  }
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('mousedown', e => {
     if (Date.now() - lastTouchTime < 700) return;
     if (mode === 'free') {
-      // 自由视角下点击只是抢回鼠标指针，不是拾取
-      if (!locked) lockPointer();
+      if (e.button===0) clearTimeout(followTimer);
+      if (e.button===2 && !locked && !rightLook) {
+        e.preventDefault();
+        hoverPoint={clientX:e.clientX,clientY:e.clientY};
+        rightLook=true;
+        clearSelection();
+        lockPointer();
+      }
       return;
     }
     dragging = e.button === 2 || e.shiftKey ? 2 : 1;
     lastX = e.clientX; lastY = e.clientY; moved = 0;
   });
+  canvas.addEventListener('click', e => {
+    if (mode==='free' && !locked && !rightLook && e.detail<2 && Date.now()-lastTouchTime>=700) pick(e);
+  });
+  canvas.addEventListener('dblclick', e => {
+    if (mode!=='free' || locked || isTouch) return;
+    e.preventDefault();
+    clearSelection();
+    lockPointer();
+  });
   window.addEventListener('mouseup', e => {
-    if (mode === 'orbit' && dragging === 1 && moved < 4) pick(e);
+    if (e.button===2) endRightLook();
+    if (mode==='orbit' && e.target===canvas && moved>=4) hoverAt(e);
+    if (mode === 'orbit' && e.button===0 && dragging === 1 && moved < 4) pick(e);
     dragging = 0;
   });
   window.addEventListener('mousemove', e => {
     if (mode === 'free') {
-      if (!locked) return;
+      if (rightLook && !(e.buttons&2) && !locked) endRightLook();
+      if (!locked && !rightLook) {
+        if (e.target===canvas && !e.buttons) hoverAt(e);
+        return;
+      }
       fy -= e.movementX * 0.0025;
       fp = Math.max(-1.54, Math.min(1.54, fp - e.movementY * 0.0025));
       motion();
       return;
     }
-    if (!dragging) return;
+    if (!dragging) {
+      if (e.target===canvas && !e.buttons && Date.now()-lastTouchTime>=700) hoverAt(e);
+      return;
+    }
     const dx = e.clientX - lastX, dy = e.clientY - lastY;
     moved += Math.abs(dx) + Math.abs(dy);
     lastX = e.clientX; lastY = e.clientY;
@@ -813,6 +940,7 @@ function renderStructure(model, pixels) {
 
   // ===== 自由视角切换 =====
   function lockPointer() {
+    lockWanted=true;
     try {
       const pending = canvas.requestPointerLock();
       // 浏览器可能因为用户手势/沙箱拒绝，别让它冒成未捕获异常
@@ -821,20 +949,64 @@ function renderStructure(model, pixels) {
     }
   }
 
+  document.addEventListener('pointerlockerror',()=>{
+    if (mode!=='free' || locked) return;
+    mouseReleased=true;
+    updateModeLabel();
+    updateModeTitle();
+  });
   const modeBtn = document.getElementById('mode');
+  function updateModeLabel() {
+    if (mode === 'orbit') modeBtn.textContent = '轨道视角';
+    else if (isTouch || locked || !mouseReleased) modeBtn.textContent = '自由视角';
+    else modeBtn.textContent = '按住右键环视';
+  }
+  function updateModeTitle() {
+    if (mode === 'orbit') {
+      modeBtn.title = isTouch ? '点击进入自由视角' : '点击或按 F 进入自由视角';
+    } else if (isTouch) {
+      modeBtn.title = '拖动屏幕环视，左下摇杆移动';
+    } else if (mouseReleased) {
+      modeBtn.title = '悬停查看信息，按住右键环视；双击或按 F 恢复鼠标锁定，Esc 退出自由视角';
+    } else {
+      modeBtn.title = 'WASD 移动，空格上升，鼠标环视，Shift 加速，滚轮调速；Esc 释放鼠标，再按退出；F 释放或锁定鼠标';
+    }
+  }
+  function escapeFreeView() {
+    if (mode !== 'free') return;
+    rightLook=false;
+    lockWanted=false;
+    if (locked || document.pointerLockElement === canvas) {
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else {
+      setMode('orbit');
+    }
+  }
+  function toggleFreeView() {
+    if (mode === 'orbit') {
+      setMode('free');
+      if (!isTouch) lockPointer();
+    } else if (isTouch || locked || document.pointerLockElement===canvas) {
+      escapeFreeView();
+    } else {
+      lockPointer();
+    }
+  }
   const xrayBtn = document.getElementById('xray');
-  xrayBtn.addEventListener('click', () => {
+  function toggleXray() {
     xray = !xray;
     xrayBtn.textContent = xray ? '透视：开' : '透视：关';
     draw();
-  });
+  }
+  xrayBtn.addEventListener('click', toggleXray);
   const noclipBtn = document.getElementById('noclip');
-  noclipBtn.addEventListener('click', () => {
+  function toggleNoclip() {
     noclip = !noclip;
     noclipBtn.textContent = noclip ? '穿墙：开' : '穿墙：关';
-  });
+  }
+  noclipBtn.addEventListener('click', toggleNoclip);
   const showEntBtn = document.getElementById('showEnt');
-  showEntBtn.addEventListener('click', () => {
+  function toggleShowEntities() {
     showEntities = !showEntities;
     showEntBtn.textContent = showEntities ? '生物：开' : '生物：关';
     const box = document.getElementById('ent');
@@ -842,51 +1014,79 @@ function renderStructure(model, pixels) {
       box.style.display = showEntities ? 'block' : 'none';
     }
     draw();
-  });
+  }
+  showEntBtn.addEventListener('click', toggleShowEntities);
+  function togglePause() {
+    const button = document.getElementById('motion');
+    if (button) button.click();
+  }
   const speedLabel = document.getElementById('speedLabel');
   function updateSpeedLabel() {
-    speedLabel.textContent = '速度 ' + flySpeed.toFixed(2) + '×（滚轮调节）';
+    speedLabel.innerHTML = '速度 ' + flySpeed.toFixed(2)
+        + '× <span class="key">滚轮</span> 变速 <span class="key">Shift</span> 加速';
   }
-  modeBtn.title = '点击切换自由飞行视角';
-  modeBtn.addEventListener('click', () => {
-    if (mode === 'free') {
-      setMode('orbit');
-    } else {
-      setMode('free');
-      if (!isTouch) lockPointer();
-    }
-  });
+  updateModeLabel();
+  updateModeTitle();
+  modeBtn.addEventListener('click', toggleFreeView);
   document.addEventListener('pointerlockchange', () => {
+    const wasLocked = locked;
     locked = document.pointerLockElement === canvas;
-    // 按住 Alt 临时释放鼠标时不算退出自由视角
-    if (!locked && mode === 'free' && !altHeld) setMode('orbit');
-  });
-  // 自由视角下鼠标被锁在画布里，按住 Alt 暂时放出来点界面按钮，松开自动收回
-  let altHeld = false;
-  window.addEventListener('keydown', e => {
-    if (e.code === 'AltLeft' || e.code === 'AltRight') {
-      if (mode === 'free' && !altHeld) {
-        altHeld = true;
-        if (document.pointerLockElement) document.exitPointerLock();
-      }
+    if (locked && (!lockWanted || mode!=='free')) {
+      document.exitPointerLock();
       return;
     }
+    if (locked) {
+      if (!rightLook) hoverPoint=null;
+      mouseReleased=false;
+      clearSelection();
+    }
+    else if (wasLocked && mode === 'free') {
+      rightLook=false;
+      lockWanted=false;
+      if (hoverPoint) hoverAt(hoverPoint);
+      mouseReleased = true;
+      releasedLockAt = performance.now();
+    }
+    if (mode === 'free') {
+      updateModeLabel();
+      updateModeTitle();
+    }
+  });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Escape') {
+      if (e.repeat || mode !== 'free') return;
+      const now = performance.now();
+      // 浏览器原生 Esc 退出鼠标锁定后可能再派发一次 keydown，不能把它当成第二次 Esc。
+      if (!locked && !document.pointerLockElement
+          && releasedLockAt && now - releasedLockAt < 250) return;
+      escapeFreeView();
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.code === 'KeyF') { if (!e.repeat && !(isTouch && mode==='free')) toggleFreeView(); return; }
+      if (e.code === 'KeyR') { if (!e.repeat) toggleXray(); return; }
+      if (e.code === 'KeyG') { if (!e.repeat) toggleNoclip(); return; }
+      if (e.code === 'KeyV') { if (!e.repeat) toggleShowEntities(); return; }
+      if (e.code === 'KeyP') { if (!e.repeat) togglePause(); return; }
+      if (e.code === 'KeyQ') { nudgeCut(-1); return; }
+      if (e.code === 'KeyE') { nudgeCut(1); return; }
+    }
     if (mode !== 'free') return;
-    if (e.code === 'Escape') return;
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (e.code === 'ControlLeft' || e.code === 'ControlRight'
+        || e.code === 'AltLeft' || e.code === 'AltRight'
+        || e.code === 'MetaLeft' || e.code === 'MetaRight') return;
     if (keys.has(e.code)) return;
     keys.add(e.code);
     motion();
   });
-  window.addEventListener('keyup', e => {
-    if (e.code === 'AltLeft' || e.code === 'AltRight') {
-      altHeld = false;
-      if (mode === 'free' && !locked) lockPointer();
-      return;
-    }
-    keys.delete(e.code);
+  window.addEventListener('keyup', e => keys.delete(e.code));
+  window.addEventListener('blur', () => {
+    keys.clear();
+    dragging=0;
+    hoverPoint=null;
+    endRightLook();
   });
-  window.addEventListener('blur', () => keys.clear());
 
   const cutEl = document.getElementById('cut');
   const cutLabel = document.getElementById('cutLabel');
@@ -900,46 +1100,170 @@ function renderStructure(model, pixels) {
     motion();
   }
   cutEl.addEventListener('input', refreshCut);
+  function nudgeCut(delta) {
+    const next = Math.max(0, Math.min(size[1], cutLayer + delta));
+    if (next === cutLayer) return;
+    cutEl.value = String(next);
+    refreshCut();
+  }
 
   // ===== 拾取 =====
   const panel = document.getElementById('panel');
   const panelBody = document.getElementById('panelBody');
-  function pick(e) {
-    const rect = canvas.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = 1 - ((e.clientY - rect.top) / rect.height) * 2;
-    // 视图矩阵的前三行就是相机基向量，直接还原拾取射线。
-    const cam = camera(), view = lookAt(mat4(), cam.eye, cam.at, [0,1,0]);
-    const f = Math.tan(Math.PI/8);
-    const dir = [0,4,8].map(i => f*(nx*rect.width/rect.height*view[i]+ny*view[i+1])-view[i+2]);
-    const p0 = dir.map((v,i)=>cam.eye[i]+v*0.1);
-    const step = 0.08/Math.hypot(...dir);
-    const maxT = maxDim * 12;
-    const cutY = cutPlane();
-    for (let t = 0; t < maxT; t += step) {
-      const x = Math.floor(p0[0] + dir[0] * t);
-      const y = Math.floor(p0[1] + dir[1] * t);
-      const z = Math.floor(p0[2] + dir[2] * t);
-      if (x < 0 || y < 0 || z < 0 || x >= size[0] || y >= size[1] || z >= size[2]) continue;
-      // 被层剖切隐藏的方块不参与拾取
-      if (y + 0.5 > cutY) continue;
-      const st = grid[(y * size[2] + z) * size[0] + x];
-      if (st >= 0) {
-        showBlock(x, y, z, st);
-        return;
-      }
-    }
+  const outline = document.querySelector('#outline path');
+  const detailsLink = document.getElementById('detailsLink');
+  // 部署时填入已确认的 HTTPS 详情接口。留空时仅在本页展示信息。
+  const itemEndpoint = '';
+  function detailURL(hit) {
+    if (!itemEndpoint) return null;
+    let url;
+    try { url=new URL(itemEndpoint); } catch { return null; }
+    if (url.protocol!=='https:' || url.username || url.password) return null;
+    url.searchParams.set('type',hit.type);
+    url.searchParams.set('id',hit.id);
+    return url.href;
+  }
+  let selected = null, followTimer = 0;
+
+  function clearSelection(cancelLink=true) {
+    if (cancelLink) clearTimeout(followTimer);
+    selected = null;
     panel.style.display = 'none';
+    outline.removeAttribute('d');
+  }
+  document.getElementById('dismiss').addEventListener('click', () => clearSelection());
+
+  // 旧导出没有实体边界。按类型提供近似范围，新导出直接使用实际顶点范围。
+  function legacyBounds(entity) {
+    const [x,y,z]=entity.pos;
+    if (entity.type==='minecraft:painting') {
+      const alongZ=Math.abs(x-Math.round(x))<0.04;
+      const dx=alongZ ? 0.035 : 0.5, dz=alongZ ? 0.5 : 0.035;
+      return [x-dx,y-0.5,z-dz,x+dx,y+0.5,z+dz];
+    }
+    const [r,h]=entity.type==='minecraft:end_crystal' ? [0.9,2] :
+      entity.type==='minecraft:turtle' ? [0.6,0.45] : [0.35,1.9];
+    return [x-r,y,z-r,x+r,y+h,z+r];
+  }
+  const entities=(model.entities || []).map((e,i)=>({
+    key:'entity:'+i, type:'entity', id:e.type, pos:e.pos, nbt:e.nbt,
+    box:e.box || legacyBounds(e), decoration:e.type==='minecraft:painting'
+  }));
+
+  // 射线与包围盒的交段。近平面以内和剖切层以上都不参与拾取。
+  function intersect(origin,dir,box,far) {
+    let near=0.1;
+    for (let i=0; i<3; i++) {
+      const lo=box[i], hi=i===1 ? Math.min(box[i+3],cutPlane()) : box[i+3];
+      if (hi<lo) return null;
+      if (Math.abs(dir[i])<1e-10) {
+        if (origin[i]<lo || origin[i]>hi) return null;
+        continue;
+      }
+      const a=(lo-origin[i])/dir[i], b=(hi-origin[i])/dir[i];
+      near=Math.max(near,Math.min(a,b));
+      far=Math.min(far,Math.max(a,b));
+      if (near>far) return null;
+    }
+    return near;
   }
 
-  function showBlock(x, y, z, stateIndex) {
-    const state = model.states[stateIndex].id;
-    const key = x + ',' + y + ',' + z;
-    let text = state + '\n坐标 (' + x + ', ' + y + ', ' + z + ')';
-    const be = model.blockEntities[key];
-    if (be) text += '\n\n方块实体 NBT:\n' + be;
-    panelBody.textContent = text;
-    panel.style.display = 'block';
+  // 逐格走到下一条网格边界，墙后的实体不能抢走前方方块的点击。
+  function pick(e,activate=true) {
+    const rect=canvas.getBoundingClientRect();
+    const nx=2*(e.clientX-rect.left)/rect.width-1, ny=1-2*(e.clientY-rect.top)/rect.height;
+    const {eye,at}=camera(), view=lookAt(mat4(),eye,at,[0,1,0]);
+    const f=Math.tan(Math.PI/8);
+    const dir=[0,4,8].map(i=>f*(nx*rect.width/rect.height*view[i]+ny*view[i+1])-view[i+2]);
+    let hit=null, far=maxDim*12;
+    for (const entity of entities) {
+      if ((!showEntities && !entity.decoration) || !entity.box.length || entity.box[1]>=cutPlane()) continue;
+      const t=intersect(eye,dir,entity.box,far);
+      if (t!==null && t<far) { hit=entity; far=t; }
+    }
+    let t=intersect(eye,dir,[0,0,0,...size],far);
+    if (t!==null) {
+      const cell=eye.map((v,i)=>Math.floor(v+dir[i]*(t+1e-6)));
+      const step=dir.map(Math.sign);
+      const delta=dir.map(d=>d ? Math.abs(1/d) : Infinity);
+      const next=dir.map((d,i)=>d ? (cell[i]+(d>0?1:0)-eye[i])/d : Infinity);
+      while (t<far) {
+        const [x,y,z]=cell;
+        if (x<0 || y<0 || z<0 || x>=size[0] || y>=cutLayer || z>=size[2]) break;
+        const index=(y*size[2]+z)*size[0]+x;
+        const state=model.states[grid[index]];
+        if (state) {
+          const box=state.pickBox.map((v,i)=>v+cell[i%3]);
+          const distance=intersect(eye,dir,box,far);
+          if (distance!==null && distance<far) {
+            const id=state.id.match(/[\w.-]+:[\w./-]+/)?.[0] || state.id;
+            hit={key:'block:'+index,type:'block',id,state:state.id,pos:cell.slice(),box,
+                 nbt:model.blockEntities?.[cell.join(',')]};
+            break;
+          }
+        }
+        t=Math.min(...next);
+        for (let i=0; i<3; i++) if (next[i]===t) {
+          cell[i]+=step[i];
+          next[i]+=delta[i];
+        }
+      }
+    }
+    if (!hit) return clearSelection(activate);
+    const same=hit.key===selected?.key;
+    if (!same) showHit(hit);
+    if (activate && (!isTouch || same) && !detailsLink.hidden) {
+      // 释放状态下给浏览器留出双击锁定的时间，避免一次双击同时打开详情。
+      if (mode==='free' && !isTouch) {
+        clearTimeout(followTimer);
+        const link=detailsLink.cloneNode(false);
+        link.removeAttribute('id');
+        followTimer=setTimeout(()=>link.click(),400);
+      } else detailsLink.click();
+    }
+  }
+
+  function showHit(hit) {
+    selected=hit;
+    const href=detailURL(hit);
+    detailsLink.hidden=!href;
+    if (href) detailsLink.href=href;
+    else detailsLink.removeAttribute('href');
+    panel.querySelector('h2').textContent=hit.type==='block' ? '方块' : '实体';
+    panelBody.textContent=(hit.state || hit.id)+'\n坐标 ('+hit.pos.join(', ')+')'
+      +(hit.nbt ? '\n\nNBT\n'+hit.nbt : '');
+    panel.style.display='block';
+    panel.scrollTop=0;
+    draw();
+  }
+
+  // 用与 WebGL 同一视投影矩阵把选框投到 CSS 像素，裁掉穿过相机近平面的线段。
+  function drawOutline(vp,w,h) {
+    if (!selected) return;
+    const box=selected.box;
+    if (box[1]>=cutPlane() || (selected.type==='entity' && !showEntities && !selected.decoration)) {
+      clearSelection();
+      return;
+    }
+    const points=[];
+    for (let i=0; i<8; i++) {
+      const x=box[i&1?3:0], y=Math.min(cutPlane(),box[i&2?4:1]), z=box[i&4?5:2];
+      points.push([0,1,2,3].map(j=>vp[j]*x+vp[j+4]*y+vp[j+8]*z+vp[j+12]));
+    }
+    const project=p=>((1+p[0]/p[3])*w/2).toFixed(1)+' '+((1-p[1]/p[3])*h/2).toFixed(1);
+    let path='';
+    for (let i=0; i<8; i++) for (const bit of [1,2,4]) {
+      if (i&bit) continue;
+      let a=points[i], b=points[i|bit];
+      const da=a[2]+a[3], db=b[2]+b[3];
+      if (da<0 && db<0) continue;
+      if (da<0 || db<0) {
+        const p=a.map((v,j)=>v+(b[j]-v)*da/(da-db));
+        if (da<0) a=p; else b=p;
+      }
+      path+='M'+project(a)+'L'+project(b);
+    }
+    if (outline.getAttribute('d')!==path) outline.setAttribute('d',path);
   }
 
   // ===== 抬头信息 =====
