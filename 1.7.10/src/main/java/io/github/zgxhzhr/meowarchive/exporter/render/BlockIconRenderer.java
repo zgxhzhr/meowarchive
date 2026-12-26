@@ -98,6 +98,7 @@ public final class BlockIconRenderer {
                                       float pitch, float brightness) {
         OffscreenTarget target = null;
         boolean cullEnabled = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean matrixPushed = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -118,6 +119,7 @@ public final class BlockIconRenderer {
                     .bindTexture(TextureMap.locationBlocksTexture);
 
             GL11.glPushMatrix();
+            matrixPushed = true;
             GL11.glTranslatef(tx, ty, 0.0F);
             // 与实体渲染一致：外层 -Y 翻转，把世界坐标里向上的 +Y 对到屏幕上方。
             GL11.glScalef(scale, -scale, scale);
@@ -139,12 +141,18 @@ public final class BlockIconRenderer {
                     try {
                         RenderBlocks renderBlocks = new RenderBlocks(access);
                         renderBlocks.renderBlockByRenderType(block, 0, 0, 0);
+                    } catch (OutOfMemoryError oom) {
+                        EntityIconRenderer.resetTessellator();
+                        throw oom;
                     } catch (Throwable t) {
                         EntityIconRenderer.resetTessellator();
                         throw t;
                     }
                     tessellator.draw();
                 }
+            } catch (OutOfMemoryError oom) {
+                EntityIconRenderer.resetTessellator();
+                throw oom;
             } catch (Throwable t) {
                 // 单个模组方块的渲染器出错时，至少保留方块实体部分
                 ExporterLog.LOG.warn("方块模型渲染失败: {}", block, t);
@@ -152,17 +160,24 @@ public final class BlockIconRenderer {
             }
             renderTileEntity(tileEntity);
             GL11.glPopMatrix();
+            matrixPushed = false;
 
             BufferedImage image = target.read();
             if (image != null && brightness != 1.0F) {
                 brighten(image, clamp(brightness, 0.1F, 2.0F));
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            EntityIconRenderer.resetTessellator();
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("方块离屏绘制异常: " + block, t);
             EntityIconRenderer.resetTessellator();
             return null;
         } finally {
+            if (matrixPushed) {
+                GL11.glPopMatrix();
+            }
             if (target != null) {
                 target.close();
             }

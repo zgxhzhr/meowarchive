@@ -82,6 +82,8 @@ public final class ItemIconRenderer {
                     done.accept(image);
                 }
             });
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             done.accept(null);
@@ -97,6 +99,8 @@ public final class ItemIconRenderer {
             ItemStackRenderState state = new ItemStackRenderState();
             mc.getItemModelResolver().updateForTopItem(state, iconStack, ItemDisplayContext.GUI, mc.level, null, 0);
             return !state.isEmpty() && state.usesBlockLight();
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             return false;
         }

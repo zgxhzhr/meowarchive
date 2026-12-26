@@ -233,8 +233,7 @@ public final class BlockIconRenderer {
         } finally {
             if (buffers != null) {
                 try {
-                    buffers.endBatch();
-                    buffers.close();
+                    buffers.discardBatch();
                 } catch (Throwable ignored) {
                 }
             }

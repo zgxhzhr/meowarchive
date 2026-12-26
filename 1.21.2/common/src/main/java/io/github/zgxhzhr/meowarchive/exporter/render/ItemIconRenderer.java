@@ -41,7 +41,7 @@ public final class ItemIconRenderer {
         iconStack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, false);
         OffscreenTarget target = null;
         OrderedBufferSource iconBuffers = null;
-        boolean wasPanoramic = false;
+        boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -60,47 +60,51 @@ public final class ItemIconRenderer {
             // 半透明模型的 RenderType 带 TRANSLUCENT_TARGET：Fabulous 图形下
             // 它会把输出切到 levelRenderer 的半透明缓冲，之后的绘制和 glReadPixels 就落到主屏幕上了。
             // 全景模式会让 useShaderTransparency() 恒为 false，从而让这些输出状态不切缓冲。
-            wasPanoramic = mc.gameRenderer.isPanoramicMode();
             mc.gameRenderer.setPanoramicMode(true);
             GuiGraphics graphics = new GuiGraphics(mc, iconBuffers);
             PoseStack pose = graphics.pose();
             pose.pushPose();
-            // 1.21.2 的 GUI modelview 已由 GameRenderer 平移 -11000，这里不能再加
-            pose.translate(size / 2.0F, size / 2.0F, 0.0F);
-            pose.scale(size / 16.0F, size / 16.0F, 1.0F);
-            if (mode == ItemRenderMode.OFFSCREEN) {
-                // 线路二：旧的离屏自绘。不走 GuiGraphics.renderItem：它按模型的 gui_light 决定打光，
-                // 3D 方块在 GUI 里只有 0.4~0.5 的亮度，导出到透明背景上明显偏暗。
-                // 统一改用平面打光（三面亮度接近），并给 3D 模型补一点亮度。
-                Lighting.setupForFlatItems();
-                pose.pushPose();
-                pose.translate(0.0F, 0.0F, 150.0F);
-                pose.scale(16.0F, -16.0F, 16.0F);
-                var model = mc.getItemRenderer().getModel(iconStack, mc.level, mc.player, 0);
-                if (model.isGui3d()) {
-                    RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
-                }
-                mc.getItemRenderer().render(iconStack, ItemDisplayContext.GUI, false, pose,
-                        iconBuffers, 15728880,
-                        OverlayTexture.NO_OVERLAY, model);
-                graphics.flush();
-                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-                pose.popPose();
-            } else {
-                // 线路一（默认）：原版物品栏渲染路径；立体方块按 1.65 倍补亮度，其余仍用平面光照。
-                var model = mc.getItemRenderer().getModel(iconStack, mc.level, mc.player, 0);
-                if (model.usesBlockLight()) {
-                    Lighting.setupFor3DItems();
-                    RenderSystem.setShaderColor(LINE_ONE_BLOCK_GAIN, LINE_ONE_BLOCK_GAIN,
-                            LINE_ONE_BLOCK_GAIN, 1.0F);
-                } else {
+            try {
+                // 1.21.2 的 GUI modelview 已由 GameRenderer 平移 -11000，这里不能再加
+                pose.translate(size / 2.0F, size / 2.0F, 0.0F);
+                pose.scale(size / 16.0F, size / 16.0F, 1.0F);
+                if (mode == ItemRenderMode.OFFSCREEN) {
+                    // 线路二：旧的离屏自绘。不走 GuiGraphics.renderItem：它按模型的 gui_light 决定打光，
+                    // 3D 方块在 GUI 里只有 0.4~0.5 的亮度，导出到透明背景上明显偏暗。
+                    // 统一改用平面打光（三面亮度接近），并给 3D 模型补一点亮度。
                     Lighting.setupForFlatItems();
+                    pose.pushPose();
+                    pose.translate(0.0F, 0.0F, 150.0F);
+                    pose.scale(16.0F, -16.0F, 16.0F);
+                    var model = mc.getItemRenderer().getModel(iconStack, mc.level, mc.player, 0);
+                    if (model.isGui3d()) {
+                        RenderSystem.setShaderColor(1.3F, 1.3F, 1.3F, 1.0F);
+                    }
+                    mc.getItemRenderer().render(iconStack, ItemDisplayContext.GUI, false, pose,
+                            iconBuffers, 15728880,
+                            OverlayTexture.NO_OVERLAY, model);
+                    graphics.flush();
+                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                    pose.popPose();
+                } else {
+                    // 线路一（默认）：原版物品栏渲染路径；立体方块按 1.65 倍补亮度，其余仍用平面光照。
+                    var model = mc.getItemRenderer().getModel(iconStack, mc.level, mc.player, 0);
+                    if (model.usesBlockLight()) {
+                        Lighting.setupFor3DItems();
+                        RenderSystem.setShaderColor(LINE_ONE_BLOCK_GAIN, LINE_ONE_BLOCK_GAIN,
+                                LINE_ONE_BLOCK_GAIN, 1.0F);
+                    } else {
+                        Lighting.setupForFlatItems();
+                    }
+                    graphics.renderItem(iconStack, -8, -8);
+                    graphics.flush();
+                    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
                 }
-                graphics.renderItem(iconStack, -8, -8);
-                graphics.flush();
+            } finally {
+                pose.popPose();
                 RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                Lighting.setupFor3DItems();
             }
-            pose.popPose();
 
             BufferedImage image = target.read();
             // 不同显卡 / 驱动 / 光影环境下 GUI 光照结果会有差异，允许在配置里统一提亮。
@@ -121,14 +125,15 @@ public final class ItemIconRenderer {
                 }
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
             Minecraft.getInstance().gameRenderer.setPanoramicMode(wasPanoramic);
             if (iconBuffers != null) {
-                iconBuffers.endBatch();
-                iconBuffers.close();
+                iconBuffers.discardBatch();
             }
             if (target != null) {
                 target.close();

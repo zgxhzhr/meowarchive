@@ -69,6 +69,12 @@ public final class IconCapture {
         iconOutlineBuffers.endOutlineBatch();
     }
 
+    private static void discardBuffers() {
+        iconBuffers.discardBatch();
+        iconCrumblingBuffers.discardBatch();
+        iconOutlineBuffers.endOutlineBatch();
+    }
+
     /**
      * @param size   输出边长（像素）
      * @param scale  模型单位（方块）→ 像素的缩放
@@ -112,6 +118,7 @@ public final class IconCapture {
             mc.gameRenderer.setPanoramicScreenshotParameters(
                     new PanoramicScreenshotParameters(new Vector3f(0.0F, 0.0F, 1.0F)));
             FeatureRenderDispatcher dispatcher = dispatcher();
+            boolean committed = false;
             try {
                 PoseStack pose = new PoseStack();
                 pose.translate(centerX, centerY, 0.0F);
@@ -121,20 +128,26 @@ public final class IconCapture {
                 scene.submit(pose, nodes);
                 dispatcher.renderAllFeatures();
                 flushBuffers();
+                committed = true;
             } finally {
-                // 异常退出时也只把残留几何冲进离屏纹理，避免漏到主屏幕
-                dispatcher.getSubmitNodeStorage().clear();
-                flushBuffers();
-                // 部分模组渲染器（例如 GeckoLib 的护甲层）只用全局 level 缓冲，不理会传入的收集器；
-                // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
                 try {
-                    Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
-                } catch (Throwable ignored) {
+                    dispatcher.getSubmitNodeStorage().clear();
+                    // 异常退出时丢弃未提交批次，避免残留几何被提交到下一张画布
+                    if (!committed) {
+                        discardBuffers();
+                    }
+                    // 部分模组渲染器（例如 GeckoLib 的护甲层）只用全局 level 缓冲，不理会传入的收集器；
+                    // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
+                    try {
+                        Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
+                    } catch (Throwable ignored) {
+                    }
+                } finally {
+                    mc.gameRenderer.setPanoramicScreenshotParameters(previousPanorama);
+                    RenderSystem.disableScissorForRenderTypeDraws();
+                    RenderSystem.outputColorTextureOverride = null;
+                    RenderSystem.outputDepthTextureOverride = null;
                 }
-                mc.gameRenderer.setPanoramicScreenshotParameters(previousPanorama);
-                RenderSystem.disableScissorForRenderTypeDraws();
-                RenderSystem.outputColorTextureOverride = null;
-                RenderSystem.outputDepthTextureOverride = null;
             }
 
             GpuTexture source = color;
@@ -151,6 +164,8 @@ public final class IconCapture {
                         image = toImage(view, size);
                     }
                     done.accept(image);
+                } catch (OutOfMemoryError oom) {
+                    throw oom;
                 } catch (Throwable t) {
                     done.accept(null);
                 } finally {
@@ -162,6 +177,23 @@ public final class IconCapture {
                     projBuffer.close();
                 }
             }, 0);
+        } catch (OutOfMemoryError oom) {
+            if (projectionBuffer != null) {
+                projectionBuffer.close();
+            }
+            if (depthView != null) {
+                depthView.close();
+            }
+            if (depth != null) {
+                depth.close();
+            }
+            if (colorView != null) {
+                colorView.close();
+            }
+            if (color != null) {
+                color.close();
+            }
+            throw oom;
         } catch (Throwable t) {
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("离屏图标渲染失败", t);
             if (projectionBuffer != null) {

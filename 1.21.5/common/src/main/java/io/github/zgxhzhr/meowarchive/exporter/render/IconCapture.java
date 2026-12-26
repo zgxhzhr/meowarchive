@@ -85,6 +85,7 @@ public final class IconCapture {
             // 临时进入全景模式让它留在离屏纹理里。
             boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
             mc.gameRenderer.setPanoramicMode(true);
+            boolean committed = false;
             try {
                 // HUD 阶段的光照可能被其它 HUD 元素留在「平面物品」模式：
                 // 此时 3D 方块物品只剩 0.4 的环境光，整体亮度只有应有的一半。
@@ -93,23 +94,30 @@ public final class IconCapture {
                 GuiGraphics graphics = new GuiGraphics(mc, buffers);
                 scene.draw(graphics, buffers);
                 graphics.flush();
-            } finally {
-                // 异常退出时也只把残留几何冲进离屏纹理，避免漏到主屏幕
                 buffers.endBatch();
-                // 部分模组渲染器（例如 GeckoLib 的护甲层）只用全局 level 缓冲，不理会传入的 MultiBufferSource；
-                // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
+                committed = true;
+            } finally {
                 try {
-                    Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
-                } catch (Throwable ignored) {
+                    // 异常退出时丢弃未提交批次，避免残留几何被提交到下一张画布
+                    if (!committed) {
+                        buffers.discardBatch();
+                    }
+                    // 部分模组渲染器（例如 GeckoLib 的护甲层）只用全局 level 缓冲，不理会传入的 MultiBufferSource；
+                    // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
+                    try {
+                        Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
+                    } catch (Throwable ignored) {
+                    }
+                } finally {
+                    buffers.close();
+                    mc.gameRenderer.setPanoramicMode(wasPanoramic);
+                    override = null;
+                    if (scissorEnabled) {
+                        RenderSystem.enableScissor(scissorX, scissorY, scissorWidth, scissorHeight);
+                    }
+                    modelView.popMatrix();
+                    RenderSystem.restoreProjectionMatrix();
                 }
-                buffers.close();
-                mc.gameRenderer.setPanoramicMode(wasPanoramic);
-                override = null;
-                if (scissorEnabled) {
-                    RenderSystem.enableScissor(scissorX, scissorY, scissorWidth, scissorHeight);
-                }
-                modelView.popMatrix();
-                RenderSystem.restoreProjectionMatrix();
             }
 
             TextureTarget captured = target;
@@ -119,6 +127,8 @@ public final class IconCapture {
                 BufferedImage image = null;
                 try {
                     image = toImage(encoder, buffer, size);
+                } catch (OutOfMemoryError oom) {
+                    throw oom;
                 } catch (Throwable t) {
                     io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("图标回读失败", t);
                 } finally {
@@ -128,6 +138,11 @@ public final class IconCapture {
                 done.accept(image);
             }, 0);
             target = null;
+        } catch (OutOfMemoryError oom) {
+            if (target != null) {
+                target.destroyBuffers();
+            }
+            throw oom;
         } catch (Throwable t) {
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("离屏图标渲染失败", t);
             if (target != null) {

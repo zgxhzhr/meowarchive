@@ -42,24 +42,44 @@ final class OrderedBufferSource extends MultiBufferSource.BufferSource {
 
     @Override
     public void endBatch() {
-        List<RenderType> opaque = new ArrayList<>();
-        List<RenderType> translucent = new ArrayList<>();
-        for (RenderType type : builders.keySet()) {
-            (type.sortOnUpload() ? translucent : opaque).add(type);
+        try {
+            List<RenderType> opaque = new ArrayList<>();
+            List<RenderType> translucent = new ArrayList<>();
+            for (RenderType type : builders.keySet()) {
+                (type.sortOnUpload() ? translucent : opaque).add(type);
+            }
+            Collections.reverse(translucent);
+            for (RenderType type : opaque) {
+                draw(type);
+            }
+            for (RenderType type : translucent) {
+                draw(type);
+            }
+        } finally {
+            // 成功或异常都清空 builders；异常后再次调用不能重新提交半成品几何。
+            builders.clear();
+            closeAllocators();
         }
-        Collections.reverse(translucent);
-        for (RenderType type : opaque) {
-            draw(type);
-        }
-        for (RenderType type : translucent) {
-            draw(type);
-        }
-        builders.clear();
     }
 
+    /** 丢弃尚未绘制的顶点并释放本批次的 allocator，异常路径不会重复提交。 */
+    void discardBatch() {
+        builders.clear();
+        closeAllocators();
+    }
+
+    /** 释放所有原生缓冲；之后仍可复用此对象重新申请 allocator。 */
     void close() {
+        discardBatch();
+        sharedBuffer.close();
+    }
+
+    private void closeAllocators() {
         for (ByteBufferBuilder allocator : allocators.values()) {
-            allocator.close();
+            try {
+                allocator.close();
+            } catch (Throwable ignored) {
+            }
         }
         allocators.clear();
     }
@@ -73,10 +93,21 @@ final class OrderedBufferSource extends MultiBufferSource.BufferSource {
         if (mesh == null) {
             return;
         }
-        if (type.sortOnUpload()) {
-            // 26.x 不再有 RenderSystem.getVertexSorting()，改用当前投影类型自带的排序
-            mesh.sortQuads(allocators.get(type), RenderSystem.getProjectionType().vertexSorting());
+        try {
+            if (type.sortOnUpload()) {
+                // 26.x 不再有 RenderSystem.getVertexSorting()，改用当前投影类型自带的排序
+                mesh.sortQuads(allocators.get(type), RenderSystem.getProjectionType().vertexSorting());
+            }
+            type.draw(mesh);
+        } catch (OutOfMemoryError oom) {
+            // 排序/上传扩容失败后不允许在 finally 中再次触发同一次分配。
+            builders.remove(type);
+            throw oom;
+        } finally {
+            try {
+                mesh.close();
+            } catch (Throwable ignored) {
+            }
         }
-        type.draw(mesh);
     }
 }

@@ -129,11 +129,11 @@ public final class IconCapture {
             GpuBuffer buffer = device.createBuffer(() -> "meowarchive icon buffer", BUFFER_USAGE,
                     (long) size * size * 4);
             device.createCommandEncoder().copyTextureToBuffer(source, buffer, 0L, () -> {
+                BufferedImage image = null;
                 try {
-                    BufferedImage image = toImage(buffer, size);
-                    done.accept(image);
+                    image = toImage(buffer, size);
                 } catch (Throwable t) {
-                    done.accept(null);
+                    image = null;
                 } finally {
                     buffer.close();
                     sourceView.close();
@@ -142,26 +142,25 @@ public final class IconCapture {
                     depthTexture.close();
                     projBuffer.close();
                 }
+                done.accept(image);
             }, 0);
+        } catch (OutOfMemoryError oom) {
+            cleanup(color, colorView, depth, depthView, projectionBuffer);
+            throw oom;
         } catch (Throwable t) {
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("离屏图标渲染失败", t);
-            if (projectionBuffer != null) {
-                projectionBuffer.close();
-            }
-            if (depthView != null) {
-                depthView.close();
-            }
-            if (depth != null) {
-                depth.close();
-            }
-            if (colorView != null) {
-                colorView.close();
-            }
-            if (color != null) {
-                color.close();
-            }
+            cleanup(color, colorView, depth, depthView, projectionBuffer);
             done.accept(null);
         }
+    }
+
+    private static void cleanup(GpuTexture color, GpuTextureView colorView, GpuTexture depth,
+            GpuTextureView depthView, ProjectionMatrixBuffer projectionBuffer) {
+        if (projectionBuffer != null) projectionBuffer.close();
+        if (depthView != null) depthView.close();
+        if (depth != null) depth.close();
+        if (colorView != null) colorView.close();
+        if (color != null) color.close();
     }
 
     /** 把回读缓冲转成 ARGB BufferedImage，保留透明度。 */

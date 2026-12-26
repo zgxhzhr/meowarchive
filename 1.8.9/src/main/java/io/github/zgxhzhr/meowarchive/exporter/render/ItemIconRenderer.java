@@ -44,6 +44,7 @@ public final class ItemIconRenderer {
         }
         OffscreenTarget target = null;
         boolean lighting = false;
+        boolean matrixPushed = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -64,12 +65,14 @@ public final class ItemIconRenderer {
             lighting = true;
 
             GL11.glPushMatrix();
+            matrixPushed = true;
             GL11.glScalef(size / 16.0F, size / 16.0F, 1.0F);
             // 不用 renderItemAndEffectIntoGUI：它会给附魔物品叠一层 glint，
             // 而 glint 的混合模式会把整块区域的目标 alpha 清零，离屏读回来就是全透明。
             // 静态图标只需要物品本体，跳过 glint 也更稳定。
             mc.getRenderItem().renderItemIntoGUI(stack, 0, 0);
             GL11.glPopMatrix();
+            matrixPushed = false;
             // 部分 TESR 渲染器会把几何留在立即模式缓冲里，读像素前先提交到本离屏帧缓冲。
             RenderUtil.flushTessellator();
 
@@ -94,12 +97,17 @@ public final class ItemIconRenderer {
                 brighten(image, LINE_ONE_BLOCK_GAIN);
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
             if (lighting) {
                 RenderHelper.disableStandardItemLighting();
+            }
+            if (matrixPushed) {
+                GL11.glPopMatrix();
             }
             if (target != null) {
                 target.close();

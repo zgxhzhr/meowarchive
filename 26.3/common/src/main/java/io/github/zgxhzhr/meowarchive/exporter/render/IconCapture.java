@@ -101,25 +101,29 @@ public final class IconCapture {
             projectionBuffer = new ProjectionMatrixBuffer("meowarchive icon");
             RenderSystem.setProjectionMatrix(projectionBuffer.getBuffer(projection), ProjectionType.ORTHOGRAPHIC);
 
-            PoseStack pose = new PoseStack();
-            pose.translate(centerX, centerY, 0.0F);
-            // 物品对齐 GuiItemAtlas（Y 负、Z 正）；实体对齐 PictureInPictureRenderer（Y 正、Z 负）
-            pose.scale(scale, flipY ? -scale : scale, flipZ ? -scale : scale);
-            SubmitNodeStorage nodes = new SubmitNodeStorage();
-            scene.submit(pose, nodes);
-
-            FeatureRenderDispatcher dispatcher = dispatcher();
-            FeatureRenderDispatcher.PreparedFrame prepared = dispatcher.prepareFrame(nodes);
+            FeatureRenderDispatcher.PreparedFrame prepared = null;
             try {
+                PoseStack pose = new PoseStack();
+                pose.translate(centerX, centerY, 0.0F);
+                // 物品对齐 GuiItemAtlas（Y 负、Z 正）；实体对齐 PictureInPictureRenderer（Y 正、Z 负）
+                pose.scale(scale, flipY ? -scale : scale, flipZ ? -scale : scale);
+                SubmitNodeStorage nodes = new SubmitNodeStorage();
+                scene.submit(pose, nodes);
+
+                FeatureRenderDispatcher dispatcher = dispatcher();
+                prepared = dispatcher.prepareFrame(nodes);
                 try (RenderPass pass = device.createCommandEncoder().createRenderPass(
                         () -> "meowarchive icon", colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
                     RenderSystem.bindDefaultUniforms(pass);
                     FeatureRenderDispatcher.renderAllFeatures(pass, prepared);
                 }
             } finally {
-                prepared.close();
+                if (prepared != null) prepared.close();
                 if (iconRenderBuffers != null) {
-                    iconRenderBuffers.endFrame();
+                    try {
+                        iconRenderBuffers.endFrame();
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
 
@@ -131,11 +135,11 @@ public final class IconCapture {
             GpuBuffer buffer = device.createBuffer(() -> "meowarchive icon buffer", BUFFER_USAGE,
                     (long) size * size * 4);
             device.createCommandEncoder().copyTextureToBuffer(source, buffer, 0L, () -> {
+                BufferedImage image = null;
                 try {
-                    BufferedImage image = toImage(buffer, size);
-                    done.accept(image);
+                    image = toImage(buffer, size);
                 } catch (Throwable t) {
-                    done.accept(null);
+                    image = null;
                 } finally {
                     buffer.close();
                     sourceView.close();
@@ -144,26 +148,25 @@ public final class IconCapture {
                     depthTexture.close();
                     projBuffer.close();
                 }
+                done.accept(image);
             }, 0);
+        } catch (OutOfMemoryError oom) {
+            cleanup(color, colorView, depth, depthView, projectionBuffer);
+            throw oom;
         } catch (Throwable t) {
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("离屏图标渲染失败", t);
-            if (projectionBuffer != null) {
-                projectionBuffer.close();
-            }
-            if (depthView != null) {
-                depthView.close();
-            }
-            if (depth != null) {
-                depth.close();
-            }
-            if (colorView != null) {
-                colorView.close();
-            }
-            if (color != null) {
-                color.close();
-            }
+            cleanup(color, colorView, depth, depthView, projectionBuffer);
             done.accept(null);
         }
+    }
+
+    private static void cleanup(GpuTexture color, GpuTextureView colorView, GpuTexture depth,
+            GpuTextureView depthView, ProjectionMatrixBuffer projectionBuffer) {
+        if (projectionBuffer != null) projectionBuffer.close();
+        if (depthView != null) depthView.close();
+        if (depth != null) depth.close();
+        if (colorView != null) colorView.close();
+        if (color != null) color.close();
     }
 
     /** 把回读缓冲转成 ARGB BufferedImage，保留透明度。 */

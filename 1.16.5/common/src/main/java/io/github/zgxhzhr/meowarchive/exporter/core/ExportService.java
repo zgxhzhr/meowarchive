@@ -55,6 +55,7 @@ public final class ExportService {
     private List<Target> targets = java.util.Collections.emptyList();
     private int batchSize;
     private IconNames iconNames;
+    private BatchIconStore iconStore;
     private int index;
     private final Map<String, String> failures = new LinkedHashMap<>();
     private final Map<String, String> noVisualTargets = new LinkedHashMap<>();
@@ -143,8 +144,15 @@ public final class ExportService {
         currentLabel = "";
         log.clear();
         animReport.clear();
+        iconStore = new BatchIconStore(output, 16 * 1024 * 1024);
         if (config.resume) {
-            int reused = resumeExisting(targets);
+            int reused;
+            try {
+                reused = resumeExisting(targets);
+            } catch (java.io.UncheckedIOException e) {
+                release();
+                return "无法缓存续跑图标：" + e.getMessage();
+            }
             if (reused > 0) {
                 log.add("断点续跑：复用 " + reused + " 个条目的已有图标");
                 JsonObject detail = new JsonObject();
@@ -196,14 +204,7 @@ public final class ExportService {
         }
         try {
             for (int size : ALL_ICON_SIZES) {
-                // 命中 PNG 的尺寸无需再次启动动画渲染器。
-                if (target.icons.containsKey(size)) continue;
-                if (target.kind == Target.Kind.ITEM) {
-                    // 有动图的物品只出动图，不再生成静态图；动图导出失败时才回退静态图标
-                    if (exportAnimated(target, size)) {
-                        continue;
-                    }
-                }
+                if (!request.needsIcon(size) || target.hasPng(size) || target.hasAnimation(size)) continue;
                 if (target.kind == Target.Kind.FLUID) {
                     exportFluidSize(target, size);
                     continue;
@@ -224,22 +225,23 @@ public final class ExportService {
                         }
                     }
                 } else if (target.kind == Target.Kind.ITEM) {
-                    image = ItemIconRenderer.render(target.stack, size, request.itemRenderMode);
+                    image = probeItem(target, size);
+                    if (target.hasAnimation(size)) continue;
+                    if (image == null) image = ItemIconRenderer.render(target.stack, size, request.itemRenderMode);
                 } else {
                     image = target.kind == Target.Kind.EFFECT ? EffectIconRenderer.render(target.id, size) : null;
                 }
                 if (image != null && !ImageUtil.blank(image)) {
-                    target.icons.put(size, image);
                     boolean written = writePng(target, size, image);
                     if (written && target.kind == Target.Kind.ITEM) {
                         cleanupIconFiles(target, size, false, "png");
                     }
                 }
             }
-            if (target.kind == Target.Kind.EFFECT) {
+            if (target.kind == Target.Kind.EFFECT && request.needsIcon(128)) {
                 int expected = EffectIconRenderer.sourceColorCount(target.id);
                 target.expectedColorCount = expected;
-                int actual = target.icons.containsKey(128) ? ImageUtil.colorCount(target.icons.get(128)) : 0;
+                int actual = target.largeColorCount();
                 if (expected > 0 && actual != expected) {
                     target.suspect = true;
                     target.suspectReason = "sprite-upscale-blur";
@@ -249,18 +251,18 @@ public final class ExportService {
                 }
             }
             if (target.kind == Target.Kind.ENTITY) {
-                if (!target.icons.containsKey(128)) {
-                    BufferedImage retry = EntityIconRenderer.render(target.entityType, 128);
+                int checkSize = request.needsIcon(128) ? 128 : 32;
+                if (!target.hasPng(checkSize)) {
+                    BufferedImage retry = EntityIconRenderer.render(target.entityType, checkSize);
                     if (retry != null && !ImageUtil.blank(retry)) {
-                        target.icons.put(128, retry);
-                        writePng(target, 128, retry);
+                        writePng(target, checkSize, retry);
                     }
                 }
-                if (!target.icons.containsKey(128)) {
+                if (!target.hasPng(checkSize)) {
                     target.noVisual = true;
                     noVisualTargets.put(target.id.toString(), "离屏渲染为空");
-                } else {
-                    int colors = ImageUtil.colorCount(target.icons.get(128));
+                } else if (checkSize == 128) {
+                    int colors = target.largeColorCount();
                     if (colors <= 2) {
                         target.suspect = true;
                         target.suspectReason = "flat-color";
@@ -277,6 +279,12 @@ public final class ExportService {
                 log.add("渲染为空：" + target.id);
                 ExporterLog.LOG.warn("渲染为空：{}", target.id);
             }
+        } catch (java.io.UncheckedIOException e) {
+            fail("写图标缓存失败：" + e.getMessage());
+            return;
+        } catch (OutOfMemoryError oom) {
+            fail("渲染内存不足，已停止导出：" + target.id + " (" + oom.getMessage() + ")");
+            return;
         } catch (Throwable t) {
             recordTargetError(target, "render", t);
         }
@@ -285,10 +293,11 @@ public final class ExportService {
 
     private void finalizeTarget(Target target) {
         index++;
+        if (request.mode == ExportMode.ICONS_ONLY) target.forgetStoredIcons();
         if (targetDone()) {
             String message;
             if (request.mode == ExportMode.SINGLE_ICON) {
-                message = (target.animatedGifs.isEmpty() ? "单个图标导出完成（PNG）" : "单个图标导出完成（动图）");
+                message = (!target.hasAnimation(128) && !target.hasAnimation(32) ? "单个图标导出完成（PNG）" : "单个图标导出完成（动图）");
             } else if (request.mode == ExportMode.ICONS_ONLY) {
                 message = "图标导出完成";
             } else if (request.mode == ExportMode.JSON_ONLY) {
@@ -331,17 +340,14 @@ public final class ExportService {
             }
             boolean any = false;
             for (int size : ALL_ICON_SIZES) {
+                if (!request.needsIcon(size)) continue;
                 byte[] animated = target.kind == Target.Kind.ITEM ? readAnimatedBytes(target, size) : null;
                 if (animated != null) {
-                    target.animatedGifs.put(size, animated);
+                    target.rememberAnimation(size, iconStore.keep(animated));
                     any = true;
                     continue;
                 }
-                BufferedImage image = readPng(target, size);
-                if (image != null) {
-                    target.icons.put(size, image);
-                    any = true;
-                }
+                if (reusePng(target, size)) any = true;
             }
             if (any) {
                 reused++;
@@ -350,20 +356,21 @@ public final class ExportService {
         return reused;
     }
 
-    private BufferedImage readPng(Target target, int size) {
+    private boolean reusePng(Target target, int size) {
         Path file = iconFile(target, size, "png");
-        if (!Files.isRegularFile(file)) {
-            return null;
-        }
+        if (!Files.isRegularFile(file)) return false;
         try {
-            BufferedImage image = ImageIO.read(file.toFile());
+            byte[] bytes = Files.readAllBytes(file);
+            if (bytes.length < 24 || java.nio.ByteBuffer.wrap(bytes).getLong() != 0x89504E470D0A1A0AL) return false;
+            BufferedImage image = ImageIO.read(new java.io.ByteArrayInputStream(bytes));
             if (image == null || image.getWidth() != size || image.getHeight() != size || ImageUtil.blank(image)) {
-                return null;
+                return false;
             }
-            return image;
+            target.rememberPng(size, image, iconStore.keep(bytes));
+            return true;
         } catch (IOException e) {
             ExporterLog.LOG.warn("读取缓存图标失败: {}", file, e);
-            return null;
+            return false;
         }
     }
 
@@ -390,13 +397,23 @@ public final class ExportService {
         return running && index >= targets.size();
     }
 
+    private BatchIconStore.Bytes retainGenerated(byte[] bytes) {
+        // 仅导图时当前条目完成后即可释放，无需写入临时文件。
+        if (request.mode == ExportMode.ICONS_ONLY || request.mode == ExportMode.SINGLE_ICON) {
+            return () -> bytes;
+        }
+        return iconStore.keep(bytes);
+    }
+
     private boolean writePng(Target target, int size, BufferedImage image) {
+        byte[] bytes = ImageUtil.png(image);
+        target.rememberPng(size, image, retainGenerated(bytes));
         if (!request.writesIcon(size)) {
             return true;
         }
         try {
             Path file = iconFile(target, size, "png");
-            ExportFiles.writeBytes(file, ImageUtil.png(image));
+            ExportFiles.writeBytes(file, bytes);
             return true;
         } catch (IOException e) {
             recordTargetError(target, "write_png", e);
@@ -404,40 +421,38 @@ public final class ExportService {
         }
     }
 
-    /** 平面动画物品：合成动图落盘并缓存字节，供 JSON / 预览页直接内嵌。返回是否已产出动图。 */
-    private boolean exportAnimated(Target target, int size) {
-        if (target.animatedGifs.containsKey(size)) {
-            return true;
-        }
+    /** 动画成功时保存编码结果，静态物品返回探测帧，异常时由调用方回退。 */
+    private BufferedImage probeItem(Target target, int size) {
         StringBuilder reason = new StringBuilder();
         try {
             // 立体方块物品同样逐帧尝试：渲染路径与静态 PNG 完全一致，
             // 贴图不变时会被判定为静态物品并回退静态图，不额外增加产出。
-            AnimatedIconRenderer.AnimatedIcon icon = ItemAnimationRenderer.render(
+            ItemAnimationRenderer.Probe probe = ItemAnimationRenderer.probe(
                     target.stack, size, request.itemRenderMode, reason);
             animReport.add(target.id + " @" + size + " -> " + reason);
-            if (icon == null) {
-                return false;
-            }
+            AnimatedIconRenderer.AnimatedIcon icon = probe.animation();
+            if (icon == null) return probe.still();
             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
                     webpAnimated);
             if (writeAnimated(target, size, animated)) {
-                target.animatedGifs.put(size, animated);
+                target.rememberAnimation(size, retainGenerated(animated));
                 cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
                 log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
-                return true;
+                return null;
             }
+        } catch (java.io.UncheckedIOException | OutOfMemoryError fatal) {
+            throw fatal;
         } catch (Throwable t) {
             animReport.add(target.id + " @" + size + " -> 异常：" + t);
             recordTargetError(target, "animated", t);
             ExporterLog.LOG.warn("动图导出失败: {}", target.id, t);
         }
-        return false;
+        return null;
     }
 
     /** 流体统一策略：有动画时只输出动图，无动画时只输出静态 PNG，不再额外生成 _still 文件。 */
     private boolean exportFluidSize(Target target, int size) {
-        if (target.icons.containsKey(size) || target.animatedGifs.containsKey(size)) {
+        if (target.hasPng(size) || target.hasAnimation(size)) {
             return false;
         }
         try {
@@ -446,13 +461,15 @@ public final class ExportService {
                 byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
                         webpAnimated);
                 if (writeAnimated(target, size, animated)) {
-                    target.animatedGifs.put(size, animated);
+                    target.rememberAnimation(size, retainGenerated(animated));
                     target.fluidIconSource = "texture";
                     cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
                     log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
                     return true;
                 }
             }
+        } catch (java.io.UncheckedIOException | OutOfMemoryError fatal) {
+            throw fatal;
         } catch (Throwable t) {
             recordTargetError(target, "fluid_animated", t);
             ExporterLog.LOG.warn("流体动图导出失败: {}", target.id, t);
@@ -463,7 +480,6 @@ public final class ExportService {
                 target.fluidIconSource = "";
                 return false;
             }
-            target.icons.put(size, flat);
             target.fluidIconSource = target.fluidStillIconSource;
             boolean written = writePng(target, size, flat);
             if (written) {
@@ -471,6 +487,8 @@ public final class ExportService {
                 log.add("静态流体图标 " + target.id + " @" + size);
             }
             return written;
+        } catch (java.io.UncheckedIOException | OutOfMemoryError fatal) {
+            throw fatal;
         } catch (Throwable t) {
             recordTargetError(target, "fluid_static", t);
             ExporterLog.LOG.warn("流体静态图标导出失败: {}", target.id, t);
@@ -565,6 +583,15 @@ public final class ExportService {
             request = null;
             connection = null;
             // 保留进度和诊断信息，结束后不再让单例持有整批贴图和动画。
+            for (Target target : targets) target.forgetStoredIcons();
+            if (iconStore != null) {
+                try {
+                    iconStore.close();
+                } catch (IOException e) {
+                    ExporterLog.LOG.warn("清理图标缓存失败", e);
+                }
+                iconStore = null;
+            }
             targets = java.util.Collections.emptyList();
             iconNames = null;
             animReport.clear();
@@ -586,9 +613,10 @@ public final class ExportService {
         try {
             writeStatus("FAILED", message);
         } catch (IOException ignored) {
+        } finally {
+            release();
         }
         log.add(lastResult);
-        release();
     }
 
     private void writeStatus(String state, String message) throws IOException {

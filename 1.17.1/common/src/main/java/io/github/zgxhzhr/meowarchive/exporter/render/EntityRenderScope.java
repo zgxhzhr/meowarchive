@@ -30,7 +30,7 @@ final class EntityRenderScope implements AutoCloseable {
         // 渲染失败时丢弃未完成的批次，不重放出错的绘制。
         try {
             try {
-                buffers.endBatch();
+                buffers.discardBatch();
             } catch (Throwable ignored) {
             }
         } finally {

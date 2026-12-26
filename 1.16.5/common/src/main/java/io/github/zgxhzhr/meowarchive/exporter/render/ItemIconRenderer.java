@@ -129,13 +129,15 @@ public final class ItemIconRenderer {
                         stack.getItem(), GL11.glGetError(), dbg);
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
             if (buffers != null) {
                 try {
-                    buffers.endBatch();
+                    buffers.discardBatch();
                 } catch (Throwable ignored) {
                 }
             }

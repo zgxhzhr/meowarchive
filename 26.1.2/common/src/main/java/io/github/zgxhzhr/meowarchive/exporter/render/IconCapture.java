@@ -67,14 +67,25 @@ public final class IconCapture {
         return iconDispatcher;
     }
 
-    private static void flushBuffers() {
+    private static void flushBuffers(boolean draw) {
         if (iconDispatcher == null) {
             return;
         }
         iconDispatcher.getSubmitNodeStorage().clear();
-        iconBuffers.endBatch();
-        iconCrumblingBuffers.endBatch();
-        iconOutlineBuffers.endOutlineBatch();
+        if (draw) {
+            iconBuffers.endBatch();
+            iconCrumblingBuffers.endBatch();
+            iconOutlineBuffers.endOutlineBatch();
+        } else {
+            // 提交节点或绘制失败：丢弃未提交几何，绝不能在下一次 flush 时重放半成品。
+            iconBuffers.discardBatch();
+            iconCrumblingBuffers.discardBatch();
+            // 这两个缓冲源没有对外丢弃接口，这里仍要清空，避免残留几何污染下一个图标。
+            try {
+                iconOutlineBuffers.endOutlineBatch();
+            } catch (Throwable ignored) {
+            }
+        }
         // 部分模组渲染器（例如 GeckoLib 系护甲层）只用全局 level 缓冲，不理会本类私有的缓冲源；
         // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
         try {
@@ -120,6 +131,7 @@ public final class IconCapture {
             RenderSystem.outputDepthTextureOverride = depthView;
             // 原版 GuiItemAtlas 在绘制前会显式重置裁剪框，否则会沿用上一处 GUI 的 scissor 把画面裁空
             RenderSystem.enableScissorForRenderTypeDraws(0, 0, size, size);
+            boolean rendered = false;
             try {
                 PoseStack pose = new PoseStack();
                 pose.translate(centerX, centerY, 0.0F);
@@ -129,11 +141,12 @@ public final class IconCapture {
                 SubmitNodeStorage nodes = dispatcher.getSubmitNodeStorage();
                 scene.submit(pose, nodes);
                 dispatcher.renderAllFeatures();
+                rendered = true;
             } finally {
                 try {
                     // 26.1.2 的提交节点最终落在缓冲源里，需要显式 endBatch 才会真正绘制；
                     // 这里用的是本类私有的缓冲源，不会带上其它模组的半成品界面。
-                    flushBuffers();
+                    flushBuffers(rendered);
                 } catch (Throwable ignored) {
                 }
                 RenderSystem.disableScissorForRenderTypeDraws();
@@ -149,14 +162,15 @@ public final class IconCapture {
             GpuBuffer buffer = device.createBuffer(() -> "meowarchive icon buffer", BUFFER_USAGE,
                     (long) size * size * 4);
             device.createCommandEncoder().copyTextureToBuffer(source, buffer, 0L, () -> {
+                BufferedImage image = null;
                 try {
-                    BufferedImage image;
                     try (GpuBuffer.MappedView view = device.createCommandEncoder().mapBuffer(buffer, true, false)) {
                         image = toImage(view, size);
                     }
-                    done.accept(image);
+                } catch (OutOfMemoryError oom) {
+                    throw oom;
                 } catch (Throwable t) {
-                    done.accept(null);
+                    image = null;
                 } finally {
                     buffer.close();
                     sourceView.close();
@@ -165,25 +179,34 @@ public final class IconCapture {
                     depthTexture.close();
                     projBuffer.close();
                 }
+                done.accept(image);
             }, 0);
+        } catch (OutOfMemoryError oom) {
+            cleanup(color, colorView, depth, depthView, projectionBuffer);
+            throw oom;
         } catch (Throwable t) {
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("离屏图标渲染失败", t);
-            if (projectionBuffer != null) {
-                projectionBuffer.close();
-            }
-            if (depthView != null) {
-                depthView.close();
-            }
-            if (depth != null) {
-                depth.close();
-            }
-            if (colorView != null) {
-                colorView.close();
-            }
-            if (color != null) {
-                color.close();
-            }
+            cleanup(color, colorView, depth, depthView, projectionBuffer);
             done.accept(null);
+        }
+    }
+
+    private static void cleanup(GpuTexture color, GpuTextureView colorView, GpuTexture depth,
+            GpuTextureView depthView, ProjectionMatrixBuffer projectionBuffer) {
+        if (projectionBuffer != null) {
+            projectionBuffer.close();
+        }
+        if (depthView != null) {
+            depthView.close();
+        }
+        if (depth != null) {
+            depth.close();
+        }
+        if (colorView != null) {
+            colorView.close();
+        }
+        if (color != null) {
+            color.close();
         }
     }
 

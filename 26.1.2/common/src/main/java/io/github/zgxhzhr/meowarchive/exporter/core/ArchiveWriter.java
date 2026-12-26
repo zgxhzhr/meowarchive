@@ -5,7 +5,6 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterVersion;
-import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.world.item.BlockItem;
 
 import java.io.IOException;
@@ -92,9 +91,9 @@ public final class ArchiveWriter {
         o.addProperty("Englishname", t.nameEn);
         o.addProperty("mod", t.namespace());
         o.addProperty("registerName", t.id.toString());
-        o.addProperty("Icon", base64(t, 128, includeIcons));
-        o.addProperty("IconSmall", base64(t, 32, includeIcons));
-        o.addProperty("iconSource", t.icons.isEmpty() ? "" : "render");
+        o.addProperty("Icon", icon(t, 128, includeIcons));
+        o.addProperty("IconSmall", icon(t, 32, includeIcons));
+        o.addProperty("iconSource", !t.hasIcon() ? "" : "render");
         o.addProperty("noVisual", t.noVisual);
         o.addProperty("suspect", t.suspect);
         if (t.suspect && !t.suspectReason.isEmpty()) {
@@ -121,11 +120,11 @@ public final class ArchiveWriter {
         o.addProperty("effectCategory", t.effectCategory);
         o.addProperty("color", t.color);
         o.addProperty("instant", t.instant);
-        o.addProperty("Icon", base64(t, 128, includeIcons));
-        o.addProperty("IconSmall", base64(t, 32, includeIcons));
+        o.addProperty("Icon", icon(t, 128, includeIcons));
+        o.addProperty("IconSmall", icon(t, 32, includeIcons));
         o.addProperty("iconSource", "sprite");
         o.addProperty("iconMode", "nearest");
-        int actual = t.icons.containsKey(128) ? ImageUtil.colorCount(t.icons.get(128)) : 0;
+        int actual = t.largeColorCount();
         o.addProperty("iconColorCount", actual);
         o.addProperty("iconExpectedColorCount", t.expectedColorCount);
         o.addProperty("nameSource", !t.nameZh.isEmpty() ? "zh_cn" : (!t.nameEn.isEmpty() ? "en_us" : "none"));
@@ -150,7 +149,7 @@ public final class ArchiveWriter {
         o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
         o.addProperty("Icon", icon(t, 128, includeIcons));
         o.addProperty("IconSmall", icon(t, 32, includeIcons));
-        o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
+        o.addProperty("iconSource", !t.hasIcon() ? "" : t.fluidIconSource);
         o.addProperty("iconMode", "nearest");
         return o;
     }
@@ -160,24 +159,9 @@ public final class ArchiveWriter {
         return t.nameZh.isEmpty() ? t.nameEn : t.nameZh;
     }
 
-    /** 物品和流体优先使用动图，其余使用 PNG。 */
     private static String icon(Target t, int size, boolean includeIcons) {
-        if (!includeIcons) {
-            return "";
-        }
-        byte[] gif = t.animatedGifs.get(size);
-        if (gif != null) {
-            return ImageUtil.base64Animated(gif);
-        }
-        var image = t.icons.get(size);
-        return image == null ? "" : ImageUtil.base64(image);
-    }
-
-    private static String base64(Target t, int size, boolean includeIcons) {
-        if (!includeIcons) {
-            return "";
-        }
-        var image = t.icons.get(size);
-        return image == null ? "" : ImageUtil.base64(image);
+        if (!includeIcons) return "";
+        byte[] bytes = t.iconBytes(size);
+        return bytes == null ? "" : java.util.Base64.getEncoder().encodeToString(bytes);
     }
 }

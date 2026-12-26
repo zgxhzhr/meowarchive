@@ -98,32 +98,39 @@ public final class IconCapture {
             // 临时进入全景模式让它留在离屏纹理里。
             boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
             mc.gameRenderer.setPanoramicMode(true);
+            boolean committed = false;
             try {
                 PoseStack pose = new PoseStack();
                 pose.translate(centerX, centerY, 0.0F);
                 pose.scale(scale, flipY ? -scale : scale, flipZ ? -zScale : zScale);
                 scene.draw(pose, buffers);
                 buffers.endBatch();
+                committed = true;
             } finally {
-                // 异常退出时也只把残留几何冲进离屏纹理，避免漏到主屏幕
-                buffers.endBatch();
-                // 部分模组渲染器（例如 GeckoLib 的护甲层）只用全局 level 缓冲，不理会传入的 MultiBufferSource；
-                // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
                 try {
-                    Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
-                } catch (Throwable ignored) {
+                    // 异常退出时丢弃未提交批次，避免残留几何被提交到下一张画布
+                    if (!committed) {
+                        buffers.discardBatch();
+                    }
+                    // 部分模组渲染器（例如 GeckoLib 的护甲层）只用全局 level 缓冲，不理会传入的 MultiBufferSource；
+                    // 在离屏画布仍绑定时把全局缓冲冲进来，避免内容丢到主画面。
+                    try {
+                        Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
+                    } catch (Throwable ignored) {
+                    }
+                } finally {
+                    buffers.close();
+                    mc.gameRenderer.setPanoramicMode(wasPanoramic);
+                    modelView.popMatrix();
+                    if (scissorEnabled) {
+                        RenderSystem.enableScissorForRenderTypeDraws(scissorX, scissorY, scissorWidth, scissorHeight);
+                    } else {
+                        RenderSystem.disableScissorForRenderTypeDraws();
+                    }
+                    RenderSystem.restoreProjectionMatrix();
+                    RenderSystem.outputColorTextureOverride = previousColor;
+                    RenderSystem.outputDepthTextureOverride = previousDepth;
                 }
-                buffers.close();
-                mc.gameRenderer.setPanoramicMode(wasPanoramic);
-                modelView.popMatrix();
-                if (scissorEnabled) {
-                    RenderSystem.enableScissorForRenderTypeDraws(scissorX, scissorY, scissorWidth, scissorHeight);
-                } else {
-                    RenderSystem.disableScissorForRenderTypeDraws();
-                }
-                RenderSystem.restoreProjectionMatrix();
-                RenderSystem.outputColorTextureOverride = previousColor;
-                RenderSystem.outputDepthTextureOverride = previousDepth;
             }
 
             GpuTexture source = color;
@@ -137,6 +144,8 @@ public final class IconCapture {
                 BufferedImage image = null;
                 try (GpuBuffer.MappedView view = device.createCommandEncoder().mapBuffer(buffer, true, false)) {
                     image = toImage(view, size);
+                } catch (OutOfMemoryError oom) {
+                    throw oom;
                 } catch (Throwable t) {
                     io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("图标回读失败", t);
                 } finally {
@@ -154,6 +163,13 @@ public final class IconCapture {
             depth = null;
             depthView = null;
             projection = null;
+        } catch (OutOfMemoryError oom) {
+            closeQuietly(projection);
+            closeQuietly(depthView);
+            closeQuietly(depth);
+            closeQuietly(colorView);
+            closeQuietly(color);
+            throw oom;
         } catch (Throwable t) {
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("离屏图标渲染失败", t);
             closeQuietly(projection);

@@ -97,6 +97,8 @@ public final class BlockIconRenderer {
                                       float pitch, float brightness) {
         Minecraft mc = Minecraft.getInstance();
         OffscreenTarget target = null;
+        boolean matrixPushed = false;
+        boolean lighting = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -112,6 +114,7 @@ public final class BlockIconRenderer {
             GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
 
             GlStateManager.pushMatrix();
+            matrixPushed = true;
             GlStateManager.translatef(tx, ty, 0.0F);
             GlStateManager.scalef(scale, -scale, scale);
             GlStateManager.rotatef(yaw, 0.0F, 1.0F, 0.0F);
@@ -119,12 +122,15 @@ public final class BlockIconRenderer {
             GlStateManager.translatef(-0.5F, -0.5F, -0.5F);
 
             RenderHelper.enableStandardItemLighting();
+            lighting = true;
             if (state.getRenderType() == EnumBlockRenderType.MODEL) {
                 renderBlockModel(mc, state, pos);
             }
             renderTileEntity(tile);
             RenderHelper.disableStandardItemLighting();
+            lighting = false;
             GlStateManager.popMatrix();
+            matrixPushed = false;
 
             GlStateManager.disableRescaleNormal();
             GlStateManager.disableDepthTest();
@@ -138,13 +144,22 @@ public final class BlockIconRenderer {
                 }
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("方块离屏绘制异常: " + state, t);
             return null;
         } finally {
+            if (lighting) {
+                RenderHelper.disableStandardItemLighting();
+            }
+            if (matrixPushed) {
+                GlStateManager.popMatrix();
+            }
             if (target != null) {
                 target.close();
             }
+            RenderUtil.resetTessellator();
             RenderUtil.restoreGuiState();
         }
     }
@@ -159,14 +174,20 @@ public final class BlockIconRenderer {
         BufferBuilder buffer = Tessellator.getInstance().getBuffer();
         boolean translucent = state.getBlock().getRenderLayer() == BlockRenderLayer.TRANSLUCENT;
         buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
-        // 固定随机种子：探测和最终两次绘制才能得到同样的模型朝向/随机偏移。
-        dispatcher.renderBlock(state, pos, mc.world, buffer, new Random(0L));
         // 半透明方块按原版半透明层处理：不写深度，避免玻璃/水把后画的内容剔除。
         if (translucent) {
             GlStateManager.depthMask(false);
         }
         try {
+            // 固定随机种子：探测和最终两次绘制才能得到同样的模型朝向/随机偏移。
+            dispatcher.renderBlock(state, pos, mc.world, buffer, new Random(0L));
             Tessellator.getInstance().draw();
+        } catch (RuntimeException e) {
+            RenderUtil.resetTessellator();
+            throw e;
+        } catch (OutOfMemoryError oom) {
+            RenderUtil.resetTessellator();
+            throw oom;
         } finally {
             if (translucent) {
                 GlStateManager.depthMask(true);

@@ -10,9 +10,11 @@ import net.minecraft.item.ItemBlock;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -80,7 +82,7 @@ public final class PreviewWriter {
                 int split = page.indexOf("__CARDS__");
                 if (split < 0) throw new IOException("预览模板缺少 __CARDS__ 占位符");
                 writer.write(page, 0, split);
-                for (Target target : list) writer.write(card(target));
+                for (Target target : list) writeCard(writer, target);
                 writer.write(page.substring(split + "__CARDS__".length()));
             });
         }
@@ -114,7 +116,7 @@ public final class PreviewWriter {
             } else {
                 effects++;
             }
-            if (!t.icons.isEmpty() || !t.animatedGifs.isEmpty()) {
+            if (t.hasIcon()) {
                 withIcon++;
             }
             if (t.suspect) {
@@ -147,7 +149,7 @@ public final class PreviewWriter {
                 .replace("__FIELDS__", FIELDS);
     }
 
-    private static String card(Target t) {
+    private static void writeCard(Writer writer, Target t) throws IOException {
         String kind = t.kind.name().toLowerCase(Locale.ROOT);
         Icon img = icon(t);
         StringBuilder badges = new StringBuilder();
@@ -158,36 +160,36 @@ public final class PreviewWriter {
             badges.append("<span class=\"badge warn\">可疑</span>");
         }
         Icon small = smallIcon(t);
-        String thumb = "<div class=\"thumbs\">"
-                + (img == null
-                        ? "<div class=\"noicon\">无图标</div>"
-                        : "<img src=\"data:image/" + img.mime + ";base64," + img.base64 + "\" alt=\"\">")
-                + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime + ";base64," + small.base64 + "\" alt=\"\">")
-                + "</div>";
         String meta = meta(t);
         String regName = t.kind == Target.Kind.ITEM ? giveName(t.stack) : t.registerName();
         String reg = "<div class=\"reg\">注册名：<code>" + esc(regName) + "</code></div>";
         String search = (t.nameZh + " " + t.nameEn + " " + t.registerName()).toLowerCase(Locale.ROOT);
-        // 先把整段卡片拼成一个字符串再替换，否则链式 replace 只会作用在最后一个字面量上
-        String card = "<article class=\"card\" data-k=\"__KIND__\" data-s=\"__SEARCH__\">\n"
-                + "<div class=\"top\">__THUMB__<div>\n"
-                + "<div class=\"name\">__NAME__</div>\n"
-                + "<div class=\"sub\">__EN__</div>\n"
-                + "__BADGES__\n"
-                + "<div class=\"meta\">__META__</div>\n"
-                + "__REG__\n"
+        writer.write("<article class=\"card\" data-k=\"" + kind + "\" data-s=\"" + esc(search)
+                + "\">\n<div class=\"top\"><div class=\"thumbs\">");
+        if (img == null) writer.write("<div class=\"noicon\">无图标</div>");
+        else writeImage(writer, img, false);
+        if (small != null) writeImage(writer, small, true);
+        writer.write("</div><div>\n"
+                + "<div class=\"name\">" + esc(displayName(t)) + "</div>\n"
+                + "<div class=\"sub\">" + esc(t.nameEn) + "</div>\n"
+                + badges + "\n"
+                + "<div class=\"meta\">" + esc(meta) + "</div>\n"
+                + reg + "\n"
                 + "</div></div>\n"
-                + "<details><summary>原始 JSON</summary><pre class=\"raw\">__RAW__</pre></details>\n"
-                + "</article>";
-        return card.replace("__KIND__", kind)
-                .replace("__SEARCH__", esc(search))
-                .replace("__THUMB__", thumb)
-                .replace("__NAME__", esc(displayName(t)))
-                .replace("__EN__", esc(t.nameEn))
-                .replace("__BADGES__", badges.toString())
-                .replace("__META__", esc(meta))
-                .replace("__REG__", reg)
-                .replace("__RAW__", esc(rawJson(t, kind)));
+                + "<details><summary>原始 JSON</summary><pre class=\"raw\">" + esc(rawJson(t, kind))
+                + "</pre></details>\n"
+                + "</article>");
+    }
+
+    private static void writeImage(Writer writer, Icon icon, boolean small) throws IOException {
+        writer.write(small ? "<img class=\"sm\" src=\"data:image/" : "<img src=\"data:image/");
+        writer.write(icon.mime());
+        writer.write(";base64,");
+        String base64 = Base64.getEncoder().encodeToString(icon.bytes());
+        for (int i = 0; i < base64.length(); i += 3 * 8192) {
+            writer.write(base64, i, Math.min(3 * 8192, base64.length() - i));
+        }
+        writer.write("\" alt=\"\">");
     }
 
     private static String meta(Target t) {
@@ -247,12 +249,12 @@ public final class PreviewWriter {
             o.addProperty("maxDurability", t.stack.getMaxDamage());
             o.addProperty("CreativeTabName", t.creativeTab);
             o.addProperty("OredictList", t.tags);
-            o.addProperty("smallIcon", foldedItemIcon(t, 32));
-            o.addProperty("largeIcon", foldedItemIcon(t, 128));
+            o.addProperty("smallIcon", folded(iconAt(t, 32)));
+            o.addProperty("largeIcon", folded(iconAt(t, 128)));
         } else if (t.kind == Target.Kind.ENTITY) {
-            o.addProperty("Icon", folded(t, 128));
-            o.addProperty("IconSmall", folded(t, 32));
-            o.addProperty("iconSource", t.icons.isEmpty() ? "" : "render");
+            o.addProperty("Icon", folded(iconAt(t, 128)));
+            o.addProperty("IconSmall", folded(iconAt(t, 32)));
+            o.addProperty("iconSource", !t.hasIcon() ? "" : "render");
             o.addProperty("noVisual", t.noVisual);
             o.addProperty("suspect", t.suspect);
             if (!t.renderer.isEmpty()) {
@@ -263,9 +265,9 @@ public final class PreviewWriter {
             o.addProperty("bucket", bucketId(t));
             o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
             o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
-            o.addProperty("Icon", folded(t, 128));
-            o.addProperty("IconSmall", foldedItemIcon(t, 32));
-            o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
+            o.addProperty("Icon", folded(iconAt(t, 128)));
+            o.addProperty("IconSmall", folded(iconAt(t, 32)));
+            o.addProperty("iconSource", !t.hasIcon() ? "" : t.fluidIconSource);
             o.addProperty("iconMode", "nearest");
         } else {
             String category;
@@ -280,8 +282,8 @@ public final class PreviewWriter {
             o.addProperty("effectCategory", t.effectCategory);
             o.addProperty("color", t.color);
             o.addProperty("instant", t.instant);
-            o.addProperty("Icon", folded(t, 128));
-            o.addProperty("IconSmall", folded(t, 32));
+            o.addProperty("Icon", folded(iconAt(t, 128)));
+            o.addProperty("IconSmall", folded(iconAt(t, 32)));
             o.addProperty("iconSource", "sprite");
             o.addProperty("iconMode", "nearest");
         }
@@ -289,22 +291,12 @@ public final class PreviewWriter {
         return PRETTY.toJson(o);
     }
 
-    private static String folded(Target t, int size) {
-        java.awt.image.BufferedImage image = t.icons.get(size);
-        if (image == null) {
+    private static String folded(Icon icon) {
+        if (icon == null) {
             return "";
         }
-        return "<base64 " + ImageUtil.base64(image).length() + " chars>";
-    }
-
-    /** 物品图标字段：有动图时标注实际格式与长度，否则沿用 PNG 折叠说明。 */
-    private static String foldedItemIcon(Target t, int size) {
-        byte[] animated = t.animatedGifs.get(size);
-        if (animated != null) {
-            return "<" + ImageUtil.animatedFormatName(animated)
-                    + " " + (4 * ((animated.length + 2) / 3)) + " chars>";
-        }
-        return folded(t, size);
+        String type = "png".equals(icon.mime()) ? "base64" : icon.mime();
+        return "<" + type + " " + (4L * ((icon.bytes().length + 2L) / 3)) + " chars>";
     }
 
     private static String foldedStill(Target t, int size) {
@@ -374,20 +366,19 @@ public final class PreviewWriter {
         return t.nameEn.isEmpty() ? t.registerName() : t.nameEn;
     }
 
+    private static Icon iconAt(Target t, int size) {
+        byte[] bytes = t.iconBytes(size);
+        if (bytes == null) {
+            return null;
+        }
+        String mime = t.hasAnimation(size) ? ImageUtil.animatedFormatName(bytes) : "png";
+        return new Icon(mime, bytes);
+    }
+
     /** 图标：动图优先（128 → 32），否则回退 PNG。 */
     private static Icon icon(Target t) {
-        byte[] animated = t.animatedGifs.get(128);
-        if (animated == null) {
-            animated = t.animatedGifs.get(32);
-        }
-        if (animated != null) {
-            return new Icon(ImageUtil.animatedFormatName(animated), ImageUtil.base64Animated(animated));
-        }
-        java.awt.image.BufferedImage image = t.icons.get(128);
-        if (image == null) {
-            image = t.icons.get(32);
-        }
-        return image == null ? null : new Icon("png", ImageUtil.base64(image));
+        Icon icon = iconAt(t, 128);
+        return icon != null ? icon : iconAt(t, 32);
     }
 
     /** 小图标：流体用单面静止动图（退回平面 PNG / 主图标），其余用 32px 主图标。 */
@@ -395,27 +386,30 @@ public final class PreviewWriter {
         if (t.kind == Target.Kind.FLUID) {
             byte[] animated = t.stillAnimatedGifs.get(32);
             if (animated != null) {
-                return new Icon(ImageUtil.animatedFormatName(animated), ImageUtil.base64Animated(animated));
+                return new Icon(ImageUtil.animatedFormatName(animated), animated);
             }
             java.awt.image.BufferedImage image = t.stillIcons.get(32);
             if (image != null) {
-                return new Icon("png", ImageUtil.base64(image));
+                return new Icon("png", ImageUtil.png(image));
             }
         }
-        byte[] animated = t.animatedGifs.get(32);
-        if (animated != null) {
-            return new Icon(ImageUtil.animatedFormatName(animated), ImageUtil.base64Animated(animated));
-        }
-        java.awt.image.BufferedImage image = t.icons.get(32);
-        return image == null ? null : new Icon("png", ImageUtil.base64(image));
+        return iconAt(t, 32);
     }
     private static final class Icon {
-        final String mime;
-        final String base64;
+        private final String mime;
+        private final byte[] bytes;
 
-        Icon(String mime, String base64) {
+        Icon(String mime, byte[] bytes) {
             this.mime = mime;
-            this.base64 = base64;
+            this.bytes = bytes;
+        }
+
+        String mime() {
+            return mime;
+        }
+
+        byte[] bytes() {
+            return bytes;
         }
     }
 

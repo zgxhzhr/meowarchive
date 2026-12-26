@@ -43,6 +43,7 @@ public final class ItemIconRenderer {
         }
         OffscreenTarget target = null;
         boolean lighting = false;
+        boolean matrixPushed = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -63,9 +64,11 @@ public final class ItemIconRenderer {
             lighting = true;
 
             GlStateManager.pushMatrix();
+            matrixPushed = true;
             GlStateManager.scalef(size / 16.0F, size / 16.0F, 1.0F);
             mc.getItemRenderer().renderItemIntoGUI(stack, 0, 0);
             GlStateManager.popMatrix();
+            matrixPushed = false;
 
             RenderHelper.disableStandardItemLighting();
             lighting = false;
@@ -98,6 +101,8 @@ public final class ItemIconRenderer {
                         stack.getItem(), GL11.glGetError(), dbg);
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
@@ -105,9 +110,13 @@ public final class ItemIconRenderer {
             if (lighting) {
                 RenderHelper.disableStandardItemLighting();
             }
+            if (matrixPushed) {
+                GlStateManager.popMatrix();
+            }
             if (target != null) {
                 target.close();
             }
+            RenderUtil.resetTessellator();
             RenderUtil.restoreGuiState();
         }
     }
