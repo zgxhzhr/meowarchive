@@ -4,3 +4,13 @@ plugins {
     // see https://projects.neoforged.net/neoforged/moddevgradle for new versions
     id 'net.neoforged.moddev' version '2.0.49-beta' apply false
 }
+
+// 将导出器版本写入资源，供 ExporterVersion 在运行期自动读取，避免手动同步 Java 常量。
+allprojects {
+    tasks.withType(ProcessResources) {
+        inputs.property 'meowarchiveVersion', rootProject.version
+        filesMatching('meowarchive-version.properties') {
+            expand 'version': rootProject.version
+        }
+    }
+}
