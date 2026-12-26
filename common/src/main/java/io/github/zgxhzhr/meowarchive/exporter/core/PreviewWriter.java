@@ -13,6 +13,8 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 
 import java.io.IOException;
+import java.io.Writer;
+import java.util.Base64;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -52,7 +54,7 @@ public final class PreviewWriter {
             int cards = page.indexOf("__CARDS__");
             ExportFiles.writeText(dir.resolve("preview.html"), writer -> {
                 writer.write(page, 0, cards);
-                for (Target t : list) writer.write(card(t, neutralAs));
+                for (Target t : list) writeCard(writer, t, neutralAs);
                 writer.write(page.substring(cards + "__CARDS__".length()));
             });
         }
@@ -123,7 +125,7 @@ public final class PreviewWriter {
                 .replace("__FIELDS__", fields);
     }
 
-    private static String card(Target t, String neutralAs) {
+    private static void writeCard(Writer writer, Target t, String neutralAs) throws IOException {
         String kind = t.kind.name().toLowerCase(Locale.ROOT);
         Icon large = icon(t, 128);
         Icon small = icon(t, 32);
@@ -135,12 +137,6 @@ public final class PreviewWriter {
         if (t.suspect) {
             badges.append("<span class=\"badge warn\">可疑</span>");
         }
-        String thumb = "<div class=\"thumbs\">"
-                + (img == null
-                        ? "<div class=\"noicon\">无图标</div>"
-                        : "<img src=\"data:image/" + img.mime() + ";base64," + img.base64() + "\" alt=\"\">")
-                + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
-                + "</div>";
         String meta = meta(t);
         JsonObject raw = ArchiveWriter.entryJson(t, false, neutralAs);
         raw.addProperty("kind", kind);
@@ -149,9 +145,13 @@ public final class PreviewWriter {
         String regName = raw.get("registerName").getAsString();
         String reg = "<div class=\"reg\">注册名：<code>" + esc(regName) + "</code></div>";
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
-        return """
-                <article class="card" data-k="__KIND__" data-s="__SEARCH__">
-                <div class="top">__THUMB__<div>
+        writer.write("<article class=\"card\" data-k=\"" + kind + "\" data-s=\"" + esc(search)
+                + "\">\n<div class=\"top\"><div class=\"thumbs\">");
+        if (img == null) writer.write("<div class=\"noicon\">无图标</div>");
+        else writeImage(writer, img, false);
+        if (small != null) writeImage(writer, small, true);
+        writer.write("""
+                </div><div>
                 <div class="name">__NAME__</div>
                 <div class="sub">__EN__</div>
                 __BADGES__
@@ -160,15 +160,12 @@ public final class PreviewWriter {
                 </div></div>
                 <details><summary>原始 JSON</summary><pre class="raw">__RAW__</pre></details>
                 </article>"""
-                .replace("__KIND__", kind)
-                .replace("__SEARCH__", esc(search))
-                .replace("__THUMB__", thumb)
                 .replace("__NAME__", esc(displayName(t)))
                 .replace("__EN__", esc(t.nameEn))
                 .replace("__BADGES__", badges.toString())
                 .replace("__META__", esc(meta))
                 .replace("__REG__", reg)
-                .replace("__RAW__", esc(PRETTY.toJson(raw)));
+                .replace("__RAW__", esc(PRETTY.toJson(raw))));
     }
 
     private static String meta(Target t) {
@@ -256,7 +253,7 @@ public final class PreviewWriter {
     private static String folded(Icon icon) {
         if (icon == null) return "";
         String type = "png".equals(icon.mime()) ? "base64" : icon.mime();
-        return "<" + type + " " + icon.base64().length() + " chars>";
+        return "<" + type + " " + (4L * ((icon.bytes().length + 2L) / 3)) + " chars>";
     }
 
     private static String displayName(Target t) {
@@ -267,15 +264,31 @@ public final class PreviewWriter {
     }
 
     private static Icon icon(Target t, int size) {
-        byte[] animated = t.animatedGifs.get(size);
-        if (animated != null) {
-            return new Icon(ImageUtil.animatedFormatName(animated), ImageUtil.base64Animated(animated));
-        }
-        var image = t.icons.get(size);
-        return image == null ? null : new Icon("png", ImageUtil.base64(image));
+        byte[] bytes = t.iconBytes(size);
+        if (bytes == null) return null;
+        String mime = t.hasAnimation(size) ? ImageUtil.animatedFormatName(bytes) : "png";
+        return new Icon(mime, bytes);
     }
 
-    private record Icon(String mime, String base64) {
+    private record Icon(String mime, byte[] bytes) {}
+
+    private static void writeImage(Writer writer, Icon icon, boolean small) throws IOException {
+        writer.write(small ? "<img class=\"sm\" src=\"data:image/" : "<img src=\"data:image/");
+        writer.write(icon.mime() + ";base64,");
+        byte[] bytes = icon.bytes();
+        // 每块按 3 字节对齐，只有最后一块可能带 Base64 填充。
+        int chunk = 3 * 8192;
+        var encoder = Base64.getEncoder();
+        if (bytes.length <= chunk) {
+            writer.write(encoder.encodeToString(bytes));
+        } else {
+            for (int start = 0; start < bytes.length; ) {
+                int end = start + Math.min(chunk, bytes.length - start);
+                writer.write(encoder.encodeToString(java.util.Arrays.copyOfRange(bytes, start, end)));
+                start = end;
+            }
+        }
+        writer.write("\" alt=\"\">");
     }
 
     private static String esc(String s) {

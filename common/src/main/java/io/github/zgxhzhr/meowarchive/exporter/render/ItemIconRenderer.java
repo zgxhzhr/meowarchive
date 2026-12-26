@@ -35,6 +35,7 @@ public final class ItemIconRenderer {
             done.accept(null);
             return;
         }
+        Lighting.Entry lighting = null;
         try {
             // 带附魔光效的物品，光效偏移随游戏时间变化，静态图标里就是随机噪点；导出统一去掉光效
             ItemStack iconStack = stack.copy();
@@ -48,13 +49,12 @@ public final class ItemIconRenderer {
             final boolean blockLight = state.usesBlockLight();
             if (mode == ItemRenderMode.OFFSCREEN) {
                 // 线路二：旧的离屏自绘。平面打光，3D 方块会比原版亮，仅在需要旧效果时手动选择。
-                mc.gameRenderer.getLighting().setupFor(Lighting.Entry.ITEMS_FLAT);
+                lighting = Lighting.Entry.ITEMS_FLAT;
             } else {
                 // 线路一（默认）：保留原版 3D 物品光照；平面物品必须用 ITEMS_FLAT，否则会被 3D 光照压暗。
-                mc.gameRenderer.getLighting().setupFor(blockLight
-                        ? Lighting.Entry.ITEMS_3D
-                        : Lighting.Entry.ITEMS_FLAT);
+                lighting = blockLight ? Lighting.Entry.ITEMS_3D : Lighting.Entry.ITEMS_FLAT;
             }
+            mc.gameRenderer.getLighting().setupFor(lighting);
             float center = size / 2.0F;
             IconCapture.renderAsync(size, size, true, false, center, center,
                     (pose, collector) -> state.submit(pose, collector, FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0),
@@ -77,9 +77,19 @@ public final class ItemIconRenderer {
                             done.accept(image);
                         }
                     });
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             done.accept(null);
+        } finally {
+            if (lighting != null) {
+                try {
+                    // 恢复 GUI 默认 3D 物品光照，避免离屏渲染的灯光泄漏到后续界面。
+                    mc.gameRenderer.getLighting().setupFor(Lighting.Entry.ITEMS_3D);
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
