@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class Target {
+    public enum ItemSource { REGISTRY, DATAPACK, BOTH }
+
     public enum Kind {
         ITEM("items"), ENTITY("entities"), EFFECT("effects"), FLUID("fluids");
 
@@ -32,6 +34,8 @@ public final class Target {
     public final Map<Integer, byte[]> animatedGifs = new LinkedHashMap<>();
     /** 流体：单面静止贴图的动画 GIF 字节（小图标用），按图标尺寸存放。 */
     public final Map<Integer, byte[]> stillAnimatedGifs = new LinkedHashMap<>();
+    /** 只有纯数据包条目使用本轮临时编号，合并条目仍沿用注册表 ID。 */
+    public ItemSource itemSource = ItemSource.REGISTRY;
     public String nameZh = "";
     public String nameEn = "";
     public String creativeTab = "未知";
@@ -93,6 +97,15 @@ public final class Target {
 
     public static Target fluid(ResourceLocation id, Fluid fluid) {
         return new Target(Kind.FLUID, id, null, null, null, fluid);
+    }
+
+    /** ARGB 的最高位属于透明度，只有 -1 表示未提供变体色。 */
+    public int effectiveFluidColor() {
+        return fluidTint == -1 ? fluidColor : fluidTint;
+    }
+
+    public boolean hasIcon() {
+        return !icons.isEmpty() || !animatedGifs.isEmpty();
     }
 
     public String path() {
