@@ -45,6 +45,7 @@ public final class ItemIconRenderer {
         OffscreenTarget target = null;
         Boolean wasPanoramic = null;
         boolean lightingPushed = false;
+        boolean matrixPushed = false;
         try {
             target = new OffscreenTarget(size);
             target.begin();
@@ -70,9 +71,11 @@ public final class ItemIconRenderer {
             // 与这里的 y 向下投影一致；读取像素时再做一次上下翻转即可。
             wasPanoramic = setPanoramic(true);
             GlStateManager.pushMatrix();
+            matrixPushed = true;
             GlStateManager.scalef(size / 16.0F, size / 16.0F, 1.0F);
             mc.getItemRenderer().renderGuiItem(stack, 0, 0);
             GlStateManager.popMatrix();
+            matrixPushed = false;
             // 渲染完立即恢复白色，避免增益影响后续绘制。
             GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
 
@@ -103,10 +106,15 @@ public final class ItemIconRenderer {
                         stack.getItem(), GL11.glGetError(), dbg);
             }
             return image;
+        } catch (OutOfMemoryError oom) {
+            throw oom;
         } catch (Throwable t) {
             ExporterLog.LOG.error("物品渲染异常: " + stack.getItem(), t);
             return null;
         } finally {
+            if (matrixPushed) {
+                GlStateManager.popMatrix();
+            }
             if (lightingPushed) {
                 Lighting.turnOff();
                 GlStateManager.popAttributes();
