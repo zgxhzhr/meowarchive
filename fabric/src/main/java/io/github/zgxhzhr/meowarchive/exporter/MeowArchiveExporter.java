@@ -43,12 +43,6 @@ public final class MeowArchiveExporter implements ModInitializer, ClientModIniti
             io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().tick();
             io.github.zgxhzhr.meowarchive.exporter.structure.SelectionExportService.get().tick();
         });
-        WorldRenderEvents.BEFORE_ENTITIES.register(context ->
-                VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.BEFORE_ENTITIES));
-        WorldRenderEvents.AFTER_ENTITIES.register(context ->
-                VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_ENTITIES));
-        WorldRenderEvents.LAST.register(context -> VoidEntityCapture.INSTANCE.onRenderStage(
-                VoidEntityCapture.Stage.AFTER_LEVEL, context.matrixStack(), context.tickDelta()));
         WorldRenderEvents.AFTER_TRANSLUCENT.register(context -> {
             if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
                 return;
