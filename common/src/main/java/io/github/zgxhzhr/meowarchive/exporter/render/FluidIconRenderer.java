@@ -22,7 +22,7 @@ public final class FluidIconRenderer {
      * 26.x 的物品图标走异步 GPU 回读，因此通过回调交付结果。
      */
     public static void renderFlatAsync(Target target, int size, Consumer<BufferedImage> done) {
-        BufferedImage still = loadTexture(target.stillTexture, target.fluidColor, size);
+        BufferedImage still = loadTexture(target.stillTexture, target.effectiveFluidColor(), size);
         if (still != null && !ImageUtil.blank(still)) {
             target.fluidStillIconSource = "texture";
             done.accept(still);
