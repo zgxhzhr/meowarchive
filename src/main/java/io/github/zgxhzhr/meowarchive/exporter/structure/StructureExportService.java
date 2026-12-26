@@ -1,7 +1,5 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
@@ -11,8 +9,6 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.text.TextComponentString;
 
 import javax.imageio.ImageIO;
-import java.io.BufferedWriter;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -76,9 +72,9 @@ public final class StructureExportService {
     private Path output;
     /** 勾选结构/群系/维度导出时，等图标导出跑完再依次开始的任务队列。 */
     private final ArrayDeque<Task> pending = new ArrayDeque<>();
-    /** 汇总 jsonl：逐条追加，不把整份结构表攒在内存里。 */
-    private BufferedWriter jsonl;
-    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+    /** 汇总 jsonl：写入临时文件，整批完成后再原子替换。 */
+    private StructureSummary summary;
+    private boolean lastFailed;
     /** kind 的中文可读名，机器筛选用 kind，人看用 kindName。 */
     private static final Map<String, String> KIND_NAMES = new HashMap<>();
 
@@ -116,6 +112,11 @@ public final class StructureExportService {
         return lastResultAt;
     }
 
+    /** 上一次任务是否未正常完成或存在失败条目。 */
+    public synchronized boolean lastFailed() {
+        return lastFailed;
+    }
+
     public synchronized void cancel() {
         boolean hadPending = !pending.isEmpty();
         pending.clear();
@@ -149,6 +150,7 @@ public final class StructureExportService {
         running = true;
         closeSummary();
         cancelRequested = false;
+        lastFailed = false;
         written.clear();
         failures.clear();
         index = 0;
@@ -237,7 +239,7 @@ public final class StructureExportService {
             return;
         }
         if (index >= ids.size()) {
-            finish(job.label + "导出完成：" + doneCount + " 个 → " + output);
+            finish(job.label + "导出完成：" + doneCount + " 个 → " + output, true);
             return;
         }
         ResourceLocation id = ids.get(index);
@@ -257,10 +259,14 @@ public final class StructureExportService {
             }
             if (snapshot != null) {
                 writeSnapshot(snapshot);
+            } else {
+                failures.add(current + "：抓取返回空");
+                writeSummaryFailure(id);
             }
         } catch (Throwable t) {
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}导出失败 {}: {}", job.label, current, rootMessage(t));
+            writeSummaryFailure(id);
         }
         index++;
         progressHint();
@@ -289,27 +295,38 @@ public final class StructureExportService {
     /**
      * 追加一行汇总 jsonl：名称、英文名、注册名、类别，外加这份内容自身的 json。
      */
-    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) {
+    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) throws Exception {
+        ensureSummary();
+        String kind = kindOf();
+        summary.append(summaryLine(snapshot.id, kind, result.json));
+    }
+
+    /** 导出失败条目也写入汇总（内容留空对象），保持与高版本一致。 */
+    private void writeSummaryFailure(ResourceLocation id) {
         try {
-            if (jsonl == null) {
-                Path file = output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl");
-                Files.createDirectories(file.getParent());
-                jsonl = Files.newBufferedWriter(file, StandardCharsets.UTF_8);
-            }
-            JsonObject line = new JsonObject();
-            line.addProperty("name", localizedName(snapshot.id));
-            line.addProperty("Englishname", snapshot.id.getPath());
-            line.addProperty("registerName", snapshot.id.toString());
-            String kind = kindOf();
-            line.addProperty("kind", kind);
-            line.addProperty("kindName", KIND_NAMES.containsKey(kind) ? KIND_NAMES.get(kind) : kind);
-            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
-            line.add(job == Job.STRUCTURE ? "structure" : "data", result.json);
-            GSON.toJson(line, jsonl);
-            jsonl.write('\n');
-            jsonl.flush();
+            ensureSummary();
+            summary.append(summaryLine(id, "", new JsonObject()));
         } catch (Exception e) {
-            ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
+            ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, id, e.toString());
+        }
+    }
+
+    private JsonObject summaryLine(ResourceLocation id, String kind, JsonObject content) {
+        JsonObject line = new JsonObject();
+        line.addProperty("name", localizedName(id));
+        line.addProperty("Englishname", id.getPath());
+        line.addProperty("registerName", id.toString());
+        line.addProperty("kind", kind);
+        line.addProperty("kindName", KIND_NAMES.containsKey(kind) ? KIND_NAMES.get(kind) : kind);
+        line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
+        line.add(job == Job.STRUCTURE ? "structure" : "data", content);
+        return line;
+    }
+
+    private void ensureSummary() throws Exception {
+        if (summary == null) {
+            Path file = output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl");
+            summary = new StructureSummary(file);
         }
     }
 
@@ -347,15 +364,15 @@ public final class StructureExportService {
     }
 
     private void closeSummary() {
-        if (jsonl == null) {
+        if (summary == null) {
             return;
         }
         try {
-            jsonl.close();
+            summary.close();
         } catch (Exception e) {
             ExporterLog.LOG.warn("汇总 jsonl 关闭失败: {}", e.toString());
         }
-        jsonl = null;
+        summary = null;
     }
 
     /** 底栏/动作栏提示当前进度。 */
@@ -372,17 +389,38 @@ public final class StructureExportService {
     }
 
     private void finish(String text) {
-        closeSummary();
-        if (!written.isEmpty()) {
+        finish(text, false);
+    }
+
+    private void finish(String text, boolean completed) {
+        boolean ok = completed;
+        try {
+            if (summary != null) {
+                if (completed) {
+                    summary.commit();
+                } else {
+                    summary.close();
+                }
+            }
+        } catch (Exception e) {
+            ok = false;
+            text = job.label + "汇总处理失败：" + rootMessage(e);
+            ExporterLog.LOG.error(text, e);
+        }
+        summary = null;
+        if (ok && !written.isEmpty()) {
             try {
                 Path dir = output.resolve(namespace).resolve(job.folder);
                 Files.createDirectories(dir);
                 StructureHtmlWriter.writeIndex(dir.resolve("index.html"), namespace,
                         job.label, written);
             } catch (Exception e) {
-                ExporterLog.LOG.warn("{}索引页写入失败: {}", job.label, e.toString());
+                ok = false;
+                text = job.label + "索引页写入失败：" + rootMessage(e);
+                ExporterLog.LOG.warn(text, e);
             }
         }
+        lastFailed = !ok || !failures.isEmpty();
         message = text;
         lastResult = text;
         lastResultAt = System.currentTimeMillis();

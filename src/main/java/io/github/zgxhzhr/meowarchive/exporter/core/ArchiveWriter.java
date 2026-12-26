@@ -48,19 +48,19 @@ public final class ArchiveWriter {
         }
         for (Map.Entry<String, List<Target>> entry : items.entrySet()) {
             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_items.json"),
-                    itemLines(entry.getValue(), includeIcons));
+                    entry.getValue(), t -> itemJson(t, includeIcons));
         }
         for (Map.Entry<String, List<Target>> entry : entities.entrySet()) {
             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_entities.json"),
-                    entityLines(entry.getValue(), includeIcons));
+                    entry.getValue(), t -> entityJson(t, includeIcons));
         }
         for (Map.Entry<String, List<Target>> entry : fluids.entrySet()) {
             writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_fluids.json"),
-                    fluidLines(entry.getValue(), includeIcons));
+                    entry.getValue(), t -> fluidJson(t, includeIcons));
         }
         for (Map.Entry<String, List<Target>> entry : effects.entrySet()) {
             writeJsonArray(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"),
-                    effectLines(entry.getValue(), includeIcons, neutralAs));
+                    entry.getValue(), t -> effectJson(t, includeIcons, neutralAs));
         }
         // 合并文件：物品 → 实体 → 效果依次排列，每条补 kind 字段
 //         // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
@@ -89,36 +89,8 @@ public final class ArchiveWriter {
         return list;
     }
 
-    private static List<JsonObject> itemLines(List<Target> targets, boolean includeIcons) {
-        List<JsonObject> lines = new ArrayList<>();
-        for (Target t : sorted(targets)) {
-            lines.add(itemJson(t, includeIcons));
-        }
-        return lines;
-    }
-
-    private static List<JsonObject> entityLines(List<Target> targets, boolean includeIcons) {
-        List<JsonObject> lines = new ArrayList<>();
-        for (Target t : sorted(targets)) {
-            lines.add(entityJson(t, includeIcons));
-        }
-        return lines;
-    }
-
-    private static List<JsonObject> effectLines(List<Target> targets, boolean includeIcons, String neutralAs) {
-        List<JsonObject> lines = new ArrayList<>();
-        for (Target t : sorted(targets)) {
-            lines.add(effectJson(t, includeIcons, neutralAs));
-        }
-        return lines;
-    }
-
-    private static List<JsonObject> fluidLines(List<Target> targets, boolean includeIcons) {
-        List<JsonObject> lines = new ArrayList<>();
-        for (Target t : sorted(targets)) {
-            lines.add(fluidJson(t, includeIcons));
-        }
-        return lines;
+    private interface EntryJson {
+        JsonObject of(Target target);
     }
 
     private static List<Target> sorted(List<Target> targets) {
@@ -283,25 +255,32 @@ public final class ArchiveWriter {
         return still.isEmpty() ? fluidIcon(t, size, includeIcons) : still;
     }
 
-    private static void writeJsonl(Path file, List<JsonObject> lines) throws IOException {
-        Files.createDirectories(file.getParent());
-        StringBuilder sb = new StringBuilder();
-        for (JsonObject line : lines) {
-            io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(line);
-            sb.append(GSON.toJson(line)).append('\n');
-        }
-        Files.write(file, sb.toString().getBytes(StandardCharsets.UTF_8));
+    private static void writeJsonl(Path file, List<Target> targets, EntryJson entries) throws IOException {
+        ExportFiles.writeText(file, writer -> {
+            for (Target target : sorted(targets)) {
+                JsonObject line = entries.of(target);
+                io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(line);
+                GSON.toJson(line, writer);
+                writer.write('\n');
+            }
+        });
     }
 
-    /** 写成缩进良好的 JSON 数组，效果列表整份读取更方便。 */
-    private static void writeJsonArray(Path file, List<JsonObject> entries) throws IOException {
-        Files.createDirectories(file.getParent());
-        JsonArray array = new JsonArray();
-        for (JsonObject entry : entries) {
-            array.add(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(entry));
-        }
-        Files.write(file,
-                new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(array)
-                        .getBytes(StandardCharsets.UTF_8));
+    /** 写成 JSON 数组，效果列表整份读取更方便；逐条写出避免同时在内存保留全部图标。 */
+    private static void writeJsonArray(Path file, List<Target> targets, EntryJson entries) throws IOException {
+        ExportFiles.writeText(file, writer -> {
+            writer.write("[\n");
+            boolean first = true;
+            for (Target target : sorted(targets)) {
+                if (!first) {
+                    writer.write(",\n");
+                }
+                first = false;
+                JsonObject entry = entries.of(target);
+                io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(entry);
+                GSON.toJson(entry, writer);
+            }
+            writer.write("\n]");
+        });
     }
 }
