@@ -266,7 +266,7 @@ public final class RecipeArchiveWriter {
                     }
                     String stem = hash.replaceAll("[^A-Za-z0-9_-]", "_");
                     String fileName = stem + (animAsset != null ? ".gif" : ".png");
-                    Files.write(guiDir.resolve(fileName), payload);
+                    io.github.zgxhzhr.meowarchive.exporter.core.ExportFiles.writeBytes(guiDir.resolve(fileName), payload);
                     JsonObject vo = new JsonObject();
                     vo.addProperty("hash", hash);
                     vo.addProperty("file", "guis/" + fileName);

@@ -62,6 +62,7 @@ public final class WorldCapture {
     private static final int SPOT_STEP = 512;
 
     /** 每个群系第一次被扫到时的位置；同一次运行里复用，不重复扫描。 */
+    private static java.lang.ref.WeakReference<MinecraftServer> scannedServer = new java.lang.ref.WeakReference<>(null);
     private static final Map<ResourceLocation, Spot> SPOTS = new HashMap<>();
     /** 已扫描过的维度。 */
     private static final Set<ResourceLocation> SCANNED = new HashSet<>();
@@ -253,6 +254,12 @@ public final class WorldCapture {
 
     /** 找群系位置：扫描所有已加载的真实维度（跳过本模组的虚空维度）。 */
     private static Spot spotFor(MinecraftServer server, ResourceLocation biome) {
+        if (scannedServer.get() != server) {
+            SPOTS.clear();
+            SCANNED.clear();
+            WIDE_SCANNED.clear();
+            scannedServer = new java.lang.ref.WeakReference<>(server);
+        }
         Spot known = SPOTS.get(biome);
         if (known != null) {
             return known;
@@ -387,11 +394,16 @@ public final class WorldCapture {
         if (data.nonAirCount > 0) {
             return data;
         }
+        BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
+        Biome target = Registry.BIOME.get(id);
         for (int[] retry : EMPTY_SLICE_RETRY_SPOTS) {
             if (retry[0] == x && retry[1] == z) {
                 continue;
             }
             try {
+                if (target == null || source.getNoiseBiome(retry[0] >> 2, retry[1] >> 2) != target) {
+                    continue;
+                }
                 StructureData retryData = slice(level, id, new BlockPos(retry[0], 0, retry[1]));
                 if (retryData.nonAirCount > 0) {
                     return retryData;
@@ -430,7 +442,7 @@ public final class WorldCapture {
         StructureData data = new StructureData(id, span, height, span);
         StructureCapture.readRegion(level, new BlockPos(blockX, minY, blockZ), span, height, span,
                 data, new ArrayList<>());
-        return StructureCapture.compact(data);
+        return StructureVolume.compact(data);
     }
 
     /** 只有元数据、没有地形时的占位数据（1×1×1 空体素，预览页只显示信息卡）。 */
