@@ -95,31 +95,19 @@ public final class ForgeClientEvents {
     }
 
     private static void renderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
-            if (!io.github.zgxhzhr.meowarchive.exporter.SelectionMode.isActive()) {
-                return;
-            }
-            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-            if (mc.screen != null) {
-                return;
-            }
-            var buffers = mc.renderBuffers().bufferSource();
-            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.renderWorld(
-                    event.getPoseStack(), buffers, event.getCamera().getPosition());
-            buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             return;
         }
-        VoidEntityCapture.Stage stage;
-        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
-            stage = VoidEntityCapture.Stage.BEFORE_ENTITIES;
-        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
-            stage = VoidEntityCapture.Stage.AFTER_ENTITIES;
-        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_WEATHER) {
-            stage = VoidEntityCapture.Stage.AFTER_LEVEL;
-        } else {
+        if (!SelectionMode.isActive()) {
             return;
         }
-        VoidEntityCapture.INSTANCE.onRenderStage(stage);
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.screen != null) {
+            return;
+        }
+        var buffers = mc.renderBuffers().bufferSource();
+        SelectionMode.renderWorld(event.getPoseStack(), buffers, event.getCamera().getPosition());
+        buffers.endBatch(net.minecraft.client.renderer.RenderType.lines());
     }
 
     private static void renderGui(RenderGuiEvent.Post event) {
