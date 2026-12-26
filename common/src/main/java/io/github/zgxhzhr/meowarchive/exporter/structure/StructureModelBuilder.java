@@ -342,6 +342,7 @@ public final class StructureModelBuilder {
         private final List<List<Quad>> stateQuads = new ArrayList<>();
         private final List<Quad> extraQuads = new ArrayList<>();
         private final List<Quad> entityQuads = new ArrayList<>();
+        private final Map<StructureData.EntitySnap, JsonArray> entityBounds = new java.util.IdentityHashMap<>();
         private final Set<Integer> hiddenCells = new HashSet<>();
         private final Set<Integer> fluidStateIndices = new HashSet<>();
         private final Map<String, Integer> fluidSpriteCache = new HashMap<>();
@@ -363,7 +364,7 @@ public final class StructureModelBuilder {
             if (worldOrigin != null) {
                 captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
             }
-            appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads);
+            appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads, entityBounds);
         }
 
         /** 推进一帧；还在等异步图标时返回 null，构建完成返回结果。 */
@@ -943,6 +944,8 @@ public final class StructureModelBuilder {
                 pos.add(round((float) snap.y));
                 pos.add(round((float) snap.z));
                 entity.add("pos", pos);
+                // 空数组表示未录到模型，旧版没有 box 字段。
+                entity.add("box", entityBounds.getOrDefault(snap, new JsonArray()));
                 entity.addProperty("nbt", snap.nbt);
                 entities.add(entity);
             }
@@ -1314,7 +1317,8 @@ public final class StructureModelBuilder {
      * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
      */
     private static void appendLiveEntityModels(StructureData data, BlockPos origin, Atlas atlas,
-                                               List<Quad> decorations, List<Quad> entities) {
+                                               List<Quad> decorations, List<Quad> entities,
+                                               Map<StructureData.EntitySnap, JsonArray> bounds) {
         if (data.entities.isEmpty()) {
             return;
         }
@@ -1392,6 +1396,9 @@ public final class StructureModelBuilder {
             }
             // 画作随建筑显示，独立于预览中的生物开关。
             List<Quad> target = entity instanceof Painting ? decorations : entities;
+            // 用最终写入的世界坐标顶点计算拾取范围，包含画作朝向和模组实体缩放。
+            float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE,
+                    -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
             float ox = (float) snap.x;
             float oy = (float) snap.y;
             float oz = (float) snap.z;
@@ -1412,7 +1419,19 @@ public final class StructureModelBuilder {
                 quad.b = source.b;
                 quad.sprite = sprite;
                 target.add(quad);
+                for (int k = 0; k < 12; k++) {
+                    int axis = k % 3;
+                    box[axis] = Math.min(box[axis], quad.xyz[k]);
+                    box[axis + 3] = Math.max(box[axis + 3], quad.xyz[k]);
+                }
             }
+            if (box[0] > box[3]) {
+                failed++;
+                continue;
+            }
+            JsonArray limits = new JsonArray();
+            for (float value : box) limits.add(round(value));
+            bounds.put(snap, limits);
             rendered++;
         }
         if (rendered > 0 || failed > 0) {
