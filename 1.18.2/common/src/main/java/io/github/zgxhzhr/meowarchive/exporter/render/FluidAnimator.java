@@ -11,10 +11,11 @@ import net.minecraft.server.packs.resources.Resource;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
-import java.io.IOException;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -22,7 +23,6 @@ import java.util.List;
  * 单面静止贴图（IconStill / IconStillSmall）走同一套帧合并逻辑。
  */
 public final class FluidAnimator {
-    private static final int MAX_TICKS = 1200;
 
     private FluidAnimator() {
     }
@@ -35,7 +35,8 @@ public final class FluidAnimator {
     /** 单面静止贴图的动画帧（IconStill / IconStillSmall）；帧数不足 2 时返回 null。 */
     public static AnimatedIconRenderer.AnimatedIcon renderFlat(Target target, int size) {
         try {
-            return assemble(load(target.stillTexture, target.fluidColor, size));
+            Layer layer = load(target.stillTexture, target.effectiveFluidColor(), size);
+            return layer == null ? null : FluidFrames.assemble(layer.frames, layer.times);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("流体静止动画图标异常: {}", target.id, t);
             return null;
@@ -43,41 +44,6 @@ public final class FluidAnimator {
     }
 
     /** 合并相邻的相同帧并换算成每帧毫秒数；不足 2 帧时返回 null。 */
-    private static AnimatedIconRenderer.AnimatedIcon assemble(Layer layer) {
-        if (layer == null || layer.frames.size() <= 1) {
-            return null;
-        }
-        List<BufferedImage> frames = new ArrayList<>();
-        List<Integer> delays = new ArrayList<>();
-        BufferedImage previous = null;
-        int run = 0;
-        int distinct = 0;
-        for (int tick = 0; tick < layer.period; tick++) {
-            BufferedImage frame = layer.frameAt(tick);
-            if (previous != null && same(previous, frame)) {
-                run++;
-                continue;
-            }
-            if (previous != null) {
-                frames.add(previous);
-                delays.add(run * 50);
-                distinct++;
-            }
-            previous = frame;
-            run = 1;
-        }
-        if (previous != null) {
-            frames.add(previous);
-            delays.add(run * 50);
-            distinct++;
-        }
-        if (distinct < 2) {
-            return null;
-        }
-        return new AnimatedIconRenderer.AnimatedIcon(frames, delays);
-    }
-
-    /** 读贴图与同名 .mcmeta，按网格切帧，缩放到图标尺寸后着色。 */
     private static Layer load(ResourceLocation texture, int tint, int size) {
         if (texture == null || size <= 0) {
             return null;
@@ -89,7 +55,7 @@ public final class FluidAnimator {
                 return null;
             }
             BufferedImage sheet;
-            try (InputStream in = resolved.resource.getInputStream()) {
+            try (Resource opened = resolved.resource; InputStream in = opened.getInputStream()) {
                 sheet = ImageIO.read(in);
             }
             if (sheet == null) {
@@ -171,7 +137,7 @@ public final class FluidAnimator {
 
     private static Layer single(BufferedImage sheet, int tint, int size) {
         BufferedImage frame = ImageUtil.fit(FluidIconRenderer.firstFrame(sheet), size);
-        return new Layer(List.of(color(frame, tint)), List.of(1));
+        return new Layer(Collections.singletonList(color(frame, tint)), Collections.singletonList(1));
     }
 
     private static BufferedImage color(BufferedImage image, int tint) {
@@ -181,32 +147,42 @@ public final class FluidAnimator {
     /** 依次尝试候选路径，返回第一个存在的资源及其 .mcmeta 位置。 */
     private static Resolved resolve(Minecraft mc, ResourceLocation texture) {
         for (ResourceLocation candidate : FluidIconRenderer.candidates(texture)) {
-            try {
-                Resource resource = mc.getResourceManager().getResource(candidate);
-                if (resource != null) {
-                    ResourceLocation mcmeta = new ResourceLocation(
-                            candidate.getNamespace(), candidate.getPath() + ".mcmeta");
-                    return new Resolved(resource, mcmeta);
-                }
-            } catch (IOException ignored) {
-                // 该候选不存在，继续试下一个
+            Resource resource = open(mc, candidate);
+            if (resource != null) {
+                ResourceLocation mcmeta = new ResourceLocation(
+                        candidate.getNamespace(), candidate.getPath() + ".mcmeta");
+                return new Resolved(resource, mcmeta);
             }
         }
         return null;
     }
 
+    private static Resource open(Minecraft mc, ResourceLocation location) {
+        try {
+            return mc.getResourceManager().getResource(location);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private static JsonObject readAnimation(Minecraft mc, ResourceLocation location) {
         try {
-            Resource resource = mc.getResourceManager().getResource(location);
+            Resource resource = open(mc, location);
             if (resource == null) {
                 return null;
             }
             String text;
-            try (InputStream in = resource.getInputStream()) {
-                text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            try (Resource opened = resource; InputStream in = opened.getInputStream()) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, read);
+                }
+                text = new String(out.toByteArray(), StandardCharsets.UTF_8);
             }
-            JsonElement root = JsonParser.parseString(text);
-            if (!root.isJsonObject()) {
+            JsonElement root = new JsonParser().parse(text);
+            if (root == null || !root.isJsonObject()) {
                 return null;
             }
             JsonElement animation = root.getAsJsonObject().get("animation");
@@ -216,65 +192,24 @@ public final class FluidAnimator {
         }
     }
 
-    private static int lcmCapped(int a, int b) {
-        long lcm = (long) a / gcd(a, b) * b;
-        if (lcm <= 0 || lcm > MAX_TICKS) {
-            return Math.max(a, b);
-        }
-        return (int) lcm;
-    }
+    private static final class Resolved {
+        final Resource resource;
+        final ResourceLocation mcmeta;
 
-    private static long gcd(long a, long b) {
-        while (b != 0) {
-            long t = a % b;
-            a = b;
-            b = t;
+        Resolved(Resource resource, ResourceLocation mcmeta) {
+            this.resource = resource;
+            this.mcmeta = mcmeta;
         }
-        return a;
-    }
-
-    private static boolean same(BufferedImage a, BufferedImage b) {
-        if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight()) {
-            return false;
-        }
-        for (int y = 0; y < a.getHeight(); y++) {
-            for (int x = 0; x < a.getWidth(); x++) {
-                if (a.getRGB(x, y) != b.getRGB(x, y)) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    private record Resolved(Resource resource, ResourceLocation mcmeta) {
     }
 
     /** 已缩放着色的帧序列 + 每帧持续 tick 数。 */
     private static final class Layer {
         final List<BufferedImage> frames;
         final List<Integer> times;
-        final int period;
 
         Layer(List<BufferedImage> frames, List<Integer> times) {
             this.frames = frames;
             this.times = times;
-            int sum = 0;
-            for (int time : times) {
-                sum += time;
-            }
-            this.period = Math.max(1, sum);
-        }
-
-        BufferedImage frameAt(int tick) {
-            int t = tick % period;
-            for (int i = 0; i < frames.size(); i++) {
-                t -= times.get(i);
-                if (t < 0) {
-                    return frames.get(i);
-                }
-            }
-            return frames.get(frames.size() - 1);
         }
     }
 }

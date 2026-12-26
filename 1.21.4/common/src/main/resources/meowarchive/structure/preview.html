@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>结构预览</title>
+<style>
+{{STYLE}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud"></div>
+<div id="panel"><h2>方块</h2><pre id="panelBody"></pre></div>
+<details id="ent"><summary id="entHead"></summary><div id="entList"></div></details>
+<div id="bar">
+  <button id="mode">轨道视角</button>
+  <button id="xray" title="所有方块半透明显示，方便看穿建筑（不影响相机移动）">透视：关</button>
+  <button id="noclip" title="自由视角下相机可以穿过方块飞行（不改变方块透明度）">穿墙：关</button>
+  <button id="showEnt" title="显示或隐藏结构内的生物实体模型">生物：关</button>
+  <span id="speedLabel" style="color:#9fb0c0; display:none"></span>
+  <label>层剖切</label>
+  <input id="cut" type="range" min="0" max="100" value="100">
+  <label id="cutLabel">全部</label>
+  <span id="stat" style="color:#78828d"></span>
+</div>
+<div id="stick"><div id="knob"></div></div>
+<script>
+{{CODEC}}
+</script>
+<script>
+{{VIEWER}}
+</script>
+
+<!-- 只有本段内容随结构变化。请保留数据首尾的空白字符。 -->
+<script type="application/octet-stream" id="blob">{{DATA}}</script>
+<script>
+  {
+    const source = document.getElementById('blob');
+    const { model, texture } = decodeStructure(source.textContent);
+    source.remove();
+    renderStructure(model, texture);
+  }
+</script>
+</body>
+</html>

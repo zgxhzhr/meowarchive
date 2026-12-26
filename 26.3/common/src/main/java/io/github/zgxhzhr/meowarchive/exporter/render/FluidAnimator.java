@@ -34,7 +34,8 @@ public final class FluidAnimator {
     /** 单面静止贴图的动画帧（IconStill / IconStillSmall）；帧数不足 2 时返回 null。 */
     public static AnimatedIconRenderer.AnimatedIcon renderFlat(Target target, int size) {
         try {
-            return assemble(load(target.stillTexture, target.fluidColor, size));
+            Layer layer = load(target.stillTexture, target.effectiveFluidColor(), size);
+            return layer == null ? null : FluidFrames.assemble(layer.frames, layer.times);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("流体静止动画图标异常: {}", target.id, t);
             return null;

@@ -22,7 +22,7 @@ public final class FluidIconRenderer {
      * 桶图标走原版物品管线，26.x 为异步回读，因此结果通过回调交付。
      */
     public static void renderFlat(Target target, int size, Consumer<BufferedImage> done) {
-        BufferedImage still = loadTexture(target.stillTexture, target.fluidColor, size);
+        BufferedImage still = loadTexture(target.stillTexture, target.effectiveFluidColor(), size);
         if (still != null && !ImageUtil.blank(still)) {
             target.fluidStillIconSource = "texture";
             done.accept(still);

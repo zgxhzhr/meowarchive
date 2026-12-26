@@ -78,6 +78,7 @@ public final class PreviewWriter {
             ExportFiles.writeText(dir.resolve("preview.html"), writer -> {
                 String page = template(ns, list);
                 int split = page.indexOf("__CARDS__");
+                if (split < 0) throw new IOException("预览模板缺少 __CARDS__ 占位符");
                 writer.write(page, 0, split);
                 for (Target target : list) writer.write(card(target));
                 writer.write(page.substring(split + "__CARDS__".length()));

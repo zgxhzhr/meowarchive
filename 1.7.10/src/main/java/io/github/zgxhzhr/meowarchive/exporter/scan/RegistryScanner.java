@@ -54,6 +54,7 @@ public final class RegistryScanner {
     /** 只改状态/展示、不影响物品身份或外观的 NBT，生成变体时忽略并从变体栈里剔除。 */
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
+    private static java.lang.ref.WeakReference<net.minecraft.world.World> creativeWorld;
     private static Map<Item, String> oreDict;
     /** 创造栏名的解析依赖扫描时构建的语言表，避免依赖客户端 I18n（部分环境读不到模组语言）。 */
     private static LanguagePair scanLang;
@@ -886,9 +887,12 @@ public final class RegistryScanner {
 
     @SuppressWarnings("unchecked")
     private static void ensureCreativeCache() {
-        if (creativeTabs != null) {
+        Minecraft mc = Minecraft.getMinecraft();
+        net.minecraft.world.World world = mc == null ? null : mc.theWorld;
+        if (creativeTabs != null && creativeWorld != null && creativeWorld.get() == world) {
             return;
         }
+        creativeWorld = new java.lang.ref.WeakReference<>(world);
         creativeTabs = new HashMap<>();
         creativeVariants = new HashMap<>();
         for (CreativeTabs tab : CreativeTabs.creativeTabArray) {

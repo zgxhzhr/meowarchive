@@ -15,7 +15,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -135,7 +134,7 @@ final class SourceCatalog {
                     }
                 }
                 if (ORIGIN_PACK.equals(part.origin) && part.packItemCount > 0) {
-                    sb.append("\n  （来自外部数据包的额外组件物品，与模组物品分开导出）");
+                    sb.append("\n  （同一命名空间内，物品和 NBT 都相同的条目只导出一次）");
                 }
             }
             return sb.toString();

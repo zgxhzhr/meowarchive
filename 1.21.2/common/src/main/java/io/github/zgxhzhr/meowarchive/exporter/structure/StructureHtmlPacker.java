@@ -27,13 +27,23 @@ import java.util.Map;
  */
 public final class StructureHtmlPacker {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
-    private static final String[] QUAD_KEYS = {"extra", "extraAlpha", "entityExtra", "entityAlpha"};
     private static final int SCALE = 10000;
 
     private StructureHtmlPacker() {
     }
 
-    /** 把结构 JSON + 图集编成前端 restore() 能直接解析的二进制容器。 */
+    /**
+     * 只编码模型与图集，供站点或独立预览页共用。返回值交给 codec.js 的 decodeStructure。
+     *
+     * @param model 结构数据，已有的 atlasImage 字段会被跳过
+     * @param texture 与模型 UV 对应的纹理图集
+     * @return 保留首尾空白的完整数据段
+     */
+    public static String pack(JsonObject model, BufferedImage texture) {
+        return packText(packContainer(model, texture));
+    }
+
+    /** 将模型和图集写入同一个二进制容器。 */
     static byte[] packContainer(JsonObject root, BufferedImage atlasImage) {
         JsonObject meta = new JsonObject();
         for (Map.Entry<String, JsonElement> e : root.entrySet()) {
@@ -48,7 +58,7 @@ public final class StructureHtmlPacker {
 
         // states：数值进全局字典，状态里只留 uint16 索引
         List<Double> qvals = new ArrayList<>();
-        Map<String, Integer> qmap = new LinkedHashMap<>();
+        Map<Double, Integer> qmap = new LinkedHashMap<>();
         List<Integer> qidx = new ArrayList<>();
         JsonArray statesMeta = new JsonArray();
         JsonArray states = root.getAsJsonArray("states");
@@ -70,19 +80,19 @@ public final class StructureHtmlPacker {
                     if ("id".equals(k) || "translucent".equals(k) || "q".equals(k)) {
                         continue;
                     }
-                    rest.add(k, fe.getValue());
+                    rest.add(k, "qAlpha".equals(k)
+                            ? StructureUv.compactCopy(fe.getValue().getAsJsonArray()) : fe.getValue());
                 }
                 if (!rest.entrySet().isEmpty()) {
                     sm.add("r", rest);
                 }
                 statesMeta.add(sm);
-                for (JsonElement qe : q) {
-                    double value = qe.getAsDouble();
-                    String key = Double.toString(value);
-                    Integer idx = qmap.get(key);
+                for (int i = 0; i < q.size(); i++) {
+                    double value = StructureUv.compact(q.get(i), i).getAsDouble();
+                    Integer idx = qmap.get(value);
                     if (idx == null) {
                         idx = qvals.size();
-                        qmap.put(key, idx);
+                        qmap.put(value, idx);
                         qvals.add(value);
                     }
                     qidx.add(idx);
@@ -90,69 +100,12 @@ public final class StructureHtmlPacker {
             }
         }
 
-        // blocks：按线性位置排序后存 gap，再顺序存状态（隐藏格状态加 stateCount）
-        JsonArray blocks = root.getAsJsonArray("blocks");
-        int blockCount = blocks == null ? 0 : blocks.size();
-        boolean hasFifth = false;
-        int sizeX = 1, sizeZ = 1;
-        if (root.has("size")) {
-            JsonArray sz = root.getAsJsonArray("size");
-            if (sz.size() >= 3) {
-                sizeX = sz.get(0).getAsInt();
-                sizeZ = sz.get(2).getAsInt();
-            }
-        }
-        int[] linear = new int[blockCount];
-        int[] bstate = new int[blockCount];
-        boolean[] hidden = new boolean[blockCount];
-        if (blocks != null) {
-            for (int i = 0; i < blockCount; i++) {
-                JsonArray b = blocks.get(i).getAsJsonArray();
-                int x = b.get(0).getAsInt();
-                int y = b.get(1).getAsInt();
-                int z = b.get(2).getAsInt();
-                linear[i] = x + z * sizeX + y * sizeX * sizeZ;
-                bstate[i] = b.size() > 3 ? b.get(3).getAsInt() : 0;
-                if (b.size() > 4) {
-                    hidden[i] = b.get(4).getAsInt() != 0;
-                    hasFifth = true;
-                }
-            }
-            // 排序（保序下标），兼容未排序输入
-            Integer[] order = new Integer[blockCount];
-            for (int i = 0; i < blockCount; i++) {
-                order[i] = i;
-            }
-            final int[] sortLinear = linear;
-            java.util.Arrays.sort(order, (a, b) -> Integer.compare(sortLinear[a], sortLinear[b]));
-            int[] l2 = new int[blockCount];
-            int[] s2 = new int[blockCount];
-            boolean[] h2 = new boolean[blockCount];
-            for (int i = 0; i < blockCount; i++) {
-                l2[i] = linear[order[i]];
-                s2[i] = bstate[order[i]];
-                h2[i] = hidden[order[i]];
-            }
-            linear = l2;
-            bstate = s2;
-            hidden = h2;
-        }
-
-        ByteArrayOutputStream blockBytes = new ByteArrayOutputStream();
-        int prevPos = -1;
-        for (int i = 0; i < blockCount; i++) {
-            int gap = linear[i] - prevPos - 1;
-            writeVar(blockBytes, gap);
-            prevPos = linear[i];
-        }
-        for (int i = 0; i < blockCount; i++) {
-            int value = bstate[i] + (hidden[i] ? stateCount : 0);
-            writeVar(blockBytes, value);
-        }
+        StructureBlocks blocks = StructureBlocks.encode(root.getAsJsonArray("blocks"),
+                root.getAsJsonArray("size"), stateCount);
 
         // 四边形数组：量化到 1/10000，坐标按轴差分，4 趟分开存
         boolean anyQuad = false;
-        for (String key : QUAD_KEYS) {
+        for (String key : StructureUv.EXTRA_KEYS) {
             JsonArray arr = root.getAsJsonArray(key);
             if (arr != null && arr.size() > 0) {
                 meta.addProperty(key, arr.size());
@@ -163,7 +116,7 @@ public final class StructureHtmlPacker {
         if (anyQuad) {
             long[] prev = new long[3];
             for (int pass = 0; pass < 4; pass++) {
-                for (String key : QUAD_KEYS) {
+                for (String key : StructureUv.EXTRA_KEYS) {
                     JsonArray arr = root.getAsJsonArray(key);
                     if (arr == null) {
                         continue;
@@ -174,7 +127,8 @@ public final class StructureHtmlPacker {
                         if (j != pass) {
                             continue;
                         }
-                        long q = Math.round(arr.get(i).getAsDouble() * SCALE);
+                        long q = StructureUv.isUv(i) ? Math.round(arr.get(i).getAsFloat() * SCALE)
+                                : Math.round(arr.get(i).getAsDouble() * SCALE);
                         if (j < 3) {
                             long delta = q - prev[j];
                             prev[j] = q;
@@ -192,8 +146,8 @@ public final class StructureHtmlPacker {
         int atlasW = atlasImage.getWidth();
         int atlasH = atlasImage.getHeight();
 
-        meta.addProperty("blockCount", blockCount);
-        meta.addProperty("hasFifth", hasFifth);
+        meta.addProperty("blockCount", blocks.count());
+        meta.addProperty("hasFifth", blocks.hasFifth());
         meta.addProperty("qB", 2);
         meta.addProperty("qvals", qvals.size());
         meta.add("states", statesMeta);
@@ -206,7 +160,7 @@ public final class StructureHtmlPacker {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] header = new byte[7];
         header[0] = 1; // 图集使用调色板编码
-        header[1] = 0; // 方块：线性排序 + gap
+        header[1] = blocks.encoding();
         header[2] = 0; // 四边形：4 趟
         header[3] = (byte) (metaBytes.length & 255);
         header[4] = (byte) ((metaBytes.length >>> 8) & 255);
@@ -229,7 +183,7 @@ public final class StructureHtmlPacker {
             out.write((idx >>> 8) & 255);
         }
         out.writeBytes(quadBytes.toByteArray());
-        out.writeBytes(blockBytes.toByteArray());
+        out.writeBytes(blocks.bytes());
 
         // 图集：n + 瓦片表 + 索引 + 颜色定义
         out.write(tileData.uniqueCount & 255);
@@ -320,13 +274,17 @@ public final class StructureHtmlPacker {
         return java.util.Base64.getEncoder().encodeToString(bytes);
     }
 
-    /** 把原始字节用 LZMA1 压缩，再编码成安全字符文本；页面 decode() 可直接还原。 */
-    static String packText(byte[] data, int pb) {
+    /** 把原始字节用 LZMA1 压缩，再编码成安全字符文本；页面 decodeStructure() 可直接还原。 */
+    private static String packText(byte[] data) {
         try {
             LZMA2Options options = new LZMA2Options();
             options.setLc(2);
             options.setLp(0);
-            options.setPb(pb);
+            options.setPb(1);
+            // 大型结构中长重复段较多，延长匹配搜索；小结构保留默认搜索成本。
+            if (data.length >= (1 << 20)) {
+                options.setNiceLen(224);
+            }
             int dict = 1 << 16;
             while (dict < data.length && dict < (1 << 24)) {
                 dict <<= 1;
@@ -344,13 +302,13 @@ public final class StructureHtmlPacker {
             wrapped.write((len >>> 8) & 255);
             wrapped.write((len >>> 16) & 255);
             wrapped.write((len >>> 24) & 255);
-            wrapped.write(2); // lc
-            wrapped.write(pb);
-            wrapped.write(0); // lp
+            wrapped.write(options.getLc());
+            wrapped.write(options.getPb());
+            wrapped.write(options.getLp());
             if (raw.length <= 1) {
                 return "";
             }
-            // XZ 的原始流首字节是 range coder 的初始 cache 0；页面解码器从第 4 字节开始读 code
+            // XZ 的原始流首字节是 range coder 的初始 cache 0；页面解码器跳过 7 字节头后读取 code
             wrapped.write(raw, 1, raw.length - 1);
             return safeEncode(wrapped.toByteArray());
         } catch (IOException e) {
@@ -362,7 +320,7 @@ public final class StructureHtmlPacker {
      * 把字节流按 7 bit 一段编码：普通值直接写 ASCII 字符；
      * 0 / 13 / 60（NUL、CR、'<'，会破坏 HTML/脚本文本）改成 16 bit 转义字符。
      */
-    private static String safeEncode(byte[] bytes) {
+    static String safeEncode(byte[] bytes) {
         StringBuilder sb = new StringBuilder(bytes.length * 8 / 7 + 8);
         long bitbuf = 0;
         int bits = 0;
@@ -399,7 +357,9 @@ public final class StructureHtmlPacker {
                 bitbuf = bits == 0 ? 0 : (bitbuf & ((1L << bits) - 1));
             } else {
                 int v = (int) ((bitbuf << (7 - bits)) & 127L);
-                sb.append((char) v);
+                // 最后一组至少有一个填充位。只改填充位，避免 HTML 解析器替换 NUL 或读到 '<'。
+                // 补零后的 v 一定为偶数，不会出现 CR (13)。
+                sb.append((char) (v == 0 || v == 60 ? v | 1 : v));
                 break;
             }
             if (bits == 0 && pos >= total) {
@@ -413,11 +373,11 @@ public final class StructureHtmlPacker {
         return v >= 0 ? v * 2 : -v * 2 - 1;
     }
 
-    private static void writeVar(ByteArrayOutputStream out, long v) {
+    static void writeVar(ByteArrayOutputStream out, long v) {
         while (v >= 128) {
             out.write((int) ((v & 127) | 128));
             v >>>= 7;
         }
         out.write((int) v);
     }
-}
+}

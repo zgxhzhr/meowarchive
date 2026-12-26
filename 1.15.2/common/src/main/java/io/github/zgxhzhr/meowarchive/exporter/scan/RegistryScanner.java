@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.scan;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemIdentity;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
@@ -16,7 +17,6 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.TamableAnimal;
-import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -33,10 +33,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import net.minecraft.nbt.CompoundTag;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 public final class RegistryScanner {
@@ -51,10 +49,6 @@ public final class RegistryScanner {
     private static Method languageGetInstance;
     private static Field languageStorage;
     private static final int MAX_VARIANTS = 256;
-    /** 只改状态/展示、不影响物品身份或外观的 NBT，生成变体时忽略并从变体栈里剔除。 */
-    private static final Set<String> IGNORED_NBT = new HashSet<>(Arrays.asList(
-            "Damage", "RepairCost", "Enchantments", "StoredEnchantments", "AttributeModifiers",
-            "display", "Unbreakable", "HideFlags", "ForgeCaps"));
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
 
@@ -563,8 +557,11 @@ public final class RegistryScanner {
         }
     }
 
+    private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> creativeLevel;
+
     private static String creativeTab(Item item, Minecraft mc, LanguagePair lang) {
-        if (creativeTabs == null) {
+        if (creativeTabs == null || creativeLevel.get() != mc.level) {
+            creativeLevel = new java.lang.ref.WeakReference<>(mc.level);
             creativeTabs = new HashMap<>();
             creativeVariants = new HashMap<>();
             for (CreativeModeTab tab : CreativeModeTab.TABS) {
@@ -623,24 +620,14 @@ public final class RegistryScanner {
         if (candidates == null || candidates.isEmpty()) {
             return out;
         }
-        Set<String> seen = new HashSet<>();
+        Set<ItemIdentity> seen = new HashSet<>();
+        seen.add(new ItemIdentity(out.get(0).stack()));
         Set<String> labels = new HashSet<>();
-        int ordinal = 0;
         for (ItemStack creative : candidates) {
-            if (creative == null || creative.isEmpty()) {
-                continue;
-            }
-            CompoundTag cleaned = cleanTag(creative.getTag());
-            if (cleaned == null) {
-                continue;
-            }
-            if (!seen.add(cleaned.toString())) {
-                continue;
-            }
-            ItemStack stack = new ItemStack(item);
-            stack.setTag(cleaned.copy());
-            ordinal++;
-            String label = uniqueLabel(labelOf(cleaned, ordinal), labels);
+            if (creative == null || creative.isEmpty() || !seen.add(new ItemIdentity(creative))) continue;
+            ItemStack stack = creative.copy();
+            stack.setCount(1);
+            String label = uniqueLabel(labelOf(stack.hasTag() ? stack.getTag() : new CompoundTag(), out.size()), labels);
             out.add(new Variant(stack, label));
             if (out.size() >= MAX_VARIANTS) {
                 break;
@@ -650,19 +637,6 @@ public final class RegistryScanner {
     }
 
     /** 去掉耐久/附魔/名称等非身份 NBT，避免创造页里的多余 NBT 被带出去。 */
-    private static CompoundTag cleanTag(CompoundTag tag) {
-        if (tag == null) {
-            return null;
-        }
-        CompoundTag copy = tag.copy();
-        for (String key : IGNORED_NBT) {
-            if (copy.contains(key)) {
-                copy.remove(key);
-            }
-        }
-        return copy.isEmpty() ? null : copy;
-    }
-
     private static String labelOf(CompoundTag tag, int ordinal) {
         if (tag.contains("Potion")) {
             return pathOf(tag.getString("Potion"));

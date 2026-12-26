@@ -1,12 +1,20 @@
 package io.github.zgxhzhr.meowarchive.exporter.render;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
@@ -14,6 +22,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -21,6 +30,7 @@ import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
 
 /**
  * 实体图标：客户端离屏渲染，默认 128×128。
@@ -45,6 +55,12 @@ public final class EntityIconRenderer {
         return lastError;
     }
 
+    /**
+     * 批量导出入口。部分模组的生物裸建后要走过出场动画才显形（首帧埋在地下或整体隐藏），
+     * 首帧为空时按不同姿态帧再试，取内容最多的一帧；正常实体只渲染一次。
+     */
+    private static final int[] SPAWN_FRAME_TICKS = {40, 80, 160, 240};
+
     public static BufferedImage render(EntityType<?> type, int size) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) {
@@ -62,10 +78,41 @@ public final class EntityIconRenderer {
         }
         clearLastError();
         BufferedImage first = render(entity, size, new EntityRenderOptions());
-        if (first == null && lastError != null) {
+        if (first != null) {
+            return first;
+        }
+        // 渲染器本身抛了异常（如模型未初始化空指针）：换姿态帧也一样会抛，直接失败避免长时间卡住
+        if (lastError != null) {
             return null;
         }
-        return first;
+        BufferedImage best = null;
+        int bestPixels = 0;
+        for (int tick : SPAWN_FRAME_TICKS) {
+            EntityRenderOptions options = new EntityRenderOptions();
+            options.tick = tick;
+            BufferedImage image = render(entity, size, options);
+            if (image == null) {
+                continue;
+            }
+            int pixels = contentPixels(image);
+            if (pixels > bestPixels) {
+                bestPixels = pixels;
+                best = image;
+            }
+        }
+        if (best == null) {
+            // 所有姿态帧都为空：记录实体状态，便于区分“真无模型”与“被渲染器跳过”。
+            try {
+                String renderer = mc.getEntityRenderDispatcher().getRenderer(entity).getClass().getName();
+                ExporterLog.LOG.warn("实体所有姿态帧均为空 type={} renderer={} invisible={} removed={} alive={} health={} maxHealth={} bb={}x{}",
+                        type, renderer, entity.isInvisible(), entity.isRemoved(), entity.isAlive(),
+                        entity instanceof LivingEntity le ? le.getHealth() : -1.0F,
+                        entity instanceof LivingEntity le2 ? le2.getMaxHealth() : -1.0F,
+                        entity.getBbWidth(), entity.getBbHeight());
+            } catch (Throwable ignored) {
+            }
+        }
+        return best;
     }
 
     /**
@@ -90,6 +137,7 @@ public final class EntityIconRenderer {
             float tx = size / 2.0F;
             float ty = size * 0.94F;
             BufferedImage image;
+            boolean direct = false;
             if (options.autoFit) {
                 // 先在更大的画布上测出模型实际占据的像素范围，再一次性换算比例与位置。
                 // 不依赖碰撞箱宽度估比例，也不假设“模型底边=原点”：部分渲染器会把模型画在原点下方，
@@ -97,46 +145,41 @@ public final class EntityIconRenderer {
                 float target = size * margin;
                 int probeSize = Math.max(size * 2, 256);
                 float probeScale = probeSize * 0.7F / Math.max(Math.max(bbH, bbW), 0.2F);
-                int[] box = null;
-                boolean clipped = false;
-                // 持续缩小 probe 比例，直到模型完整落进画布。
-                // 注意：probe 为空不等于“没有模型”——碰撞箱远小于实际模型的实体（泰坦类）在初始比例下
-                // 可能整块都在画布外，此时必须继续缩小再测，否则会被误判成 noVisual。
-                for (int attempt = 0; attempt < 18; attempt++) {
-                    clearLastError();
-                    BufferedImage probe = draw(entity, probeSize, yaw, options.pitch,
-                            probeSize / 2.0F, probeSize / 2.0F, probeScale, options.brightness);
-                    if (lastError != null) {
-                        return null;
+                float[] measured = measure(entity, probeSize, yaw, options.pitch,
+                        probeScale, options.brightness, false);
+                // 内容始终为空、或缩到极小仍铺满探针画布，说明模型的绘制被模组切到了它自己的
+                // 后处理目标（如 Alex's Caves 的辐射/全息 shader），并没有落进我们的离屏帧缓冲，
+                // 截到的是游戏主画面。这种情况改走“模型直绘”：绕过实体渲染器，用标准渲染类型
+                // 直接画骨骼模型，颜色与外形保持正常。
+                if (measured == null || measured[5] > 0.5F) {
+                    float[] retried = measure(entity, probeSize, yaw, options.pitch,
+                            probeScale, options.brightness, true);
+                    if (retried != null) {
+                        ExporterLog.LOG.warn("实体渲染改用模型直绘 type={} measured={}",
+                                entity.getType(),
+                                measured == null ? "null" : java.util.Arrays.toString(measured));
+                        measured = retried;
+                        direct = true;
                     }
-                    int[] candidate = probe == null ? null : robustBounds(probe);
-                    if (candidate == null) {
-                        probeScale *= 0.5F;
-                        continue;
-                    }
-                    box = candidate;
-                    clipped = box[0] <= 0 || box[1] <= 0
-                            || box[2] >= probeSize - 1 || box[3] >= probeSize - 1;
-                    if (!clipped) {
-                        break;
-                    }
-                    probeScale *= 0.5F;
                 }
-                if (box == null) {
+                if (measured == null) {
                     return null;
                 }
+                int[] box = {(int) measured[0], (int) measured[1], (int) measured[2], (int) measured[3]};
+                boolean clipped = measured[5] > 0.5F;
+                float probeUsed = measured[4];
                 float contentW = box[2] - box[0] + 1;
                 float contentH = box[3] - box[1] + 1;
                 float scaleRatio = Math.min(Math.min(target / contentW, target / contentH),
-                        maxScale / probeScale);
-                scale = probeScale * scaleRatio;
+                        maxScale / probeUsed);
+                scale = probeUsed * scaleRatio;
                 tx = size / 2.0F - ((box[0] + box[2]) / 2.0F - probeSize / 2.0F) * scaleRatio;
                 ty = size * 0.94F - (box[3] - probeSize / 2.0F) * scaleRatio;
-                image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness, direct);
                 // 若最终换算仍全部落在画布外（比例估偏），继续缩小再画。
                 for (int guard = 0; guard < 6 && image == null; guard++) {
                     scale *= 0.5F;
-                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness, direct);
                 }
                 if (image == null) {
                     return null;
@@ -144,7 +187,7 @@ public final class EntityIconRenderer {
                 // 兜底：probe 用尽仍贴边时，以脚底为锚点继续收缩，直到内容完整落入画布。
                 for (int guard = 0; guard < 6 && clipped && touchesEdge(image); guard++) {
                     scale *= 0.7F;
-                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness, direct);
                     if (image == null) {
                         return null;
                     }
@@ -154,7 +197,12 @@ public final class EntityIconRenderer {
                             entity.getType(), size, probeSize, java.util.Arrays.toString(box), scale);
                 }
             } else {
-                image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness);
+                image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness, false);
+                if (image == null) {
+                    // 读不到任何像素同样可能是输出目标被切走，退回模型直绘再试一次。
+                    image = draw(entity, size, yaw, options.pitch, tx, ty, scale, options.brightness, true);
+                    direct = image != null;
+                }
                 if (image == null) {
                     return null;
                 }
@@ -165,7 +213,8 @@ public final class EntityIconRenderer {
                 float zx = size / 2.0F + (tx - size / 2.0F) * options.zoom + options.offsetX * size;
                 float zy = size / 2.0F + (ty - size / 2.0F) * options.zoom - options.offsetY * size;
                 float zs = scale * options.zoom;
-                BufferedImage zoomed = draw(entity, size, yaw, options.pitch, zx, zy, zs, options.brightness);
+                BufferedImage zoomed = draw(entity, size, yaw, options.pitch, zx, zy, zs,
+                        options.brightness, direct);
                 if (zoomed != null) {
                     image = zoomed;
                     tx = zx;
@@ -188,11 +237,10 @@ public final class EntityIconRenderer {
      * 只调用模组自带的公开 setter，不做 Minecraft 内部字段反射。
      */
     private static void normalizeSpawnState(Entity entity) {
-        for (String name : new String[]{"setHasSpawned", "setSpawned"}) {
+        for (String name : new String[]{"setSpawn", "setHasSpawned", "setSpawned", "setInitialized"}) {
             try {
                 Method setter = entity.getClass().getMethod(name, boolean.class);
                 setter.invoke(entity, true);
-                return;
             } catch (NoSuchMethodException ignored) {
                 // 该实体没有这个开关，继续试下一个
             } catch (Throwable ignored) {
@@ -202,7 +250,7 @@ public final class EntityIconRenderer {
     }
 
     /**
-     * MCreator 的"成长型"实体把模型缩放存在同步数据 growTick 里：
+     * MCreator 的“成长型”实体把模型缩放存在同步数据 growTick 里：
      * 未生成时默认是负值（本模组 -600 / -1100），渲染时缩放 = 基础值 + growTick * 0.02，
      * 在默认值下恰好为 0，模型被整体缩成零，离屏截出来就是全透明。
      * 这里把 growTick 置 0，让模型以基础体型出现；找不到该字段的实体直接跳过。
@@ -252,6 +300,7 @@ public final class EntityIconRenderer {
         return 15.0F;
     }
 
+
     private static void prepare(Entity entity, float yaw, EntityRenderOptions options) {
         entity.setPos(0.0, 0.0, 0.0);
         entity.setYRot(yaw);
@@ -270,20 +319,227 @@ public final class EntityIconRenderer {
         entity.tickCount = Math.max(0, options.tick);
         normalizeSpawnState(entity);
         normalizeGrowth(entity);
+        // 裸建实体常见的“未初始化状态”：被标成隐身，或生命值还是 0（处于死亡态）。
+        // 部分渲染器遇到这两种状态会直接不画，截图中就是全透明。
+        entity.setInvisible(false);
+        if (entity instanceof LivingEntity living) {
+            living.deathTime = 0;
+            if (living.getHealth() <= 0.0F) {
+                living.setHealth(Math.max(1.0F, living.getMaxHealth()));
+            }
+        }
     }
 
     private static BufferedImage draw(Entity entity, int size, float yaw, float pitch,
                                       float tx, float ty, float scale, float brightness) {
-        Minecraft mc = Minecraft.getInstance();
-        OffscreenTarget target = null;
-        OrderedBufferSource buffers = null;
-        Matrix4f previousProjection = null;
-        boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
+        return draw(entity, size, yaw, pitch, tx, ty, scale, brightness, false);
+    }
+
+    /**
+     * 在探针画布上测量内容像素范围，贴边时把比例减半重测。
+     * 返回 {x0, y0, x1, y1, 测量时的比例, 是否仍贴边}；始终没有内容时返回 null。
+     */
+    private static float[] measure(Entity entity, int probeSize, float yaw, float pitch,
+                                   float startScale, float brightness, boolean direct) {
+        float probeScale = startScale;
+        float[] last = null;
+        // 持续缩小 probe 比例，直到模型完整落进画布。
+        // 注意：probe 为空不等于“没有模型”——碰撞箱远小于实际模型的实体（泰坦类）在初始比例下
+        // 可能整块都在画布外，此时必须继续缩小再测，否则会被误判成 noVisual。
+        for (int attempt = 0; attempt < 18; attempt++) {
+            clearLastError();
+            BufferedImage probe = draw(entity, probeSize, yaw, pitch,
+                    probeSize / 2.0F, probeSize / 2.0F, probeScale, brightness, direct);
+            if (lastError != null) {
+                // 渲染器抛异常与缩放无关，继续缩小只会重复抛异常并卡死渲染线程
+                return null;
+            }
+            int[] candidate = probe == null ? null : robustBounds(probe);
+            if (candidate != null) {
+                boolean clipped = candidate[0] <= 0 || candidate[1] <= 0
+                        || candidate[2] >= probeSize - 1 || candidate[3] >= probeSize - 1;
+                last = new float[]{candidate[0], candidate[1], candidate[2], candidate[3],
+                        probeScale, clipped ? 1.0F : 0.0F};
+                if (!clipped) {
+                    return last;
+                }
+            }
+            probeScale *= 0.5F;
+        }
+        return last;
+    }
+
+    /**
+     * 不经过实体渲染器，直接画骨骼模型。
+     * 用于渲染器把绘制切到自定义后处理目标、导致离屏截不到内容的实体（如 Alex's Caves 的
+     * 辐射/全息实体）。只保留基础模型，不含渲染层与特效，但颜色和外形正常。
+     */
+    @SuppressWarnings("unchecked")
+    private static boolean renderModelDirect(Entity entity, PoseStack pose,
+                                             MultiBufferSource.BufferSource buffers, float brightness) {
+        if (!(entity instanceof LivingEntity) || buffers == null) {
+            return false;
+        }
+        EntityRenderer<?> renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(entity);
+        if (!(renderer instanceof LivingEntityRenderer<?, ?>)) {
+            return false;
+        }
+        LivingEntityRenderer<LivingEntity, EntityModel<LivingEntity>> livingRenderer =
+                (LivingEntityRenderer<LivingEntity, EntityModel<LivingEntity>>) renderer;
+        LivingEntity living = (LivingEntity) entity;
+        EntityModel<LivingEntity> model = livingRenderer.getModel();
+        ResourceLocation texture = livingRenderer.getTextureLocation(living);
+        model.attackTime = 0.0F;
+        model.riding = false;
+        model.young = false;
+        model.setupAnim(living, 0.0F, 0.0F, Math.max(0, living.tickCount), 0.0F, 0.0F);
+        pose.pushPose();
+        // 与 LivingEntityRenderer.render 内部一致：模型原点在脚底，需要翻转并下移。
+        pose.scale(-1.0F, -1.0F, 1.0F);
+        pose.translate(0.0F, -1.501F, 0.0F);
+        float b = clamp(brightness, 0.1F, 2.0F);
+        VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(texture));
+        model.renderToBuffer(pose, consumer, 0xF000F0, OverlayTexture.NO_OVERLAY, b, b, b, 1.0F);
+        pose.popPose();
+        return true;
+    }
+
+    private static Field mainTargetField;
+    private static boolean mainTargetFieldResolved;
+    private static boolean mainTargetSwappedLogged;
+
+    /**
+     * 临时替换 Minecraft 的主渲染目标，返回原值（失败返回 null）。
+     * 用于让模组的 OutputStateShard 在清理阶段回到我们的离屏画布，而不是屏幕。
+     */
+    private static Object swapMainTarget(Minecraft mc, Object replacement) {
         try {
-            // 上一轮可能还有未提交的批次，先冲到当前主目标，避免串进本次离屏纹理
+            if (!mainTargetFieldResolved) {
+                mainTargetFieldResolved = true;
+                for (Field field : Minecraft.class.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers())) {
+                        continue;
+                    }
+                    if (!RenderTarget.class.isAssignableFrom(field.getType())) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    mainTargetField = field;
+                    break;
+                }
+            }
+            if (mainTargetField == null) {
+                if (!mainTargetSwappedLogged) {
+                    mainTargetSwappedLogged = true;
+                    ExporterLog.LOG.warn("未找到主渲染目标字段，无法接管");
+                }
+                return null;
+            }
+            Object previous = mainTargetField.get(mc);
+            mainTargetField.set(mc, replacement);
+            if (!mainTargetSwappedLogged) {
+                mainTargetSwappedLogged = true;
+                ExporterLog.LOG.warn("已接管主渲染目标字段 {}", mainTargetField.getName());
+            }
+            return previous;
+        } catch (Throwable t) {
+            if (!mainTargetSwappedLogged) {
+                mainTargetSwappedLogged = true;
+                ExporterLog.LOG.warn("接管主渲染目标失败", t);
+            }
+            mainTargetField = null;
+            return null;
+        }
+    }
+
+    private static void restoreMainTarget(Minecraft mc, Object previous) {
+        if (previous == null || mainTargetField == null) {
+            return;
+        }
+        try {
+            mainTargetField.set(mc, previous);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Field citadelEffectsField;
+    private static boolean citadelEffectsResolved;
+    private static boolean citadelEffectsLogged;
+
+    /**
+     * 临时清空 Citadel 的后处理效果表（仅清内容，不关闭链），返回原内容用于恢复。
+     * 这样模组实体着色器里的 OutputStateShard 取不到自己的后处理目标，绘制会留在我们的离屏画布，
+     * 而不是被分流到屏幕后处理缓冲；否则既截不到模型，又会在预览区外漏出实体。
+     * 未安装 Citadel 时返回 null。
+     */
+    private static java.util.Map<Object, Object> suppressCitadelPostEffects() {
+        try {
+            if (!citadelEffectsResolved) {
+                citadelEffectsResolved = true;
+                Class<?> registry = Class.forName("com.github.alexthe666.citadel.client.shader.PostEffectRegistry");
+                for (Field field : registry.getDeclaredFields()) {
+                    if (!Modifier.isStatic(field.getModifiers())) {
+                        continue;
+                    }
+                    if (!java.util.Map.class.isAssignableFrom(field.getType())) {
+                        continue;
+                    }
+                    field.setAccessible(true);
+                    citadelEffectsField = field;
+                    break;
+                }
+            }
+            if (citadelEffectsField == null) {
+                if (!citadelEffectsLogged) {
+                    citadelEffectsLogged = true;
+                    ExporterLog.LOG.warn("未找到 Citadel 后处理表，跳过抑制");
+                }
+                return null;
+            }
+            java.util.Map<Object, Object> effects =
+                    (java.util.Map<Object, Object>) citadelEffectsField.get(null);
+            if (effects == null || effects.isEmpty()) {
+                if (!citadelEffectsLogged) {
+                    citadelEffectsLogged = true;
+                    ExporterLog.LOG.warn("Citadel 后处理表为空，跳过抑制");
+                }
+                return null;
+            }
+            java.util.Map<Object, Object> saved = new java.util.HashMap<>(effects);
+            effects.clear();
+            if (!citadelEffectsLogged) {
+                citadelEffectsLogged = true;
+                ExporterLog.LOG.warn("已临时抑制 Citadel 后处理 {} 项", saved.size());
+            }
+            return saved;
+        } catch (Throwable t) {
+            citadelEffectsField = null;
+            return null;
+        }
+    }
+
+    private static void restoreCitadelPostEffects(java.util.Map<Object, Object> saved) {
+        if (saved == null || citadelEffectsField == null) {
+            return;
+        }
+        try {
+            java.util.Map<Object, Object> effects =
+                    (java.util.Map<Object, Object>) citadelEffectsField.get(null);
+            if (effects != null) {
+                effects.putAll(saved);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static BufferedImage draw(Entity entity, int size, float yaw, float pitch,
+                                      float tx, float ty, float scale, float brightness,
+                                      boolean direct) {
+        Minecraft mc = Minecraft.getInstance();
+        try (EntityRenderScope scope = new EntityRenderScope(mc, size)) {
+            OffscreenTarget target = scope.target;
+            // 上一轮可能还有未提交的批次，先冲到当前主目标，避免串进本次离屏纹理。
             mc.renderBuffers().bufferSource().endBatch();
-            previousProjection = new Matrix4f(RenderSystem.getProjectionMatrix());
-            target = new OffscreenTarget(size);
             target.begin();
 
             RenderSystem.enableBlend();
@@ -292,28 +548,44 @@ public final class EntityIconRenderer {
             float b = clamp(brightness, 0.1F, 2.0F);
             RenderSystem.setShaderColor(b, b, b, 1.0F);
             RenderSystem.setProjectionMatrix(
-                    new Matrix4f().setOrtho(0.0F, size, size, 0.0F, 1000.0F, 3000.0F));
+                    new Matrix4f().setOrtho(0.0F, size, size, 0.0F, 1000.0F, 21000.0F));
 
-            // Fabulous 下半透明 RenderType 会切到主渲染目标；全景模式下
-            // Minecraft.useShaderTransparency() 恒为 false，输出会留在离屏纹理里。
+            // Fabulous 图形下 translucent 的 RenderType 会把输出切到主渲染目标，
+            // 之后的绘制就会跑到屏幕上；临时进入全景模式，让它留在离屏纹理里。
             mc.gameRenderer.setPanoramicMode(true);
-            // 独立缓冲区：不碰 HUD 共享缓冲，且先画不透明层、再逆序画半透明层，
-            // 避免外壳/玻璃把内部内容物按深度剔除。
-            buffers = new OrderedBufferSource();
+            // 不碰 HUD 共享的 bufferSource：先画不透明层，再逆序画半透明层，
+            // 避免玻璃/半透明外壳因深度剔除内容物。
+            OrderedBufferSource buffers = scope.buffers;
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
             pose.scale(scale, -scale, scale);
-            // 末影龙的渲染器完全无视传入的 yaw，而是按自身的飞行轨迹数组决定朝向；
-            // 裸建实体没有轨迹数据，水平角度就永远不变，这里自己绕 Y 轴转。
-            if (entity instanceof EnderDragon) {
-                pose.mulPose(Axis.YP.rotationDegrees(yaw));
+            if (direct) {
+                pose.mulPose(Axis.YP.rotationDegrees(180.0F - yaw));
+                if (pitch != 0.0F) {
+                    pose.mulPose(Axis.XP.rotationDegrees(pitch));
+                }
+                if (!renderModelDirect(entity, pose, buffers, brightness)) {
+                    pose.popPose();
+                    return null;
+                }
+            } else {
+                // 末影龙的渲染器完全无视传入的 yaw，而是按自身的飞行轨迹数组决定朝向；
+                // 裸建实体没有轨迹数据，水平角度就永远不变，这里自己绕 Y 轴转。
+                if (entity instanceof EnderDragon) {
+                    pose.mulPose(Axis.YP.rotationDegrees(yaw));
+                }
+                if (pitch != 0.0F) {
+                    pose.mulPose(Axis.XP.rotationDegrees(pitch));
+                }
+                java.util.Map<Object, Object> citadelEffects = suppressCitadelPostEffects();
+                try {
+                    mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, yaw, 0.0F, pose,
+                            buffers, 0xF000F0);
+                } finally {
+                    restoreCitadelPostEffects(citadelEffects);
+                }
             }
-            if (pitch != 0.0F) {
-                pose.mulPose(Axis.XP.rotationDegrees(pitch));
-            }
-            mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, yaw, 0.0F, pose,
-                    buffers, 0xF000F0);
             buffers.endBatch();
             // GeckoLib 的 GeoArmorRenderer 固定使用全局 level 缓冲，不理会传入的 MultiBufferSource；
             // 在离屏画布仍绑定时把它冲进来，否则护甲层会丢到主画面。
@@ -322,28 +594,11 @@ public final class EntityIconRenderer {
             } catch (Throwable ignored) {
             }
             pose.popPose();
-
             return target.read();
         } catch (Throwable t) {
             lastError = t;
+            ExporterLog.LOG.warn("实体离屏渲染异常 type={} size={}", entity.getType(), size, t);
             return null;
-        } finally {
-            if (buffers != null) {
-                try {
-                    buffers.endBatch();
-                } catch (Throwable ignored) {
-                }
-            }
-            if (target != null) {
-                target.close();
-            }
-            Minecraft main = Minecraft.getInstance();
-            main.gameRenderer.setPanoramicMode(wasPanoramic);
-            main.getMainRenderTarget().bindWrite(true);
-            if (previousProjection != null) {
-                RenderSystem.setProjectionMatrix(previousProjection);
-            }
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
 
@@ -454,15 +709,28 @@ public final class EntityIconRenderer {
         return x1 < 0 || y1 < 0 ? bounds(image) : new int[]{x0, y0, x1, y1};
     }
 
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    /** 不透明像素数量，用于多帧比较哪一帧模型露出得最多。 */
+    private static int contentPixels(BufferedImage image) {
+        int count = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) >>> 24) > 8) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
     /** 内容是否贴到画布边缘（自动构图后仍贴边说明模型被裁掉了）。 */
     private static boolean touchesEdge(BufferedImage image) {
         int[] box = bounds(image);
         return box != null && (box[0] <= 0 || box[1] <= 0
                 || box[2] >= image.getWidth() - 1 || box[3] >= image.getHeight() - 1);
-    }
-
-    private static float clamp(float value, float min, float max) {
-        return Math.max(min, Math.min(max, value));
     }
 
     /** 渲染前的实体状态快照，渲染后还原，避免影响世界里正在展示的实体。 */
@@ -482,6 +750,9 @@ public final class EntityIconRenderer {
         private final double dy;
         private final double dz;
         private final boolean living;
+        private final boolean invisible;
+        private final float health;
+        private final int deathTime;
 
         private Snapshot(Entity entity) {
             this.x = entity.getX();
@@ -492,6 +763,7 @@ public final class EntityIconRenderer {
             this.yHeadRot = entity.getYHeadRot();
             this.noGravity = entity.isNoGravity();
             this.tickCount = entity.tickCount;
+            this.invisible = entity.isInvisible();
             var movement = entity.getDeltaMovement();
             this.dx = movement.x;
             this.dy = movement.y;
@@ -501,10 +773,14 @@ public final class EntityIconRenderer {
                 this.yHeadRotO = living.yHeadRotO;
                 this.yBodyRot = living.yBodyRot;
                 this.yBodyRotO = living.yBodyRotO;
+                this.health = living.getHealth();
+                this.deathTime = living.deathTime;
             } else {
                 this.yHeadRotO = 0.0F;
                 this.yBodyRot = 0.0F;
                 this.yBodyRotO = 0.0F;
+                this.health = 0.0F;
+                this.deathTime = 0;
             }
         }
 
@@ -520,10 +796,13 @@ public final class EntityIconRenderer {
             entity.setDeltaMovement(dx, dy, dz);
             entity.setNoGravity(noGravity);
             entity.tickCount = tickCount;
+            entity.setInvisible(invisible);
             if (living && entity instanceof LivingEntity living) {
                 living.yHeadRotO = yHeadRotO;
                 living.yBodyRot = yBodyRot;
                 living.yBodyRotO = yBodyRotO;
+                living.setHealth(health);
+                living.deathTime = deathTime;
             }
             entity.setOldPosAndRot();
         }

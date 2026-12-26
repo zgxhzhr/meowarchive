@@ -223,12 +223,9 @@ public final class EntityIconRenderer {
     private static BufferedImage draw(Entity entity, int size, float tx, float ty, float scale,
                                       float modelHeight, float pitch) {
         Minecraft mc = Minecraft.getInstance();
-        OffscreenTarget target = null;
-        OrderedBufferSource buffers = null;
-        boolean wasPanoramic = mc.gameRenderer.isPanoramicMode();
-        try {
-            target = new OffscreenTarget(size);
-            target.begin();
+        try (EntityRenderScope scope = new EntityRenderScope(mc, size)) {
+            scope.begin();
+            OrderedBufferSource buffers = scope.buffers;
 
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
@@ -241,9 +238,6 @@ public final class EntityIconRenderer {
             // Fabulous 图形下 translucent 的 RenderType 会把输出切到主渲染目标，
             // 之后的绘制就会跑到屏幕上；临时进入全景模式，让它留在离屏纹理里。
             mc.gameRenderer.setPanoramicMode(true);
-            // 独立缓冲区：共享的 GUI 缓冲区里还有快捷栏等待提交的顶点，
-            // 一起冲进来会在图标边角留下 HUD 碎片。
-            buffers = new OrderedBufferSource();
             PoseStack pose = new PoseStack();
             pose.pushPose();
             pose.translate(tx, ty, 0.0F);
@@ -264,31 +258,10 @@ public final class EntityIconRenderer {
             }
             pose.popPose();
 
-            return target.read();
+            return scope.read();
         } catch (Throwable t) {
             lastError = t;
             return null;
-        } finally {
-            if (buffers != null) {
-                try {
-                    buffers.endBatch();
-                    buffers.close();
-                } catch (Throwable ignored) {
-                }
-            }
-            if (target != null) {
-                target.close();
-            }
-            Minecraft main = Minecraft.getInstance();
-            main.gameRenderer.setPanoramicMode(wasPanoramic);
-            main.getMainRenderTarget().bindWrite(true);
-            RenderSystem.setProjectionMatrix(
-                    new Matrix4f().setOrtho(0.0F,
-                            main.getWindow().getGuiScaledWidth(),
-                            main.getWindow().getGuiScaledHeight(),
-                            0.0F, 1000.0F, 21000.0F),
-                    ProjectionType.ORTHOGRAPHIC);
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
 

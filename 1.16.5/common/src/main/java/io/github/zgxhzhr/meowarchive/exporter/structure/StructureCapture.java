@@ -461,7 +461,7 @@ public final class StructureCapture {
                                 piece.getClass().getSimpleName());
                         continue;
                     }
-                    settings.setBoundingBox(null);
+                    settings = settings.copy().setBoundingBox(null);
                     template.placeInWorld(level, position, position, settings, new Random(1234L), 2);
                     count++;
                 } catch (Throwable t) {

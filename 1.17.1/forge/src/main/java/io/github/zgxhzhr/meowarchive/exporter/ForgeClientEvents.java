@@ -97,11 +97,8 @@ public final class ForgeClientEvents {
 
     /**
      * Forge 1.17.1 还没有 RenderLevelStageEvent（1.18+ 才有），只有 RenderWorldLastEvent。
-     * common 里对应的兜底路径会在这一个阶段清屏并手动重绘目标实体。
      */
     private static void renderWorldLast(RenderWorldLastEvent event) {
-        VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL,
-                event.getMatrixStack(), event.getPartialTicks());
         // 选区模式的世界空间框线：准星指向格、已选角点与整体包围盒
         if (SelectionMode.isActive()) {
             Minecraft mc = Minecraft.getInstance();

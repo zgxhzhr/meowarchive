@@ -3,9 +3,9 @@ package io.github.zgxhzhr.meowarchive.exporter.recipe;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportFiles;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -175,7 +175,7 @@ public final class RecipePreviewWriter {
         Path dir = root.resolve(namespace);
         Files.createDirectories(dir);
         Path file = dir.resolve(namespace + "_recipes_preview.html");
-        Files.writeString(file, html.toString(), StandardCharsets.UTF_8);
+        ExportFiles.writeText(file, writer -> writer.append(html));
         return file;
     }
 

@@ -418,11 +418,16 @@ public final class WorldCapture {
         if (data.nonAirCount > 0) {
             return data;
         }
+        BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
+        Biome target = level.getServer().registryAccess().registryOrThrow(Registry.BIOME_REGISTRY).get(id);
         for (int[] retry : EMPTY_SLICE_RETRY_SPOTS) {
             if (retry[0] == x && retry[1] == z) {
                 continue;
             }
             try {
+                if (target == null || source.getNoiseBiome(retry[0] >> 2, 16, retry[1] >> 2) != target) {
+                    continue;
+                }
                 StructureData retryData = slice(level, id, new BlockPos(retry[0], 0, retry[1]));
                 if (retryData.nonAirCount > 0) {
                     return retryData;

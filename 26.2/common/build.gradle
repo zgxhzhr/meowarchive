@@ -12,6 +12,10 @@ neoForge {
     }
 }
 
+repositories {
+    mavenCentral()
+}
+
 dependencies {
     implementation files('libs/xz-1.10.jar')
     // Fabric and NeoForge both bundle Fabric Mixin, so it is safe to use it in common
@@ -27,10 +31,16 @@ dependencies {
     // 测试源集拿不到 main 的 Minecraft 依赖，gson 与 slf4j 需要显式声明
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation 'org.slf4j:slf4j-api:2.0.13'
+    // 在测试中使用本版本真实的物品栈、组件和注册表，无需启动游戏。
+    testCompileOnly files(sourceSets.main.compileClasspath)
+    testRuntimeOnly files(sourceSets.main.runtimeClasspath)
 }
 
 tasks.named('test') {
     useJUnitPlatform()
+    // 原版注册表初始化会在工作目录创建 logs/。
+    workingDir layout.buildDirectory.dir('test-run').get().asFile
+    doFirst { workingDir.mkdirs() }
 }
 
 configurations {

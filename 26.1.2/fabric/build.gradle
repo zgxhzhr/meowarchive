@@ -25,6 +25,15 @@ jar {
     }
 }
 
+
+// Loom 会向已有的输出包写入条目，重命名或删除类后旧条目可能仍留在成品中。
+// 只在实际重映射时重建本任务的输出，保留 Gradle 的增量跳过逻辑。
+tasks.matching { it.name == 'remapJar' }.configureEach {
+    doFirst {
+        java.nio.file.Files.deleteIfExists(archiveFile.get().asFile.toPath())
+    }
+}
+
 loom {
     def aw = project(':common').file("src/main/resources/${mod_id}.accesswidener")
     if (aw.exists()) {

@@ -58,6 +58,8 @@ public final class ExportService {
     private String lastResult = "";
     private long lastResultAt;
     private final Deque<String> log = new ArrayDeque<>();
+    /** 动图判定明细：每条一行，写明成功帧数或放弃原因。 */
+    private final List<String> animReport = new ArrayList<>();
     private Path output;
     private long startedAt;
     private volatile boolean cancelRequested;
@@ -418,10 +420,13 @@ public final class ExportService {
         if (target.animatedGifs.containsKey(size)) {
             return true;
         }
+        StringBuilder reason = new StringBuilder();
         try {
             AnimatedIconRenderer.AnimatedIcon icon = ItemAnimationRenderer.render(
-                    target.stack, size, request.itemRenderMode, new StringBuilder());
+                    target.stack, size, request.itemRenderMode, reason);
             if (icon == null) {
+                animReport.add(target.uid() + " @" + size + "：未生成动图"
+                        + (reason.length() == 0 ? "" : "（" + reason + "）"));
                 return false;
             }
             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
@@ -429,6 +434,7 @@ public final class ExportService {
             if (writeAnimated(target, size, animated)) {
                 target.animatedGifs.put(size, animated);
                 cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
+                animReport.add(target.uid() + " @" + size + "：动图 " + icon.frames.size() + " 帧");
                 log.add("动图 " + target.uid() + " @" + size + "：" + icon.frames.size() + " 帧");
                 return true;
             }
@@ -538,6 +544,7 @@ public final class ExportService {
         iconNames = null;
         targets = Collections.emptyList();
         currentLabel = "";
+        animReport.clear();
     }
 
     private void finishCancelled() {
@@ -554,6 +561,7 @@ public final class ExportService {
                 PreviewWriter.write(output, targets);
             }
             writeFailureReport();
+            writeAnimatedReport();
             writeStatus("DONE", message);
             // 中断时只统计真正处理过的条目，不能用总数减失败数（否则会显示成功 1504）
             int processed = Math.max(0, Math.min(index, targets.size()));
@@ -650,6 +658,20 @@ public final class ExportService {
         appendSection(sb, "无可见模型", noVisualTargets);
         appendSection(sb, "可疑", suspectTargets);
         ExportFiles.writeText(output.resolve("failures.txt"), writer -> writer.append(sb));
+    }
+
+    /** 动图判定明细：每条一行，写明成功帧数或放弃原因，便于用户侧排查。 */
+    private void writeAnimatedReport() throws IOException {
+        if (animReport.isEmpty()) {
+            Files.deleteIfExists(output.resolve("animated-report.txt"));
+            return;
+        }
+        ExportFiles.writeText(output.resolve("animated-report.txt"), writer -> {
+            for (String line : animReport) {
+                writer.write(line);
+                writer.write('\n');
+            }
+        });
     }
 
     private static void appendSection(StringBuilder sb, String title, Map<String, String> entries) {

@@ -36,7 +36,9 @@ final class IconNames {
             for (int i = 1; i < group.size(); i++) {
                 Target t = group.get(i);
                 // 注册名不能包含 ~，因此额外名称不会占用其他条目的原名。
-                String base = flat(t) + "~" + t.kind.key;
+                String base = t.path().replace('/', '~').replace('\\', '~');
+                if (t.stack != null && t.stack.getItemDamage() != 0) base += "~" + t.stack.getItemDamage();
+                base += "~" + t.kind.key;
                 if (t.kind == Target.Kind.FLUID) base += "~" + Integer.toHexString(t.fluidColor);
                 String name = base;
                 for (int n = 2; !reserved.add(key(t, name)); n++) name = base + "~" + n;

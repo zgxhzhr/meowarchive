@@ -19,7 +19,7 @@ public final class FluidIconRenderer {
 
     /** 平面图标：静止贴图优先，缺失/全透明时退回对应桶物品。 */
     public static BufferedImage renderFlat(Target target, int size) {
-        BufferedImage still = loadTexture(target.stillTexture, target.fluidColor, size);
+        BufferedImage still = loadTexture(target.stillTexture, target.effectiveFluidColor(), size);
         if (still != null && !ImageUtil.blank(still)) {
             target.fluidStillIconSource = "texture";
             return still;

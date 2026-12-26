@@ -26,12 +26,10 @@ import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
-import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -380,7 +378,7 @@ public final class StructureCapture {
                 }
                 if (attempt.nonAirCount > 0) {
                     // 读回区域带着放置余量，裁到真正有方块的范围
-                    data = compact(attempt);
+                    data = StructureVolume.compact(attempt);
                 } else {
                     ExporterLog.LOG.warn("结构 {} 用方式 {} 放置后没有任何方块，换下一种", id, strategy);
                 }
@@ -389,7 +387,7 @@ public final class StructureCapture {
                 throw new IllegalStateException("结构放置后没有留下任何方块：" + id);
             }
             // 海底神殿会把周围海水一起写进来，那属于环境不是结构，去掉
-            trimOpenFluid(data);
+            StructureVolume.trimOpenFluid(data);
         } finally {
             discard(placedEntities);
             clear(level, origin, px, py, pz);
@@ -432,7 +430,7 @@ public final class StructureCapture {
                                 piece.getClass().getSimpleName());
                         continue;
                     }
-                    settings.setBoundingBox(null);
+                    settings = settings.copy().setBoundingBox(null);
                     template.placeInWorld(level, position, position, settings, RandomSource.create(1234L), 2);
                     count++;
                 } catch (Throwable t) {
@@ -538,158 +536,6 @@ public final class StructureCapture {
             }
         }
         return maxX == Integer.MIN_VALUE ? null : new BoundingBox(minX, minY, minZ, maxX, maxY, maxZ);
-    }
-
-    /** 读回区域带放置余量，裁到真正有方块的范围，输出尺寸才是结构本身的尺寸。 */
-    static StructureData compact(StructureData src) {
-        int sx = src.sizeX;
-        int sy = src.sizeY;
-        int sz = src.sizeZ;
-        int minX = sx;
-        int minY = sy;
-        int minZ = sz;
-        int maxX = -1;
-        int maxY = -1;
-        int maxZ = -1;
-        for (int y = 0; y < sy; y++) {
-            for (int z = 0; z < sz; z++) {
-                for (int x = 0; x < sx; x++) {
-                    if (src.cells[src.index(x, y, z)] < 0) {
-                        continue;
-                    }
-                    if (x < minX) {
-                        minX = x;
-                    }
-                    if (x > maxX) {
-                        maxX = x;
-                    }
-                    if (y < minY) {
-                        minY = y;
-                    }
-                    if (y > maxY) {
-                        maxY = y;
-                    }
-                    if (z < minZ) {
-                        minZ = z;
-                    }
-                    if (z > maxZ) {
-                        maxZ = z;
-                    }
-                }
-            }
-        }
-        if (maxX < 0) {
-            return src;
-        }
-        int nx = maxX - minX + 1;
-        int ny = maxY - minY + 1;
-        int nz = maxZ - minZ + 1;
-        if (nx == sx && ny == sy && nz == sz) {
-            return src;
-        }
-        StructureData dst = new StructureData(src.id, nx, ny, nz);
-        dst.states.addAll(src.states);
-        for (StructureData.EntitySnap entity : src.entities) {
-            double ex = entity.x - minX;
-            double ey = entity.y - minY;
-            double ez = entity.z - minZ;
-            if (ex < -0.5 || ey < -0.5 || ez < -0.5
-                    || ex > nx + 0.5 || ey > ny + 1.5 || ez > nz + 0.5) {
-                continue;
-            }
-            dst.entities.add(new StructureData.EntitySnap(entity.type, ex, ey, ez, entity.nbt));
-        }
-        for (int y = 0; y < ny; y++) {
-            for (int z = 0; z < nz; z++) {
-                for (int x = 0; x < nx; x++) {
-                    dst.cells[dst.index(x, y, z)] =
-                            src.cells[src.index(x + minX, y + minY, z + minZ)];
-                }
-            }
-        }
-        for (java.util.Map.Entry<Integer, net.minecraft.nbt.CompoundTag> entry : src.blockEntities.entrySet()) {
-            int cell = entry.getKey();
-            int x = cell % sx;
-            int z = (cell / sx) % sz;
-            int y = cell / (sx * sz);
-            dst.blockEntities.put(dst.index(x - minX, y - minY, z - minZ), entry.getValue());
-        }
-        dst.nonAirCount = src.nonAirCount;
-        return dst;
-    }
-
-    /**
-     * 去掉和包围盒边界连通的液体。海底神殿这类结构会把周围海水一起写进来，
-     * 那是环境不是结构；被方块围住的水（村庄水渠、古城水池）不连通边界，会保留。
-     */
-    private static void trimOpenFluid(StructureData data) {
-        int sx = data.sizeX;
-        int sy = data.sizeY;
-        int sz = data.sizeZ;
-        boolean[] open = new boolean[sx * sy * sz];
-        java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
-        for (int y = 0; y < sy; y++) {
-            for (int z = 0; z < sz; z++) {
-                for (int x = 0; x < sx; x++) {
-                    boolean edge = x == 0 || y == 0 || z == 0
-                            || x == sx - 1 || y == sy - 1 || z == sz - 1;
-                    if (!edge) {
-                        continue;
-                    }
-                    int index = data.index(x, y, z);
-                    if (isLiquid(data, index)) {
-                        open[index] = true;
-                        queue.add(index);
-                    }
-                }
-            }
-        }
-        int removed = 0;
-        while (!queue.isEmpty()) {
-            int index = queue.poll();
-            int x = index % sx;
-            int z = (index / sx) % sz;
-            int y = index / (sx * sz);
-            removed += spread(data, open, queue, x, y, z, sx, sy, sz);
-        }
-        if (removed == 0) {
-            return;
-        }
-        for (int i = 0; i < open.length; i++) {
-            if (open[i]) {
-                data.cells[i] = -1;
-            }
-        }
-        data.nonAirCount = Math.max(0, data.nonAirCount - removed);
-        ExporterLog.LOG.debug("结构 {}：去掉 {} 个与外界连通的液体方块", data.id, removed);
-    }
-
-    private static int spread(StructureData data, boolean[] open, java.util.ArrayDeque<Integer> queue,
-                              int x, int y, int z, int sx, int sy, int sz) {
-        int added = 0;
-        for (int d = 0; d < 6; d++) {
-            int nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0);
-            int ny = y + (d == 2 ? 1 : d == 3 ? -1 : 0);
-            int nz = z + (d == 4 ? 1 : d == 5 ? -1 : 0);
-            if (nx < 0 || ny < 0 || nz < 0 || nx >= sx || ny >= sy || nz >= sz) {
-                continue;
-            }
-            int index = data.index(nx, ny, nz);
-            if (!open[index] && isLiquid(data, index)) {
-                open[index] = true;
-                queue.add(index);
-                added++;
-            }
-        }
-        return added;
-    }
-
-    private static boolean isLiquid(StructureData data, int index) {
-        int stateIndex = data.cells[index];
-        if (stateIndex < 0 || stateIndex >= data.states.size()) {
-            return false;
-        }
-        return data.states.get(stateIndex).getBlock() instanceof net.minecraft.world.level.block.LiquidBlock;
     }
 
     /** 单个模板直接放置（模组只有 .nbt 零件时的备用路径）。 */
@@ -1029,4 +875,4 @@ public final class StructureCapture {
             }
         }
     }
-}
+}

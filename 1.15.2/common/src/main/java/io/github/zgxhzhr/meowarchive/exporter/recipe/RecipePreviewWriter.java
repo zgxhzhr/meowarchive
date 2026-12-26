@@ -188,7 +188,7 @@ public final class RecipePreviewWriter {
         Path dir = root.resolve(namespace);
         Files.createDirectories(dir);
         Path file = dir.resolve(namespace + "_recipes_preview.html");
-        Files.write(file, html.toString().getBytes(StandardCharsets.UTF_8));
+        io.github.zgxhzhr.meowarchive.exporter.core.ExportFiles.writeBytes(file, html.toString().getBytes(StandardCharsets.UTF_8));
         return file;
     }
 

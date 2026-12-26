@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
+import io.github.zgxhzhr.meowarchive.exporter.core.ExportFiles;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
@@ -9,7 +10,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
@@ -37,11 +37,10 @@ public final class StructureHtmlWriter {
         String embedded = packed != null && packed.length() < dataJson.length() ? packed : dataJson;
         // 内联进 <script> 时把 </ 拆开，避免字符串里出现 </script 提前结束脚本
         String htmlText = previewTemplate().replace("__DATA__", embedded.replace("</", "<\\/"));
-        Files.write(html, htmlText.getBytes(StandardCharsets.UTF_8));
+        ExportFiles.writeText(html, writer -> writer.write(htmlText));
         if (jsonFile != null) {
-            String pretty = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
-                    .toJson(result.json);
-            Files.write(jsonFile, pretty.getBytes(StandardCharsets.UTF_8));
+            ExportFiles.writeText(jsonFile, writer -> new GsonBuilder().disableHtmlEscaping()
+                    .setPrettyPrinting().create().toJson(result.json, writer));
         }
     }
 
@@ -60,7 +59,7 @@ public final class StructureHtmlWriter {
                 .replace("__LABEL__", escape(label))
                 .replace("__COUNT__", String.valueOf(entries.size()))
                 .replace("__ROWS__", rows.toString());
-        Files.write(file, html.getBytes(StandardCharsets.UTF_8));
+        ExportFiles.writeText(file, writer -> writer.write(html));
     }
 
     private static String previewTemplate() throws IOException {

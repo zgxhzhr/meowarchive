@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.recipe;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.zgxhzhr.meowarchive.exporter.recipe.api.RecipeExportApi;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -49,6 +50,38 @@ class RecipeArchiveWriterTest {
     }
 
     // ------------------------------------------------------------ 落盘
+
+    @Test
+    void guiOnlyExportLeavesRecipesAndAssetsUntouched() throws IOException {
+        Path folder = Files.createDirectories(dir.resolve("example"));
+        Path recipes = Files.writeString(folder.resolve("example_recipes.json"), "previous recipes");
+        Path sidecar = Files.writeString(folder.resolve("example_recipe_assets.json"), "previous assets");
+        boolean before = RecipeExportApi.guisOnly();
+        try {
+            RecipeExportApi.setGuisOnly(true);
+            for (Layout layout : Layout.values()) {
+                var result = RecipeArchiveWriter.write(dir, "example", List.of(), new AssetTable(), layout);
+                assertEquals(0, result.totalBytes());
+                assertEquals("previous recipes", Files.readString(recipes));
+                assertEquals("previous assets", Files.readString(sidecar));
+            }
+        } finally {
+            RecipeExportApi.setGuisOnly(before);
+        }
+    }
+
+    @Test
+    void reportsUnwritableGuiDirectory() throws IOException {
+        Files.writeString(Files.createDirectories(dir.resolve("example")).resolve("guis"), "occupied");
+        AssetTable assets = new AssetTable();
+        assets.add(icon("icon:example:ruby@32", "AAAA"));
+        assets.add(background("bg:0011223344556677", "AAAA"));
+        RecipeRecord rec = record("example:test", "example:press");
+        rec.background = "bg:0011223344556677";
+        var result = RecipeArchiveWriter.write(dir, "example", List.of(rec), assets, Layout.INLINE);
+        assertFalse(result.ok());
+        assertTrue(result.errors().stream().anyMatch(e -> e.startsWith("gui-write-failed:")));
+    }
 
     @Test
     void dualLayoutPutsAssetsBeforeRecipes() throws IOException {

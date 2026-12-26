@@ -4,11 +4,11 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
+import net.minecraft.core.Registry;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,6 +29,10 @@ public final class PreviewWriter {
     }
 
     public static void write(Path root, List<Target> targets) throws IOException {
+        write(root, targets, "BUFF");
+    }
+
+    static void write(Path root, List<Target> targets, String neutralAs) throws IOException {
         Map<String, List<Target>> byNamespace = new TreeMap<>();
         for (Target target : targets) {
             byNamespace.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
@@ -40,12 +44,17 @@ public final class PreviewWriter {
                             .thenComparing(t -> t.id.toString()))
                     .toList();
             Path dir = root.resolve(ns);
-            Files.createDirectories(dir);
-            Files.writeString(dir.resolve("preview.html"), html(ns, list), StandardCharsets.UTF_8);
+            String page = template(ns, list);
+            int cards = page.indexOf("__CARDS__");
+            ExportFiles.writeText(dir.resolve("preview.html"), writer -> {
+                writer.write(page, 0, cards);
+                for (Target t : list) writer.write(card(t, neutralAs));
+                writer.write(page.substring(cards + "__CARDS__".length()));
+            });
         }
     }
 
-    private static String html(String ns, List<Target> targets) {
+    private static String template(String ns, List<Target> targets) {
         int items = 0;
         int blocks = 0;
         int entities = 0;
@@ -54,7 +63,6 @@ public final class PreviewWriter {
         int withIcon = 0;
         int suspects = 0;
         List<String> noVisual = new ArrayList<>();
-        StringBuilder cards = new StringBuilder();
         for (Target t : targets) {
             switch (t.kind) {
                 case ITEM -> {
@@ -77,13 +85,12 @@ public final class PreviewWriter {
                     }
                 }
             }
-            if (t.icons.containsKey(128) || t.icons.containsKey(32)) {
+            if (t.hasIcon()) {
                 withIcon++;
             }
             if (t.suspect) {
                 suspects++;
             }
-            cards.append(card(t));
         }
         String fields = """
                 <table><tbody>
@@ -109,13 +116,14 @@ public final class PreviewWriter {
                 .replace("__WITHICON__", String.valueOf(withIcon))
                 .replace("__SUSPECTS__", String.valueOf(suspects))
                 .replace("__NOVISUAL__", esc(noVisualLine.toString()))
-                .replace("__FIELDS__", fields)
-                .replace("__CARDS__", cards.toString());
+                .replace("__FIELDS__", fields);
     }
 
-    private static String card(Target t) {
+    private static String card(Target t, String neutralAs) {
         String kind = t.kind.name().toLowerCase(Locale.ROOT);
-        Icon img = icon(t);
+        Icon large = icon(t, 128);
+        Icon small = icon(t, 32);
+        Icon img = large == null ? small : large;
         StringBuilder badges = new StringBuilder();
         if (t.kind == Target.Kind.ENTITY && t.noVisual) {
             badges.append("<span class=\"badge warn\">无可见模型</span>");
@@ -123,7 +131,6 @@ public final class PreviewWriter {
         if (t.suspect) {
             badges.append("<span class=\"badge warn\">可疑</span>");
         }
-        Icon small = smallIcon(t);
         String thumb = "<div class=\"thumbs\">"
                 + (img == null
                         ? "<div class=\"noicon\">无图标</div>"
@@ -131,8 +138,11 @@ public final class PreviewWriter {
                 + (small == null ? "" : "<img class=\"sm\" src=\"data:image/" + small.mime() + ";base64," + small.base64() + "\" alt=\"\">")
                 + "</div>";
         String meta = meta(t);
-        String regName = t.kind == Target.Kind.ITEM
-                ? DatapackItemExport.giveName(t.stack) : t.id.toString();
+        JsonObject raw = ArchiveWriter.entryJson(t, false, neutralAs);
+        raw.addProperty("kind", kind);
+        raw.addProperty(t.kind == Target.Kind.ITEM ? "smallIcon" : "IconSmall", folded(small));
+        raw.addProperty(t.kind == Target.Kind.ITEM ? "largeIcon" : "Icon", folded(large));
+        String regName = raw.get("registerName").getAsString();
         String reg = "<div class=\"reg\">注册名：<code>" + esc(regName) + "</code></div>";
         String search = (t.nameZh + " " + t.nameEn + " " + t.id).toLowerCase(Locale.ROOT);
         return """
@@ -154,7 +164,7 @@ public final class PreviewWriter {
                 .replace("__BADGES__", badges.toString())
                 .replace("__META__", esc(meta))
                 .replace("__REG__", reg)
-                .replace("__RAW__", esc(rawJson(t, kind)));
+                .replace("__RAW__", esc(PRETTY.toJson(raw)));
     }
 
     private static String meta(Target t) {
@@ -168,107 +178,20 @@ public final class PreviewWriter {
             case EFFECT -> String.format("Effect · %s · %s%s", t.id,
                     t.effectCategory, t.instant ? " · 瞬间" : "");
             case FLUID -> String.format("Fluid · %s · %s%s", t.id,
-                    t.fluidColor < 0 ? "颜色未知" : String.format("颜色 #%06X", t.fluidColor & 0xFFFFFF),
+                    t.effectiveFluidColor() == -1 ? "颜色未知" : String.format("颜色 #%06X", t.effectiveFluidColor() & 0xFFFFFF),
                     t.bucket.isEmpty() ? "" : " · 容器 "
                             + net.minecraft.core.Registry.ITEM.getKey(t.bucket.getItem()));
         };
     }
 
-    /** 与导出文件同构的原始 JSON，图标字段折叠为长度说明。 */
-    private static String rawJson(Target t, String kind) {
-        JsonObject o = new JsonObject();
-        o.addProperty("name", displayName(t));
-        if (t.kind == Target.Kind.ITEM) {
-            o.addProperty("englishName", t.nameEn);
-        } else {
-            o.addProperty("Englishname", t.nameEn);
-            o.addProperty("mod", t.namespace());
-        }
-        // 物品的注册名要用 /give 写法（含 NBT），内部 id 只用于文件名
-        o.addProperty("registerName", t.kind == Target.Kind.ITEM
-                ? DatapackItemExport.giveName(t.stack) : t.id.toString());
-        switch (t.kind) {
-            case ITEM -> {
-                o.addProperty("type", t.stack.getItem() instanceof BlockItem ? "Block" : "Item");
-                o.addProperty("maxStacksSize", t.stack.getMaxStackSize());
-                o.addProperty("maxDurability", t.stack.getMaxDamage());
-                o.addProperty("CreativeTabName", t.creativeTab);
-                o.addProperty("OredictList", t.tags);
-                o.addProperty("smallIcon", foldedItemIcon(t, 32));
-                o.addProperty("largeIcon", foldedItemIcon(t, 128));
-            }
-            case ENTITY -> {
-                o.addProperty("Icon", folded(t, 128));
-                o.addProperty("IconSmall", folded(t, 32));
-                o.addProperty("iconSource", t.icons.isEmpty() ? "" : "render");
-                o.addProperty("noVisual", t.noVisual);
-                o.addProperty("suspect", t.suspect);
-                if (!t.renderer.isEmpty()) {
-                    o.addProperty("renderer", t.renderer);
-                }
-            }
-            case EFFECT -> {
-                o.addProperty("category", switch (t.effectCategory) {
-                    case "BENEFICIAL" -> "BUFF";
-                    case "HARMFUL" -> "DEBUFF";
-                    default -> "BUFF";
-                });
-                o.addProperty("effectCategory", t.effectCategory);
-                o.addProperty("color", t.color);
-                o.addProperty("instant", t.instant);
-                o.addProperty("Icon", folded(t, 128));
-                o.addProperty("IconSmall", folded(t, 32));
-                o.addProperty("iconSource", "sprite");
-                o.addProperty("iconMode", "nearest");
-            }
-            case FLUID -> {
-                o.addProperty("color", t.fluidColor);
-                o.addProperty("bucket", t.bucket.isEmpty() ? ""
-                        : net.minecraft.core.Registry.ITEM.getKey(t.bucket.getItem()).toString());
-                o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
-                o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
-                o.addProperty("Icon", folded(t, 128));
-                o.addProperty("IconSmall", foldedItemIcon(t, 32));
-                o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
-                o.addProperty("iconMode", "nearest");
-            }
-        }
-        o.addProperty("kind", kind);
-        return PRETTY.toJson(o);
+    static String giveName(ItemStack stack) {
+        return DatapackItemExport.giveName(stack);
     }
 
-    private static String folded(Target t, int size) {
-        var image = t.icons.get(size);
-        if (image == null) {
-            return "";
-        }
-        return "<base64 " + ImageUtil.base64(image).length() + " chars>";
-    }
-
-    /** 物品图标字段：有动图时标注实际格式与长度，否则沿用 PNG 折叠说明。 */
-    private static String foldedItemIcon(Target t, int size) {
-        byte[] gif = t.animatedGifs.get(size);
-        if (gif != null) {
-            return "<" + ImageUtil.animatedFormatName(gif) + " " + (4 * ((gif.length + 2) / 3)) + " chars>";
-        }
-        return folded(t, size);
-    }
-
-    private static String foldedStill(Target t, int size) {
-        var image = t.stillIcons.get(size);
-        if (image == null) {
-            return "";
-        }
-        return "<base64 " + ImageUtil.base64(image).length() + " chars>";
-    }
-
-    /** 流体单面静止图标：有动图时标注实际格式与长度，否则沿用 PNG 折叠说明。 */
-    private static String foldedStillIcon(Target t, int size) {
-        byte[] gif = t.stillAnimatedGifs.get(size);
-        if (gif != null) {
-            return "<" + ImageUtil.animatedFormatName(gif) + " " + (4 * ((gif.length + 2) / 3)) + " chars>";
-        }
-        return foldedStill(t, size);
+    private static String folded(Icon icon) {
+        if (icon == null) return "";
+        String type = "png".equals(icon.mime()) ? "base64" : icon.mime();
+        return "<" + type + " " + icon.base64().length() + " chars>";
     }
 
     private static String displayName(Target t) {
@@ -278,41 +201,15 @@ public final class PreviewWriter {
         return t.nameEn.isEmpty() ? t.id.toString() : t.nameEn;
     }
 
-    /** 图标：GIF 优先（128 → 32），否则回退 PNG。 */
-    private static Icon icon(Target t) {
-        byte[] gif = t.animatedGifs.get(128);
-        if (gif == null) {
-            gif = t.animatedGifs.get(32);
+    private static Icon icon(Target t, int size) {
+        byte[] animated = t.animatedGifs.get(size);
+        if (animated != null) {
+            return new Icon(ImageUtil.animatedFormatName(animated), ImageUtil.base64Animated(animated));
         }
-        if (gif != null) {
-            return new Icon(ImageUtil.animatedFormatName(gif), ImageUtil.base64Animated(gif));
-        }
-        var image = t.icons.get(128);
-        if (image == null) {
-            image = t.icons.get(32);
-        }
+        var image = t.icons.get(size);
         return image == null ? null : new Icon("png", ImageUtil.base64(image));
     }
 
-    /** 小图标：流体用单面静止 GIF（退回平面 PNG / 主图标），其余用 32px 主图标。 */
-    private static Icon smallIcon(Target t) {
-        if (t.kind == Target.Kind.FLUID) {
-            byte[] gif = t.stillAnimatedGifs.get(32);
-            if (gif != null) {
-                return new Icon(ImageUtil.animatedFormatName(gif), ImageUtil.base64Animated(gif));
-            }
-            var image = t.stillIcons.get(32);
-            if (image != null) {
-                return new Icon("png", ImageUtil.base64(image));
-            }
-        }
-        byte[] gif = t.animatedGifs.get(32);
-        if (gif != null) {
-            return new Icon(ImageUtil.animatedFormatName(gif), ImageUtil.base64Animated(gif));
-        }
-        var image = t.icons.get(32);
-        return image == null ? null : new Icon("png", ImageUtil.base64(image));
-    }
     private record Icon(String mime, String base64) {
     }
 
@@ -349,11 +246,6 @@ public final class PreviewWriter {
             .name{font-size:17px;font-weight:600;color:#ffe082}
             .sub{color:var(--dim);font-size:12px;min-height:16px}
             .meta{color:#b9a78f;font-size:12px;margin-top:4px;word-break:break-all}
-            .reg{margin-top:6px;font-size:12px;color:#c9bfae;max-width:100%}
-            .reg code{display:block;box-sizing:border-box;max-width:100%;background:#151210;
-              border:1px solid #3a2a1c;border-radius:4px;padding:3px 6px;margin-top:2px;
-              font-family:Consolas,monospace;font-size:11px;line-height:1.45;
-              white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;user-select:all}
             .badge{display:inline-block;font-size:11px;color:#1b140d;background:var(--accent);
               border-radius:4px;padding:1px 7px;margin-bottom:6px}
             .badge.warn{background:#a8574a;color:#ffe9e4;margin-left:4px}
@@ -367,6 +259,11 @@ public final class PreviewWriter {
               color:#c9bda8;font:11px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-all;
               max-height:340px;overflow:auto}
             .kv{display:grid;grid-template-columns:88px 1fr;gap:2px 8px;font-size:12px;margin-top:6px}
+            .reg{margin-top:6px;font-size:12px;color:#c9bfae;max-width:100%}
+            .reg code{display:block;box-sizing:border-box;max-width:100%;background:#151210;
+              border:1px solid #3a2a1c;border-radius:4px;padding:3px 6px;margin-top:2px;
+              font-family:Consolas,monospace;font-size:11px;line-height:1.45;
+              white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;user-select:all}
             .kv dt{color:var(--dim)}.kv dd{margin:0;color:#d8cbb5;word-break:break-all}
             .empty{color:#7d6f60;font-style:italic;grid-column:1/-1;padding:40px;text-align:center}
             </style></head><body>

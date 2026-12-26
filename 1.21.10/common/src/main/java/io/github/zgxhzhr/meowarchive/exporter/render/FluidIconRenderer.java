@@ -21,7 +21,7 @@ public final class FluidIconRenderer {
      * 无法在这里同步回退到桶物品，缺贴图时返回 null，由调用方记为无可见模型。
      */
     public static BufferedImage renderFlat(Target target, int size) {
-        BufferedImage still = loadTexture(target.stillTexture, target.fluidColor, size);
+        BufferedImage still = loadTexture(target.stillTexture, target.effectiveFluidColor(), size);
         if (still != null && !ImageUtil.blank(still)) {
             target.fluidStillIconSource = "texture";
             return still;
@@ -58,7 +58,8 @@ public final class FluidIconRenderer {
             if (source == null) {
                 return null;
             }
-            BufferedImage scaled = ImageUtil.fit(firstFrame(source), size);
+            BufferedImage frame = firstFrame(source);
+            BufferedImage scaled = size == 0 ? frame : ImageUtil.fit(frame, size);
             return tint == -1 ? scaled : applyTint(scaled, tint);
         } catch (Throwable t) {
             return null;

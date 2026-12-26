@@ -35,19 +35,7 @@ public final class NeoForgeClientEvents {
     private static void renderStage(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             renderSelection(event);
-            return;
         }
-        VoidEntityCapture.Stage stage;
-        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
-            stage = VoidEntityCapture.Stage.BEFORE_ENTITIES;
-        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
-            stage = VoidEntityCapture.Stage.AFTER_ENTITIES;
-        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-            stage = VoidEntityCapture.Stage.AFTER_LEVEL;
-        } else {
-            return;
-        }
-        VoidEntityCapture.INSTANCE.onRenderStage(stage);
     }
 
     /** 选区模式的世界空间框线：准星指向格、已选角点与整体包围盒。 */

@@ -7,6 +7,7 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.IResource;
+import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.util.ResourceLocation;
 
 import javax.imageio.ImageIO;
@@ -15,16 +16,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
-/**
- * 流体动画图标。主图标按流动贴图（缺失时退回静止贴图）的动画帧逐帧输出，
- * 单面静止贴图（IconStill / IconStillSmall）走同一套帧合并逻辑。
- */
+/** 使用静止纹理的动画元数据生成同源的大、小流体图标。 */
 public final class FluidAnimator {
-    private static final int MAX_TICKS = 1200;
-
     private FluidAnimator() {
     }
 
@@ -36,69 +31,48 @@ public final class FluidAnimator {
     /** 单面静止贴图的动画帧（IconStill / IconStillSmall）；帧数不足 2 时返回 null。 */
     public static AnimatedIconRenderer.AnimatedIcon renderFlat(Target target, int size) {
         try {
-            return assemble(load(target.stillTexture, target.fluidColor, size));
+            Layer layer = load(target.stillTexture, target.fluidColor, size);
+            return layer == null ? null : FluidFrames.assemble(layer.frames, layer.times);
         } catch (Throwable t) {
             ExporterLog.LOG.warn("流体静止动画图标异常: {}", target.id, t);
             return null;
         }
     }
 
-    /** 合并相邻的相同帧并换算成每帧毫秒数；不足 2 帧时返回 null。 */
-    private static AnimatedIconRenderer.AnimatedIcon assemble(Layer layer) {
-        if (layer == null || layer.frames.size() <= 1) {
-            return null;
-        }
-        List<BufferedImage> frames = new ArrayList<>();
-        List<Integer> delays = new ArrayList<>();
-        BufferedImage previous = null;
-        int run = 0;
-        int distinct = 0;
-        for (int tick = 0; tick < layer.period; tick++) {
-            BufferedImage frame = layer.frameAt(tick);
-            if (previous != null && same(previous, frame)) {
-                run++;
-                continue;
-            }
-            if (previous != null) {
-                frames.add(previous);
-                delays.add(run * 50);
-                distinct++;
-            }
-            previous = frame;
-            run = 1;
-        }
-        if (previous != null) {
-            frames.add(previous);
-            delays.add(run * 50);
-            distinct++;
-        }
-        if (distinct < 2) {
-            return null;
-        }
-        return new AnimatedIconRenderer.AnimatedIcon(frames, delays);
-    }
-
-    /** 读贴图与同名 .mcmeta，按网格切帧，缩放到图标尺寸后着色。 */
     private static Layer load(ResourceLocation texture, int tint, int size) {
         if (texture == null || size <= 0) {
             return null;
         }
         Minecraft mc = Minecraft.getMinecraft();
+        IResourceManager manager = mc.getResourceManager();
         try {
-            Resolved resolved = resolve(mc, texture);
+            ResourceLocation resolved = resolve(manager, texture);
             if (resolved == null) {
                 return null;
             }
-            BufferedImage sheet = readImage(resolved.resource);
+            BufferedImage sheet;
+            IResource resource = manager.getResource(resolved);
+            if (resource == null) {
+                return null;
+            }
+            InputStream in = resource.getInputStream();
+            try {
+                sheet = ImageIO.read(in);
+            } finally {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
             if (sheet == null) {
                 return null;
             }
-            JsonObject animation = readAnimation(mc, resolved.mcmeta);
+            JsonObject animation = readAnimation(manager, resolved);
             if (animation == null) {
                 return single(sheet, tint, size);
             }
 
-            // 与 AnimationMetadataSection#calculateFrameSize 一致
+            // 与 1.7.10 动画贴图帧尺寸推断保持一致
             int frameW = animation.has("width") ? animation.get("width").getAsInt() : -1;
             int frameH = animation.has("height") ? animation.get("height").getAsInt() : -1;
             int frameTime = animation.has("frametime") ? Math.max(1, animation.get("frametime").getAsInt()) : 1;
@@ -162,173 +136,80 @@ public final class FluidAnimator {
             }
             return new Layer(frames, times);
         } catch (Throwable t) {
-            ExporterLog.LOG.debug("流体贴图动画读取失败 {}: {}", texture, t.toString());
+            ExporterLog.LOG.debug("流体贴图动画读取失败 " + texture + ": " + t.toString());
             return null;
         }
     }
 
     private static Layer single(BufferedImage sheet, int tint, int size) {
         BufferedImage frame = ImageUtil.fit(FluidIconRenderer.firstFrame(sheet), size);
-        return new Layer(Collections.singletonList(color(frame, tint)),
-                Collections.singletonList(1));
+        List<BufferedImage> frames = new ArrayList<>();
+        frames.add(color(frame, tint));
+        List<Integer> times = new ArrayList<>();
+        times.add(1);
+        return new Layer(frames, times);
     }
 
     private static BufferedImage color(BufferedImage image, int tint) {
         return tint == -1 ? image : FluidIconRenderer.applyTint(image, tint);
     }
 
-    /** 依次尝试候选路径，返回第一个存在的资源及其 .mcmeta 位置。 */
-    private static Resolved resolve(Minecraft mc, ResourceLocation texture) {
+    /** 依次尝试候选路径，返回第一个存在的资源。 */
+    private static ResourceLocation resolve(IResourceManager manager, ResourceLocation texture) {
         for (ResourceLocation candidate : FluidIconRenderer.candidates(texture)) {
-            IResource resource;
             try {
-                resource = mc.getResourceManager().getResource(candidate);
-            } catch (Exception missing) {
-                continue;
-            }
-            if (resource != null) {
-                ResourceLocation mcmeta = new ResourceLocation(
-                        candidate.getResourceDomain(), candidate.getResourcePath() + ".mcmeta");
-                return new Resolved(resource, mcmeta);
+                if (manager.getResource(candidate) != null) {
+                    return candidate;
+                }
+            } catch (Throwable ignored) {
+                // 该候选不存在，继续试下一个
             }
         }
         return null;
     }
 
-    private static BufferedImage readImage(IResource resource) {
-        InputStream in = null;
+    private static JsonObject readAnimation(IResourceManager manager, ResourceLocation texture) {
         try {
-            in = resource.getInputStream();
-            BufferedImage raw = ImageIO.read(in);
-            if (raw == null) {
+            ResourceLocation mcmeta = new ResourceLocation(
+                    texture.getResourceDomain(), texture.getResourcePath() + ".mcmeta");
+            IResource resource = manager.getResource(mcmeta);
+            if (resource == null) {
                 return null;
             }
-            BufferedImage argb = new BufferedImage(raw.getWidth(), raw.getHeight(), BufferedImage.TYPE_INT_ARGB);
-            java.awt.Graphics2D g = argb.createGraphics();
-            g.drawImage(raw, 0, 0, null);
-            g.dispose();
-            return argb;
-        } catch (Exception e) {
-            return null;
-        } finally {
-            closeQuietly(in);
-        }
-    }
-
-    private static JsonObject readAnimation(Minecraft mc, ResourceLocation location) {
-        IResource resource;
-        try {
-            resource = mc.getResourceManager().getResource(location);
-        } catch (Exception missing) {
-            return null;
-        }
-        if (resource == null) {
-            return null;
-        }
-        String text;
-        InputStream in = null;
-        try {
-            in = resource.getInputStream();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                out.write(buf, 0, n);
+            String text;
+            InputStream in = resource.getInputStream();
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                }
+                text = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            } finally {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
             }
-            text = new String(out.toByteArray(), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return null;
-        } finally {
-            closeQuietly(in);
-        }
-        try {
             JsonElement root = new JsonParser().parse(text);
-            if (!root.isJsonObject()) {
+            if (root == null || !root.isJsonObject()) {
                 return null;
             }
             JsonElement animation = root.getAsJsonObject().get("animation");
             return animation != null && animation.isJsonObject() ? animation.getAsJsonObject() : null;
-        } catch (RuntimeException e) {
+        } catch (Throwable t) {
             return null;
         }
     }
 
-    private static void closeQuietly(java.io.Closeable closeable) {
-        if (closeable != null) {
-            try {
-                closeable.close();
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private static int lcmCapped(int a, int b) {
-        long lcm = (long) a / gcd(a, b) * b;
-        if (lcm <= 0 || lcm > MAX_TICKS) {
-            return Math.max(a, b);
-        }
-        return (int) lcm;
-    }
-
-    private static long gcd(long a, long b) {
-        while (b != 0) {
-            long t = a % b;
-            a = b;
-            b = t;
-        }
-        return a;
-    }
-
-    private static boolean same(BufferedImage a, BufferedImage b) {
-        if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight()) {
-            return false;
-        }
-        for (int y = 0; y < a.getHeight(); y++) {
-            for (int x = 0; x < a.getWidth(); x++) {
-                if (a.getRGB(x, y) != b.getRGB(x, y)) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /** Java 8 没有 record，用普通静态类承载已解析的资源位置。 */
-    private static final class Resolved {
-        final IResource resource;
-        final ResourceLocation mcmeta;
-
-        Resolved(IResource resource, ResourceLocation mcmeta) {
-            this.resource = resource;
-            this.mcmeta = mcmeta;
-        }
-    }
-
-    /** 已缩放着色的帧序列 + 每帧持续 tick 数。 */
     private static final class Layer {
         final List<BufferedImage> frames;
         final List<Integer> times;
-        final int period;
 
         Layer(List<BufferedImage> frames, List<Integer> times) {
             this.frames = frames;
             this.times = times;
-            int sum = 0;
-            for (int time : times) {
-                sum += time;
-            }
-            this.period = Math.max(1, sum);
-        }
-
-        BufferedImage frameAt(int tick) {
-            int t = tick % period;
-            for (int i = 0; i < frames.size(); i++) {
-                t -= times.get(i);
-                if (t < 0) {
-                    return frames.get(i);
-                }
-            }
-            return frames.get(frames.size() - 1);
         }
     }
 }

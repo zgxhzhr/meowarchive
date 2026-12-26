@@ -58,6 +58,7 @@ public final class ExportService {
     private final Set<String> skippedSizes = new HashSet<>();
     private ExportRequest request;
     private List<Target> targets = new ArrayList<>();
+    private int batchSize;
     private int index;
     private final Map<String, String> failures = new LinkedHashMap<>();
     private final Map<String, String> noVisualTargets = new LinkedHashMap<>();
@@ -71,8 +72,14 @@ public final class ExportService {
     private final List<String> animReport = new ArrayList<>();
     private Path output;
     private long startedAt;
+    private boolean cancelled;
+    private boolean embedIcons;
+    private boolean webpAnimated;
+    private String effectNeutral = "BUFF";
+    /** 本批次所有种类共享 icons 目录时的名称冲突分配。 */
+    private IconNames iconNames = new IconNames(List.of());
 
-    private ExportService() {
+    ExportService() {
     }
 
     public static ExportService get() {
@@ -87,24 +94,53 @@ public final class ExportService {
         if (mc.level == null || mc.player == null) {
             return "请先进入一个世界";
         }
+        List<Target> batch;
         if (req.mode == ExportMode.SINGLE_ICON) {
             if (req.singleTarget == null) {
                 return "没有选择要导出的条目";
             }
-            targets = List.of(req.singleTarget);
+            batch = List.of(req.singleTarget);
         } else {
             try {
-                targets = RegistryScanner.scan(req);
+                batch = req.namespaces.isEmpty() ? new ArrayList<>() : RegistryScanner.scan(req);
+                if (req.kinds.contains(Target.Kind.ITEM) && !req.datapackNamespaces.isEmpty()) {
+                    DatapackItemExport.appendTargets(batch, req.datapackNamespaces, DatapackItemExport.snapshot());
+                }
             } catch (Throwable t) {
                 ExporterLog.LOG.error("扫描注册表失败", t);
                 return "扫描失败：" + t.getMessage();
             }
         }
-        if (targets.isEmpty()) {
+        return startBatch(req, batch, ExporterConfig.get());
+    }
+
+    /** 输入已完成合并的整批目标，固定本轮输出设置。 */
+    String startBatch(ExportRequest req, List<Target> batch, ExporterConfig config) {
+        if (running) {
+            return "已有导出任务在运行";
+        }
+        if ((req.mode == ExportMode.ICONS_ONLY || req.mode == ExportMode.SINGLE_ICON)
+                && !req.sizes.contains(32) && !req.sizes.contains(128)) {
+            return "请至少选择一种图标尺寸";
+        }
+        if (batch.isEmpty()) {
             return "所选命名空间没有可导出的内容";
         }
+        try {
+            output = config.outputPath();
+            Files.createDirectories(output);
+        } catch (IOException | java.nio.file.InvalidPathException e) {
+            return "无法创建输出目录：" + e.getMessage();
+        }
+        targets = batch;
+        batchSize = targets.size();
+        iconNames = new IconNames(batch);
         request = req;
+        embedIcons = req.mode == ExportMode.JSON_ONLY || config.embedIcons;
+        webpAnimated = config.webpAnimated();
+        effectNeutral = config.effectNeutral;
         running = true;
+        cancelled = false;
         cancelRequested = false;
         index = 0;
         failures.clear();
@@ -114,24 +150,18 @@ public final class ExportService {
         suspectTargets.clear();
         error = "";
         lastResult = "";
+        currentLabel = "";
         startedAt = System.currentTimeMillis();
-        output = ExporterConfig.get().outputPath();
         log.clear();
         animReport.clear();
-        try {
-            Files.createDirectories(output);
-        } catch (IOException e) {
-            running = false;
-            return "无法创建输出目录：" + e.getMessage();
-        }
-        if (ExporterConfig.get().resume) {
+        if (config.resume) {
             int reused = resumeExisting(targets);
             if (reused > 0) {
                 log.add("断点续跑：复用 " + reused + " 个条目的已有图标");
                 JsonObject detail = new JsonObject();
                 detail.addProperty("reusedTargets", reused);
                 detail.addProperty("total", targets.size());
-                AutoExport.event("resume", detail);
+                AutoExport.event(output, "resume", detail);
             }
         }
         log.add("开始导出 " + targets.size() + " 条 → " + output);
@@ -152,42 +182,31 @@ public final class ExportService {
         if (mc.level == null || mc.player == null) {
             return "请先进入一个世界";
         }
-        targets = explicit;
-        if (targets.isEmpty()) {
-            return "所选命名空间没有可导出的内容";
-        }
         ExportRequest req = new ExportRequest(ExportMode.FULL);
         req.namespaces.add(namespace);
         req.kinds.add(Target.Kind.ITEM);
         req.sizes.add(32);
         req.sizes.add(128);
-        request = req;
-        running = true;
-        cancelRequested = false;
-        index = 0;
-        failures.clear();
-        retried.clear();
-        skippedSizes.clear();
-        noVisualTargets.clear();
-        suspectTargets.clear();
-        error = "";
-        lastResult = "";
-        startedAt = System.currentTimeMillis();
-        output = ExporterConfig.get().outputPath();
-        log.clear();
-        animReport.clear();
-        try {
-            Files.createDirectories(output);
-        } catch (IOException e) {
-            running = false;
-            return "无法创建输出目录：" + e.getMessage();
-        }
-        log.add("数据包导出 " + targets.size() + " 条 → " + output);
-        return null;
+        return startBatch(req, new ArrayList<>(explicit), ExporterConfig.get());
     }
 
     public void tick() {
-        DatapackItemExport.tickPending();
+        if (running && cancelRequested) {
+            finishCancelled();
+        }
+    }
+
+    private void finishCancelled() {
+        cancelRequested = false;
+        cancelled = true;
+        capturing = false;
+        captureGen++;
+        ItemAnimationRenderer.cancel();
+        fail("导出已中断（已完成 " + index + "/" + targets.size() + "）");
+    }
+
+    public boolean cancelled() {
+        return cancelled;
     }
 
     public void onHudRender(GuiGraphics graphics) {
@@ -195,9 +214,7 @@ public final class ExportService {
             return;
         }
         if (cancelRequested) {
-            cancelRequested = false;
-            capturing = false;
-            finish("导出已中断（已完成 " + index + "/" + targets.size() + "）");
+            finishCancelled();
             return;
         }
         if (capturing) {
@@ -216,7 +233,7 @@ public final class ExportService {
         currentLabel = displayName(target);
         int pendingSize = -1;
         for (int size : ALL_ICON_SIZES) {
-            if (target.kind == Target.Kind.FLUID && target.animatedGifs.containsKey(size)) {
+            if (target.animatedGifs.containsKey(size)) {
                 continue;
             }
             if (!target.icons.containsKey(size) && !skippedSizes.contains(target.id + "#" + size)) {
@@ -427,8 +444,10 @@ public final class ExportService {
     private int resumeExisting(List<Target> targets) {
         int reused = 0;
         for (Target target : targets) {
-            if (target.kind == Target.Kind.FLUID) {
-                // 流体每次按统一规则重新生成，避免复用历史重复图标
+            if (target.kind == Target.Kind.FLUID
+                    || target.itemSource == Target.ItemSource.DATAPACK
+                    || iconNames.ambiguous(target)) {
+                // 流体每次重新生成；数据包独有条目和图标重名条目不复用旧文件
                 continue;
             }
             boolean any = false;
@@ -461,7 +480,8 @@ public final class ExportService {
         }
         try {
             BufferedImage image = ImageIO.read(file.toFile());
-            if (image == null || ImageUtil.blank(image)) {
+            if (image == null || ImageUtil.blank(image)
+                    || image.getWidth() != size || image.getHeight() != size) {
                 return null;
             }
             return image;
@@ -477,7 +497,8 @@ public final class ExportService {
             return null;
         }
         try {
-            return Files.readAllBytes(file);
+            byte[] bytes = Files.readAllBytes(file);
+            return IconCache.matches(bytes, ext, size) ? bytes : null;
         } catch (IOException e) {
             ExporterLog.LOG.warn("读取缓存文件失败: {}", file, e);
             return null;
@@ -486,7 +507,7 @@ public final class ExportService {
 
     private Path iconFile(Target target, int size, String suffix, String ext) {
         return output.resolve(target.namespace()).resolve("icons")
-                .resolve(fileBase(target) + suffix + "_" + size + "." + ext);
+                .resolve(iconNames.base(target) + suffix + "_" + size + "." + ext);
     }
 
     private boolean writePng(Target target, int size, BufferedImage image) {
@@ -495,18 +516,13 @@ public final class ExportService {
 
     private boolean writePng(Target target, int size, BufferedImage image, String suffix) {
 
-        if (request.mode == ExportMode.JSON_ONLY) {
-            return true;
-        }
         // 尺寸勾选只控制文件是否落地，图标仍会渲染供 JSON 内嵌。
-        if (!request.sizes.contains(size)) {
+        if (!request.writesIcon(size)) {
             return true;
         }
         try {
-            Path dir = output.resolve(target.namespace()).resolve("icons");
-            Files.createDirectories(dir);
-            Path file = dir.resolve(fileBase(target) + suffix + "_" + size + ".png");
-            Files.write(file, ImageUtil.png(image));
+            Path file = iconFile(target, size, suffix, "png");
+            ExportFiles.writeBytes(file, ImageUtil.png(image));
             return true;
         } catch (Exception e) {
             recordTargetError(target, "write_png", e);
@@ -527,7 +543,7 @@ public final class ExportService {
                         animReport.add(target.id + " @" + size + " -> " + reason);
                         if (icon != null) {
                             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
-                                    ExporterConfig.get().webpAnimated());
+                                    webpAnimated);
                             if (writeAnimated(target, size, animated)) {
                                 target.animatedGifs.put(size, animated);
                                 cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
@@ -570,7 +586,7 @@ public final class ExportService {
                 return;
             }
             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
-                    ExporterConfig.get().webpAnimated());
+                    webpAnimated);
             if (writeAnimated(target, size, animated)) {
                 target.animatedGifs.put(size, animated);
                 log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
@@ -592,7 +608,7 @@ public final class ExportService {
                 return;
             }
             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
-                    ExporterConfig.get().webpAnimated());
+                    webpAnimated);
             if (writeAnimated(target, size, animated, "_still")) {
                 target.stillAnimatedGifs.put(size, animated);
                 log.add("动图 " + target.id + " @still" + size + "：" + icon.frames.size() + " 帧");
@@ -613,7 +629,7 @@ public final class ExportService {
             AnimatedIconRenderer.AnimatedIcon icon = FluidAnimator.render(target, size);
             if (icon != null) {
                 byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
-                        ExporterConfig.get().webpAnimated());
+                        webpAnimated);
                 if (writeAnimated(target, size, animated)) {
                     target.animatedGifs.put(size, animated);
                     target.fluidIconSource = "texture";
@@ -649,11 +665,11 @@ public final class ExportService {
 
     /** 每个图标只保留一种形态：有动图则删同尺寸静态图与旧 _still，否则删同尺寸动图与旧 _still。 */
     private void cleanupIconFiles(Target target, int size, boolean animated, String ext) {
-        if (request == null || request.mode == ExportMode.JSON_ONLY || !request.sizes.contains(size)) {
+        if (request == null || !request.writesIcon(size)) {
             return;
         }
         Path dir = output.resolve(target.namespace()).resolve("icons");
-        String base = fileBase(target);
+        String base = iconNames.base(target);
         for (String candidate : new String[]{"png", "webp", "gif"}) {
             if (animated && candidate.equalsIgnoreCase(ext)) {
                 continue;
@@ -665,6 +681,9 @@ public final class ExportService {
                 Files.deleteIfExists(dir.resolve(base + "_" + size + "." + candidate));
             } catch (IOException ignored) {
             }
+        }
+        if (!iconNames.canCleanStill(target)) {
+            return;
         }
         for (String oldExt : new String[]{"png", "webp", "gif"}) {
             try {
@@ -681,18 +700,14 @@ public final class ExportService {
     /** 动图落盘：扩展名按实际编码结果决定（WebP 不可用时会自动变成 GIF）。 */
     private boolean writeAnimated(Target target, int size, byte[] animated, String suffix) {
 
-        if (request.mode == ExportMode.JSON_ONLY) {
-            return true;
-        }
         // 与 PNG 一致：尺寸勾选只控制动图文件是否落地。
-        if (!request.sizes.contains(size)) {
+        if (!request.writesIcon(size)) {
             return true;
         }
         try {
-            Path dir = output.resolve(target.namespace()).resolve("icons");
-            Files.createDirectories(dir);
             String ext = ImageUtil.animatedFormatName(animated);
-            Files.write(dir.resolve(fileBase(target) + suffix + "_" + size + "." + ext), animated);
+            Path file = iconFile(target, size, suffix, ext);
+            ExportFiles.writeBytes(file, animated);
             return true;
         } catch (Exception e) {
             recordTargetError(target, "write_animated", e);
@@ -702,7 +717,7 @@ public final class ExportService {
 
     /** 断点续跑读取动图：格式随配置切换，两种扩展名都试一次。 */
     private byte[] readAnimatedBytes(Target target, int size, String suffix) {
-        String preferred = ExporterConfig.get().webpAnimated()
+        String preferred = webpAnimated
                 ? ExporterConfig.FORMAT_WEBP : ExporterConfig.FORMAT_GIF;
         String fallback = ExporterConfig.FORMAT_WEBP.equals(preferred)
                 ? ExporterConfig.FORMAT_GIF : ExporterConfig.FORMAT_WEBP;
@@ -713,8 +728,8 @@ public final class ExportService {
     private void finish(String message) {
         try {
             if (request.mode == ExportMode.FULL || request.mode == ExportMode.JSON_ONLY) {
-                ArchiveWriter.write(output, targets, true, ExporterConfig.get().effectNeutral);
-                PreviewWriter.write(output, targets);
+                ArchiveWriter.write(output, targets, embedIcons, effectNeutral);
+                PreviewWriter.write(output, targets, effectNeutral);
             }
             writeFailureReport();
             writeAnimatedReport();
@@ -735,15 +750,29 @@ public final class ExportService {
             fail("写 JSON 失败：" + e.getMessage());
             return;
         }
-        running = false;
-        request = null;
-        resetCaptureBackend();
-        ItemAnimationRenderer.cancel();
+        release();
+    }
+
+    private void release() {
+        try {
+            resetCaptureBackend();
+            ItemAnimationRenderer.cancel();
+        } finally {
+            capturing = false;
+            captureGen++;
+            running = false;
+            request = null;
+            targets = new ArrayList<>();
+            iconNames = new IconNames(List.of());
+            animReport.clear();
+        }
     }
 
     private void fail(String message) {
         error = message;
-        lastResult = "失败：" + message;
+        lastResult = cancelled ? message : "失败：" + message;
+        capturing = false;
+        captureGen++;
         resetCaptureBackend();
         ItemAnimationRenderer.cancel();
         lastResultAt = System.currentTimeMillis();
@@ -751,9 +780,8 @@ public final class ExportService {
             writeStatus("FAILED", message);
         } catch (IOException ignored) {
         }
-        log.add("失败：" + message);
-        running = false;
-        request = null;
+        log.add(lastResult);
+        release();
     }
 
     private void writeStatus(String state, String message) throws IOException {
@@ -761,6 +789,15 @@ public final class ExportService {
         o.addProperty("state", state);
         o.addProperty("message", message);
         o.addProperty("total", targets.size());
+        o.addProperty("processed", index);
+        o.addProperty("cancelled", cancelled);
+        JsonArray merged = new JsonArray();
+        for (Target target : targets) {
+            if (target.itemSource == Target.ItemSource.BOTH) {
+                merged.add(target.id.toString());
+            }
+        }
+        o.add("mergedDatapackItems", merged);
         o.addProperty("failed", failures.size());
         o.addProperty("failures", failures.size());
         o.addProperty("noVisual", noVisualTargets.size());
@@ -773,19 +810,20 @@ public final class ExportService {
         o.addProperty("startedAt", Instant.ofEpochMilli(startedAt).toString());
         o.addProperty("updatedAt", Instant.now().toString());
         io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(o);
-        Files.writeString(output.resolve("status.json"), GSON.toJson(o), StandardCharsets.UTF_8);
+        ExportFiles.writeText(output.resolve("status.json"), writer -> GSON.toJson(o, writer));
     }
 
     /** 每个条目一行：注册名 \t 原因；分失败 / 无可见模型 / 可疑三段。 */
     private void writeFailureReport() throws IOException {
         if (failures.isEmpty() && noVisualTargets.isEmpty() && suspectTargets.isEmpty()) {
+            Files.deleteIfExists(output.resolve("failures.txt"));
             return;
         }
         StringBuilder sb = new StringBuilder();
         appendSection(sb, "失败", failures);
         appendSection(sb, "无可见模型", noVisualTargets);
         appendSection(sb, "可疑", suspectTargets);
-        Files.writeString(output.resolve("failures.txt"), sb.toString(), StandardCharsets.UTF_8);
+        ExportFiles.writeText(output.resolve("failures.txt"), writer -> writer.append(sb));
     }
 
     /** 动图判定明细：每条一行，写明成功帧数或放弃原因，便于用户侧排查。 */
@@ -793,8 +831,8 @@ public final class ExportService {
         if (animReport.isEmpty()) {
             return;
         }
-        Files.writeString(output.resolve("animated-report.txt"), String.join("\n", animReport) + "\n",
-                StandardCharsets.UTF_8);
+        ExportFiles.writeText(output.resolve("animated-report.txt"),
+                writer -> writer.append(String.join("\n", animReport) + "\n"));
     }
 
     private static void appendSection(StringBuilder sb, String title, Map<String, String> entries) {
@@ -888,7 +926,7 @@ public final class ExportService {
         if (io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.active()) {
             return io.github.zgxhzhr.meowarchive.exporter.recipe.RecipeBatchExport.total();
         }
-        return targets.size();
+        return batchSize;
     }
 
     public int failed() {
@@ -909,6 +947,12 @@ public final class ExportService {
 
     public List<String> recentLog() {
         return new ArrayList<>(log);
+    }
+
+    /** 最新一条日志文本，供录制脚本等无界面场景轮询导出进度。 */
+    public String latestLog() {
+        String last = log.peekLast();
+        return last == null ? "" : last;
     }
 
     /** 注册名可能带子目录（如 dust/brick_dust），落盘前统一压平成安全文件名。 */

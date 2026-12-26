@@ -90,14 +90,8 @@ public final class ForgeClientEvents {
         RecipeExportApi.installStarter(ForgeClientEvents::requestRecipeExport);
     }
 
-    /**
-     * 1.14.4 的 Forge 只有 RenderWorldLastEvent。common 里的兜底路径会在这个阶段
-     * 清屏并手动重绘目标实体，再读回帧缓冲。
-     */
+    /** 选区模式的世界空间发光框线。实体图标改走离屏渲染，不再读取世界渲染帧缓冲。 */
     private static void renderWorldLast(RenderWorldLastEvent event) {
-        VoidEntityCapture.INSTANCE.onRenderStage(VoidEntityCapture.Stage.AFTER_LEVEL,
-                event.getPartialTicks());
-        // 选区模式的世界空间发光框线
         SelectionMode.renderWorldLast();
     }
 

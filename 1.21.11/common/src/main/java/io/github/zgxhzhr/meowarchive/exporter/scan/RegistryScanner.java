@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.scan;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemIdentity;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.ClientLanguage;
@@ -59,6 +60,7 @@ public final class RegistryScanner {
     private static final Pattern MODEL_PATTERN = Pattern.compile(
             "(?:custom_model_data|item_model)[\"']?\\s*[:=]\\s*[\"']?(-?[a-z0-9_.-]+:[a-z0-9_./-]+|-?\\d+)",
             Pattern.CASE_INSENSITIVE);
+    private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> creativeLevel;
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
 
@@ -180,7 +182,7 @@ public final class RegistryScanner {
                 }
                 t.flowingTexture = Services.PLATFORM.fluidFlowingTexture(fluid);
                 t.fluidColor = Services.PLATFORM.fluidTint(fluid);
-                if (fluid == Fluids.WATER && (t.fluidColor < 0 || (t.fluidColor & 0xFFFFFF) == 0xFFFFFF)) {
+                if (fluid == Fluids.WATER && (t.fluidColor & 0xFFFFFF) == 0xFFFFFF) {
                     // 原版水靠群系着色，无状态接口常返回白色或未知，用默认水色
                     t.fluidColor = 0xFF3F76E4;
                 }
@@ -209,7 +211,7 @@ public final class RegistryScanner {
                             vt.nameEn = t.nameEn + " (" + en + ")";
                         }
                     }
-                    if (v.length > 1 && v[1] instanceof Integer tint) {
+                    if (v.length > 1 && v[1] instanceof Integer tint && tint != -1) {
                         vt.fluidTint = tint;
                         // 变体自带颜色：图标与 color 字段都用它
                         vt.fluidColor = tint;
@@ -448,8 +450,12 @@ public final class RegistryScanner {
             return cachedLanguages;
         }
         LanguagePair pair = new LanguagePair();
+        Minecraft client = Minecraft.getInstance();
+        if (client == null) {
+            return pair;
+        }
         try {
-            var rm = Minecraft.getInstance().getResourceManager();
+            var rm = client.getResourceManager();
             pair.zh = ClientLanguage.loadFrom(rm, List.of("zh_cn"), false);
             pair.en = ClientLanguage.loadFrom(rm, List.of("en_us"), false);
         } catch (Throwable e) {
@@ -466,9 +472,10 @@ public final class RegistryScanner {
     }
 
     private static void ensureCreativeCache(Minecraft mc) {
-        if (creativeTabs != null) {
+        if (creativeTabs != null && creativeLevel.get() == mc.level) {
             return;
         }
+        creativeLevel = new java.lang.ref.WeakReference<>(mc.level);
         creativeTabs = new HashMap<>();
         creativeVariants = new HashMap<>();
         // 原版只在打开创造模式物品栏时才构建标签页内容，自动导出前先手动构建一次
@@ -517,27 +524,16 @@ public final class RegistryScanner {
         if (candidates == null || candidates.isEmpty()) {
             return out;
         }
-        Set<String> seen = new HashSet<>();
+        Set<ItemIdentity> seen = new HashSet<>();
+        seen.add(new ItemIdentity(out.get(0).stack()));
         Set<String> labels = new HashSet<>();
-        int ordinal = 0;
         for (ItemStack creative : candidates) {
-            if (creative == null || creative.isEmpty()) {
+            if (creative == null || creative.isEmpty() || !seen.add(new ItemIdentity(creative))) {
                 continue;
             }
-            CompoundTag filtered = filteredComponents(creative);
-            if (filtered == null) {
-                continue;
-            }
-            if (!seen.add(filtered.toString())) {
-                continue;
-            }
-            ItemStack stack = stackWithComponents(item, filtered);
-            if (stack == null) {
-                continue;
-            }
-            ordinal++;
-            String label = uniqueLabel(labelOf(filtered, ordinal), labels);
-            out.add(new Variant(stack, label));
+            // NBT 仅用于生成文件名。编码失败时仍保留真实组件，使用序号命名。
+            String label = uniqueLabel(labelOf(labelComponents(creative), out.size()), labels);
+            out.add(new Variant(creative.copyWithCount(1), label));
             if (out.size() >= MAX_VARIANTS) {
                 break;
             }
@@ -545,42 +541,17 @@ public final class RegistryScanner {
         return out;
     }
 
-    /** 取创造页栈的组件补丁并剔除耐久/附魔/名称等非身份组件。 */
-    private static CompoundTag filteredComponents(ItemStack stack) {
+    private static CompoundTag labelComponents(ItemStack stack) {
         try {
-            Tag encoded = DataComponentPatch.CODEC
-                    .encodeStart(NbtOps.INSTANCE, stack.getComponentsPatch())
+            Tag encoded = DataComponentPatch.CODEC.encodeStart(NbtOps.INSTANCE, stack.getComponentsPatch())
                     .result().orElse(null);
-            if (!(encoded instanceof CompoundTag tag) || tag.isEmpty()) {
-                return null;
+            if (encoded instanceof CompoundTag tag) {
+                return tag;
             }
-            CompoundTag copy = tag.copy();
-            for (String key : new ArrayList<>(copy.keySet())) {
-                String plain = key.startsWith("!") ? key.substring(1) : key;
-                if (IGNORED_COMPONENTS.contains(plain)) {
-                    copy.remove(key);
-                }
-            }
-            return copy.isEmpty() ? null : copy;
-        } catch (Throwable e) {
-            return null;
+        } catch (RuntimeException e) {
+            ExporterLog.LOG.debug("无法从物品组件生成变体文件名", e);
         }
-    }
-
-    /** 只把有意义的组件套回干净的默认栈，避免把创造页里的多余 NBT/组件带出去。 */
-    private static ItemStack stackWithComponents(Item item, CompoundTag components) {
-        try {
-            DataComponentPatch patch = DataComponentPatch.CODEC
-                    .parse(NbtOps.INSTANCE, components).result().orElse(null);
-            if (patch == null || patch.isEmpty()) {
-                return null;
-            }
-            ItemStack stack = new ItemStack(item);
-            stack.applyComponents(patch);
-            return stack;
-        } catch (Throwable e) {
-            return null;
-        }
+        return new CompoundTag();
     }
 
     private static String labelOf(CompoundTag filtered, int ordinal) {

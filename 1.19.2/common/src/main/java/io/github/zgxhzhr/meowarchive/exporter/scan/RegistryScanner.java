@@ -1,24 +1,27 @@
 package io.github.zgxhzhr.meowarchive.exporter.scan;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemIdentity;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.NonNullList;
+import net.minecraft.client.resources.language.ClientLanguage;
+import java.io.InputStreamReader;
+import com.google.gson.JsonObject;
+import java.nio.charset.StandardCharsets;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.network.chat.Style;
 import net.minecraft.core.Registry;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.FormattedText;
-import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
-import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
@@ -28,8 +31,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
 
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -38,16 +39,12 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import net.minecraft.nbt.CompoundTag;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 public final class RegistryScanner {
-    private static final Gson GSON = new Gson();
+    private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
     private static final int MAX_VARIANTS = 256;
-    /** 只改状态/展示、不影响物品身份或外观的 NBT，生成变体时忽略并从变体栈里剔除。 */
-    private static final Set<String> IGNORED_NBT = new HashSet<>(Arrays.asList(
-            "Damage", "RepairCost", "Enchantments", "StoredEnchantments", "AttributeModifiers",
-            "display", "Unbreakable", "HideFlags", "ForgeCaps"));
+    private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> creativeLevel;
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
 
@@ -67,8 +64,7 @@ public final class RegistryScanner {
                 if (item == Items.AIR || !request.namespaces.contains(id.getNamespace())) {
                     continue;
                 }
-                creativeTab(item, mc);
-                List<Variant> variants = itemVariants(item);
+                List<Variant> variants = itemVariants(item, mc);
                 if (variants.size() > 1) {
                     ExporterLog.LOG.info("创造栏变体 {}: {} 个", id, variants.size());
                 }
@@ -119,11 +115,15 @@ public final class RegistryScanner {
                 }
                 Target t = Target.entity(id, type);
                 fillNames(t, lang, type.getDescriptionId(), type::getDescription);
-                if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
-                    // 技术性实体（中英文名都缺失），不参与导出
+                t.entityCategory = type.getCategory().name();
+                if (t.nameZh.isBlank() && t.nameEn.isBlank() && type.getCategory() == MobCategory.MISC) {
+                    // 只跳过「无名字 + MISC」的技术性实体（投射物、辅助实体）。
+                    // 无名字但属于 CREATURE/AMBIENT 等类别的是真生物，模组漏写实体翻译很常见，
+                    // 必须照常导出，名字回退为注册名。
+                    ExporterLog.LOG.info("跳过技术性实体（无名字 + MISC）：{}", id);
                     continue;
                 }
-                t.entityCategory = type.getCategory().name();
+                fillFallbackName(t);
                 t.width = type.getDimensions().width;
                 t.height = type.getDimensions().height;
                 try {
@@ -162,7 +162,7 @@ public final class RegistryScanner {
                     t.bucket = new ItemStack(bucket);
                 }
                 fillFluidNames(t, lang, id);
-                // 流体变体（如药水的各个药水类型）：同一流体按变体再展开若干条
+                // 流体变体（如药水的各个 NBT 状态）：同一流体按变体再展开若干条
                 java.util.List<Object[]> variants = Services.PLATFORM.fluidVariants(fluid);
                 t.stillTexture = Services.PLATFORM.fluidStillTexture(fluid);
                 if (t.stillTexture == null) {
@@ -170,7 +170,7 @@ public final class RegistryScanner {
                 }
                 t.flowingTexture = Services.PLATFORM.fluidFlowingTexture(fluid);
                 t.fluidColor = Services.PLATFORM.fluidTint(fluid);
-                if (fluid == Fluids.WATER && (t.fluidColor < 0 || (t.fluidColor & 0xFFFFFF) == 0xFFFFFF)) {
+                if (fluid == Fluids.WATER && (t.fluidColor & 0xFFFFFF) == 0xFFFFFF) {
                     // 原版水靠群系着色，无状态接口常返回白色或未知，用默认水色
                     t.fluidColor = 0xFF3F76E4;
                 }
@@ -199,7 +199,7 @@ public final class RegistryScanner {
                             vt.nameEn = t.nameEn + " (" + en + ")";
                         }
                     }
-                    if (v.length > 1 && v[1] instanceof Integer tint) {
+                    if (v.length > 1 && v[1] instanceof Integer tint && tint != -1) {
                         vt.fluidTint = tint;
                         // 变体自带颜色：图标与 color 字段都用它
                         vt.fluidColor = tint;
@@ -219,23 +219,20 @@ public final class RegistryScanner {
         return id + "|" + t.stillTexture + "|" + t.flowingTexture + "|" + t.fluidColor;
     }
 
-    /** 从变体标识里取出药水 id，转成原版的药水名翻译键；不是药水变体时返回 null。 */
+    /** 从变体 SNBT 里取药水 id 并转成本地化键；非药水变体返回 null。 */
     private static String potionNameKey(String variant) {
         if (variant == null || variant.isBlank()) {
             return null;
         }
+        // 1.20.x 的 NBT 键是大写 Potion，统一忽略大小写
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("potion[\\\"']?\\s*[:=]\\s*[\\\"']?([a-z0-9_.-]+:[a-z0-9_./-]+)")
+                .compile("potion[\\\"']?\\s*[:=]\\s*[\\\"']?([a-z0-9_.-]+:[a-z0-9_./-]+)",
+                        java.util.regex.Pattern.CASE_INSENSITIVE)
                 .matcher(variant);
-        String full;
-        if (m.find()) {
-            full = m.group(1);
-        } else if (variant.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) {
-            // 旧版本没有数据组件，变体标识直接就是药水注册名
-            full = variant;
-        } else {
+        if (!m.find()) {
             return null;
         }
+        String full = m.group(1);
         String path = full.contains(":") ? full.substring(full.indexOf(':') + 1) : full;
         if (path.startsWith("long_")) {
             path = path.substring(5);
@@ -406,18 +403,13 @@ public final class RegistryScanner {
         return value.replaceAll("§.", "").trim();
     }
 
-    /** 翻译缺失时 Component 会原样返回键名，带 {@code %s} 的残留模板同样视为无效。 */
+    /** 翻译缺失时 Component 会原样返回键名，这类值视为无效。 */
     private static boolean unresolved(String value, String key) {
         return value == null || value.isBlank() || value.equals(key)
-                || value.contains("%s")
                 || value.startsWith("item.") || value.startsWith("block.")
                 || value.startsWith("entity.") || value.startsWith("effect.");
     }
 
-    /**
-     * 1.19.2 没有按语言代码加载整张语言表的公开接口，
-     * 这里直接从资源包读取各命名空间的 lang 文件合并成表，再包成 Language 供临时注入。
-     */
     /** 数据包物品没有可查的翻译键：把同一个显示名分别按 zh_cn / en_us 解析一次。 */
     public static String[] localizedDisplayName(Supplier<Component> name) {
         LanguagePair lang = loadLanguages();
@@ -443,7 +435,11 @@ public final class RegistryScanner {
     private static LanguagePair cachedLanguages;
     private static long cachedLanguagesAt;
 
-    private static LanguagePair loadLanguages() {
+    /**
+     * 语言表只读一次并缓存：物品/方块/实体/效果/群系统统复用，避免每次扫描都重新解析两份 lang json。
+     * 导出运行期间语言文件不会变化，缓存失效时间取 5 分钟。
+     */
+    private static synchronized LanguagePair loadLanguages() {
         long now = System.currentTimeMillis();
         if (cachedLanguages != null && now - cachedLanguagesAt < 60_000L) {
             return cachedLanguages;
@@ -483,85 +479,70 @@ public final class RegistryScanner {
     }
 
     private static String creativeTab(Item item, Minecraft mc) {
-        if (creativeTabs == null) {
-            creativeTabs = new HashMap<>();
-            creativeVariants = new HashMap<>();
-            for (CreativeModeTab tab : CreativeModeTab.TABS) {
-                // 搜索页包含所有物品，会把真实分类覆盖掉
-                if (tab == null || tab == CreativeModeTab.TAB_SEARCH) {
-                    continue;
-                }
-                String name;
-                try {
-                    name = tab.getDisplayName().getString();
-                } catch (Throwable e) {
-                    name = "未知";
-                }
-                NonNullList<ItemStack> items = NonNullList.create();
-                try {
-                    tab.fillItemList(items);
-                } catch (Throwable e) {
-                    ExporterLog.LOG.warn("读取标签页 {} 失败: {}", name, e.toString());
-                    continue;
-                }
-                for (ItemStack stack : items) {
-                        if (stack == null || stack.isEmpty()) {
-                            continue;
-                        }
-                        creativeTabs.putIfAbsent(stack.getItem(), name);
-                        creativeVariants.computeIfAbsent(stack.getItem(), k -> new ArrayList<>()).add(stack.copy());
-                    }
-            }
-        }
+        ensureCreativeCache(mc);
         return creativeTabs.getOrDefault(item, "未知");
     }
 
-    /** 物品本体 + 该物品在创造物品栏里实际出现的 NBT 变体。 */
-    private static List<Variant> itemVariants(Item item) {
+    private static void ensureCreativeCache(Minecraft mc) {
+        if (creativeTabs != null && creativeLevel.get() == mc.level) {
+            return;
+        }
+        creativeLevel = new java.lang.ref.WeakReference<>(mc.level);
+        creativeTabs = new HashMap<>();
+        creativeVariants = new HashMap<>();
+        for (CreativeModeTab tab : CreativeModeTab.TABS) {
+            // 搜索页包含所有物品，会把真实分类覆盖掉
+            if (tab == null || tab == CreativeModeTab.TAB_SEARCH) {
+                continue;
+            }
+            String name;
+            try {
+                name = tab.getDisplayName().getString();
+            } catch (Throwable e) {
+                name = "未知";
+            }
+            net.minecraft.core.NonNullList<ItemStack> items = net.minecraft.core.NonNullList.create();
+            try {
+                tab.fillItemList(items);
+            } catch (Throwable e) {
+                ExporterLog.LOG.warn("读取标签页 {} 失败: {}", name, e.toString());
+                continue;
+            }
+            for (ItemStack stack : items) {
+                if (stack == null || stack.isEmpty()) {
+                    continue;
+                }
+                creativeTabs.putIfAbsent(stack.getItem(), name);
+                creativeVariants.computeIfAbsent(stack.getItem(), k -> new ArrayList<>())
+                        .add(stack.copy());
+            }
+        }
+    }
+
+    /** 物品本体 + 该物品在创造物品栏里实际出现的NBT 变体。 */
+    private static List<Variant> itemVariants(Item item, Minecraft mc) {
+        ensureCreativeCache(mc);
         List<Variant> out = new ArrayList<>();
         out.add(new Variant(new ItemStack(item), ""));
-        List<ItemStack> candidates = creativeVariants == null ? null : creativeVariants.get(item);
+        List<ItemStack> candidates = creativeVariants.get(item);
         if (candidates == null || candidates.isEmpty()) {
             return out;
         }
-        Set<String> seen = new HashSet<>();
+        Set<ItemIdentity> seen = new HashSet<>();
+        seen.add(new ItemIdentity(out.get(0).stack()));
         Set<String> labels = new HashSet<>();
-        int ordinal = 0;
         for (ItemStack creative : candidates) {
-            if (creative == null || creative.isEmpty()) {
+            if (creative == null || creative.isEmpty() || !seen.add(new ItemIdentity(creative))) {
                 continue;
             }
-            CompoundTag cleaned = cleanTag(creative.getTag());
-            if (cleaned == null) {
-                continue;
-            }
-            if (!seen.add(cleaned.toString())) {
-                continue;
-            }
-            ItemStack stack = new ItemStack(item);
-            stack.setTag(cleaned.copy());
-            ordinal++;
-            String label = uniqueLabel(labelOf(cleaned, ordinal), labels);
-            out.add(new Variant(stack, label));
+            // 标签只用于文件名，完整 NBT 参与判等。
+            String label = uniqueLabel(labelOf(creative.hasTag() ? creative.getTag() : new CompoundTag(), out.size()), labels);
+            out.add(new Variant(singleCopy(creative), label));
             if (out.size() >= MAX_VARIANTS) {
                 break;
             }
         }
         return out;
-    }
-
-    /** 去掉耐久/附魔/名称等非身份 NBT，避免创造页里的多余 NBT 被带出去。 */
-    private static CompoundTag cleanTag(CompoundTag tag) {
-        if (tag == null) {
-            return null;
-        }
-        CompoundTag copy = tag.copy();
-        for (String key : IGNORED_NBT) {
-            if (copy.contains(key)) {
-                copy.remove(key);
-            }
-        }
-        return copy.isEmpty() ? null : copy;
     }
 
     private static String labelOf(CompoundTag tag, int ordinal) {
@@ -670,5 +651,11 @@ public final class RegistryScanner {
         public FormattedCharSequence getVisualOrder(FormattedText text) {
             return FormattedCharSequence.forward(text.getString(), Style.EMPTY);
         }
+    }
+
+    private static ItemStack singleCopy(ItemStack stack) {
+        ItemStack copy = stack.copy();
+        copy.setCount(1);
+        return copy;
     }
 }

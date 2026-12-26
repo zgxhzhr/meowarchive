@@ -19,7 +19,7 @@ public final class FluidIconRenderer {
 
     /** 平面图标：静止贴图优先，缺失/全透明时退回对应桶物品。 */
     public static BufferedImage renderFlat(Target target, int size) {
-        BufferedImage still = loadTexture(target.stillTexture, target.fluidColor, size);
+        BufferedImage still = loadTexture(target.stillTexture, target.effectiveFluidColor(), size);
         if (still != null && !ImageUtil.blank(still)) {
             target.fluidStillIconSource = "texture";
             return still;
@@ -45,15 +45,14 @@ public final class FluidIconRenderer {
         if (texture == null) {
             return null;
         }
-        Minecraft mc = Minecraft.getInstance();
         try {
             BufferedImage source = null;
             for (ResourceLocation candidate : candidates(texture)) {
-                Resource resource = mc.getResourceManager().getResource(candidate);
+                Resource resource = open(candidate);
                 if (resource == null) {
                     continue;
                 }
-                try (InputStream in = resource.getInputStream()) {
+                try (Resource opened = resource; InputStream in = opened.getInputStream()) {
                     source = ImageIO.read(in);
                 }
                 if (source != null) {
@@ -63,8 +62,17 @@ public final class FluidIconRenderer {
             if (source == null) {
                 return null;
             }
-            BufferedImage scaled = ImageUtil.fit(firstFrame(source), size);
+            BufferedImage scaled = size > 0 ? ImageUtil.fit(firstFrame(source), size) : firstFrame(source);
             return tint == -1 ? scaled : applyTint(scaled, tint);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 1.16.5 的 ResourceManager#getResource 直接抛 IOException，缺失时也走异常。 */
+    private static Resource open(ResourceLocation location) {
+        try {
+            return Minecraft.getInstance().getResourceManager().getResource(location);
         } catch (Throwable t) {
             return null;
         }

@@ -4,12 +4,11 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterVersion;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.world.item.BlockItem;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,90 +26,63 @@ public final class ArchiveWriter {
     private ArchiveWriter() {
     }
 
-    public static void write(Path root, List<Target> targets, boolean includeIcons, String neutralAs) throws IOException {
-        Map<String, List<Target>> items = new LinkedHashMap<>();
-        Map<String, List<Target>> entities = new LinkedHashMap<>();
-        Map<String, List<Target>> effects = new LinkedHashMap<>();
-        Map<String, List<Target>> fluids = new LinkedHashMap<>();
-        for (Target target : targets) {
-            switch (target.kind) {
-                case ITEM -> items.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
-                case ENTITY -> entities.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
-                case EFFECT -> effects.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
-                case FLUID -> fluids.computeIfAbsent(target.namespace(), k -> new ArrayList<>()).add(target);
-            }
+    private record Archive(String namespace, Target.Kind kind) {
+        Path file(Path root) {
+            return root.resolve(namespace).resolve(namespace + "_" + kind.key + ".json");
         }
-        for (var entry : items.entrySet()) {
-            List<JsonObject> lines = new ArrayList<>();
-            entry.getValue().stream()
-                    .sorted(Comparator.comparing(t -> t.id.toString()))
-                    .forEach(t -> lines.add(itemJson(t, includeIcons)));
-            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_items.json"), lines);
-        }
-        for (var entry : entities.entrySet()) {
-            List<JsonObject> lines = new ArrayList<>();
-            entry.getValue().stream()
-                    .sorted(Comparator.comparing(t -> t.id.toString()))
-                    .forEach(t -> lines.add(entityJson(t, includeIcons)));
-            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_entities.json"), lines);
-        }
-        for (var entry : effects.entrySet()) {
-            List<JsonObject> entries = new ArrayList<>();
-            entry.getValue().stream()
-                    .sorted(Comparator.comparing(t -> t.id.toString()))
-                    .forEach(t -> entries.add(effectJson(t, includeIcons, neutralAs)));
-            writeJsonArray(root.resolve(entry.getKey()).resolve(entry.getKey() + "_effects.json"), entries);
-        }
-        for (var entry : fluids.entrySet()) {
-            List<JsonObject> lines = new ArrayList<>();
-            entry.getValue().stream()
-                    .sorted(Comparator.comparing(t -> t.id.toString()))
-                    .forEach(t -> lines.add(fluidJson(t, includeIcons)));
-            writeJsonl(root.resolve(entry.getKey()).resolve(entry.getKey() + "_fluids.json"), lines);
-        }
-        // 合并文件：物品 → 实体 → 效果依次排列，每条补 kind 字段
-//         // 合并文件默认不产出，需要时在配置里把 writeAllJson 设为 true
-//         if (!ExporterConfig.get().writeAllJson) {
-//             return;
-//         }
-//         var namespaces = new java.util.TreeSet<String>();
-//         namespaces.addAll(items.keySet());
-//         namespaces.addAll(entities.keySet());
-//         namespaces.addAll(effects.keySet());
-//         for (String ns : namespaces) {
-//             List<JsonObject> lines = new ArrayList<>();
-//             for (Map<String, List<Target>> group : List.of(items, entities, effects)) {
-//                 group.getOrDefault(ns, List.of()).stream()
-//                         .sorted(Comparator.comparing(t -> t.id.toString()))
-//                         .forEach(t -> lines.add(mergedJson(t, includeIcons, neutralAs)));
-//             }
-//             writeJsonl(root.resolve(ns).resolve(ns + "_all.json"), lines);
-//         }
     }
 
-    private static JsonObject mergedJson(Target t, boolean includeIcons, String neutralAs) {
-        JsonObject o = switch (t.kind) {
+    public static void write(Path root, List<Target> targets, boolean includeIcons, String neutralAs) throws IOException {
+        Map<Archive, List<Target>> archives = new LinkedHashMap<>();
+        for (Target target : targets) {
+            Archive key = new Archive(target.namespace(), target.kind);
+            archives.computeIfAbsent(key, ignored -> new ArrayList<>()).add(target);
+        }
+        for (var entry : archives.entrySet()) {
+            Archive archive = entry.getKey();
+            List<Target> sorted = entry.getValue();
+            sorted.sort(Comparator.comparing(t -> t.id.toString()));
+            // 同时只持有一条记录的 Base64。效果沿用缩进数组，另外三类沿用逐行 JSON。
+            ExportFiles.writeText(archive.file(root), writer -> {
+                if (archive.kind() == Target.Kind.EFFECT) {
+                    var array = GSON.newJsonWriter(writer);
+                    array.setIndent("  ");
+                    array.beginArray();
+                    for (Target t : sorted) {
+                        GSON.toJson(ExporterVersion.stamp(entryJson(t, includeIcons, neutralAs)), array);
+                    }
+                    array.endArray();
+                } else {
+                    for (Target t : sorted) {
+                        GSON.toJson(ExporterVersion.stamp(entryJson(t, includeIcons, neutralAs)), writer);
+                        writer.write('\n');
+                    }
+                }
+            });
+        }
+    }
+
+    static JsonObject entryJson(Target t, boolean includeIcons, String neutralAs) {
+        return switch (t.kind) {
             case ITEM -> itemJson(t, includeIcons);
             case ENTITY -> entityJson(t, includeIcons);
             case EFFECT -> effectJson(t, includeIcons, neutralAs);
             case FLUID -> fluidJson(t, includeIcons);
         };
-        o.addProperty("kind", t.kind.name().toLowerCase(java.util.Locale.ROOT));
-        return o;
     }
 
     private static JsonObject itemJson(Target t, boolean includeIcons) {
         JsonObject o = new JsonObject();
         o.addProperty("name", displayName(t));
         o.addProperty("englishName", t.nameEn);
-        o.addProperty("registerName", DatapackItemExport.giveName(t.stack));
+        o.addProperty("registerName", PreviewWriter.giveName(t.stack));
         o.addProperty("type", t.stack.getItem() instanceof BlockItem ? "Block" : "Item");
         o.addProperty("maxStacksSize", t.stack.getMaxStackSize());
         o.addProperty("maxDurability", t.stack.getMaxDamage());
         o.addProperty("CreativeTabName", t.creativeTab);
         o.addProperty("OredictList", t.tags);
-        o.addProperty("smallIcon", itemIcon(t, 32, includeIcons));
-        o.addProperty("largeIcon", itemIcon(t, 128, includeIcons));
+        o.addProperty("smallIcon", icon(t, 32, includeIcons));
+        o.addProperty("largeIcon", icon(t, 128, includeIcons));
         return o;
     }
 
@@ -168,7 +140,7 @@ public final class ArchiveWriter {
         o.addProperty("Englishname", t.nameEn);
         o.addProperty("mod", t.namespace());
         o.addProperty("registerName", t.id.toString());
-        o.addProperty("color", t.fluidTint >= 0 ? t.fluidTint : t.fluidColor);
+        o.addProperty("color", t.effectiveFluidColor());
         if (t.fluidVariant != null && !t.fluidVariant.isBlank()) {
             o.addProperty("variant", t.fluidVariant);
         }
@@ -176,8 +148,8 @@ public final class ArchiveWriter {
                 ? "" : net.minecraft.core.Registry.ITEM.getKey(t.bucket.getItem()).toString());
         o.addProperty("stillTexture", t.stillTexture == null ? "" : t.stillTexture.toString());
         o.addProperty("flowingTexture", t.flowingTexture == null ? "" : t.flowingTexture.toString());
-        o.addProperty("Icon", fluidIcon(t, 128, includeIcons));
-        o.addProperty("IconSmall", fluidIcon(t, 32, includeIcons));
+        o.addProperty("Icon", icon(t, 128, includeIcons));
+        o.addProperty("IconSmall", icon(t, 32, includeIcons));
         o.addProperty("iconSource", t.icons.isEmpty() && t.animatedGifs.isEmpty() ? "" : t.fluidIconSource);
         o.addProperty("iconMode", "nearest");
         return o;
@@ -188,8 +160,8 @@ public final class ArchiveWriter {
         return t.nameZh.isEmpty() ? t.nameEn : t.nameZh;
     }
 
-    /** 物品图标：动画物品优先输出 GIF 裸 base64，其余维持 PNG。 */
-    private static String itemIcon(Target t, int size, boolean includeIcons) {
+    /** 物品和流体优先使用动图，其余使用 PNG。 */
+    private static String icon(Target t, int size, boolean includeIcons) {
         if (!includeIcons) {
             return "";
         }
@@ -207,50 +179,5 @@ public final class ArchiveWriter {
         }
         var image = t.icons.get(size);
         return image == null ? "" : ImageUtil.base64(image);
-    }
-
-    /** 流体主图标：动画流体的 GIF 优先，其余维持 PNG。 */
-    private static String fluidIcon(Target t, int size, boolean includeIcons) {
-        return itemIcon(t, size, includeIcons);
-    }
-
-    private static String stillBase64(Target t, int size, boolean includeIcons) {
-        if (!includeIcons) {
-            return "";
-        }
-        byte[] gif = t.stillAnimatedGifs.get(size);
-        if (gif != null) {
-            return ImageUtil.base64Animated(gif);
-        }
-        var image = t.stillIcons.get(size);
-        return image == null ? "" : ImageUtil.base64(image);
-    }
-
-    /** 流体小图标：动画静止贴图优先输出 GIF，其次平面 PNG，最后退回主图标。 */
-    private static String stillSmallIcon(Target t, int size, boolean includeIcons) {
-        String still = stillBase64(t, size, includeIcons);
-        return still.isEmpty() ? fluidIcon(t, size, includeIcons) : still;
-    }
-
-    private static void writeJsonl(Path file, List<JsonObject> lines) throws IOException {
-        Files.createDirectories(file.getParent());
-        StringBuilder sb = new StringBuilder();
-        for (JsonObject line : lines) {
-            io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(line);
-            sb.append(GSON.toJson(line)).append('\n');
-        }
-        Files.writeString(file, sb.toString(), StandardCharsets.UTF_8);
-    }
-
-    /** 写成缩进良好的 JSON 数组，效果列表整份读取更方便。 */
-    private static void writeJsonArray(Path file, List<JsonObject> entries) throws IOException {
-        Files.createDirectories(file.getParent());
-        JsonArray array = new JsonArray();
-        for (JsonObject entry : entries) {
-            array.add(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.stamp(entry));
-        }
-        Files.writeString(file,
-                new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(array),
-                StandardCharsets.UTF_8);
     }
 }

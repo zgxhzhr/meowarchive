@@ -268,7 +268,7 @@ public final class DatapackItemExport {
      * 这里只处理能直接还原成 ItemStack 的部分：基底物品 + {@code set_nbt}。
      */
     private static void collectLootTables(Map<String, Integer> counts,
-            Map<String, Map<String, ItemStack>> byGive, Set<String> packFiles) {
+            Map<String, Map<ItemIdentity, ItemStack>> byGive, Set<String> packFiles) {
         try {
             IResourceManager manager = dataResourceManager();
             if (manager == null) {
@@ -305,7 +305,7 @@ public final class DatapackItemExport {
     }
 
     private static void walkPool(JsonElement pool, String namespace,
-            Map<String, Map<String, ItemStack>> byGive) {
+            Map<String, Map<ItemIdentity, ItemStack>> byGive) {
         if (pool == null || !pool.isJsonObject()) {
             return;
         }
@@ -325,7 +325,7 @@ public final class DatapackItemExport {
      * 以及 children/alternatives 组合。
      */
     private static void walkEntry(JsonElement element, String namespace,
-            Map<String, Map<String, ItemStack>> byGive, int depth) {
+            Map<String, Map<ItemIdentity, ItemStack>> byGive, int depth) {
         if (element == null || !element.isJsonObject() || depth > 8) {
             return;
         }
@@ -415,36 +415,27 @@ public final class DatapackItemExport {
         return stack;
     }
 
-    /**
-     * 物品身份键：同一件物品可能被多个来源定义，NBT 文本会因为 Lore 写法、
-     * 是否附带 Damage/Enchantments 而不同，但游戏里是同一个东西。
-     * 这里用「物品 id + CustomModelData（若有）」作为身份，去掉可变字段的干扰。
-     */
-    private static String identityKey(ItemStack stack) {
-        ResourceLocation key = stack.getItem().getRegistryName();
-        String id = key == null ? "" : key.toString();
+    /** 去掉与默认物品等价的空标记后按游戏自身的物品与 NBT 判等。 */
+    private static ItemIdentity identity(ItemStack stack) {
         NBTTagCompound tag = cleanTag(stack.getTag());
-        if (tag == null) {
-            return id + "{}";
+        if (tag == stack.getTag()) {
+            return new ItemIdentity(stack);
         }
-        String cmd = tag.hasKey("CustomModelData") ? tag.getTag("CustomModelData").toString() : "";
-        if (!cmd.isEmpty()) {
-            // 药水等还要带上 Potion，否则同 CMD 的不同药水会被合并
-            String potion = tag.hasKey("Potion") ? tag.getString("Potion") : "";
-            return id + "#cmd:" + cmd + (potion.isEmpty() ? "" : "#p:" + potion);
-        }
-        return id + "{" + tag + "}";
+        ItemStack normalized = stack.copy();
+        normalized.setCount(1);
+        normalized.setTag(tag);
+        return new ItemIdentity(normalized);
     }
 
-    /** 按身份键去重：重复时保留 NBT 更完整的那份（字符串更长）。 */
-    private static void putDedup(Map<String, Map<String, ItemStack>> byGive, String namespace,
+    /** 按身份去重：重复时保留 NBT 更完整的那份（字符串更长）。 */
+    private static void putDedup(Map<String, Map<ItemIdentity, ItemStack>> byGive, String namespace,
             ItemStack stack) {
-        Map<String, ItemStack> bucket = byGive.get(namespace);
+        Map<ItemIdentity, ItemStack> bucket = byGive.get(namespace);
         if (bucket == null) {
             bucket = new LinkedHashMap<>();
             byGive.put(namespace, bucket);
         }
-        String key = identityKey(stack);
+        ItemIdentity key = identity(stack);
         ItemStack old = bucket.get(key);
         if (old == null) {
             bucket.put(key, stack);
@@ -479,7 +470,7 @@ public final class DatapackItemExport {
 
     /** 从 {@code data/<ns>/functions/**} 的 {@code /give}、{@code /item replace} 里提取物品。 */
     private static void collectFunctions(Map<String, Integer> counts,
-            Map<String, Map<String, ItemStack>> byGive, Set<String> packFiles) {
+            Map<String, Map<ItemIdentity, ItemStack>> byGive, Set<String> packFiles) {
         try {
             IResourceManager manager = dataResourceManager();
             if (manager == null) {
@@ -517,7 +508,7 @@ public final class DatapackItemExport {
 
     /** 识别 give &lt;target&gt; &lt;item&gt;{nbt}、item replace ... with &lt;item&gt;{nbt} 与 summon 里的 Item 子标签。 */
     private static void scanCommand(String line, String namespace,
-            Map<String, Map<String, ItemStack>> byGive) {
+            Map<String, Map<ItemIdentity, ItemStack>> byGive) {
         if (line == null) {
             return;
         }
@@ -616,14 +607,23 @@ public final class DatapackItemExport {
      */
     private static Snapshot cachedSnapshot;
     private static long cachedSnapshotAt;
+    private static java.lang.ref.WeakReference<RecipeManager> cachedManager;
 
     /** 界面反复打开时复用快照，避免每次都重新遍历全部配方 / 战利品表 / 函数。 */
     public static synchronized Snapshot snapshot() {
         long now = System.currentTimeMillis();
-        if (cachedSnapshot != null && now - cachedSnapshotAt < 8_000L) {
+        RecipeManager manager = recipeManager();
+        if (manager == null) {
+            return new Snapshot(Collections.<String>emptyList(),
+                    Collections.<String, Integer>emptyMap(),
+                    Collections.<String, List<ItemStack>>emptyMap());
+        }
+        if (cachedSnapshot != null && cachedManager != null && cachedManager.get() == manager
+                && now - cachedSnapshotAt < 8_000L) {
             return cachedSnapshot;
         }
         Snapshot built = buildSnapshot();
+        cachedManager = new java.lang.ref.WeakReference<>(manager);
         cachedSnapshot = built;
         cachedSnapshotAt = now;
         return built;
@@ -631,7 +631,7 @@ public final class DatapackItemExport {
 
     private static Snapshot buildSnapshot() {
         Map<String, Integer> counts = new LinkedHashMap<>();
-        Map<String, Map<String, ItemStack>> byGive = new LinkedHashMap<>();
+        Map<String, Map<ItemIdentity, ItemStack>> byGive = new LinkedHashMap<>();
         Set<String> packFiles = externalPackFiles();
         RecipeManager manager = recipeManager();
         if (manager != null) {
@@ -672,15 +672,7 @@ public final class DatapackItemExport {
                     }
                     Integer seen = counts.get(namespace);
                     counts.put(namespace, seen == null ? 1 : seen + 1);
-                    Map<String, ItemStack> bucket = byGive.get(namespace);
-                    if (bucket == null) {
-                        bucket = new LinkedHashMap<>();
-                        byGive.put(namespace, bucket);
-                    }
-                    String give = giveName(result);
-                    if (!bucket.containsKey(give)) {
-                        bucket.put(give, result.copy());
-                    }
+                    putDedup(byGive, namespace, result);
                 }
             }
         }
@@ -697,7 +689,7 @@ public final class DatapackItemExport {
         List<String> ordered = new ArrayList<>(counts.keySet());
         ordered.sort((a, b) -> Integer.compare(counts.get(b), counts.get(a)));
         Map<String, List<ItemStack>> items = new LinkedHashMap<>();
-        for (Map.Entry<String, Map<String, ItemStack>> entry : byGive.entrySet()) {
+        for (Map.Entry<String, Map<ItemIdentity, ItemStack>> entry : byGive.entrySet()) {
             items.put(entry.getKey(), new ArrayList<>(entry.getValue().values()));
         }
         ExporterLog.LOG.info("DPEXPORT|namespaces={}|{}", ordered.size(), counts);

@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportRequest;
+import io.github.zgxhzhr.meowarchive.exporter.core.ItemIdentity;
 import io.github.zgxhzhr.meowarchive.exporter.core.Target;
 import io.github.zgxhzhr.meowarchive.exporter.render.FluidIconRenderer;
 import net.minecraft.block.Block;
@@ -51,12 +52,9 @@ import net.minecraft.nbt.NBTTagCompound;
 import java.util.HashSet;
 public final class RegistryScanner {
     private static final int MAX_VARIANTS = 256;
-    /** 只改状态/展示、不影响物品身份或外观的 NBT，生成变体时忽略并从变体栈里剔除。 */
-    private static final Set<String> IGNORED_NBT = new HashSet<>(java.util.Arrays.asList(
-            "Damage", "RepairCost", "Enchantments", "StoredEnchantments", "AttributeModifiers",
-            "display", "Unbreakable", "HideFlags", "ForgeCaps"));
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
+    private static java.lang.ref.WeakReference<net.minecraft.world.World> creativeWorld;
     /** 创造栏名的解析依赖扫描时构建的语言表，避免依赖客户端 I18n（部分环境读不到模组语言）。 */
     private static LanguagePair scanLang;
     private static LanguagePair cachedLanguages;
@@ -654,9 +652,12 @@ public final class RegistryScanner {
     }
 
     private static void ensureCreativeCache() {
-        if (creativeTabs != null) {
+        Minecraft client = Minecraft.getInstance();
+        net.minecraft.world.World world = client == null ? null : client.world;
+        if (creativeTabs != null && creativeWorld != null && creativeWorld.get() == world) {
             return;
         }
+        creativeWorld = new java.lang.ref.WeakReference<>(world);
         creativeTabs = new HashMap<>();
         creativeVariants = new HashMap<>();
         for (ItemGroup tab : ItemGroup.GROUPS) {
@@ -723,24 +724,20 @@ public final class RegistryScanner {
         if (candidates == null || candidates.isEmpty()) {
             return out;
         }
-        Set<String> seen = new HashSet<>();
+        Set<ItemIdentity> seen = new HashSet<>();
+        seen.add(new ItemIdentity(out.get(0).stack()));
         Set<String> labels = new HashSet<>();
         int ordinal = 0;
         for (ItemStack creative : candidates) {
             if (creative == null || creative.isEmpty()) {
                 continue;
             }
-            NBTTagCompound cleaned = cleanTag(creative.getTag());
-            if (cleaned == null) {
+            ItemStack stack = creative.copy();
+            if (!seen.add(new ItemIdentity(stack))) {
                 continue;
             }
-            if (!seen.add(cleaned.toString())) {
-                continue;
-            }
-            ItemStack stack = new ItemStack(item);
-            stack.setTag(cleaned.copy());
             ordinal++;
-            String label = uniqueLabel(labelOf(cleaned, ordinal), labels);
+            String label = uniqueLabel(labelOf(stack.getTag(), ordinal), labels);
             out.add(new Variant(stack, label));
             if (out.size() >= MAX_VARIANTS) {
                 break;
@@ -749,21 +746,10 @@ public final class RegistryScanner {
         return out;
     }
 
-    /** 去掉耐久/附魔/名称等非身份 NBT，避免创造页里的多余 NBT 被带出去。 */
-    private static NBTTagCompound cleanTag(NBTTagCompound tag) {
-        if (tag == null) {
-            return null;
-        }
-        NBTTagCompound copy = tag.copy();
-        for (String key : IGNORED_NBT) {
-            if (copy.hasKey(key)) {
-                copy.removeTag(key);
-            }
-        }
-        return copy.isEmpty() ? null : copy;
-    }
-
     private static String labelOf(NBTTagCompound tag, int ordinal) {
+        if (tag == null) {
+            return "v" + ordinal;
+        }
         if (tag.hasKey("Potion")) {
             return pathOf(tag.getString("Potion"));
         }

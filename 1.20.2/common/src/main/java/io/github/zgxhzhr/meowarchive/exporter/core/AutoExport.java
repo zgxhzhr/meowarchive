@@ -68,7 +68,8 @@ public final class AutoExport {
     /** 三类任务按顺序摊平后的队列，元素为 {类型, 命名空间}。 */
     private static final List<String[]> structureTasks = new ArrayList<>();
     private static int structureIndex;
-    private static boolean structureFailed;
+    private static boolean awaitingStructure;
+    private static String structureError = "";
     private static String expectedLoader = "";
     private static int minMemoryMb = 1024;
     private static boolean preflightOk = true;
@@ -165,13 +166,16 @@ public final class AutoExport {
             }
             request.entityRenderMode = EntityRenderMode.byId(ExporterConfig.get().entityRenderMode);
             request.itemRenderMode = ItemRenderMode.byId(ExporterConfig.get().itemRenderMode);
-            String error;
             if (!datapack.isBlank()) {
-                // 数据包导出：按命名空间从配方里提取"物品 + NBT"虚拟物品
-                error = DatapackItemExport.start(datapack);
-            } else {
-                error = ExportService.get().start(request);
+                // 显式 datapack 仍表示只导数据包，沿用 job 指定的尺寸和渲染方式。
+                request.namespaces.clear();
+                request.kinds.clear();
+                request.kinds.add(Target.Kind.ITEM);
+                request.datapackNamespaces.add(datapack);
+            } else if (request.kinds.contains(Target.Kind.ITEM)) {
+                request.datapackNamespaces.add(namespace);
             }
+            String error = ExportService.get().start(request);
             if (error != null) {
                 ExporterLog.LOG.error("自动导出启动失败: {}", error);
                 JsonObject detail = new JsonObject();
@@ -180,7 +184,7 @@ public final class AutoExport {
                 markFinished(EXIT_EXPORT_FAILED);
             } else {
                 JsonObject detail = new JsonObject();
-                detail.addProperty("namespace", namespace);
+                detail.addProperty("namespace", datapack.isBlank() ? namespace : datapack);
                 JsonArray kinds = new JsonArray();
                 for (Target.Kind kind : request.kinds) {
                     kinds.add(kind.name().toLowerCase(Locale.ROOT));
@@ -198,7 +202,16 @@ public final class AutoExport {
         if (!finished && !ExportService.get().isRunning()
                 && !io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
                         .isRunning()) {
-            if (structureIndex < structureTasks.size()) {
+            if (awaitingStructure) {
+                awaitingStructure = false;
+                if (io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().lastFailed()) {
+                    structureError = io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().lastResult();
+                    ExporterLog.LOG.error("自动导出失败：{}", structureError);
+                }
+            }
+            if (ExportService.get().cancelled()) {
+                finish(EXIT_EXPORT_FAILED);
+            } else if (structureIndex < structureTasks.size()) {
                 // 图标导出跑完接着导结构/群系/维度，一个命名空间一个任务
                 String[] task = structureTasks.get(structureIndex++);
                 String ns = task[1];
@@ -217,9 +230,10 @@ public final class AutoExport {
                 String error = io.github.zgxhzhr.meowarchive.exporter.structure
                         .StructureExportService.get().start(job, ns);
                 if (error != null) {
-                    structureFailed = true;
+                    structureError = job.label + "导出启动失败 " + ns + "：" + error;
                     ExporterLog.LOG.error("自动{}导出启动失败 {}: {}", job.label, ns, error);
                 } else {
+                    awaitingStructure = true;
                     JsonObject detail = new JsonObject();
                     detail.addProperty("namespace", ns);
                     detail.addProperty("kind", task[0]);
@@ -227,7 +241,7 @@ public final class AutoExport {
                 }
             } else {
                 boolean iconFailed = !ExportService.get().error().isEmpty();
-                finish(iconFailed || structureFailed ? EXIT_EXPORT_FAILED : EXIT_OK);
+                finish(iconFailed || !structureError.isEmpty() ? EXIT_EXPORT_FAILED : EXIT_OK);
             }
         }
         maybeExit(mc);
@@ -235,6 +249,11 @@ public final class AutoExport {
 
     /** 追加一行 events.jsonl。写失败只记日志，绝不影响导出。 */
     static void event(String name, JsonObject detail) {
+        event(null, name, detail);
+    }
+
+    /** 已启动的批次使用本轮输出目录，避免配置变动后把同一任务的日志分散到不同位置。 */
+    static void event(Path output, String name, JsonObject detail) {
         JsonObject line = new JsonObject();
         line.addProperty("ts", Instant.now().toString());
         line.addProperty("run", RUN_ID);
@@ -246,7 +265,7 @@ public final class AutoExport {
             }
         }
         try {
-            Path dir = ExporterConfig.get().outputPath();
+            Path dir = output != null ? output : ExporterConfig.get().outputPath();
             Files.createDirectories(dir);
             Files.writeString(dir.resolve(EVENTS_FILE), GSON.toJson(line) + System.lineSeparator(),
                     StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
@@ -295,6 +314,9 @@ public final class AutoExport {
                 ExportService.get().cancel();
             } catch (Throwable ignored) {
             }
+            if (awaitingStructure) {
+                io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get().cancel();
+            }
             markFinished(EXIT_TIMEOUT);
         }
         maybeExit(mc);
@@ -308,7 +330,7 @@ public final class AutoExport {
         if (!started) {
             return mc.level == null ? "waiting_world" : "waiting_ready";
         }
-        return ExportService.get().isRunning() ? "exporting" : "finishing";
+        return ExportService.get().isRunning() || awaitingStructure ? "exporting" : "finishing";
     }
 
     /** 收尾后统一决定退出码；只有 exitWhenDone 为真才真正关闭客户端。 */
@@ -387,10 +409,11 @@ public final class AutoExport {
         markFinished(code);
         JsonObject detail = new JsonObject();
         detail.addProperty("state", code == EXIT_OK ? "DONE" : "FAILED");
+        detail.addProperty("cancelled", ExportService.get().cancelled());
         detail.addProperty("failed", ExportService.get().failed());
         detail.addProperty("noVisual", ExportService.get().noVisual());
         detail.addProperty("suspect", ExportService.get().suspect());
-        detail.addProperty("message", ExportService.get().lastResult());
+        detail.addProperty("message", structureError.isEmpty() ? ExportService.get().lastResult() : structureError);
         event("export_done", detail);
     }
 
@@ -540,6 +563,9 @@ public final class AutoExport {
     private static void applyConfig(JsonObject json, boolean jobMode) {
         namespace = json.has("namespace") ? json.get("namespace").getAsString() : "";
         datapack = json.has("datapack") ? json.get("datapack").getAsString() : "";
+        if (namespace.isBlank() && !datapack.isBlank()) {
+            namespace = datapack;
+        }
         autoConfirm = !json.has("autoConfirm") || json.get("autoConfirm").getAsBoolean();
         world = json.has("world") ? json.get("world").getAsString() : "";
         autoTargets = targetsFrom(json);

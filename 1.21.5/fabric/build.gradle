@@ -17,6 +17,8 @@ configurations {
 
 dependencies {
     implementation files('../common/libs/xz-1.10.jar')
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.9.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.9.2'
     minecraft "com.mojang:minecraft:${minecraft_version}"
     mappings loom.layered {
         officialMojangMappings()
@@ -29,6 +31,22 @@ dependencies {
 
 sourceSets.main.java.srcDir rootProject.file('common/src/main/java')
 sourceSets.main.resources.srcDir rootProject.file('common/src/main/resources')
+
+// 公共测试使用 Loom 提供的原版注册表，避免脱离游戏启动时依赖 NeoForge 的 LoadingModList。
+sourceSets.test.java.srcDir rootProject.file('common/src/test/java')
+tasks.named('test') {
+    useJUnitPlatform()
+    workingDir layout.buildDirectory.dir('test-run').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+
+// Loom 会向已有的输出包写入条目，重命名或删除类后旧条目可能仍留在成品中。
+// 只在实际重映射时重建本任务的输出，保留 Gradle 的增量跳过逻辑。
+tasks.named('remapJar') {
+    doFirst {
+        java.nio.file.Files.deleteIfExists(archiveFile.get().asFile.toPath())
+    }
+}
 
 loom {
     mixin {
