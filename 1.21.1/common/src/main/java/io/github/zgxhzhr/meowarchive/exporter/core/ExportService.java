@@ -18,6 +18,7 @@ import io.github.zgxhzhr.meowarchive.exporter.render.ItemIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -50,6 +51,7 @@ public final class ExportService {
     private boolean webpAnimated;
     private String effectNeutral;
     private ExportRequest request;
+    private ClientPacketListener connection;
     private List<Target> targets = List.of();
     private int batchSize;
     private IconNames iconNames;
@@ -99,7 +101,9 @@ public final class ExportService {
                 return "扫描失败：" + t.getMessage();
             }
         }
-        return startBatch(req, batch, ExporterConfig.get());
+        String result = startBatch(req, batch, ExporterConfig.get());
+        if (result == null) connection = mc.getConnection();
+        return result;
     }
 
     /** 输入已完成合并的整批目标，固定本轮输出设置。 */
@@ -156,7 +160,8 @@ public final class ExportService {
 
     /** HUD 被隐藏时也能结束任务并还原捕获环境。 */
     public void tick() {
-        if (running && cancelRequested) {
+        // 维度切换沿用同一连接。断开或换世界后不要把旧任务带入新存档。
+        if (running && (cancelRequested || connection != null && Minecraft.getInstance().getConnection() != connection)) {
             finishCancelled();
         }
     }
@@ -561,6 +566,7 @@ public final class ExportService {
         } finally {
             running = false;
             request = null;
+            connection = null;
             // 保留进度和诊断信息，结束后不再让单例持有整批贴图和动画。
             targets = List.of();
             iconNames = null;
