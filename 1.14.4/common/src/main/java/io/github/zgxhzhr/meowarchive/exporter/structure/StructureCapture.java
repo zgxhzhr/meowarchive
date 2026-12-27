@@ -91,13 +91,7 @@ public final class StructureCapture {
     private static final java.lang.reflect.Field F_NAME = templateField("templateName");
 
     private static java.lang.reflect.Field templateField(String name) {
-        try {
-            java.lang.reflect.Field field = TemplateStructurePiece.class.getDeclaredField(name);
-            field.setAccessible(true);
-            return field;
-        } catch (Throwable t) {
-            return null;
-        }
+        return StructureReflection.findField(TemplateStructurePiece.class, name);
     }
 
     static final int MAX_VOLUME = 32_000_000;

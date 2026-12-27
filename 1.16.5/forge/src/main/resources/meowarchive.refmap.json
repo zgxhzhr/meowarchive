@@ -1,0 +1,38 @@
+{
+  "mappings": {
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/AtlasAccess": {
+      "texturesByName": "field_94252_e:Ljava/util/Map;"
+    },
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/SpriteAccess": {
+      "mainImage": "field_195670_c:[Lnet/minecraft/client/renderer/texture/NativeImage;"
+    },
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/TemplateAccess": {
+      "palettes": "field_204769_a:Ljava/util/List;",
+      "entityInfoList": "field_186271_b:Ljava/util/List;"
+    },
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/TemplatePieceAccess": {
+      "template": "field_186176_a:Lnet/minecraft/world/gen/feature/template/Template;",
+      "templatePosition": "field_186178_c:Lnet/minecraft/util/math/BlockPos;",
+      "placeSettings": "field_186177_b:Lnet/minecraft/world/gen/feature/template/PlacementSettings;"
+    }
+  },
+  "data": {
+    "searge": {
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/AtlasAccess": {
+        "texturesByName": "field_94252_e:Ljava/util/Map;"
+      },
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/SpriteAccess": {
+        "mainImage": "field_195670_c:[Lnet/minecraft/client/renderer/texture/NativeImage;"
+      },
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/TemplateAccess": {
+        "palettes": "field_204769_a:Ljava/util/List;",
+        "entityInfoList": "field_186271_b:Ljava/util/List;"
+      },
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/TemplatePieceAccess": {
+        "template": "field_186176_a:Lnet/minecraft/world/gen/feature/template/Template;",
+        "templatePosition": "field_186178_c:Lnet/minecraft/util/math/BlockPos;",
+        "placeSettings": "field_186177_b:Lnet/minecraft/world/gen/feature/template/PlacementSettings;"
+      }
+    }
+  }
+}

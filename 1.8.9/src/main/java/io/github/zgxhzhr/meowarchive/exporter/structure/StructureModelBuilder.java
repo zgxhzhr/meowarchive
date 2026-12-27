@@ -620,15 +620,18 @@ public final class StructureModelBuilder {
         if (map == null) {
             return null;
         }
-        try {
-            java.lang.reflect.Field field = TextureMap.class.getDeclaredField("mapUploadedSprites");
-            field.setAccessible(true);
-            Object value = field.get(map);
-            if (value instanceof Map) {
-                return (Map<String, TextureAtlasSprite>) value;
+        // 1.8.9 开发环境字段名为 mapUploadedSprites，生产环境重混淆为 SRG 名 field_94252_e。
+        for (String name : new String[]{"mapUploadedSprites", "field_94252_e"}) {
+            try {
+                java.lang.reflect.Field field = TextureMap.class.getDeclaredField(name);
+                field.setAccessible(true);
+                Object value = field.get(map);
+                if (value instanceof Map) {
+                    return (Map<String, TextureAtlasSprite>) value;
+                }
+            } catch (Throwable ignored) {
+                // 尝试下一个候选名；都失败时退回按状态贴图
             }
-        } catch (Throwable ignored) {
-            // 生产环境字段名被混淆，退回按状态贴图
         }
         return null;
     }

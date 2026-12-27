@@ -432,11 +432,16 @@ public final class StructureCapture {
         return null;
     }
 
-    /** 1.7.10 的 NBTTagList 没有公开的 getIntAt，这里反射拿内部列表读整数项。 */
-    private static int intAt(NBTTagList list, int index) {
+    /**
+     * 1.7.10 的 NBTTagList 没有公开的 getIntAt，这里反射拿内部列表读整数项。
+     * 开发环境字段名为 {@code tagList}，生产环境被重混淆为 SRG 名 {@code field_74747_a}。
+     */
+    static int intAt(NBTTagList list, int index) {
         try {
-            java.lang.reflect.Field field = NBTTagList.class.getDeclaredField("tagList");
-            field.setAccessible(true);
+            java.lang.reflect.Field field = tagListField();
+            if (field == null) {
+                return 0;
+            }
             List<?> items = (List<?>) field.get(list);
             Object item = items.get(index);
             if (item instanceof net.minecraft.nbt.NBTTagInt) {
@@ -450,6 +455,33 @@ public final class StructureCapture {
             // 读取失败时当作 0
         }
         return 0;
+    }
+
+    private static volatile java.lang.reflect.Field cachedTagListField;
+
+    private static java.lang.reflect.Field tagListField() {
+        java.lang.reflect.Field field = cachedTagListField;
+        if (field == null) {
+            field = findField(NBTTagList.class, "tagList", "field_74747_a");
+            cachedTagListField = field;
+        }
+        return field;
+    }
+
+    /** 沿类继承链按候选名查找字段（先 MCP 开发名，后 SRG 生产名）。 */
+    static java.lang.reflect.Field findField(Class<?> owner, String... names) {
+        for (Class<?> type = owner; type != null && type != Object.class; type = type.getSuperclass()) {
+            for (String name : names) {
+                try {
+                    java.lang.reflect.Field field = type.getDeclaredField(name);
+                    field.setAccessible(true);
+                    return field;
+                } catch (Throwable ignored) {
+                    // 尝试下一个候选名或父类
+                }
+            }
+        }
+        return null;
     }
 
     /**

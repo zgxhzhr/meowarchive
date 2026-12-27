@@ -335,7 +335,8 @@ public final class StructureModelBuilder {
                             appendQuad(currentQuads, quad, state, blockColors, mc, tintPos, atlas);
                         }
                         if (!StructureSpawners.handles(state)) {
-                            appendBlockEntityGeometry(currentQuads, state, stateTags.get(si), atlas);
+                            // 占位格仍可有独立的烘焙面片，只禁止额外补出实体或粒子方块。
+                            skipRest = !appendBlockEntityGeometry(currentQuads, state, stateTags.get(si), atlas);
                         }
                     }
                     if (!skipRest && !pureFluid) {
@@ -947,18 +948,21 @@ public final class StructureModelBuilder {
 
     /**
      * 录制方块实体渲染器实际画出的几何：位置已经在方块局部 0~1 空间，UV 是各自贴图的 0~1。
-     * 贴图读不到的面片直接丢弃（例如容器里物品用的动态方块图集），不影响其余部分。
+     * @return 仅当方块明确不为该部件创建实体时返回 false，禁止后续补画。
      */
-    private static void appendBlockEntityGeometry(List<Quad> out, BlockState state, CompoundTag tag,
-                                                  StructureAtlas atlas) {
+    private static boolean appendBlockEntityGeometry(List<Quad> out, BlockState state, CompoundTag tag,
+                                                     StructureAtlas atlas) {
         List<BlockEntityModelCapture.Quad> captured;
         try {
-            captured = BlockEntityModelCapture.capture(state, tag);
+            var part = BlockEntityModelCapture.capturePart(state, tag);
+            if (part.isEmpty()) return false;
+            captured = part.get();
         } catch (Throwable t) {
             ExporterLog.LOG.debug("结构方块实体录制失败 {}: {}", state, t.toString());
-            return;
+            return true;
         }
         StructureMesh.appendCaptured(out, captured, atlas, 0, 0, 0, List.of());
+        return true;
     }
 
     /**

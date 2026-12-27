@@ -21,6 +21,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.AbstractChestBlock;
@@ -38,6 +39,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -286,7 +288,7 @@ public final class BlockIconRenderer {
     /** 按方块状态找到对应的方块实体类型并复制一份，再把现场 NBT 灌进去。 */
     static BlockEntity createBlockEntity(BlockState state, CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) {
+        if (mc == null || mc.level == null) {
             return null;
         }
         try {
@@ -294,8 +296,7 @@ public final class BlockIconRenderer {
                 BlockEntity loaded = BlockEntity.loadStatic(BlockPos.ZERO, state, tag.copy(),
                         mc.level.registryAccess());
                 if (loaded != null) {
-                    loaded.setLevel(mc.level);
-                    return loaded;
+                    return prepareBlockEntity(loaded, null);
                 }
             }
         } catch (Throwable t) {
@@ -311,9 +312,21 @@ public final class BlockIconRenderer {
         if (type == null) {
             return null;
         }
-        BlockEntity created = type.create(BlockPos.ZERO, state);
-        if (created != null) {
-            created.setLevel(mc.level);
+        return prepareBlockEntity(type.create(BlockPos.ZERO, state), tag);
+    }
+
+    /** 只初始化新建的预览实例，不能改写世界中的方块实体。 */
+    static BlockEntity prepareBlockEntity(BlockEntity created, CompoundTag tag) {
+        Minecraft mc = Minecraft.getInstance();
+        if (created == null || mc == null || mc.level == null) return null;
+        created.setLevel(mc.level);
+        if (tag != null && !tag.isEmpty()) {
+            try {
+                created.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING,
+                        mc.level.registryAccess(), tag.copy()));
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("方块实体 NBT 读取失败: {}", tag, t);
+            }
         }
         return created;
     }

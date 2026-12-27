@@ -1,0 +1,28 @@
+{
+  "mappings": {
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/SpriteAccess": {
+      "originalImage": "f_243904_:Lcom/mojang/blaze3d/platform/NativeImage;"
+    },
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/TemplateAccess": {
+      "entityInfoList": "f_74483_:Ljava/util/List;",
+      "palettes": "f_74482_:Ljava/util/List;"
+    },
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/AtlasAccess": {
+      "texturesByName": "f_118264_:Ljava/util/Map;"
+    }
+  },
+  "data": {
+    "searge": {
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/SpriteAccess": {
+        "originalImage": "f_243904_:Lcom/mojang/blaze3d/platform/NativeImage;"
+      },
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/TemplateAccess": {
+        "entityInfoList": "f_74483_:Ljava/util/List;",
+        "palettes": "f_74482_:Ljava/util/List;"
+      },
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/AtlasAccess": {
+        "texturesByName": "f_118264_:Ljava/util/Map;"
+      }
+    }
+  }
+}

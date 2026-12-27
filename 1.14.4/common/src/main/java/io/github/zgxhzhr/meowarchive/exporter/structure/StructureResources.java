@@ -12,7 +12,6 @@ import net.minecraft.world.level.levelgen.feature.structures.StructureTemplatePo
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -40,8 +39,6 @@ final class StructureResources {
     /** 原版拼图结构 → 起始池。1.14.4 的起始池写在结构配置里，按结构 ID 反查需要这张表。 */
     private static final Map<ResourceLocation, List<ResourceLocation>> START_POOLS = new LinkedHashMap<>();
     private static volatile boolean poolsLoaded;
-    private static final Map<String, Field> FIELD_CACHE = new HashMap<>();
-
     static {
         START_POOLS.put(new ResourceLocation("minecraft", "pillager_outpost"), Collections.singletonList(
                 new ResourceLocation("minecraft", "pillager_outpost/base_plates")));
@@ -271,27 +268,6 @@ final class StructureResources {
     }
 
     private static Object readField(Object target, String name) {
-        try {
-            Field field = FIELD_CACHE.get(name);
-            if (field == null) {
-                Class<?> type = target.getClass();
-                while (type != null) {
-                    try {
-                        field = type.getDeclaredField(name);
-                        break;
-                    } catch (NoSuchFieldException missing) {
-                        type = type.getSuperclass();
-                    }
-                }
-                if (field == null) {
-                    return null;
-                }
-                field.setAccessible(true);
-                FIELD_CACHE.put(name, field);
-            }
-            return field.get(target);
-        } catch (Throwable failure) {
-            return null;
-        }
+        return StructureReflection.readField(target, name);
     }
 }

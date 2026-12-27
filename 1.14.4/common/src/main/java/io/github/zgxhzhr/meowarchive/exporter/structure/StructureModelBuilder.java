@@ -152,7 +152,8 @@ public final class StructureModelBuilder {
                         // 方块实体渲染器画出来的几何（箱子、头颅、旗帜、告示牌、附魔台的书等）：
                         // 方块模型里没有这些面片，靠现场录制补进来；录制不到时下面再兜底
                         if (!StructureSpawners.handles(state)) {
-                            appendBlockEntityGeometry(quads, state, stateTags.get(si), atlas);
+                            // 明确没有实体的占位格仍保留自己的普通烘焙面片，只禁止补投影/粒子。
+                            skipRest = !appendBlockEntityGeometry(quads, state, stateTags.get(si), atlas);
                         }
                     }
                 } catch (Throwable t) {
@@ -894,17 +895,26 @@ public final class StructureModelBuilder {
     /**
      * 录制方块实体渲染器实际画出的几何：位置已经在方块局部 0~1 空间，UV 是各自贴图的 0~1。
      * 贴图读不到的面片直接丢弃（例如容器里物品用的动态方块图集），不影响其余部分。
+     *
+     * @return 仅当方块明确不为该状态创建方块实体时返回 false，禁止后续补投影或粒子
      */
-    private static void appendBlockEntityGeometry(List<Quad> out, BlockState state, CompoundTag tag,
-                                                  StructureAtlas atlas) {
+    private static boolean appendBlockEntityGeometry(List<Quad> out, BlockState state, CompoundTag tag,
+                                                     StructureAtlas atlas) {
         List<BlockEntityModelCapture.Quad> captured;
         try {
-            captured = BlockEntityModelCapture.capture(state, tag);
+            java.util.Optional<List<BlockEntityModelCapture.Quad>> part =
+                    BlockEntityModelCapture.capturePart(state, tag);
+            if (part != null && !part.isPresent()) {
+                return false;
+            }
+            captured = part == null ? java.util.Collections.<BlockEntityModelCapture.Quad>emptyList()
+                    : part.get();
         } catch (Throwable t) {
             ExporterLog.LOG.debug("结构方块实体录制失败 {}: {}", state, t.toString());
-            return;
+            return true;
         }
         StructureMesh.appendCaptured(out, captured, atlas, 0, 0, 0, java.util.Collections.emptyList());
+        return true;
     }
 
     /** 所有面都读到后才替换残缺模型。一次构建内按资源路径共享贴图。 */

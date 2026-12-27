@@ -53,7 +53,7 @@ public final class BlockIconRenderer {
         }
         // 告示牌在 1.13.2 是 INVISIBLE，模型完全交给方块实体渲染器，
         // 不能在这里直接判空，否则会在创建方块实体之前就返回；空图最终由 draw 返回 null。
-        TileEntity tile = createTileEntity(mc, pos, blockEntityTag);
+        TileEntity tile = createTileEntity(mc, state, pos, blockEntityTag);
         try {
             float pitch = clamp(options.pitch, -90.0F, 90.0F);
             float yaw = options.yaw + frontYaw(state);
@@ -212,27 +212,162 @@ public final class BlockIconRenderer {
         }
     }
 
-    /** 按现场 NBT 复制一份方块实体；复制失败时退回世界里的现场实例。 */
-    private static TileEntity createTileEntity(Minecraft mc, BlockPos pos, NBTTagCompound tag) {
-        TileEntity tile = null;
-        if (tag != null && !tag.isEmpty()) {
-            try {
-                tile = TileEntity.create(tag.copy());
-            } catch (Throwable t) {
-                ExporterLog.LOG.warn("方块实体 NBT 读取失败: {}", t.toString());
-            }
+    /** 工厂创建结果：区分入口不可用、工厂抛错和明确返回空。 */
+    private static final class Creation {
+        final boolean available;
+        final boolean failed;
+        final TileEntity entity;
+
+        Creation(boolean available, boolean failed, TileEntity entity) {
+            this.available = available;
+            this.failed = failed;
+            this.entity = entity;
         }
-        if (tile == null) {
-            try {
-                tile = mc.world.getTileEntity(pos);
-            } catch (Throwable ignored) {
-                tile = null;
+    }
+
+    /**
+     * 方块在当前状态是否明确不创建实体（多格方块副格）。
+     *
+     * <p>1.13.2 Forge 在方块状态上提供 {@code hasTileEntity()} 与
+     * {@code createTileEntity(IBlockReader)}；只有方块本身属于方块实体方块、
+     * 当前状态却不创建实体且没有实体记录时才禁止后续补画，普通方块仍保留原回退。
+     */
+    public static boolean isExplicitlyEmpty(IBlockState state, NBTTagCompound tag) {
+        if (state == null) {
+            return false;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.world == null) {
+            return false;
+        }
+        Boolean stateHas = stateHasTileEntity(state);
+        Boolean blockHas = blockHasTileEntity(state);
+        if (stateHas == null || blockHas == null) {
+            return false;
+        }
+        boolean recorded = hasRecordedEntity(tag);
+        if (stateHas) {
+            Creation creation = createFromState(mc, state);
+            if (!creation.available || creation.failed) {
+                return false;
+            }
+            if (creation.entity != null) {
+                return false;
+            }
+            return !recorded;
+        }
+        return blockHas && !recorded;
+    }
+
+    private static Boolean stateHasTileEntity(IBlockState state) {
+        try {
+            return state.hasTileEntity();
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("方块状态 hasTileEntity 调用失败 {}: {}", state, t.toString());
+            return null;
+        }
+    }
+
+    private static Boolean blockHasTileEntity(IBlockState state) {
+        try {
+            return state.getBlock().hasTileEntity();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Creation createFromState(Minecraft mc, IBlockState state) {
+        try {
+            return new Creation(true, false, state.createTileEntity(mc.world));
+        } catch (Throwable t) {
+            ExporterLog.LOG.debug("方块实体工厂创建失败 {}: {}", state, t.toString());
+            return new Creation(true, true, null);
+        }
+    }
+
+    private static boolean hasRecordedEntity(NBTTagCompound tag) {
+        return tag != null && tag.hasKey("id");
+    }
+
+    private static TileEntity restoreFromNbt(NBTTagCompound tag) {
+        if (!hasRecordedEntity(tag)) {
+            return null;
+        }
+        try {
+            return TileEntity.create(tag.copy());
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("方块实体 NBT 读取失败: {}", t.toString());
+            return null;
+        }
+    }
+
+    private static TileEntity legacyWorldTile(Minecraft mc, BlockPos pos) {
+        try {
+            return mc.world.getTileEntity(pos);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 按方块状态创建独立的方块实体，并把现场 NBT 灌进去。
+     *
+     * <p>优先走方块状态自己的创建接口，状态明确不创建实体且没有实体记录时不生成实例，
+     * 避免给多格方块副格套上主格实体。有实体 ID 的 NBT 仍会尝试重建；工厂抛错或
+     * 无法按状态区分（只实现 {@code ITileEntityProvider}）的方块保留原回退。
+     */
+    private static TileEntity createTileEntity(Minecraft mc, IBlockState state, BlockPos pos,
+                                               NBTTagCompound tag) {
+        TileEntity tile = null;
+        NBTTagCompound pendingTag = null;
+        Boolean stateHas = stateHasTileEntity(state);
+        Boolean blockHas = blockHasTileEntity(state);
+        boolean recorded = hasRecordedEntity(tag);
+        if (stateHas != null && blockHas != null) {
+            if (stateHas) {
+                Creation creation = createFromState(mc, state);
+                if (creation.available && !creation.failed && creation.entity != null) {
+                    tile = creation.entity;
+                    if (tag != null && !tag.isEmpty()) {
+                        pendingTag = tag.copy();
+                    }
+                } else if (creation.available && !creation.failed) {
+                    // 工厂明确为空：仅有实体记录时按 NBT 恢复。
+                    if (recorded) {
+                        tile = restoreFromNbt(tag);
+                    }
+                } else if (recorded) {
+                    tile = restoreFromNbt(tag);
+                } else {
+                    // 工厂抛错：保留现场实例恢复路径。
+                    tile = legacyWorldTile(mc, pos);
+                }
+            } else if (blockHas) {
+                if (recorded) {
+                    tile = restoreFromNbt(tag);
+                }
+            } else if (recorded) {
+                // 普通方块不应带上实体；异常的 NBT 记录仍按 ID 恢复。
+                tile = restoreFromNbt(tag);
+            }
+        } else {
+            // 状态钩子不可用：保持原有 NBT 重建 + 现场实例回退。
+            tile = restoreFromNbt(tag);
+            if (tile == null) {
+                tile = legacyWorldTile(mc, pos);
             }
         }
         if (tile != null) {
             try {
                 tile.setWorld(mc.world);
                 tile.setPos(pos);
+                if (pendingTag != null) {
+                    try {
+                        tile.read(pendingTag);
+                    } catch (Throwable t) {
+                        ExporterLog.LOG.warn("方块实体 NBT 读取失败: {}", t.toString());
+                    }
+                }
                 tile.updateContainingBlockInfo();
             } catch (Throwable ignored) {
                 // 渲染器仍可能可用，不因状态复位失败而丢弃

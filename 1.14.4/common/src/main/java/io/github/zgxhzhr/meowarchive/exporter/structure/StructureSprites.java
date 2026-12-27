@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.mixin.AtlasAccess;
 import io.github.zgxhzhr.meowarchive.exporter.mixin.SpriteAccess;
 import net.minecraft.client.Minecraft;
@@ -24,10 +25,17 @@ final class StructureSprites {
 
     /** 直接复制游戏使用的帧，支持动态合成、裁切、换色以及没有对应 PNG 文件的精灵。 */
     static BufferedImage firstFrame(TextureAtlasSprite sprite) {
-        if (!(sprite instanceof SpriteAccess)) {
+        if (sprite == null) {
             return null;
         }
-        NativeImage[] images = ((SpriteAccess) sprite).meowarchive$images();
+        NativeImage[] images = null;
+        if (sprite instanceof SpriteAccess) {
+            images = ((SpriteAccess) sprite).meowarchive$images();
+        }
+        // Forge 没有 Mixin，SpriteAccess 不会注入；沿类继承链反射主帧字段。
+        if (images == null || images.length == 0 || images[0] == null) {
+            images = reflectedImages(sprite);
+        }
         if (images == null || images.length == 0 || images[0] == null) {
             return null;
         }
@@ -37,6 +45,18 @@ final class StructureSprites {
             return null;
         }
         return copyFrame(images[0], width, height, 0);
+    }
+
+    static NativeImage[] reflectedImages(TextureAtlasSprite sprite) {
+        try {
+            Object value = StructureReflection.readField(sprite, "mainImage");
+            if (value instanceof NativeImage[]) {
+                return (NativeImage[]) value;
+            }
+        } catch (Throwable failure) {
+            ExporterLog.LOG.debug("无法反射读取精灵主帧 {}", sprite.getName(), failure);
+        }
+        return null;
     }
 
     static BufferedImage copyFrame(NativeImage source, int w, int h, int frame) {
@@ -83,9 +103,7 @@ final class StructureSprites {
                     field.setAccessible(true);
                     Object atlas = field.get(holder);
                     if (atlas == null) continue;
-                    Field byName = TextureAtlas.class.getDeclaredField("texturesByName");
-                    byName.setAccessible(true);
-                    Object map = byName.get(atlas);
+                    Object map = StructureReflection.readField(atlas, "texturesByName");
                     if (map instanceof Map<?, ?> && ((Map<?, ?>) map).containsValue(sprite)) {
                         return PAINTINGS;
                     }
