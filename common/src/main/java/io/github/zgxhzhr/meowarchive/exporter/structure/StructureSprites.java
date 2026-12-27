@@ -1,13 +1,16 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
+import com.mojang.blaze3d.platform.NativeImage;
+import io.github.zgxhzhr.meowarchive.exporter.mixin.AtlasAccess;
+import io.github.zgxhzhr.meowarchive.exporter.mixin.SpriteAccess;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.decoration.Painting;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
+import java.awt.image.BufferedImage;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,10 +21,36 @@ final class StructureSprites {
             ResourceLocation.withDefaultNamespace("textures/atlas/paintings.png");
     private final Map<ResourceLocation, List<TextureAtlasSprite>> byAtlas = new HashMap<>();
 
+    /** 直接复制游戏使用的帧，支持动态合成、裁切、换色以及没有对应 PNG 文件的精灵。 */
+    static BufferedImage firstFrame(SpriteContents sprite) {
+        if (!(sprite instanceof SpriteAccess access)) return null;
+        NativeImage image = access.meowarchive$image();
+        if (image == null) return null;
+        int frame = image.getWidth() > sprite.width() || image.getHeight() > sprite.height()
+                ? sprite.getUniqueFrames().findFirst().orElse(0) : 0;
+        return copyFrame(image, sprite.width(), sprite.height(), frame);
+    }
+
+    static BufferedImage copyFrame(NativeImage source, int w, int h, int frame) {
+        if (w <= 0 || h <= 0 || frame < 0 || w > source.getWidth() || h > source.getHeight()) return null;
+        int columns = source.getWidth() / w;
+        if (frame / columns >= source.getHeight() / h) return null;
+        int left = frame % columns * w, top = frame / columns * h;
+        BufferedImage copy = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                copy.setRGB(x, y, source.getPixel(left + x, top + y));
+            }
+        }
+        return copy;
+    }
+
     static ResourceLocation textureFile(ResourceLocation atlas, ResourceLocation name) {
         // paintings.json 的 directory source 使用空前缀，精灵名里没有 painting/。
         String folder = PAINTINGS.equals(atlas) ? "textures/painting/" : "textures/";
-        return name.withPath(folder + name.getPath() + ".png");
+        String path = name.getPath();
+        if (!path.startsWith("textures/")) path = folder + path;
+        return name.withPath(path.endsWith(".png") ? path : path + ".png");
     }
 
     /**
@@ -58,76 +87,16 @@ final class StructureSprites {
 
     private static List<TextureAtlasSprite> loadSprites(ResourceLocation location) {
         Minecraft mc = Minecraft.getInstance();
-        TextureAtlas atlas = null;
-        try {
-            if (mc.getTextureManager().getTexture(location) instanceof TextureAtlas found) {
-                atlas = found;
+        var matches = new java.util.ArrayList<TextureAtlasSprite>();
+        mc.getAtlasManager().forEach((name, atlas) -> {
+            if (atlas.location().equals(location) && atlas instanceof AtlasAccess access) {
+                matches.addAll(access.meowarchive$sprites().values());
             }
-        } catch (Throwable ignored) {
-            // 继续尝试 AtlasManager
+        });
+        if (matches.isEmpty() && mc.getTextureManager().getTexture(location) instanceof TextureAtlas atlas
+                && atlas instanceof AtlasAccess access) {
+            matches.addAll(access.meowarchive$sprites().values());
         }
-        if (atlas == null) {
-            atlas = textureAtlas(mc, location);
-        }
-        if (atlas == null) {
-            return List.of();
-        }
-        // 原版没有公开精灵集合。按字段类型找 texturesByName，兼容两个加载器的映射名。
-        for (Field field : TextureAtlas.class.getDeclaredFields()) {
-            if (Modifier.isStatic(field.getModifiers()) || !Map.class.isAssignableFrom(field.getType())) {
-                continue;
-            }
-            try {
-                if (field.trySetAccessible() && field.get(atlas) instanceof Map<?, ?> map) {
-                    var sprites = map.values().stream().filter(TextureAtlasSprite.class::isInstance)
-                            .map(TextureAtlasSprite.class::cast).toList();
-                    if (!sprites.isEmpty()) {
-                        return sprites;
-                    }
-                }
-            } catch (IllegalAccessException | SecurityException ignored) {
-                // 继续检查其他候选字段。
-            }
-        }
-        return List.of();
-    }
-
-    /** 1.21.10 起图集由 AtlasManager 管理，按签名反射取出对应图集。 */
-    private static TextureAtlas textureAtlas(Minecraft mc, ResourceLocation location) {
-        try {
-            Object manager = mc.getAtlasManager();
-            if (manager != null) {
-                for (Field field : manager.getClass().getDeclaredFields()) {
-                    if (!Map.class.isAssignableFrom(field.getType())) {
-                        continue;
-                    }
-                    field.setAccessible(true);
-                    Object raw = field.get(manager);
-                    if (!(raw instanceof Map<?, ?> map)) {
-                        continue;
-                    }
-                    Object entry = map.get(location);
-                    if (entry == null) {
-                        continue;
-                    }
-                    if (entry instanceof TextureAtlas atlas) {
-                        return atlas;
-                    }
-                    for (java.lang.reflect.Method method : entry.getClass().getDeclaredMethods()) {
-                        if (method.getParameterCount() == 0
-                                && TextureAtlas.class.isAssignableFrom(method.getReturnType())) {
-                            method.setAccessible(true);
-                            Object atlas = method.invoke(entry);
-                            if (atlas instanceof TextureAtlas found) {
-                                return found;
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            // 没有 AtlasManager 或图集尚未加载
-        }
-        return null;
+        return matches;
     }
 }
