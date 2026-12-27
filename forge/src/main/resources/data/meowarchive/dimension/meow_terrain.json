@@ -8,6 +8,7 @@
       "seed": 0,
       "large_biomes": false,
       "legacy_biome_init_layer": false
-    }
+    },
+    "seed": 0
   }
 }

@@ -20,6 +20,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import java.util.Random;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.Painting;
 import net.minecraft.world.entity.player.Player;
@@ -67,10 +68,23 @@ public final class StructureModelBuilder {
      */
     public static Result build(StructureData data, BlockPos worldOrigin) {
         Minecraft mc = Minecraft.getInstance();
-        BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
-        BlockColors blockColors = mc.getBlockColors();
-        BlockPos tintPos = mc.player == null ? BlockPos.ZERO : new BlockPos(mc.player.position());
+        return build(data, worldOrigin, mc.getResourceManager(), false);
+    }
+
+    /** 不访问客户端模型、世界或离屏渲染器。无法还原的状态保留坐标和 NBT，并列入缺失清单。 */
+    public static Result fromResources(StructureData data, ResourceProvider resources) {
+        return build(data, null, resources, true);
+    }
+
+    private static Result build(StructureData data, BlockPos worldOrigin,
+                                ResourceProvider resources, boolean resourcesOnly) {
+        Minecraft mc = resourcesOnly ? null : Minecraft.getInstance();
+        BlockRenderDispatcher dispatcher = mc == null ? null : mc.getBlockRenderer();
+        BlockColors blockColors = mc == null ? null : mc.getBlockColors();
+        BlockPos tintPos = mc == null || mc.player == null ? BlockPos.ZERO : new BlockPos(mc.player.position());
         StructureAtlas atlas = new StructureAtlas();
+        JsonArray missingModels = new JsonArray();
+        int[] resourceModels = {0};
         // 每种状态挑一份方块实体 NBT 当代表：模型几何按状态共享，做不到逐块贴不同内容
         Map<Integer, CompoundTag> stateTags = new HashMap<>();
         for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
@@ -86,12 +100,16 @@ public final class StructureModelBuilder {
         List<Quad> entityQuads = new ArrayList<>();
         java.util.Set<Integer> hiddenCells = new java.util.HashSet<>();
         FluidState[] fluids = new FluidState[data.states.size()];
-        new StructureHeads(atlas).capture(data, extraQuads, hiddenCells);
-        if (worldOrigin != null) {
-            captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
+        if (!resourcesOnly) {
+            new StructureHeads(atlas).capture(data, extraQuads, hiddenCells);
+            if (worldOrigin != null) {
+                captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
+            }
         }
         java.util.Map<StructureData.EntitySnap, JsonArray> entityBounds = new java.util.IdentityHashMap<>();
-        appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads, entityBounds);
+        if (!resourcesOnly) {
+            appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads, entityBounds);
+        }
         JsonArray statesJson = new JsonArray();
         for (int si = 0; si < data.states.size(); si++) {
             BlockState state = data.states.get(si);
@@ -102,31 +120,54 @@ public final class StructureModelBuilder {
             }
             // 气泡柱也由流体渲染器负责。给空模型补粒子贴图会把灰色水立方体叠到水面上。
             boolean fluidOnly = StructureFluids.fluidOnly(state);
-            try {
-                BakedModel model = fluidOnly ? null : dispatcher.getBlockModel(state);
-                if (model != null) {
-                    Random random = new Random(42L);
-                    List<BakedQuad> all = new ArrayList<>();
-                    addAll(all, model.getQuads(state, null, random));
-                    for (Direction direction : Direction.values()) {
-                        addAll(all, model.getQuads(state, direction, random));
+            if (resourcesOnly) {
+                if (!appendResourceCube(quads, state, atlas, resources, resourceModels)) missingModels.add(si);
+            } else {
+                BakedModel model = null;
+                boolean skipRest = false;
+                try {
+                    model = fluidOnly ? null : dispatcher.getBlockModel(state);
+                    if (model != null && model == mc.getModelManager().getMissingModel()
+                            && appendResourceCube(quads, state, atlas, resources, resourceModels)) {
+                        skipRest = true;
                     }
-                    for (BakedQuad quad : all) {
-                        appendQuad(quads, quad, state, blockColors, mc, tintPos, atlas);
+                    if (!skipRest && model != null) {
+                        Random random = new Random(42L);
+                        List<BakedQuad> all = new ArrayList<>();
+                        addAll(all, model.getQuads(state, null, random));
+                        for (Direction direction : Direction.values()) {
+                            addAll(all, model.getQuads(state, direction, random));
+                        }
+                        for (BakedQuad quad : all) {
+                            appendQuad(quads, quad, state, blockColors, mc, tintPos, atlas);
+                        }
+                        // 方块实体渲染器画出来的几何（箱子、头颅、旗帜、告示牌、附魔台的书等）：
+                        // 方块模型里没有这些面片，靠现场录制补进来；录制不到时下面再兜底
+                        if (!StructureSpawners.handles(state)) {
+                            appendBlockEntityGeometry(quads, state, stateTags.get(si), atlas);
+                        }
                     }
-                    // 方块实体渲染器画出来的几何（箱子、头颅、旗帜、告示牌、附魔台的书等）：
-                    // 方块模型里没有这些面片，靠现场录制补进来；录制不到时下面再兜底
-                    if (!StructureSpawners.handles(state)) {
-                        appendBlockEntityGeometry(quads, state, stateTags.get(si), atlas);
+                } catch (Throwable t) {
+                    ExporterLog.LOG.warn("结构方块模型烘焙失败 {}: {}", state, t.toString());
+                    if (!appendResourceCube(quads, state, atlas, resources, resourceModels) && quads.isEmpty()) {
+                        missingModels.add(si);
                     }
+                    skipRest = true;
+                }
+                if (!skipRest) {
                     // 选区的真实方块实体会单独录制，避免重复生成外壳。
                     boolean live = worldOrigin != null && stateTags.containsKey(si);
                     if (quads.isEmpty() && !live) {
-                        StructureFallbackMesh.append(quads, state, stateTags.get(si), model.getParticleIcon(), atlas);
+                        if (!appendResourceCube(quads, state, atlas, resources, resourceModels)) {
+                            if (model == null) {
+                                missingModels.add(si);
+                            } else {
+                                StructureFallbackMesh.append(quads, state, stateTags.get(si),
+                                        model.getParticleIcon(), atlas);
+                            }
+                        }
                     }
                 }
-            } catch (Throwable t) {
-                ExporterLog.LOG.warn("结构方块模型烘焙失败 {}: {}", state, t.toString());
             }
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
@@ -148,9 +189,12 @@ public final class StructureModelBuilder {
         if (worldOrigin != null) {
             captureWorldModels(data, worldOrigin, atlas, blockColors, stateQuads, extraQuads, hiddenCells);
         }
-        StructureFluidMesh.append(data, atlas, fluids, extraQuads);
+        if (!resourcesOnly) {
+            StructureFluidMesh.append(data, atlas, fluids, extraQuads);
+        }
 
-        var spawners = StructureSpawners.collect(data, mc.level == null ? 0 : mc.level.getGameTime());
+        var spawners = resourcesOnly ? Map.<StructureSpawners.Key, StructureSpawners.Group>of()
+                : StructureSpawners.collect(data, mc.level == null ? 0 : mc.level.getGameTime());
         Map<StructureSpawners.Key, List<Quad>> displays = new java.util.LinkedHashMap<>();
         spawners.forEach((key, group) -> {
             List<Quad> display = new ArrayList<>();
@@ -195,6 +239,7 @@ public final class StructureModelBuilder {
         JsonArray entityAlphaJson = new JsonArray();
         appendQuadList(entityQuads, entityJson, entityAlphaJson, atlasImage, atlas);
 
+        new StructureParts(statesJson).hideCopies(data, hiddenCells);
         JsonArray blocksJson = new JsonArray();
         for (int y = 0; y < data.sizeY; y++) {
             for (int z = 0; z < data.sizeZ; z++) {
@@ -210,7 +255,7 @@ public final class StructureModelBuilder {
                     block.add(z);
                     block.add(state);
                     if (hiddenCells.contains(cell)) {
-                        // 这个格子的几何已经由真实方块实体单独录制，前端别再铺状态模型
+                        // 真实方块实体或相邻主格已经绘制完整模型。保留本格的状态、拾取和碰撞。
                         block.add(1);
                     }
                     blocksJson.add(block);
@@ -220,6 +265,10 @@ public final class StructureModelBuilder {
 
         JsonObject root = new JsonObject();
         root.addProperty("id", data.id.toString());
+        if (resourcesOnly) root.addProperty("resourcesOnly", true);
+        if (missingModels.size() > 0) root.add("missingModels", missingModels);
+        if (resourceModels[0] > 0) root.addProperty("resourceModels", resourceModels[0]);
+        if (data.templateSource != null) root.add("templateSource", data.templateSource);
         JsonArray size = new JsonArray();
         size.add(data.sizeX);
         size.add(data.sizeY);
@@ -523,6 +572,16 @@ public final class StructureModelBuilder {
                     all = false;
                     continue;
                 }
+                int x = cell % data.sizeX;
+                int z = (cell / data.sizeX) % data.sizeZ;
+                int y = cell / (data.sizeX * data.sizeZ);
+                for (Quad quad : quads) {
+                    for (int v = 0; v < 4; v++) {
+                        quad.xyz[v * 3] += x;
+                        quad.xyz[v * 3 + 1] += y;
+                        quad.xyz[v * 3 + 2] += z;
+                    }
+                }
                 out.addAll(quads);
                 hidden.add(cell);
             }
@@ -537,7 +596,7 @@ public final class StructureModelBuilder {
         }
     }
 
-    /** @return 这一格的绝对坐标四边形；取不到模型时返回 null */
+    /** @return 这一格的局部坐标四边形；取不到模型时返回 null */
     private static List<Quad> captureCell(Minecraft mc, BlockRenderDispatcher dispatcher,
                                           BlockColors blockColors, StructureData data, BlockPos origin,
                                           BlockState state, int cell, StructureAtlas atlas) {
@@ -554,16 +613,7 @@ public final class StructureModelBuilder {
                 return null;
             }
             for (BakedQuad quad : all) {
-                int before = quads.size();
                 appendQuad(quads, quad, state, blockColors, mc, pos, atlas);
-                for (int i = before; i < quads.size(); i++) {
-                    Quad built = quads.get(i);
-                    for (int v = 0; v < 4; v++) {
-                        built.xyz[v * 3] += x;
-                        built.xyz[v * 3 + 1] += y;
-                        built.xyz[v * 3 + 2] += z;
-                    }
-                }
             }
         } catch (Throwable t) {
             ExporterLog.LOG.debug("选区方块模型烘焙失败 {}: {}", pos, t.toString());
@@ -690,6 +740,48 @@ public final class StructureModelBuilder {
             return;
         }
         StructureMesh.appendCaptured(out, captured, atlas, 0, 0, 0, List.of());
+    }
+
+    /** 所有面都读到后才替换残缺模型。一次构建内按资源路径共享贴图。 */
+    private static boolean appendResourceCube(List<Quad> out, BlockState state, StructureAtlas atlas,
+                                              ResourceProvider resources, int[] resourceModels) {
+        if (state.hasBlockEntity() || !state.getFluidState().isEmpty()) return false;
+        try {
+            ResourceLocation[] files = StructureCubeResources.faces(resources, state, StructureMesh.CUBE_DIRECTIONS);
+            if (files == null) return false;
+            int[] indices = new int[files.length];
+            for (int i = 0; i < files.length; i++) {
+                int index = atlas.resourceTexture(files[i], resources);
+                if (index < 0) return false;
+                indices[i] = index;
+            }
+            out.clear();
+            for (int i = 0; i < files.length; i++) {
+                appendCubeFace(out, i, indices[i], StructureMesh.CUBE_SHADES[i]);
+            }
+            resourceModels[0]++;
+            return true;
+        } catch (java.io.IOException | RuntimeException e) {
+            ExporterLog.LOG.debug("标准方块资源不可用 {}", state, e);
+            return false;
+        }
+    }
+
+    private static void appendCubeFace(List<Quad> out, int faceIndex, int spriteIndex, float shade) {
+        Quad quad = new Quad();
+        float[][] face = StructureMesh.CUBE_FACES[faceIndex];
+        for (int v = 0; v < 4; v++) {
+            quad.xyz[v * 3] = face[v][0];
+            quad.xyz[v * 3 + 1] = face[v][1];
+            quad.xyz[v * 3 + 2] = face[v][2];
+            quad.uv[v * 2] = face[v][3];
+            quad.uv[v * 2 + 1] = face[v][4];
+        }
+        quad.r = shade;
+        quad.g = shade;
+        quad.b = shade;
+        quad.sprite = spriteIndex;
+        out.add(quad);
     }
 
     private static float shadeOf(Direction direction) {

@@ -8,7 +8,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.Tag;
+import net.minecraft.tags.TagCollection;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,6 +25,7 @@ import net.minecraft.world.level.material.Fluids;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -134,6 +138,52 @@ class ItemExportTest {
             assertTrue(lines.stream().anyMatch(o -> o.get("CreativeTabName").getAsString().equals("Lighting")));
             assertEquals(3, lines.stream().map(o -> o.get("registerName").getAsString()).distinct().count());
         }
+    }
+
+    @Test
+    void itemTagsFollowRealStacksAfterMergeAndReload(@TempDir Path output) throws IOException {
+        List<Target> targets = new ArrayList<>();
+        targets.add(Target.item(new ResourceLocation("minecraft", "stone"), new ItemStack(Items.STONE)));
+        DatapackItemExport.appendTargets(targets, Set.of("minecraft"),
+                snapshot(Map.of("minecraft", List.of(new ItemStack(Items.STONE, 4)))));
+        assertEquals(Target.ItemSource.BOTH, targets.get(0).itemSource);
+        ItemStack variant = new ItemStack(Items.STONE);
+        variant.getOrCreateTag().putInt("CustomModelData", 8);
+        DatapackItemExport.appendTargets(targets, Set.of("demo"), snapshot(Map.of("demo", List.of(variant))));
+        assertEquals(Target.ItemSource.DATAPACK, targets.get(1).itemSource);
+        targets.add(item("lamp", lamp(1)));
+        Map<ResourceLocation, Tag<Item>> tags = new HashMap<>();
+        tags.put(new ResourceLocation("demo:stones"), Tag.fromSet(Set.of(Items.STONE)));
+        tags.put(new ResourceLocation("demo:stone"), new Tag<Item>() {
+            @Override
+            public List<Item> getValues() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean contains(Item item) {
+                if (item == Items.LANTERN) throw new IllegalStateException();
+                return item == Items.STONE;
+            }
+        });
+        ItemTagIndex.populate(targets, TagCollection.of(tags));
+        assertEquals("[]", targets.get(2).tags);
+        ArchiveWriter.write(output, targets, false, "neutral");
+        PreviewWriter.write(output, targets);
+        String expected = "[demo:stone,demo:stones]";
+        for (String ns : List.of("minecraft", "demo")) {
+            Path dir = output.resolve(ns);
+            String row = Files.readAllLines(dir.resolve(ns + "_items.json")).stream()
+                    .filter(line -> line.contains("minecraft:stone")).findFirst().get();
+            assertEquals(expected, new JsonParser().parse(row)
+                    .getAsJsonObject().get("OredictList").getAsString());
+            assertTrue(Files.readString(dir.resolve("preview.html")).contains(expected));
+        }
+        ItemTagIndex.populate(targets, TagCollection.empty());
+        assertEquals("[]", targets.get(0).tags);
+        assertEquals("[]", targets.get(1).tags);
+        ItemTagIndex.populate(targets, null);
+        assertEquals("[]", targets.get(0).tags);
     }
 
     @Test
@@ -402,5 +452,90 @@ class ItemExportTest {
             assertTrue(request.needsIcon(32));
             assertEquals(mode == ExportMode.FULL || mode == ExportMode.JSON_ONLY, request.needsIcon(128));
         }
+    }
+
+    @Test
+    void onlyNewSearchVariantsNeedDistinctIcons() {
+        var base = item("lamp", new ItemStack(Items.LANTERN));
+        var same = item("lamp_1", lamp(1));
+        var different = item("lamp_2", lamp(2));
+        var repeat = item("lamp_3", lamp(3));
+        var merged = item("lamp_4", lamp(4));
+        var classified = item("lamp_5", lamp(5));
+        var missing = item("lamp_6", lamp(6));
+        same.searchVariant = different.searchVariant = repeat.searchVariant = merged.searchVariant = missing.searchVariant = true;
+        merged.itemSource = Target.ItemSource.BOTH;
+        var batch = List.of(base, classified, same, different, repeat, merged, missing);
+        for (Target target : batch) {
+            target.icons.put(32, new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB));
+            if (target == missing) continue;
+            BufferedImage icon = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+            icon.setRGB(64, 64, target == different || target == repeat ? 0xffff0000 : 0xff0000ff);
+            target.icons.put(128, icon);
+        }
+        var filter = new ItemVariantFilter(batch, new ExportRequest(ExportMode.FULL));
+        batch.forEach(filter::accept);
+        assertEquals(List.of(base, classified, different, merged), filter.retained(batch));
+        assertEquals("minecraft:lantern", PreviewWriter.giveName(base.stack));
+        assertNull(base.stack.getTag());
+        assertEquals("minecraft:lantern" + different.stack.getTag(), PreviewWriter.giveName(different.stack));
+    }
+
+    @Test
+    void searchIconsRespectRequestedSizesAndExplicitSelection() {
+        var base = animated();
+        var extra = item("lamp_alt", lamp(12));
+        extra.searchVariant = true;
+        extra.animatedGifs.put(32, base.animatedGifs.get(32).clone());
+        extra.animatedGifs.put(128, new byte[] {'G', 'I', 'F', '8', '9', 'a', 1});
+        var batch = List.of(base, extra);
+        var request = new ExportRequest(ExportMode.ICONS_ONLY);
+        request.sizes.add(32);
+        var small = new ItemVariantFilter(batch, request);
+        batch.forEach(small::accept);
+        assertEquals(List.of(base), small.retained(batch));
+
+        request.sizes.add(128);
+        var both = new ItemVariantFilter(batch, request);
+        batch.forEach(both::accept);
+        assertEquals(batch, both.retained(batch));
+
+        var single = new ExportRequest(ExportMode.SINGLE_ICON);
+        single.sizes.add(32);
+        var selected = new ItemVariantFilter(List.of(extra), single);
+        assertFalse(selected.candidate(extra));
+        assertTrue(selected.accept(extra));
+    }
+
+    @Test
+    void batchWritesOnlyDistinctNbtVariants(@TempDir Path output) throws IOException {
+        var base = item("lamp", new ItemStack(Items.LANTERN));
+        var note = item("lamp_note", new ItemStack(Items.LANTERN));
+        note.stack.getOrCreateTag().putString("Note", "same icon");
+        var changed = item("lamp_alt", lamp(7));
+        note.searchVariant = changed.searchVariant = true;
+        var batch = List.of(base, note, changed);
+        for (var target : batch) {
+            for (int size : List.of(32, 128)) {
+                var icon = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+                icon.setRGB(0, 0, target == changed ? 0xff00ff00 : 0xff0000ff);
+                target.icons.put(size, icon);
+            }
+        }
+        var service = new ExportService();
+        var request = new ExportRequest(ExportMode.FULL);
+        request.sizes.add(32);
+        assertNull(service.startBatch(request, batch, config(output)));
+        for (var ignored : batch) service.onHudRender(null);
+        assertEquals("", service.error());
+        assertEquals(2, service.total());
+        assertFalse(Files.exists(output.resolve("demo/icons/lamp_note_32.png")));
+        assertTrue(Files.exists(output.resolve("demo/icons/lamp_alt_32.png")));
+        assertFalse(Files.exists(output.resolve("demo/icons/lamp_alt_128.png")));
+        var rows = Files.readAllLines(output.resolve("demo/demo_items.json"));
+        assertEquals(2, rows.size());
+        var names = new java.util.HashSet<String>();
+        rows.forEach(row -> names.add(new JsonParser().parse(row).getAsJsonObject().get("registerName").getAsString()));
+        assertEquals(Set.of("minecraft:lantern", "minecraft:lantern" + changed.stack.getTag()), names);
     }
 }
