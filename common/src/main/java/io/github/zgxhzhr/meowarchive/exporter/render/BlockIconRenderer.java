@@ -308,24 +308,47 @@ public final class BlockIconRenderer {
         }
     }
 
-    /** 按方块状态找到对应的方块实体类型并复制一份，再把现场 NBT 灌进去。 */
+    /**
+     * 按方块状态创建独立的方块实体并复制一份，再把现场 NBT 灌进去。
+     *
+     * <p>Forge 的方块状态钩子能按状态判断是否会创建实体：明确不创建时不生成预览实例，
+     * 避免给多格方块的副格套上主格实体。Fabric / 原版没有按状态的钩子，仍按注册类型创建。
+     * 存在实体记录（NBT 带 id）而状态工厂没有返回实例时，继续按注册类型尝试恢复。
+     */
     private static BlockEntity createBlockEntity(BlockState state, BlockPos pos, CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) {
+        if (mc == null || mc.level == null) {
             return null;
         }
-        BlockEntityType<?> type = null;
-        for (BlockEntityType<?> candidate : Registry.BLOCK_ENTITY_TYPE) {
-            if (candidate.isValid(state.getBlock())) {
-                type = candidate;
-                break;
+        Boolean stateHasEntity = BlockEntityHooks.hasTileEntity(state);
+        if (stateHasEntity != null) {
+            if (!stateHasEntity) {
+                return hasRecordedEntity(tag) ? createFromRegistry(state, pos, tag) : null;
             }
+            BlockEntityHooks.Creation creation = BlockEntityHooks.createTileEntity(state, mc.level);
+            if (creation.available && !creation.failed) {
+                if (creation.entity instanceof BlockEntity) {
+                    return prepareBlockEntity((BlockEntity) creation.entity, pos, tag);
+                }
+                if (creation.entity == null) {
+                    return hasRecordedEntity(tag) ? createFromRegistry(state, pos, tag) : null;
+                }
+            }
+            // 创建失败或工厂不可用时按注册类型恢复，与 1.20.1 的异常回退一致。
         }
-        if (type == null) {
-            return null;
-        }
-        BlockEntity created = type.create();
-        if (created == null) {
+        return createFromRegistry(state, pos, tag);
+    }
+
+    private static boolean hasRecordedEntity(CompoundTag tag) {
+        return tag != null && !tag.isEmpty() && tag.contains("id");
+    }
+
+    /**
+     * 只初始化新建的预览实例，不能改写世界中的方块实体。
+     */
+    private static BlockEntity prepareBlockEntity(BlockEntity created, BlockPos pos, CompoundTag tag) {
+        Minecraft mc = Minecraft.getInstance();
+        if (created == null || mc == null || mc.level == null) {
             return null;
         }
         created.setLevel(mc.level);
@@ -338,6 +361,25 @@ public final class BlockIconRenderer {
             }
         }
         return created;
+    }
+
+    /** 按注册类型创建（多格方块副格与 NBT 恢复的后备路径）。 */
+    private static BlockEntity createFromRegistry(BlockState state, BlockPos pos, CompoundTag tag) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null) {
+            return null;
+        }
+        BlockEntityType<?> type = null;
+        for (BlockEntityType<?> candidate : Registry.BLOCK_ENTITY_TYPE) {
+            if (candidate.isValid(state.getBlock())) {
+                type = candidate;
+                break;
+            }
+        }
+        if (type == null) {
+            return null;
+        }
+        return prepareBlockEntity(type.create(), pos, tag);
     }
 
     /** 背景在 Java2D 侧合成，避免在离屏渲染里再铺一层全屏面片。 */

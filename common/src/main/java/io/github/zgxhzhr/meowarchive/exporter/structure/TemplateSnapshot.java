@@ -34,10 +34,8 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureEntityInfo;
 import net.minecraft.world.phys.Vec3;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,8 +64,6 @@ final class TemplateSnapshot {
             this.ignoreAir = ignoreAir;
         }
     }
-
-    private static final Map<String, Field> FIELD_CACHE = new HashMap<>();
 
     static Part read(ResourceLocation id, StructureTemplate template, BlockPos position,
                      StructurePlaceSettings settings, boolean ignoreAir) {
@@ -106,17 +102,7 @@ final class TemplateSnapshot {
     }
 
     private static Object readField(Object target, String name) {
-        try {
-            Field field = FIELD_CACHE.get(name);
-            if (field == null) {
-                field = target.getClass().getDeclaredField(name);
-                field.setAccessible(true);
-                FIELD_CACHE.put(name, field);
-            }
-            return field.get(target);
-        } catch (Throwable t) {
-            return null;
-        }
+        return StructureReflection.readField(target, name);
     }
 
     private static StructureTemplate pieceTemplate(StructurePiece piece) {

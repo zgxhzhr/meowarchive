@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.render.BlockEntityModelCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.structure.StructureMesh.Quad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -28,6 +29,10 @@ final class StructureFallbackMesh {
 
     static void append(List<Quad> out, BlockState state, CompoundTag tag,
                        TextureAtlasSprite particle, StructureAtlas atlas) {
+        // 方块明确不为该状态创建实体时，既不补六面投影，也不补粒子立方体。
+        if (!BlockEntityModelCapture.capturePart(state, tag).isPresent()) {
+            return;
+        }
         if (prefersBillboard(state) && appendBillboard(out, state, tag, atlas)) return;
         if (!appendBlockEntityCube(out, state, tag, atlas)) appendFallbackCube(out, particle, atlas);
     }
