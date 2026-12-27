@@ -367,7 +367,7 @@ public final class StructureExportService {
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}抓取失败 {}: {}", job.label, current, rootMessage(t));
             if (job == Job.STRUCTURE) {
-                summary.append(summaryLine(ids.get(index), "", new JsonObject()));
+                summary.append(summaryLine(ids.get(index), "", null));
             }
             index++;
             phase = Phase.CAPTURE;
@@ -396,7 +396,7 @@ public final class StructureExportService {
             ExporterLog.LOG.warn("{}写入失败 {}: {}", job.label, current, rootMessage(t));
             if (job == Job.STRUCTURE && summary != null) {
                 try {
-                    summary.append(summaryLine(snapshot.id, "", new JsonObject()));
+                    summary.append(summaryLine(snapshot.id, "", null));
                 } catch (Throwable e) {
                     ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
                 }
@@ -454,13 +454,14 @@ public final class StructureExportService {
                 ExporterLog.LOG.warn("{}资源合成失败 {}: {}", job.label, current, rootMessage(t));
             }
         }
+        String payload;
         try {
             if (result == null) {
                 throw new IllegalStateException("模型烘焙失败");
             }
             Path html = dir.resolve(rel + ".html");
             Files.createDirectories(html.getParent());
-            StructureHtmlWriter.write(html, dir.resolve(rel + ".json"), result);
+            payload = StructureHtmlWriter.writePacked(html, dir.resolve(rel + ".json"), result);
             if (result.json.has("missingModels")) {
                 ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
                         result.json.getAsJsonArray("missingModels").size());
@@ -470,7 +471,7 @@ public final class StructureExportService {
             ExporterLog.LOG.warn("{}写入失败 {}: {}", job.label, current, rootMessage(t));
             if (job == Job.STRUCTURE && summary != null) {
                 try {
-                    summary.append(summaryLine(snapshot.id, "", new JsonObject()));
+                    summary.append(summaryLine(snapshot.id, "", null));
                 } catch (Throwable e) {
                     ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
                 }
@@ -483,7 +484,7 @@ public final class StructureExportService {
             if (summary == null) {
                 throw new IOException("汇总输出未初始化");
             }
-            summary.append(summaryLine(snapshot.id, kindOf(snapshot), result.json));
+            summary.append(summaryLine(snapshot.id, kindOf(snapshot), payload));
         } catch (Throwable t) {
             ExporterLog.LOG.error("{}汇总写入失败", job.label, t);
             finish(job.label + "导出失败：" + rootMessage(t));
@@ -512,7 +513,7 @@ public final class StructureExportService {
         ExporterLog.LOG.warn("{}构建失败 {}: {}", job.label, label, rootMessage(t), t);
         if (job == Job.STRUCTURE && failed != null && summary != null) {
             try {
-                summary.append(summaryLine(failed, "", new JsonObject()));
+                summary.append(summaryLine(failed, "", null));
             } catch (Throwable e) {
                 ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, failed, e.toString());
             }
@@ -529,7 +530,7 @@ public final class StructureExportService {
         progressHint();
     }
 
-    private JsonObject summaryLine(ResourceLocation id, String kind, JsonObject content) {
+    private JsonObject summaryLine(ResourceLocation id, String kind, String payload) {
         JsonObject line = new JsonObject();
         line.addProperty("name", localizedName(id));
         line.addProperty("Englishname", id.getPath());
@@ -537,7 +538,7 @@ public final class StructureExportService {
         line.addProperty("kind", kind);
         line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
         line.addProperty(ExporterVersion.FIELD, ExporterVersion.VERSION);
-        line.add(job == Job.STRUCTURE ? "structure" : "data", content);
+        StructureSummary.addPayload(line, job == Job.STRUCTURE, payload);
         return line;
     }
 
