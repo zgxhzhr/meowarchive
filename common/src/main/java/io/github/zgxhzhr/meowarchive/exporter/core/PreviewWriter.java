@@ -213,10 +213,12 @@ public final class PreviewWriter {
         }
         var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
         String id = key == null ? "" : key.toString();
-        Tag encoded = DataComponentPatch.CODEC.encodeStart(NbtOps.INSTANCE, stack.getComponentsPatch())
+        if (stack.getComponentsPatch().isEmpty()) return id;
+        com.mojang.serialization.DynamicOps<Tag> ops = componentOps();
+        Tag encoded = DataComponentPatch.CODEC.encodeStart(ops, stack.getComponentsPatch())
                 .result().orElse(null);
         if (encoded instanceof CompoundTag components) {
-            CompoundTag defaults = defaultComponents(stack);
+            CompoundTag defaults = defaultComponents(stack, ops);
             if (!defaults.isEmpty()) {
                 // 与物品原型默认值相同的组件在 /give 里可以省略
                 for (String k : new ArrayList<>(components.keySet())) {
@@ -234,7 +236,7 @@ public final class PreviewWriter {
                     if (sb.length() > 0) {
                         sb.append(',');
                     }
-                    // 26.x 起移除标记写进键名（!组件名），统一取裸名判断
+                    // DataComponentPatch 在键名中标记移除。空对象也可能是有效的组件值。
                     boolean removedFlag = componentKey.startsWith("!");
                     String plainKey = removedFlag ? componentKey.substring(1) : componentKey;
                     var componentValue = components.get(componentKey);
@@ -244,8 +246,7 @@ public final class PreviewWriter {
                         // 堆叠数 > 1 与可损坏互斥，give 校验会拒绝，必须同时移除 max_damage
                         stackable = !"1".equals(componentValue.toString());
                     }
-                    if (removedFlag || componentValue instanceof CompoundTag removed && removed.isEmpty()) {
-                        // 移除标记在 NBT 里编码成空 compound；命令语法必须写成 !组件名
+                    if (removedFlag) {
                         sb.append('!').append(plainKey);
                     } else {
                         // 1.21.5 起文本组件在命令里直接写 SNBT，不能包成 JSON 字符串
@@ -262,9 +263,22 @@ public final class PreviewWriter {
     }
 
     /** 物品原型自带的组件（完整编码），用于剔除 /give 里可以省略的默认值。 */
-    private static CompoundTag defaultComponents(ItemStack stack) {
-        Tag encoded = ItemStack.CODEC.encodeStart(NbtOps.INSTANCE, new ItemStack(stack.getItem())).result().orElse(null);
+    private static CompoundTag defaultComponents(ItemStack stack, com.mojang.serialization.DynamicOps<Tag> ops) {
+        Tag encoded = ItemStack.CODEC.encodeStart(ops, new ItemStack(stack.getItem())).result().orElse(null);
         return encoded instanceof CompoundTag tag ? tag.getCompound("components").orElseGet(CompoundTag::new) : new CompoundTag();
+    }
+
+    /** 组件编码优先带注册表上下文（附魔/药水等组件依赖它），取不到时退回纯 NBT。 */
+    private static com.mojang.serialization.DynamicOps<Tag> componentOps() {
+        try {
+            var client = net.minecraft.client.Minecraft.getInstance();
+            if (client != null && client.level != null) {
+                return client.level.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+            }
+        } catch (Throwable ignored) {
+            // 无客户端环境（单元测试等）只用纯 NBT 编码
+        }
+        return NbtOps.INSTANCE;
     }
 
     /** 由原始字节直接推算 Base64 长度，不保留也不重复编码整段字符串。 */
@@ -387,4 +401,4 @@ public final class PreviewWriter {
             </script>
             </body></html>
             """;
-}
+}

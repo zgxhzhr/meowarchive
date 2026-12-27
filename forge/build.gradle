@@ -117,7 +117,7 @@ jar {
                 'Built-On-Minecraft'    : minecraft_version,
                 // Forge 1.21 的 MixinPlatformAgentMinecraftForge 会拒绝非 Minecraft 容器，
                 // 之后回落到默认 agent，而它只从清单的 MixinConfigs 读取配置。
-                'MixinConfigs'          : 'meowarchive.mixins.json'
+                'MixinConfigs'          : 'meowarchive.mixins.json,meowarchive.structure.mixins.json'
         ])
     }
 }

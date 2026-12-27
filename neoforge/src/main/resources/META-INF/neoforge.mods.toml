@@ -28,3 +28,6 @@ side = "CLIENT"
 
 [[mixins]]
 config = "meowarchive.mixins.json"
+
+[[mixins]]
+config = "meowarchive.structure.mixins.json"
