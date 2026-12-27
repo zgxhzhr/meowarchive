@@ -3,12 +3,15 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import com.mojang.serialization.DynamicOps;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 
@@ -196,10 +199,12 @@ public final class PreviewWriter {
         }
         var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
         String id = key == null ? "" : key.toString();
-        Tag encoded = DataComponentPatch.CODEC.encodeStart(NbtOps.INSTANCE, stack.getComponentsPatch())
+        if (stack.getComponentsPatch().isEmpty()) return id;
+        DynamicOps<Tag> ops = registryOps();
+        Tag encoded = DataComponentPatch.CODEC.encodeStart(ops, stack.getComponentsPatch())
                 .result().orElse(null);
         if (encoded instanceof CompoundTag components) {
-            CompoundTag defaults = defaultComponents(stack);
+            CompoundTag defaults = defaultComponents(stack, ops);
             if (!defaults.isEmpty()) {
                 // 与物品原型默认值相同的组件在 /give 里可以省略
                 for (String k : new ArrayList<>(components.keySet())) {
@@ -217,7 +222,7 @@ public final class PreviewWriter {
                     if (sb.length() > 0) {
                         sb.append(',');
                     }
-                    // 26.x 起移除标记写进键名（!组件名），统一取裸名判断
+                    // DataComponentPatch 在键名中标记移除。空对象也可能是有效的组件值。
                     boolean removedFlag = componentKey.startsWith("!");
                     String plainKey = removedFlag ? componentKey.substring(1) : componentKey;
                     var componentValue = components.get(componentKey);
@@ -227,8 +232,7 @@ public final class PreviewWriter {
                         // 堆叠数 > 1 与可损坏互斥，give 校验会拒绝，必须同时移除 max_damage
                         stackable = !"1".equals(componentValue.toString());
                     }
-                    if (removedFlag || componentValue instanceof CompoundTag removed && removed.isEmpty()) {
-                        // 移除标记在 NBT 里编码成空 compound；命令语法必须写成 !组件名
+                    if (removedFlag) {
                         sb.append('!').append(plainKey);
                     } else {
                         sb.append(plainKey).append('=').append(componentValue);
@@ -243,9 +247,23 @@ public final class PreviewWriter {
         return id;
     }
 
+    /** 组件编解码器优先带注册表信息（附魔/药水等组件依赖它），取不到时退回纯 NBT。 */
+    private static DynamicOps<Tag> registryOps() {
+        try {
+            Minecraft client = Minecraft.getInstance();
+            var access = client != null && client.level != null ? client.level.registryAccess() : null;
+            if (access != null) {
+                return RegistryOps.create(NbtOps.INSTANCE, access);
+            }
+        } catch (Throwable ignored) {
+            // 退回纯 NBT
+        }
+        return NbtOps.INSTANCE;
+    }
+
     /** 物品原型自带的组件（完整编码），用于剔除 /give 里可以省略的默认值。 */
-    private static CompoundTag defaultComponents(ItemStack stack) {
-        Tag encoded = ItemStack.CODEC.encodeStart(NbtOps.INSTANCE, new ItemStack(stack.getItem())).result().orElse(null);
+    private static CompoundTag defaultComponents(ItemStack stack, DynamicOps<Tag> ops) {
+        Tag encoded = ItemStack.CODEC.encodeStart(ops, new ItemStack(stack.getItem())).result().orElse(null);
         return encoded instanceof CompoundTag tag ? tag.getCompound("components").orElseGet(CompoundTag::new) : new CompoundTag();
     }
 

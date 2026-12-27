@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 一个结构被放置进虚空维度后读回来的快照。
+ * 从模板直接组合或从世界读回的独立快照。
  *
  * <p>方块状态不序列化成字符串：结构放置与读取都在同一个 JVM 里，
  * 客户端可以直接拿 {@link BlockState} 去烘焙模型。
@@ -29,6 +29,8 @@ public final class StructureData {
     /** 结构自带的实体。 */
     public final List<EntitySnap> entities = new ArrayList<>();
     public int nonAirCount;
+    /** 仅模板直读或降级时写出，便于区分完整生成与部件合成。 */
+    public com.google.gson.JsonObject templateSource;
     /** 群系/维度的定义 JSON，普通结构为 null。 */
     public com.google.gson.JsonObject meta;
     /** 群系色卡（名称 → #RRGGBB），普通结构为 null。 */
