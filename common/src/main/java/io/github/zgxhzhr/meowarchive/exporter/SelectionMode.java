@@ -1,6 +1,11 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import io.github.zgxhzhr.meowarchive.exporter.gui.SelectionExportScreen;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -192,19 +197,9 @@ public final class SelectionMode {
 
     /**
      * 世界渲染阶段画框线：准星指向格（青白）、已选角点 A/B 与整体包围盒。
-     * 1.15.2 没有 RenderType.lines / VertexConsumer 世界线框管线，这里直接用固定管线画
-     * 不受光照影响的亮色线段（关闭光照与深度测试，保证黑暗处与空气格也能看清）。
+     * 1.15.2 使用 RenderType.lines 的顶点缓冲管线，固定管线在当前世界渲染状态下不会显示。
      */
-    /** 由各加载器的世界渲染末阶段调用：自动取当前摄像机位置后画框线。 */
-    public static void renderWorldLast() {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.gameRenderer == null) {
-            return;
-        }
-        renderWorld(mc.gameRenderer.getMainCamera().getPosition());
-    }
-
-    public static void renderWorld(Vec3 cameraPos) {
+    public static void renderWorld(PoseStack poseStack, MultiBufferSource consumers, Vec3 cameraPos) {
         if (!active) {
             return;
         }
@@ -212,17 +207,17 @@ public final class SelectionMode {
         if (mc.screen != null || mc.level == null || cameraPos == null) {
             return;
         }
-        com.mojang.blaze3d.systems.RenderSystem.pushMatrix();
-        com.mojang.blaze3d.systems.RenderSystem.translatef(
-                (float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
+        VertexConsumer lines = consumers.getBuffer(RenderType.lines());
+        poseStack.pushPose();
+        poseStack.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         if (aimed != null) {
-            drawGlowBox(cellBox(aimed), 0.45F, 1.0F, 0.95F);
+            LevelRenderer.renderLineBox(poseStack, lines, cellBox(aimed), 0.45F, 1.0F, 0.95F, 1.0F);
         }
         if (cornerA != null) {
-            drawGlowBox(cellBox(cornerA), 0.55F, 0.9F, 1.0F);
+            LevelRenderer.renderLineBox(poseStack, lines, cellBox(cornerA), 0.55F, 0.9F, 1.0F, 1.0F);
         }
         if (cornerB != null) {
-            drawGlowBox(cellBox(cornerB), 1.0F, 0.72F, 0.35F);
+            LevelRenderer.renderLineBox(poseStack, lines, cellBox(cornerB), 1.0F, 0.72F, 0.35F, 1.0F);
         }
         if (cornerA != null && cornerB != null) {
             double x0 = Math.min(cornerA.getX(), cornerB.getX()) - 0.003;
@@ -231,41 +226,10 @@ public final class SelectionMode {
             double x1 = Math.max(cornerA.getX(), cornerB.getX()) + 1.003;
             double y1 = Math.max(cornerA.getY(), cornerB.getY()) + 1.003;
             double z1 = Math.max(cornerA.getZ(), cornerB.getZ()) + 1.003;
-            drawGlowBox(new AABB(x0, y0, z0, x1, y1, z1), 1.0F, 0.85F, 0.35F);
+            LevelRenderer.renderLineBox(poseStack, lines, new AABB(x0, y0, z0, x1, y1, z1),
+                    1.0F, 0.85F, 0.35F, 1.0F);
         }
-        com.mojang.blaze3d.systems.RenderSystem.popMatrix();
-    }
-
-    private static void drawGlowBox(AABB box, float r, float g, float b) {
-        com.mojang.blaze3d.systems.RenderSystem.enableBlend();
-        com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
-        com.mojang.blaze3d.systems.RenderSystem.disableTexture();
-        com.mojang.blaze3d.systems.RenderSystem.disableLighting();
-        org.lwjgl.opengl.GL11.glLineWidth(2.0F);
-        com.mojang.blaze3d.systems.RenderSystem.color4f(r, g, b, 1.0F);
-        org.lwjgl.opengl.GL11.glBegin(org.lwjgl.opengl.GL11.GL_LINES);
-        edge(box.minX, box.minY, box.minZ, box.maxX, box.minY, box.minZ);
-        edge(box.maxX, box.minY, box.minZ, box.maxX, box.minY, box.maxZ);
-        edge(box.maxX, box.minY, box.maxZ, box.minX, box.minY, box.maxZ);
-        edge(box.minX, box.minY, box.maxZ, box.minX, box.minY, box.minZ);
-        edge(box.minX, box.maxY, box.minZ, box.maxX, box.maxY, box.minZ);
-        edge(box.maxX, box.maxY, box.minZ, box.maxX, box.maxY, box.maxZ);
-        edge(box.maxX, box.maxY, box.maxZ, box.minX, box.maxY, box.maxZ);
-        edge(box.minX, box.maxY, box.maxZ, box.minX, box.maxY, box.minZ);
-        edge(box.minX, box.minY, box.minZ, box.minX, box.maxY, box.minZ);
-        edge(box.maxX, box.minY, box.minZ, box.maxX, box.maxY, box.minZ);
-        edge(box.maxX, box.minY, box.maxZ, box.maxX, box.maxY, box.maxZ);
-        edge(box.minX, box.minY, box.maxZ, box.minX, box.maxY, box.maxZ);
-        org.lwjgl.opengl.GL11.glEnd();
-        org.lwjgl.opengl.GL11.glLineWidth(1.0F);
-        com.mojang.blaze3d.systems.RenderSystem.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-        com.mojang.blaze3d.systems.RenderSystem.enableTexture();
-        com.mojang.blaze3d.systems.RenderSystem.disableBlend();
-    }
-
-    private static void edge(double x1, double y1, double z1, double x2, double y2, double z2) {
-        org.lwjgl.opengl.GL11.glVertex3d(x1, y1, z1);
-        org.lwjgl.opengl.GL11.glVertex3d(x2, y2, z2);
+        poseStack.popPose();
     }
 
     private static AABB cellBox(BlockPos pos) {

@@ -60,6 +60,7 @@ final class StructureVolume {
         dst.meta = src.meta;
         dst.colors = src.colors;
         dst.terrainMissing = src.terrainMissing;
+        dst.templateSource = src.templateSource;
         for (StructureData.EntitySnap entity : src.entities) {
             double ex = entity.x - minX;
             double ey = entity.y - minY;
