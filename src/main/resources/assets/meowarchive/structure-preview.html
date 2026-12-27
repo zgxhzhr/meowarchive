@@ -55,6 +55,13 @@
   #ent summary::after { content: ' ▸'; color: #78828d; }
   #ent[open] summary::after { content: ' ▾'; }
   #ent #entList { margin-top: 4px; max-height: 150px; overflow: auto; }
+  #ent a { color: #c3cfdb; text-decoration: none; }
+  #ent a:hover { color: #8ec2ff; }
+  #ent .tag { color: #78828d; }
+  #tip { position: fixed; pointer-events: none; z-index: 6; display: none;
+         padding: 4px 8px; background: rgba(20, 24, 29, .94); border: 1px solid #3a4450;
+         border-radius: 6px; font-size: 11px; line-height: 1.5; color: #dfe6ee;
+         max-width: 260px; word-break: break-all; }
   #stick { position: fixed; left: 20px; bottom: calc(24px + env(safe-area-inset-bottom));
            width: 112px; height: 112px; border-radius: 50%; display: none;
            background: rgba(20, 24, 29, .5); border: 2px solid rgba(142, 194, 255, .35);
@@ -104,12 +111,14 @@
 <body>
 <canvas id="view"></canvas>
 <div id="hud"></div>
-<div id="panel"><h2>方块</h2><pre id="panelBody"></pre></div>
+<div id="panel"><h2 id="panelTitle">方块</h2><pre id="panelBody"></pre></div>
 <details id="ent"><summary id="entHead"></summary><div id="entList"></div></details>
+<div id="tip"></div>
 <div id="bar">
   <button id="mode">轨道视角</button>
   <button id="xray" title="所有方块半透明显示，方便看穿建筑（不影响相机移动）">透视：关</button>
   <button id="noclip" title="自由视角下相机可以穿过方块飞行（不改变方块透明度）">穿墙：关</button>
+  <button id="showEnt" title="显示或隐藏选区内的生物贴片（画作等常显装饰始终显示，快捷键 V）">生物：关</button>
   <span id="speedLabel" style="color:#9fb0c0; display:none"></span>
   <label>层剖切</label>
   <input id="cut" type="range" min="0" max="100" value="100">
@@ -120,6 +129,55 @@
 <script>
 const DATA = __DATA__;
 const ATLAS_URL = DATA.atlasImage;
+
+// 实体预览：贴片（entitySprites）和拾取框（entities[].box）在旧数据里可能不存在。
+// 缺少 entitySprites 时保持原有行为：只列实体清单、不绘制贴片、不参与拾取；
+// 缺少 box 时若该位置有贴片，按贴片显示尺寸补出拾取框（与导出端公式一致），否则不参与拾取。
+const SPRITE_FIELDS = 9;
+function posKey(x, y, z) { return x + ',' + y + ',' + z; }
+const spriteList = (Array.isArray(DATA.entitySprites) ? DATA.entitySprites : [])
+    .filter(s => Array.isArray(s) && s.length >= SPRITE_FIELDS);
+// 位置 → 贴片：用于旧数据缺少 box / [9] 常显标记时兜底。
+const spriteAt = new Map();
+for (const s of spriteList) {
+  const key = posKey(s[0], s[1], s[2]);
+  if (!spriteAt.has(key)) spriteAt.set(key, s);
+}
+// 贴片拾取框：脚底中心定位，宽深相同；无有效尺寸时返回 null。
+function spriteBox(s) {
+  const [x, y, z, w, h] = s;
+  if (![x, y, z, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return null;
+  return [x - w / 2, y, z - w / 2, x + w / 2, y + h, z + w / 2];
+}
+// 画作等常显装饰的位置集合（sprite[9] 为真）；旧数据没有该标记时按实体类型兜底。
+const decorationPositions = new Set();
+for (const s of spriteList) {
+  if (s[9]) decorationPositions.add(posKey(s[0], s[1], s[2]));
+}
+const entityEntries = (Array.isArray(DATA.entities) ? DATA.entities : []).map((e, i) => {
+  const pos = Array.isArray(e.pos) ? e.pos : [0, 0, 0];
+  const key = posKey(pos[0], pos[1], pos[2]);
+  // 新数据显式带 box（失败为空数组）；只有旧数据完全缺少 box 字段时才按贴片尺寸补拾取框。
+  const box = Array.isArray(e.box)
+      ? (e.box.length === 6 && e.box.every(Number.isFinite) ? e.box : null)
+      : (spriteAt.has(key) ? spriteBox(spriteAt.get(key)) : null);
+  const type = String(e.type);
+  return {
+    index: i,
+    type: type,
+    pos: pos,
+    nbt: typeof e.nbt === 'string' ? e.nbt : '',
+    box: box,
+    decoration: decorationPositions.has(key) || /(^|:)painting$/.test(type)
+  };
+});
+// 旧数据（如 1.14.4 导出的 9 项贴片）没有 [9] 常显标记：按实体类型把画作位置补进常显集合
+for (const ent of entityEntries) {
+  if (ent.decoration) decorationPositions.add(posKey(ent.pos[0], ent.pos[1], ent.pos[2]));
+}
+function isDecorationSprite(s) {
+  return !!s[9] || decorationPositions.has(posKey(s[0], s[1], s[2]));
+}
 
 const canvas = document.getElementById('view');
 const gl = canvas.getContext('webgl2', {antialias: true, alpha: false});
@@ -146,11 +204,20 @@ for (const b of DATA.blocks) {
 
 const VS = `#version 300 es
 in vec3 aPos; in vec2 aUV; in vec3 aCol; in vec3 aOff;
-uniform mat4 uVP;
+uniform mat4 uVP; uniform float uBillboard; uniform vec2 uRight;
 out vec2 vUV; out vec3 vCol; out float vY;
 void main() {
-  vec3 p = aPos + aOff;
-  vY = p.y; vUV = aUV; vCol = aCol;
+  vec3 p = aPos;
+  vec3 col = aCol;
+  if (uBillboard > 0.5) {
+    // 贴片顶点存脚底中心，aCol.x 存半宽；按相机水平右方向展开成竖直面片，避免俯仰时倾斜
+    int corner = gl_VertexID % 4;
+    p.xz += uRight * ((corner == 0 || corner == 3) ? -aCol.x : aCol.x);
+    col = vec3(1.0);
+  } else {
+    p += aOff;
+  }
+  vY = p.y; vUV = aUV; vCol = col;
   gl_Position = uVP * vec4(p, 1.0);
 }`;
 
@@ -185,6 +252,8 @@ const loc = {
   uv: gl.getAttribLocation(program, 'aUV'),
   col: gl.getAttribLocation(program, 'aCol'),
   off: gl.getAttribLocation(program, 'aOff'),
+  billboard: gl.getUniformLocation(program, 'uBillboard'),
+  right: gl.getUniformLocation(program, 'uRight'),
   vp: gl.getUniformLocation(program, 'uVP'),
   tex: gl.getUniformLocation(program, 'uTex'),
   cut: gl.getUniformLocation(program, 'uCut'),
@@ -288,6 +357,31 @@ for (const group of [[DATA.extra, false], [DATA.extraAlpha, true]]) {
   const mesh = makeMesh(group[0], [0, 0, 0]);
   mesh.translucent = group[1];
   extraMeshes.push(mesh);
+}
+
+// 实体贴片：全部合并成一份网格，顶点存脚底中心、aCol.x 存半宽，由顶点着色器按相机水平右方向展开。
+// 画作等常显装饰排在前面，关闭生物开关时只绘制这部分索引；旧数据没有 entitySprites 时为 null。
+let billboards = null;
+if (spriteList.length) {
+  const ordered = spriteList.slice().sort((a, b) => Number(isDecorationSprite(b)) - Number(isDecorationSprite(a)));
+  const quads = [];
+  let decorationQuads = 0;
+  for (const s of ordered) {
+    const [x, y, z, w, h, u0, v0, u1, v1] = s;
+    if (![x, y, z, w, h, u0, v0, u1, v1].every(Number.isFinite) || w <= 0 || h <= 0) continue;
+    if (isDecorationSprite(s)) decorationQuads++;
+    // 顶点顺序：左下、右下、右上、左上（对应 makeMesh 的索引 0-1-2、0-2-3）
+    quads.push(
+        x, y, z, u0, v1,
+        x, y, z, u1, v1,
+        x, y + h, z, u1, v0,
+        x, y + h, z, u0, v0,
+        w / 2, 0, 0);
+  }
+  if (quads.length) {
+    billboards = makeMesh(quads, [0, 0, 0]);
+    billboards.decorations = decorationQuads * 6;
+  }
 }
 
 function bindAttr(location, data, size) {
@@ -396,6 +490,7 @@ function camera() {
 
 function setMode(next) {
   if (next === mode) return;
+  hideTip();
   if (next === 'free') {
     const e = orbitEye();
     eye[0] = e[0]; eye[1] = e[1]; eye[2] = e[2];
@@ -505,6 +600,9 @@ function startMoveLoop() {
 let cutFraction = 1;
 let xray = false;
 let noclip = false;
+// 生物贴片默认关闭；画作等常显装饰不受开关影响。selected 记录当前拾取的方块或实体。
+let showEntities = false;
+let selected = null;
 function draw() {
   if (!img.complete || img.width === 0) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -521,9 +619,18 @@ function draw() {
 
   const proj = perspective(mat4(), Math.PI / 4, w / h, 0.1, maxDim * 12);
   const cam = camera();
+  // 贴片只绕竖直轴转向相机：取相机水平右方向，俯仰时贴片保持竖直
+  let rightX = 1, rightZ = 0;
+  if (billboards) {
+    const dx = cam.at[0] - cam.eye[0], dz = cam.at[2] - cam.eye[2];
+    const horizontal = Math.hypot(dx, dz);
+    rightX = horizontal ? -dz / horizontal : 1;
+    rightZ = horizontal ? dx / horizontal : 0;
+  }
   const view = lookAt(mat4(), cam.eye, cam.at, [0, 1, 0]);
   const vp = multiply(mat4(), proj, view);
   gl.uniformMatrix4fv(loc.vp, false, vp);
+  gl.uniform2f(loc.right, rightX, rightZ);
   // 满层时不裁切：模型覆盖层常比方块高一点点（如 y=4.0006），
   // 直接用 size[1] 当切面会把最顶上那层贴图整片丢掉
   gl.uniform1f(loc.cut, cutPlane());
@@ -555,6 +662,7 @@ function draw() {
 }
 
 function drawPass(translucent) {
+  gl.uniform1f(loc.billboard, 0.0);
   for (let i = 0; i < meshes.length; i++) {
     const m = meshes[i];
     if (!m.offsets || m.count === 0 || m.translucent !== translucent) continue;
@@ -570,6 +678,15 @@ function drawPass(translucent) {
     gl.bindVertexArray(m.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, 1);
   }
+  // 贴片排在半透明批次最后：双面绘制、不写深度，层切在片元着色器里按顶点高度裁切
+  if (translucent && billboards && (showEntities || billboards.decorations > 0)) {
+    gl.uniform1f(loc.billboard, 1.0);
+    gl.disable(gl.CULL_FACE);
+    gl.bindVertexArray(billboards.vao);
+    const count = showEntities ? billboards.count : billboards.decorations;
+    if (count > 0) gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0, 1);
+    gl.uniform1f(loc.billboard, 0.0);
+  }
   gl.bindVertexArray(null);
 }
 
@@ -579,6 +696,8 @@ let lastTouchTime = 0;
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (Date.now() - lastTouchTime < 700) return;
+  hoverPoint = null;
+  hideTip();
   if (mode === 'free') {
     // 自由视角下点击只是抢回鼠标指针，不是拾取
     if (!locked) lockPointer();
@@ -586,6 +705,14 @@ canvas.addEventListener('mousedown', e => {
   }
   dragging = e.button === 2 || e.shiftKey ? 2 : 1;
   lastX = e.clientX; lastY = e.clientY; moved = 0;
+});
+// 轨道视角下悬停实体贴片显示类型与坐标（提示被更近的方块挡住时不显示）
+canvas.addEventListener('mousemove', e => {
+  if (mode === 'orbit' && !dragging && !locked) hoverAt(e);
+});
+canvas.addEventListener('mouseleave', () => {
+  hoverPoint = null;
+  hideTip();
 });
 window.addEventListener('mouseup', e => {
   if (mode === 'orbit' && dragging === 1 && moved < 4) pick(e);
@@ -623,6 +750,7 @@ window.addEventListener('mousemove', e => {
 });
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
+  hideTip();
   if (mode === 'free') {
     // 自由视角：滚轮调飞行速度（锁定鼠标时也能用），想挪位置用 WASD
     flySpeed = Math.max(0.1, Math.min(8, flySpeed * Math.exp(-e.deltaY * 0.0015)));
@@ -666,6 +794,8 @@ function panBy(dx, dy) {
 canvas.addEventListener('touchstart', e => {
   e.preventDefault();
   lastTouchTime = Date.now();
+  hoverPoint = null;
+  hideTip();
   const own = canvasTouches(e);
   if (own.length === 1) {
     const t = own[0];
@@ -808,6 +938,24 @@ noclipBtn.addEventListener('click', () => {
   noclip = !noclip;
   noclipBtn.textContent = noclip ? '穿墙：开' : '穿墙：关';
 });
+// 生物开关：只影响普通实体贴片；画作等常显装饰始终绘制。没有贴片的旧数据不显示该按钮。
+const showEntBtn = document.getElementById('showEnt');
+function updateShowEntButton() {
+  showEntBtn.textContent = showEntities ? '生物：开' : '生物：关';
+}
+function toggleShowEntities() {
+  showEntities = !showEntities;
+  updateShowEntButton();
+  hideTip();
+  syncSelectionState();
+  draw();
+}
+if (billboards) {
+  updateShowEntButton();
+  showEntBtn.addEventListener('click', toggleShowEntities);
+} else {
+  showEntBtn.style.display = 'none';
+}
 const speedLabel = document.getElementById('speedLabel');
 function updateSpeedLabel() {
   speedLabel.textContent = '速度 ' + flySpeed.toFixed(2) + '×（滚轮调节）';
@@ -829,6 +977,10 @@ document.addEventListener('pointerlockchange', () => {
 // 自由视角下鼠标被锁在画布里，按住 Alt 暂时放出来点界面按钮，松开自动收回
 let altHeld = false;
 window.addEventListener('keydown', e => {
+  if (e.code === 'KeyV' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (billboards) toggleShowEntities();
+    return;
+  }
   if (e.code === 'AltLeft' || e.code === 'AltRight') {
     if (mode === 'free' && !altHeld) {
       altHeld = true;
@@ -859,13 +1011,30 @@ cutEl.addEventListener('input', () => {
   cutFraction = cutEl.value / 100;
   cutLabel.textContent = cutFraction >= 1 ? '全部'
       : (Math.round(size[1] * cutFraction) + ' / ' + size[1]);
+  hideTip();
+  syncSelectionState();
   draw();
 });
 
 // ===== 拾取 =====
 const panel = document.getElementById('panel');
+const panelTitle = document.getElementById('panelTitle');
 const panelBody = document.getElementById('panelBody');
-function pick(e) {
+const tip = document.getElementById('tip');
+let hoverPoint = null, hoverFrame = 0, hoverEntity = null;
+
+function hideTip() {
+  hoverEntity = null;
+  tip.style.display = 'none';
+}
+
+function clearSelection() {
+  selected = null;
+  panel.style.display = 'none';
+}
+
+// 屏幕坐标 → 世界射线（从近裁剪面出发，与原方块拾取一致）
+function pickRay(e) {
   const rect = canvas.getBoundingClientRect();
   const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   const ny = 1 - ((e.clientY - rect.top) / rect.height) * 2;
@@ -874,29 +1043,132 @@ function pick(e) {
   const view = lookAt(mat4(), cam0.eye, cam0.at, [0, 1, 0]);
   // 反投影：把屏幕远近两点变换回世界空间
   const inv = invert(multiply(mat4(), proj, view));
-  if (!inv) return;
+  if (!inv) return null;
   const p0 = transform(inv, [nx, ny, -1]);
   const p1 = transform(inv, [nx, ny, 1]);
   let dir = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
   const dl = Math.hypot(dir[0], dir[1], dir[2]) || 1;
   dir = [dir[0] / dl, dir[1] / dl, dir[2] / dl];
+  return {eye: p0, dir: dir};
+}
+
+// 射线与轴对齐拾取框求交（slab 法），返回进入距离；不相交返回 null。
+function intersectBox(origin, dir, box, maxT) {
+  let t0 = 0, t1 = maxT;
+  for (let a = 0; a < 3; a++) {
+    const lo = Math.min(box[a], box[a + 3]), hi = Math.max(box[a], box[a + 3]);
+    const o = origin[a], d = dir[a];
+    if (Math.abs(d) < 1e-9) {
+      if (o < lo || o > hi) return null;
+      continue;
+    }
+    let ta = (lo - o) / d, tb = (hi - o) / d;
+    if (ta > tb) { const swap = ta; ta = tb; tb = swap; }
+    if (ta > t0) t0 = ta;
+    if (tb < t1) t1 = tb;
+    if (t0 > t1) return null;
+  }
+  return t0;
+}
+
+// 实体贴片拾取：只考虑当前可见的贴片（开启生物，或常显装饰）；脚底高于切面的实体随层切隐藏。
+// 无 box 的旧数据或贴片失败的实体不参与拾取。
+function entityHit(ray, cutY) {
+  let best = null, bestT = maxDim * 4;
+  for (const ent of entityEntries) {
+    if (!ent.box) continue;
+    if (!showEntities && !ent.decoration) continue;
+    if (ent.box[1] >= cutY) continue;
+    const t = intersectBox(ray.eye, ray.dir, ent.box, bestT);
+    if (t !== null && t < bestT) { best = ent; bestT = t; }
+  }
+  return best ? {ent: best, t: bestT} : null;
+}
+
+// 方块步进拾取：与原逻辑一致，被层剖切隐藏的方块不参与。
+function blockHit(ray, cutY) {
+  const p0 = ray.eye, dir = ray.dir;
   const step = 0.08;
   const maxT = maxDim * 4;
-  const cutY = cutPlane();
   for (let t = 0; t < maxT; t += step) {
     const x = Math.floor(p0[0] + dir[0] * t);
     const y = Math.floor(p0[1] + dir[1] * t);
     const z = Math.floor(p0[2] + dir[2] * t);
     if (x < 0 || y < 0 || z < 0 || x >= size[0] || y >= size[1] || z >= size[2]) continue;
-    // 被层剖切隐藏的方块不参与拾取
     if (y + 0.5 > cutY) continue;
     const st = grid[(y * size[2] + z) * size[0] + x];
-    if (st >= 0) {
-      showBlock(x, y, z, st);
-      return;
-    }
+    if (st >= 0) return {x: x, y: y, z: z, st: st, t: t};
   }
-  panel.style.display = 'none';
+  return null;
+}
+
+function pick(e) {
+  hideTip();
+  const ray = pickRay(e);
+  if (!ray) return;
+  const cutY = cutPlane();
+  const block = blockHit(ray, cutY);
+  const ent = entityHit(ray, cutY);
+  // 实体与方块谁离相机更近就选谁；距离相同时实体优先，方便点中贴在方块前的生物
+  if (ent && (!block || ent.t <= block.t)) {
+    selectEntity(ent.ent);
+    return;
+  }
+  if (block) {
+    selectBlock(block.x, block.y, block.z, block.st);
+    return;
+  }
+  clearSelection();
+}
+
+function selectBlock(x, y, z, stateIndex) {
+  selected = {kind: 'block', x: x, y: y, z: z, stateIndex: stateIndex};
+  showBlock(x, y, z, stateIndex);
+}
+
+function selectEntity(ent) {
+  selected = {kind: 'entity', entry: ent};
+  showEntity(ent);
+  hideTip();
+}
+
+// 层切/生物开关变化后，当前选中的实体若已被隐藏就收起面板
+function selectionVisible() {
+  if (!selected) return false;
+  if (selected.kind !== 'entity') return true;
+  const ent = selected.entry;
+  if (ent.box && ent.box[1] >= cutPlane()) return false;
+  return showEntities || ent.decoration || !ent.box;
+}
+
+function syncSelectionState() {
+  if (selected && !selectionVisible()) clearSelection();
+}
+
+// 悬停：在鼠标旁提示实体类型与坐标；被更近的方块挡住时不提示
+function hoverAt(e) {
+  if (mode !== 'orbit' || locked || dragging) return;
+  hoverPoint = {clientX: e.clientX, clientY: e.clientY};
+  if (hoverFrame) return;
+  hoverFrame = requestAnimationFrame(() => {
+    hoverFrame = 0;
+    if (!hoverPoint || mode !== 'orbit' || locked || dragging) return;
+    const ray = pickRay(hoverPoint);
+    if (!ray) { hideTip(); return; }
+    const cutY = cutPlane();
+    const ent = entityHit(ray, cutY);
+    if (!ent) { hideTip(); return; }
+    const block = blockHit(ray, cutY);
+    if (block && block.t < ent.t) { hideTip(); return; }
+    hoverEntity = ent.ent;
+    tip.textContent = hoverEntity.type + ' @ (' + hoverEntity.pos.join(', ') + ')';
+    tip.style.display = 'block';
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.min((window.innerWidth || 800) - 220, Math.max(8, hoverPoint.clientX - rect.left + 14));
+    const y = Math.min((window.innerHeight || 600) - 40, Math.max(8, hoverPoint.clientY - rect.top + 14));
+    tip.style.left = x + 'px';
+    tip.style.top = y + 'px';
+  });
 }
 
 function transform(m, v) {
@@ -939,6 +1211,27 @@ function showBlock(x, y, z, stateIndex) {
   let text = state + '\n坐标 (' + x + ', ' + y + ', ' + z + ')';
   const be = DATA.blockEntities[key];
   if (be) text += '\n\n方块实体 NBT:\n' + be;
+  panelTitle.textContent = '方块';
+  panelBody.textContent = text;
+  panel.style.display = 'block';
+}
+
+function showEntity(ent) {
+  let text = ent.type + '（实体）\n坐标 (' + ent.pos[0] + ', ' + ent.pos[1] + ', ' + ent.pos[2] + ')';
+  if (ent.box) {
+    text += '\n贴片拾取框 (' + ent.box.join(', ') + ')';
+    text += '\n显示尺寸 ' + (ent.box[3] - ent.box[0]).toFixed(3)
+        + ' × ' + (ent.box[4] - ent.box[1]).toFixed(3) + ' 格';
+  } else {
+    text += '\n无贴片/拾取框（不可拾取）';
+  }
+  if (ent.decoration) {
+    text += '\n常显装饰（画作），不受生物开关影响';
+  } else if (!showEntities) {
+    text += '\n生物贴片当前关闭';
+  }
+  if (ent.nbt) text += '\n\n实体 NBT:\n' + ent.nbt;
+  panelTitle.textContent = '实体';
   panelBody.textContent = text;
   panel.style.display = 'block';
 }
@@ -955,10 +1248,12 @@ function clip(text, max) {
 (function initHud() {
   const actual = DATA.blocks.length;
   const plan = size[0] * size[1] * size[2];
+  const entTotal = entityEntries.length;
   document.getElementById('hud').innerHTML =
     '<b>' + DATA.id + '</b><br>' +
     '<span class="meta">尺寸 ' + size[0] + ' × ' + size[1] + ' × ' + size[2] +
-    ' · 方块 ' + actual + ' / ' + plan + ' · 状态 ' + DATA.states.length + '</span>';
+    ' · 方块 ' + actual + ' / ' + plan + ' · 状态 ' + DATA.states.length +
+    (entTotal ? ' · 实体 ' + entTotal : '') + '</span>';
   document.getElementById('stat').textContent = '';
   // 群系/维度：色卡与定义摘要；结构页这两项不存在
   let extra = '';
@@ -985,18 +1280,34 @@ function clip(text, max) {
   if (extra) {
     document.getElementById('hud').innerHTML += extra;
   }
-  const ent = DATA.entities || [];
+  const ent = entityEntries;
   if (ent.length) {
     const box = document.getElementById('ent');
     const head = document.getElementById('entHead');
     const list = document.getElementById('entList');
-    head.textContent = '结构内实体 ' + ent.length;
+    const spritePositions = new Set(spriteList.map(s => s[0] + ',' + s[1] + ',' + s[2]));
+    head.textContent = '结构内实体 ' + ent.length
+        + (spriteList.length ? '（贴片 ' + spriteList.length + '）' : '');
     let html = '';
-    for (const e of ent.slice(0, 12)) {
-      html += escapeHtml(String(e.type)) + ' @ (' + e.pos[0] + ', ' + e.pos[1] + ', ' + e.pos[2] + ')<br>';
+    const limit = 24;
+    for (const e of ent.slice(0, limit)) {
+      const hasSprite = spritePositions.has(e.pos[0] + ',' + e.pos[1] + ',' + e.pos[2]);
+      const tag = e.decoration ? '常显' : (hasSprite ? '贴片' : '无贴片');
+      html += '<a href="#" data-ei="' + e.index + '">' + escapeHtml(e.type) +
+          ' @ (' + e.pos[0] + ', ' + e.pos[1] + ', ' + e.pos[2] + ') <span class="tag">' +
+          tag + '</span></a><br>';
     }
-    if (ent.length > 12) html += '…';
+    if (ent.length > limit) html += '…';
     list.innerHTML = html;
+    // 点击清单条目同样可以选中实体（即使贴片未显示，也能查看类型、坐标与 NBT）
+    const links = list.querySelectorAll ? list.querySelectorAll('a[data-ei]') : [];
+    for (const a of links) {
+      a.addEventListener('click', ev => {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        const index = Number(a.getAttribute('data-ei'));
+        if (entityEntries[index]) selectEntity(entityEntries[index]);
+      });
+    }
     box.open = !isTouch;
     box.style.display = 'block';
   }

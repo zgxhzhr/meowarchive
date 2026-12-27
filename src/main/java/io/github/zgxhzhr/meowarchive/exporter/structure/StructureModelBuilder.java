@@ -59,7 +59,7 @@ public final class StructureModelBuilder {
         int sprite;
     }
 
-    private static final class Sprite {
+    static final class Sprite {
         final BufferedImage image;
         int x;
         int y;
@@ -90,7 +90,7 @@ public final class StructureModelBuilder {
         }
     }
 
-    private static final class Atlas {
+    static final class Atlas {
         final List<Sprite> sprites = new ArrayList<>();
         final Map<String, Integer> indices = new HashMap<>();
         int failed;
@@ -108,6 +108,17 @@ public final class StructureModelBuilder {
             int id = sprites.size();
             sprites.add(sprite);
             indices.put(key, id);
+            return id;
+        }
+
+        /** 实体贴片：每张单独占一个格子，不按名字去重。 */
+        int add(BufferedImage image) {
+            if (image == null) {
+                return -1;
+            }
+            Sprite sprite = new Sprite(image);
+            int id = sprites.size();
+            sprites.add(sprite);
             return id;
         }
     }
@@ -219,6 +230,9 @@ public final class StructureModelBuilder {
             statesJson.add(stateJson);
         }
 
+        // 实体贴片必须在图集打包前加入，打包后才知道每个贴片的 UV。
+        StructureEntityPreview.Capture entityPreview = StructureEntityPreview.capture(
+                data, originX, originY, originZ, hasWorldOrigin, atlas);
         int[] outHeight = new int[1];
         BufferedImage atlasImage = packAtlas(atlas.sprites, outHeight);
         ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
@@ -236,10 +250,8 @@ public final class StructureModelBuilder {
                     quadsJson.add(new JsonPrimitive(round(quad.xyz[v * 3])));
                     quadsJson.add(new JsonPrimitive(round(quad.xyz[v * 3 + 1])));
                     quadsJson.add(new JsonPrimitive(round(quad.xyz[v * 3 + 2])));
-                    quadsJson.add(new JsonPrimitive(round((sprite.x + quad.uv[v * 2] * sprite.w)
-                            / atlasImage.getWidth())));
-                    quadsJson.add(new JsonPrimitive(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h)
-                            / atlasImage.getHeight())));
+                    quadsJson.add(new JsonPrimitive(atlasUv(sprite.x, sprite.w, quad.uv[v * 2], atlasImage.getWidth())));
+                    quadsJson.add(new JsonPrimitive(atlasUv(sprite.y, sprite.h, quad.uv[v * 2 + 1], atlasImage.getHeight())));
                 }
                 quadsJson.add(new JsonPrimitive(round(quad.r)));
                 quadsJson.add(new JsonPrimitive(round(quad.g)));
@@ -308,9 +320,15 @@ public final class StructureModelBuilder {
             pos.add(new JsonPrimitive(round((float) snap.z)));
             entity.add("pos", pos);
             entity.addProperty("nbt", snap.nbt);
+            entity.add("box", entityPreview.boxOf(snap));
             entities.add(entity);
         }
         root.add("entities", entities);
+        JsonArray entitySprites = entityPreview.spritesJson(atlas,
+                atlasImage.getWidth(), atlasImage.getHeight());
+        if (entitySprites.size() > 0) {
+            root.add("entitySprites", entitySprites);
+        }
         if (data.meta != null) {
             root.add("meta", data.meta);
         }
@@ -734,46 +752,22 @@ public final class StructureModelBuilder {
         return image;
     }
 
-    /** 给一个立方体面填满局部 0..1 坐标与 UV（side 索引同经典方块面顺序）。 */
+    // 每面从贴图左下角起逆时针排列，法线向外。方向顺序同 Block.getIcon。
+    private static final int[][] CUBE_FACES = {
+            {0,0,0,  1,0,0,  1,0,1,  0,0,1}, // DOWN
+            {0,1,1,  1,1,1,  1,1,0,  0,1,0}, // UP
+            {1,0,0,  0,0,0,  0,1,0,  1,1,0}, // NORTH
+            {0,0,1,  1,0,1,  1,1,1,  0,1,1}, // SOUTH
+            {0,0,0,  0,0,1,  0,1,1,  0,1,0}, // WEST
+            {1,0,1,  1,0,0,  1,1,0,  1,1,1}  // EAST
+    };
+
     private static void appendCubeFace(Quad quad, int side) {
-        switch (side) {
-            case 0: // DOWN
-                setVertex(quad, 0, 0, 0, 1, 0, 1);
-                setVertex(quad, 1, 1, 0, 1, 1, 1);
-                setVertex(quad, 2, 1, 0, 0, 1, 0);
-                setVertex(quad, 3, 0, 0, 0, 0, 0);
-                break;
-            case 1: // UP
-                setVertex(quad, 0, 0, 1, 0, 0, 1);
-                setVertex(quad, 1, 1, 1, 0, 1, 1);
-                setVertex(quad, 2, 1, 1, 1, 1, 0);
-                setVertex(quad, 3, 0, 1, 1, 0, 0);
-                break;
-            case 2: // NORTH
-                setVertex(quad, 0, 1, 0, 0, 0, 1);
-                setVertex(quad, 1, 1, 1, 0, 0, 0);
-                setVertex(quad, 2, 0, 1, 0, 1, 0);
-                setVertex(quad, 3, 0, 0, 0, 1, 1);
-                break;
-            case 3: // SOUTH
-                setVertex(quad, 0, 0, 0, 0, 0, 1);
-                setVertex(quad, 1, 0, 1, 0, 0, 0);
-                setVertex(quad, 2, 1, 1, 0, 1, 0);
-                setVertex(quad, 3, 1, 0, 0, 1, 1);
-                break;
-            case 4: // WEST
-                setVertex(quad, 0, 0, 0, 0, 0, 1);
-                setVertex(quad, 1, 0, 0, 1, 1, 1);
-                setVertex(quad, 2, 0, 1, 1, 1, 0);
-                setVertex(quad, 3, 0, 1, 0, 0, 0);
-                break;
-            case 5: // EAST
-            default:
-                setVertex(quad, 0, 1, 0, 1, 0, 1);
-                setVertex(quad, 1, 1, 0, 0, 1, 1);
-                setVertex(quad, 2, 1, 1, 0, 1, 0);
-                setVertex(quad, 3, 1, 1, 1, 0, 0);
-                break;
+        int[] corners = CUBE_FACES[side];
+        for (int v = 0; v < 4; v++) {
+            int i = v * 3;
+            setVertex(quad, v, corners[i], corners[i + 1], corners[i + 2],
+                    v == 1 || v == 2 ? 1 : 0, v < 2 ? 1 : 0);
         }
     }
 
@@ -828,6 +822,12 @@ public final class StructureModelBuilder {
             }
             width *= 2;
         }
+    }
+
+    // 图集精灵紧邻存放。仅在边缘内缩，避免三位小数舍入越过精灵边界。
+    private static float atlasUv(int offset, int length, float uv, int atlasLength) {
+        float pixel = Math.max(0.02F, Math.min(length - 0.02F, uv * length));
+        return (offset + pixel) / atlasLength;
     }
 
     private static float round(float v) {
