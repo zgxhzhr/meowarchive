@@ -16,18 +16,13 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.decoration.Painting;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
-import net.minecraft.world.phys.AABB;
 
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
@@ -106,9 +101,9 @@ public final class StructureModelBuilder {
                 captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
             }
         }
-        java.util.Map<StructureData.EntitySnap, JsonArray> entityBounds = new java.util.IdentityHashMap<>();
+        StructureEntities previews = new StructureEntities(atlas);
         if (!resourcesOnly) {
-            appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads, entityBounds);
+            previews.capture(data, worldOrigin, extraQuads, entityQuads);
         }
         JsonArray statesJson = new JsonArray();
         for (int si = 0; si < data.states.size(); si++) {
@@ -318,11 +313,12 @@ public final class StructureModelBuilder {
             pos.add(round((float) snap.z));
             entity.add("pos", pos);
             // 空数组表示未录到模型，旧版没有 box 字段。
-            entity.add("box", entityBounds.getOrDefault(snap, new JsonArray()));
+            entity.add("box", previews.bounds(snap));
             entity.addProperty("nbt", snap.nbt);
             entities.add(entity);
         }
         root.add("entities", entities);
+        previews.writeSprites(root, atlasImage);
         // 群系/维度把定义与色卡一起塞进预览数据，页面左侧直接展示
         if (data.meta != null) {
             root.add("meta", data.meta);
@@ -334,110 +330,6 @@ public final class StructureModelBuilder {
             root.addProperty("terrainMissing", true);
         }
         return new Result(root, atlasImage);
-    }
-
-    /**
-     * 从结构或选区快照的 NBT 恢复实体。画是常显装饰，其余实体保留生物开关。
-     * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
-     */
-    private static void appendLiveEntityModels(StructureData data, BlockPos origin, StructureAtlas atlas,
-                                               List<Quad> decorations, List<Quad> entities,
-                                               java.util.Map<StructureData.EntitySnap, JsonArray> bounds) {
-        if (data.entities.isEmpty()) {
-            return;
-        }
-        var level = Minecraft.getInstance().level;
-        if (level == null) {
-            return;
-        }
-        List<Entity> live = new ArrayList<>();
-        if (origin != null) {
-            AABB area = new AABB(origin.getX(), origin.getY(), origin.getZ(),
-                    origin.getX() + data.sizeX, origin.getY() + data.sizeY, origin.getZ() + data.sizeZ);
-            live = level.getEntities((Entity) null, area,
-                    e -> !(e instanceof Player));
-        }
-        boolean[] claimed = new boolean[live.size()];
-        int rendered = 0;
-        int failed = 0;
-        for (StructureData.EntitySnap snap : data.entities) {
-            double wx = (origin == null ? 0.0 : origin.getX()) + snap.x;
-            double wy = (origin == null ? 0.0 : origin.getY()) + snap.y;
-            double wz = (origin == null ? 0.0 : origin.getZ()) + snap.z;
-            int best = -1;
-            double bestDist = 9.0;
-            for (int i = 0; origin != null && i < live.size(); i++) {
-                if (claimed[i]) {
-                    continue;
-                }
-                Entity candidate = live.get(i);
-                ResourceLocation type = BuiltInRegistries.ENTITY_TYPE.getKey(candidate.getType());
-                if (!snap.type.equals(type)) {
-                    continue;
-                }
-                double dx = candidate.getX() - wx;
-                double dy = candidate.getY() - wy;
-                double dz = candidate.getZ() - wz;
-                double dist = dx * dx + dy * dy + dz * dz;
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    best = i;
-                }
-            }
-            if (best >= 0) {
-                claimed[best] = true;
-            }
-            Entity entity = null;
-            try {
-                CompoundTag tag = net.minecraft.nbt.TagParser.parseTag(snap.nbt);
-                entity = net.minecraft.world.entity.EntityType.create(tag, level,
-                        net.minecraft.world.entity.EntitySpawnReason.COMMAND).orElse(null);
-            } catch (Throwable ignored) {
-                // NBT 复原失败时退回现场的客户端实体
-            }
-            if (entity == null && best >= 0) {
-                entity = live.get(best);
-            }
-            if (entity == null) {
-                failed++;
-                continue;
-            }
-            List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.captureEntity(entity);
-            if (quads.isEmpty() && best >= 0 && entity != live.get(best)) {
-                entity = live.get(best);
-                quads = BlockEntityModelCapture.captureEntity(entity);
-            }
-            if (quads.isEmpty()) {
-                failed++;
-                continue;
-            }
-            List<Quad> out = entity instanceof Painting ? decorations : entities;
-            List<TextureAtlasSprite> preferred = entity instanceof Painting painting
-                    ? StructureSprites.paintingSprites(painting) : List.of();
-            int before = out.size();
-            if (StructureMesh.appendCaptured(out, quads, atlas,
-                    (float) snap.x, (float) snap.y, (float) snap.z, preferred)) {
-                float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE,
-                        -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
-                for (int q = before; q < out.size(); q++) {
-                    Quad added = out.get(q);
-                    for (int k = 0; k < 12; k++) {
-                        int axis = k % 3;
-                        box[axis] = Math.min(box[axis], added.xyz[k]);
-                        box[axis + 3] = Math.max(box[axis + 3], added.xyz[k]);
-                    }
-                }
-                JsonArray limits = new JsonArray();
-                for (float value : box) limits.add(round(value));
-                bounds.put(snap, limits);
-                rendered++;
-            } else {
-                failed++;
-            }
-        }
-        if (rendered > 0 || failed > 0) {
-            ExporterLog.LOG.info("结构实体预览：{} 个实体录制成功，{} 个失败", rendered, failed);
-        }
     }
 
     private static void appendQuadJson(JsonArray out, Quad quad, Sprite sprite, BufferedImage atlasImage) {
