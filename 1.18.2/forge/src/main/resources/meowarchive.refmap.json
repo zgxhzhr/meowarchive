@@ -6,6 +6,9 @@
     "io/github/zgxhzhr/meowarchive/exporter/mixin/ListPoolElementAccess": {
       "elements": "f_210360_:Ljava/util/List;"
     },
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/NoiseBasedChunkGeneratorAccess": {
+      "settings": "f_64318_:Lnet/minecraft/core/Holder;"
+    },
     "io/github/zgxhzhr/meowarchive/exporter/mixin/SinglePoolElementAccess": {
       "template": "f_210411_:Lcom/mojang/datafixers/util/Either;"
     },
@@ -29,6 +32,9 @@
       },
       "io/github/zgxhzhr/meowarchive/exporter/mixin/ListPoolElementAccess": {
         "elements": "f_210360_:Ljava/util/List;"
+      },
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/NoiseBasedChunkGeneratorAccess": {
+        "settings": "f_64318_:Lnet/minecraft/core/Holder;"
       },
       "io/github/zgxhzhr/meowarchive/exporter/mixin/SinglePoolElementAccess": {
         "template": "f_210411_:Lcom/mojang/datafixers/util/Either;"

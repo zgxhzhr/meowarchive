@@ -3,8 +3,10 @@
   "generator": {
     "type": "minecraft:noise",
     "biome_source": {
-      "type": "minecraft:the_end"
+      "type": "minecraft:the_end",
+      "seed": 0
     },
+    "seed": 0,
     "settings": "minecraft:end"
   }
 }

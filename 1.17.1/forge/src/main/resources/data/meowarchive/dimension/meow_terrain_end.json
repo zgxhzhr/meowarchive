@@ -6,6 +6,7 @@
     "biome_source": {
       "type": "minecraft:the_end",
       "seed": 0
-    }
+    },
+    "seed": 0
   }
 }

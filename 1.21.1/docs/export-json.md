@@ -129,6 +129,7 @@ Icon         → icon128
 | `mode` | `pieces` 沿用游戏布局，`sameName` 同名模板，`startPool` 注册结构起始池，`unregistered` 仅资源定义，`template` 裸模板 |
 | `template` / `templates` | 可识别时记录起始模板 ID，以及实际参与合成的模板数。结构条目的 `registerName` 不随模板路径变化 |
 | `registered` / `conditions` | 未注册时写入 `false`。若定义包含 `neoforge:conditions`，原样记录供排查。未注册也可能有其他原因 |
+| `unresolvedPieces` | 沿用游戏布局或起始池回退时未读取的部件数（`pieces` / `startPool` 路径）。非模板的代码生成部件、缺失模板、模板读取或池元素解析失败都会计入；即使为零，也不能证明处理器已完整执行 |
 | `unresolvedConnections` | 尝试拼接时未匹配的连接数，可能包括可留空的装饰、反向连接或重叠位置，不能直接当作缺失建筑数量 |
 | `truncated` / `assemblyFailed` | 达到部件或尝试预算时标记前者。拼接出错，退回单个起始模板时标记后者 |
 

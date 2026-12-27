@@ -5,6 +5,8 @@ import com.google.gson.JsonObject;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels;
+import io.github.zgxhzhr.meowarchive.exporter.mixin.NoiseBasedChunkGeneratorAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -18,11 +20,16 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.BiomeSpecialEffects;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,6 +38,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.WeakHashMap;
 
 /**
@@ -44,9 +52,8 @@ import java.util.WeakHashMap;
  *       读成 {@link StructureData}，这样预览页和结构页共用同一套 3D 渲染。</li>
  * </ul>
  *
- * <p>采样维度是三个与原版生成器一致的镜像维度（主世界/下界/末地），
- * 默认没有结构覆盖，避免在玩家自己的存档里生成区块。
- * 群系位置靠扫多噪声采样器得到，每个维度只扫一次，结果在同一次导出里复用。
+ * <p>优先读取游戏内的实际维度，再尝试普通主世界与三种专用镜像。
+ * 只有位置和地表都不可用时才走内存生成。缓存只保存本次服务端的群系坐标。
  */
 public final class WorldCapture {
     /** 地形切片取 2×2 区块，32×32 格。 */
@@ -72,6 +79,8 @@ public final class WorldCapture {
     private static final int SPOT_RADIUS = 4096;
     private static final int SPOT_STEP = 512;
 
+    // 与主世界使用相同的维度类型，允许检查 DimensionType 的模组在启动阶段注入群系。
+    private static final ResourceKey<Level> NORMAL = dimension("meow_terrain_normal");
     private static final ResourceKey<Level> TERRAIN = dimension("meow_terrain");
     private static final ResourceKey<Level> TERRAIN_NETHER = dimension("meow_terrain_nether");
     private static final ResourceKey<Level> TERRAIN_END = dimension("meow_terrain_end");
@@ -86,7 +95,7 @@ public final class WorldCapture {
     private static final Map<MinecraftServer, Samples> SAMPLES = new WeakHashMap<>();
 
     private static final class Samples {
-        final Map<ResourceLocation, Spot> spots = new HashMap<>();
+        final Map<ResourceLocation, Map<ResourceLocation, Spot>> byDimension = new HashMap<>();
         final Set<ResourceLocation> scanned = new HashSet<>();
         final Set<ResourceLocation> wideScanned = new HashSet<>();
     }
@@ -95,7 +104,7 @@ public final class WorldCapture {
         return SAMPLES.computeIfAbsent(server, ignored -> new Samples());
     }
 
-    private record Spot(ResourceKey<Level> dimension, int x, int z) {
+    private record Spot(int x, int z) {
     }
 
     private WorldCapture() {
@@ -121,18 +130,18 @@ public final class WorldCapture {
 
     /** 列出命名空间里的维度；本模组自己的采样维度不算玩家可见内容，跳过。 */
     public static List<ResourceLocation> listDimensions(MinecraftServer server, String namespace) {
-        Registry<LevelStem> registry = server.registryAccess().registryOrThrow(Registry.LEVEL_STEM_REGISTRY);
-        List<ResourceLocation> out = new ArrayList<>();
-        for (ResourceLocation id : registry.keySet()) {
-            if (id.getNamespace().equals("meowarchive")) {
-                continue;
-            }
-            if (namespace == null || namespace.isBlank() || id.getNamespace().equals(namespace)) {
-                out.add(id);
-            }
-        }
-        out.sort(Comparator.comparing(ResourceLocation::toString));
-        return out;
+        // 1.18.2 的维度表属于 WorldGenSettings，registryAccess() 里不一定有 minecraft:dimension。
+        return dimensionIds(server.getWorldData().worldGenSettings().dimensions().keySet(), server.levelKeys(), namespace);
+    }
+
+    static List<ResourceLocation> dimensionIds(Set<ResourceLocation> defined, Set<ResourceKey<Level>> loaded,
+                                               String namespace) {
+        Set<ResourceLocation> ids = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
+        ids.addAll(defined);
+        for (var key : loaded) ids.add(key.location());
+        ids.removeIf(id -> id.getNamespace().equals("meowarchive")
+                || (namespace != null && !namespace.isBlank() && !namespace.equals(id.getNamespace())));
+        return List.copyOf(ids);
     }
 
     public static StructureData captureBiome(MinecraftServer server, ResourceLocation id) {
@@ -144,35 +153,19 @@ public final class WorldCapture {
         encode(meta, "definition", Biome.DIRECT_CODEC, holder.value(), ops);
         JsonObject colors = colors(holder.value().getSpecialEffects());
 
-        StructureData data;
-        Spot spot = spotFor(server, id);
-        if (spot == null) {
-            // 采样维度里扫不到（一般只属于其它维度的群系），只导元数据
-            data = empty(id);
-            meta.addProperty("terrain", "未在采样维度里找到该群系");
-            ExporterLog.LOG.info("群系 {}：没找到地形样本，只导出元数据", id);
-        } else {
-            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, spot.dimension());
-            if (level == null) {
-                throw new IllegalStateException("采样维度不可用：" + spot.dimension().location());
-            }
-            StructureData sampled = sliceBiomeWithFallback(level, id, spot.x(), spot.z());
-            if (sampled == null) {
-                data = empty(id);
-                meta.addProperty("terrain", "采样维度没有可读取的地表（可能是虚空或自定义生成器）");
-                ExporterLog.LOG.info("群系 {}：采样维度无地表，只导出元数据", id);
-            } else {
-                data = sampled;
-            }
-        }
+        StructureData data = biomeTerrain(server, id, holder, meta);
         data.meta = meta;
         data.colors = colors;
         return data;
     }
 
     public static StructureData captureDimension(MinecraftServer server, ResourceLocation id) {
-        Registry<LevelStem> registry = server.registryAccess().registryOrThrow(Registry.LEVEL_STEM_REGISTRY);
-        LevelStem stem = registry.get(id);
+        ResourceKey<Level> key = ResourceKey.create(Registry.DIMENSION_REGISTRY, id);
+        ServerLevel level = server.getLevel(key);
+        // 动态加入的维度可能只存在于服务端。使用实际运行的生成器，保留模组的修改。
+        LevelStem stem = level != null
+                ? new LevelStem(level.dimensionTypeRegistration(), level.getChunkSource().getGenerator())
+                : server.getWorldData().worldGenSettings().dimensions().get(id);
         if (stem == null) {
             throw new IllegalStateException("维度不存在：" + id);
         }
@@ -181,22 +174,38 @@ public final class WorldCapture {
         encode(meta, "definition", LevelStem.CODEC, stem, ops);
         encode(meta, "dimensionType", DimensionType.CODEC, stem.typeHolder(), ops);
 
-        ResourceKey<Level> key = ResourceKey.create(Registry.DIMENSION_REGISTRY, id);
-        // 维度切片直接用真实维度：地形、群系分布、模组对生成器的改动都和游戏里一致
-        ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, key);
-        if (level == null) {
-            level = server.overworld();
+        StructureData data = null;
+        if (level != null) {
+            BlockPos spot = dimensionSpot(level);
+            data = trySlice(level, id, spot.getX(), spot.getZ(), meta);
+            if (data == null && (spot.getX() != 0 || spot.getZ() != 0)) {
+                data = trySlice(level, id, 0, 0, meta);
+            }
         }
-        StructureData data;
-        try {
-            data = slice(level, id, dimensionSpot(level));
-        } catch (Throwable t) {
-            data = empty(id);
-            meta.addProperty("terrain", "地形生成失败：" + t.getMessage());
-            ExporterLog.LOG.warn("维度 {} 地形切片失败: {}", id, t.toString());
+        if (data == null) {
+            String reason = level == null ? "该维度未加载" : "未取得该维度的真实地表";
+            meta.addProperty("terrain", reason);
+            if (stem.generator() instanceof NoiseBasedChunkGenerator noise) {
+                Holder<NoiseGeneratorSettings> settings = settingsOf(noise);
+                if (settings != null) {
+                    var profile = new TerrainPreview.Profile(id, settings);
+                    data = TerrainPreview.generate(server.registryAccess(),
+                            server.getWorldData().worldGenSettings().seed(), id, profile,
+                            noise.getBiomeSource(), null, meta, server.overworld());
+                }
+            }
+            if (data == null) data = empty(id, meta);
         }
         data.meta = meta;
         return data;
+    }
+
+    /** 通过访问器读取噪声生成器的设置；访问器未生效时返回 null，由调用方回退。 */
+    private static Holder<NoiseGeneratorSettings> settingsOf(NoiseBasedChunkGenerator noise) {
+        if ((Object) noise instanceof NoiseBasedChunkGeneratorAccess access) {
+            return access.meowarchive$settings();
+        }
+        return null;
     }
 
     /**
@@ -250,66 +259,80 @@ public final class WorldCapture {
         return best;
     }
 
-    /** 找群系位置：先扫三个原版采样维度，再扫所有模组维度自己的群系源。 */
-    private static Spot spotFor(MinecraftServer server, ResourceLocation biome) {
+    private static StructureData biomeTerrain(MinecraftServer server, ResourceLocation id,
+                                                Holder<Biome> target, JsonObject meta) {
         Samples samples = samplesFor(server);
-        Spot known = samples.spots.get(biome);
-        if (known != null) {
-            return known;
+        TerrainPreview.Profile profile = null;
+        boolean located = false;
+        var dimensions = sampleDimensions(server);
+        for (boolean wide : new boolean[]{false, true}) {
+            for (var key : dimensions) {
+                try {
+                    ServerLevel level = key.location().getNamespace().equals("meowarchive")
+                            ? AuxiliaryLevels.ensure(server, key) : server.getLevel(key);
+                    if (level == null) continue;
+                    var generator = level.getChunkSource().getGenerator();
+                    var source = generator.getBiomeSource();
+                    Map<ResourceLocation, Spot> spots = samples.byDimension.computeIfAbsent(
+                            key.location(), ignored -> new HashMap<>());
+                    if (wide) {
+                        if (spots.containsKey(id) || !shouldScanWide(source, id)) continue;
+                        // 只有明确包含目标的模组群系源才执行广域补扫。
+                        if (!wideSampleDimensions().contains(key) && !source.possibleBiomes().contains(target)) continue;
+                        scan(level, WIDE_SCAN_RADIUS, WIDE_SCAN_STEP, samples.wideScanned, spots, "地形补扫");
+                    } else {
+                        scan(level, SCAN_RADIUS, SCAN_STEP, samples.scanned, spots, "地形采样");
+                    }
+                    Spot spot = spots.get(id);
+                    Holder<NoiseGeneratorSettings> settings = generator instanceof NoiseBasedChunkGenerator noise
+                            ? settingsOf(noise) : null;
+                    if (settings != null
+                            && (spot != null || (profile == null && source.possibleBiomes().contains(target)))) {
+                        profile = new TerrainPreview.Profile(key.location(), settings);
+                    }
+                    if (spot == null) continue;
+                    located = true;
+                    var data = sliceBiomeWithFallback(level, id, spot.x(), spot.z(), meta);
+                    if (data != null) return data;
+                } catch (RuntimeException failure) {
+                    ExporterLog.LOG.warn("群系 {} 在 {} 采样失败，继续尝试", id, key.location(), failure);
+                }
+            }
         }
-        for (ResourceKey<Level> key : sampleDimensions(server)) {
-            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, key);
-            if (level == null) {
-                continue;
-            }
-            scan(level, SCAN_RADIUS, SCAN_STEP, samples.scanned, samples.spots, "地形采样");
-            Spot found = samples.spots.get(biome);
-            if (found != null) {
-                return found;
-            }
+        meta.addProperty("terrain", located ? "已定位群系，未取得真实地表" : "未在采样维度里找到该群系");
+        try {
+            if (profile == null) profile = TerrainPreview.preset(server.registryAccess(), target);
+            var data = TerrainPreview.fixed(server.registryAccess(), server.getWorldData().worldGenSettings().seed(),
+                    id, profile, target, meta, server.overworld());
+            if (data != null) return data;
+        } catch (RuntimeException failure) {
+            ExporterLog.LOG.warn("群系 {} 无法生成参考地形", id, failure);
         }
-        // 常规范围没找到时，对原版三维度做一次大范围粗步长补扫，覆盖稀有群系
-        for (ResourceKey<Level> key : wideSampleDimensions()) {
-            ServerLevel level = io.github.zgxhzhr.meowarchive.exporter.core.AuxiliaryLevels.ensure(server, key);
-            if (level == null) {
-                continue;
-            }
-            scan(level, WIDE_SCAN_RADIUS, WIDE_SCAN_STEP, samples.wideScanned, samples.spots, "地形补扫");
-            Spot found = samples.spots.get(biome);
-            if (found != null) {
-                return found;
-            }
-        }
-        return null;
+        return empty(id, meta);
     }
 
-    /**
-     * 需要扫描的维度：三个原版采样维度 + 注册表里其它维度（模组维度）。
-     * 原版三维度用镜像维度采样，避免在玩家存档里生成区块；模组维度只能用它自己。
-     */
     private static List<ResourceKey<Level>> sampleDimensions(MinecraftServer server) {
-        List<ResourceKey<Level>> keys = new ArrayList<>(List.of(TERRAIN, TERRAIN_NETHER, TERRAIN_END));
-        // 真实原版维度排在镜像之后：用于发现按维度注入群系的模组（如 Lithostitched），
-        // 常规镜像能扫到的群系仍优先用镜像。
-        keys.add(OVERWORLD);
-        keys.add(NETHER);
-        keys.add(END);
-        try {
-            for (ResourceLocation id : server.registryAccess()
-                    .registryOrThrow(Registry.LEVEL_STEM_REGISTRY).keySet()) {
-                if (id.getNamespace().equals("meowarchive")) {
-                    continue;
-                }
-                if (id.equals(OVERWORLD.location()) || id.equals(NETHER.location())
-                        || id.equals(END.location())) {
-                    continue;
-                }
-                keys.add(ResourceKey.create(Registry.DIMENSION_REGISTRY, id));
-            }
-        } catch (Throwable t) {
-            ExporterLog.LOG.warn("枚举采样维度失败: {}", t.toString());
+        var keys = new ArrayList<ResourceKey<Level>>();
+        for (ResourceLocation id : dimensionIds(Set.of(), server.levelKeys(), null)) {
+            keys.add(ResourceKey.create(Registry.DIMENSION_REGISTRY, id));
         }
+        keys.addAll(List.of(NORMAL, TERRAIN, TERRAIN_NETHER, TERRAIN_END));
         return keys;
+    }
+
+    // 常规扫描仍查实际噪声，以覆盖动态注入。只对已知原版源跳过不可能命中的百万点补扫。
+    static boolean shouldScanWide(BiomeSource source, ResourceLocation target) {
+        Class<?> type = source.getClass();
+        if (type != FixedBiomeSource.class && type != MultiNoiseBiomeSource.class && type != TheEndBiomeSource.class) {
+            return true;
+        }
+        var possible = source.possibleBiomes();
+        if (possible.isEmpty()) return true;
+        for (Holder<Biome> biome : possible) {
+            var key = biome.unwrapKey();
+            if (key.isEmpty() || key.get().location().equals(target)) return true;
+        }
+        return false;
     }
 
     /** 扫一遍该采样维度的多噪声采样器，记录每个群系第一次出现的位置。 */
@@ -334,7 +357,7 @@ public final class WorldCapture {
                         continue;
                     }
                     if (!spots.containsKey(key.location())) {
-                        spots.put(key.location(), new Spot(level.dimension(), qx << 2, qz << 2));
+                        spots.put(key.location(), new Spot(qx << 2, qz << 2));
                         found++;
                     }
                 }
@@ -347,22 +370,14 @@ public final class WorldCapture {
                 System.currentTimeMillis() - startedAt);
     }
 
-    /** 大范围补扫只覆盖原版三维度的镜像与真实维度，避免对模组维度做高成本广域采样。 */
     private static List<ResourceKey<Level>> wideSampleDimensions() {
-        List<ResourceKey<Level>> keys = new ArrayList<>();
-        keys.add(TERRAIN);
-        keys.add(TERRAIN_NETHER);
-        keys.add(TERRAIN_END);
-        keys.add(OVERWORLD);
-        keys.add(NETHER);
-        keys.add(END);
-        return keys;
+        return List.of(OVERWORLD, NETHER, END, NORMAL, TERRAIN, TERRAIN_NETHER, TERRAIN_END);
     }
 
     /** 首点为空时只在同一群系的候选点重试；仍为空则返回 null（由调用方标记为仅元数据）。 */
-    private static StructureData sliceBiomeWithFallback(ServerLevel level, ResourceLocation id, int x, int z) {
-        StructureData data = slice(level, id, new BlockPos(x, 0, z));
-        if (data.nonAirCount > 0) {
+    private static StructureData sliceBiomeWithFallback(ServerLevel level, ResourceLocation id, int x, int z, JsonObject meta) {
+        StructureData data = trySlice(level, id, x, z, meta);
+        if (data != null) {
             return data;
         }
         BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
@@ -376,8 +391,8 @@ public final class WorldCapture {
                 if (!source.getNoiseBiome(retry[0] >> 2, 16, retry[1] >> 2, sampler).is(target)) {
                     continue;
                 }
-                StructureData retryData = slice(level, id, new BlockPos(retry[0], 0, retry[1]));
-                if (retryData.nonAirCount > 0) {
+                StructureData retryData = trySlice(level, id, retry[0], retry[1], meta);
+                if (retryData != null) {
                     return retryData;
                 }
             } catch (Throwable ignored) {
@@ -385,6 +400,23 @@ public final class WorldCapture {
             }
         }
         return null;
+    }
+
+    private static StructureData trySlice(ServerLevel level, ResourceLocation id, int x, int z, JsonObject meta) {
+        try {
+            var data = slice(level, id, new BlockPos(x, 0, z));
+            if (data.nonAirCount == 0) return null;
+            var dimension = level.dimension();
+            boolean normal = dimension.equals(NORMAL);
+            boolean mirror = dimension.location().getNamespace().equals("meowarchive");
+            TerrainPreview.mark(meta, normal ? "normal" : mirror ? "mirror" : "world",
+                    normal ? "普通主世界采样" : mirror ? "镜像维度采样" : "实际维度采样",
+                    dimension.location(), x & ~15, z & ~15);
+            return data;
+        } catch (RuntimeException failure) {
+            ExporterLog.LOG.warn("地形切片失败 {} @ {} {},{}", id, level.dimension().location(), x, z, failure);
+            return null;
+        }
     }
 
     /** 在指定位置生成 2×2 区块，截取地表上下的一段读成结构数据。 */
@@ -418,7 +450,8 @@ public final class WorldCapture {
     }
 
     /** 只有元数据、没有地形时的占位数据（1×1×1 空体素，预览页只显示信息卡）。 */
-    private static StructureData empty(ResourceLocation id) {
+    private static StructureData empty(ResourceLocation id, JsonObject meta) {
+        TerrainPreview.mark(meta, "empty", "仅定义", null, null, null);
         StructureData data = new StructureData(id, 1, 1, 1);
         data.terrainMissing = true;
         return data;

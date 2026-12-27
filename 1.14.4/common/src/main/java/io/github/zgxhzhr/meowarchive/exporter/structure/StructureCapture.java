@@ -30,6 +30,7 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.OverworldGeneratorSettings;
 import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.TemplateStructurePiece;
@@ -107,7 +108,12 @@ public final class StructureCapture {
     private StructureCapture() {
     }
 
-    /** 列出一个命名空间里的整体结构（STRUCTURE_FEATURE 注册表）。 */
+    /**
+     * 列出一个命名空间里的整体结构（STRUCTURE_FEATURE 注册表）。
+     *
+     * <p>1.14.4 没有 `worldgen/structure` 数据包定义，也没有条件加载的结构资源，
+     * 结构只能来自注册表；因此这里不做「未注册条件结构」补查，保持注册表枚举。
+     */
     public static List<ResourceLocation> listStructures(MinecraftServer server, String namespace) {
         Registry<StructureFeature<?>> registry = Registry.STRUCTURE_FEATURE;
         List<ResourceLocation> out = new ArrayList<>();
@@ -250,12 +256,18 @@ public final class StructureCapture {
     }
 
     public static StructureData captureStructure(MinecraftServer server, ResourceLocation id) {
-        StructureFeature<?> structure = Registry.STRUCTURE_FEATURE.get(id);
-        if (structure == null) {
-            throw new IllegalStateException("结构不存在：" + id);
-        }
         ServerLevel level = workLevel(server);
         StructureManager manager = level.getStructureManager();
+        StructureFeature<?> structure = Registry.STRUCTURE_FEATURE.get(id);
+        if (structure == null) {
+            // 未注册结构：先同名模板，再按同 ID 的模板池或原版起始池沿拼图连接块合成预览。
+            StructureData preview = StructureResources.previewUnregistered(id, manager::get);
+            if (preview != null) {
+                ExporterLog.LOG.info("结构 {} 未注册，按模板/拼图连接块输出预览：{}", id, preview.templateSource);
+                return preview;
+            }
+            throw new IllegalStateException("结构未注册且未找到可用模板：" + id);
+        }
 
         ChunkPos chunkPos = new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4);
         ChunkGenerator generator = level.getChunkSource().getGenerator();
@@ -293,6 +305,21 @@ public final class StructureCapture {
         // 原版 postProcess 会把放置失败的部件从列表里摘掉，先留一份快照给后续重试
         List<StructurePiece> pieces = new ArrayList<>(start.getPieces());
         int totalPieces = pieces.size();
+        // 起始池只展开出单个拼图部件时（常见于子池未接上），沿拼图连接块补全连接后再预览，
+        // 避免把结构导出成只有一块基板的残缺形状。
+        if (pieces.size() == 1 && pieces.get(0) instanceof PoolElementStructurePiece) {
+            StructureData assembled = StructureResources.previewStartPool(id,
+                    StructureResources.startPools(id), manager::get, "startPool",
+                    StructureResources.depthFor(id));
+            if (assembled != null && assembled.templateSource != null
+                    && assembled.templateSource.has("templates")
+                    && assembled.templateSource.get("templates").getAsInt() > 1) {
+                ExporterLog.LOG.info("结构 {} 只展开出起始部件，改为沿拼图连接块合成 {} 个模板：{}", id,
+                        assembled.templateSource.get("templates").getAsInt(), assembled.templateSource);
+                StructureVolume.trimOpenFluid(assembled);
+                return assembled;
+            }
+        }
 
         BoundingBox raw = start.getBoundingBox();
         // 世界高度只有 0..255，生成时上下展开可能越界，越界部分直接裁掉
@@ -393,6 +420,18 @@ public final class StructureCapture {
                     }
                 } catch (RuntimeException layoutFailure) {
                     ExporterLog.LOG.debug("结构 {} 模板布局合成失败: {}", id, layoutFailure.toString());
+                }
+            }
+            if (data == null) {
+                try {
+                    StructureData fallback = StructureResources.fallbackTemplate(id, manager::get);
+                    if (fallback != null) {
+                        ExporterLog.LOG.warn("结构 {} 放置失败，已按模板/拼图连接块合成：{}", id,
+                                fallback.templateSource);
+                        data = fallback;
+                    }
+                } catch (RuntimeException layoutFailure) {
+                    ExporterLog.LOG.debug("结构 {} 模板/拼图兜底合成失败: {}", id, layoutFailure.toString());
                 }
             }
             if (data == null) {
@@ -859,14 +898,13 @@ public final class StructureCapture {
      * 1.14.4 没有数据包维度，Forge 侧用 ModDimension 建了虚空维度；Fabric 侧没有，
      * 回退主世界并在远离出生点的槽位区操作，读完清空。
      */
-    /** 整座结构无法生成时优先同名模板直接读取；1.14.4 没有可读取起始池的配置结构接口。 */
+    /**
+     * 整座结构无法生成时优先同名模板直接读取，再按原版起始池沿拼图连接块合成。
+     * 1.14.4 没有 worldgen 数据包结构定义，起始池由 {@link StructureResources} 按结构 ID 映射。
+     */
     private static StructureData fallbackTemplate(MinecraftServer server, ResourceLocation id) {
         StructureManager manager = workLevel(server).getStructureManager();
-        StructureTemplate sameName = manager.get(id);
-        if (sameName == null) {
-            return null;
-        }
-        return directTemplate(id, sameName, "sameName");
+        return StructureResources.fallbackTemplate(id, manager::get);
     }
 
     private static StructureData directTemplate(ResourceLocation id, StructureTemplate template, String mode) {

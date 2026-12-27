@@ -1,0 +1,48 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class WorldCaptureTest {
+    @BeforeAll
+    static void bootstrap() {
+        TestRegistries.vanilla();
+    }
+
+    @Test
+    void includesLoadedAndDefinedDimensionsOnlyOnceAndExcludesMirrors() {
+        var configured = Identifier.parse("demo:configured");
+        var shared = Identifier.parse("demo:shared");
+        var live = Identifier.parse("demo:live");
+        var mirror = Identifier.parse("meowarchive:meow_terrain");
+        var defined = Set.of(configured, shared, mirror);
+        var loaded = Set.of(Level.OVERWORLD, ResourceKey.create(Registries.DIMENSION, shared),
+                ResourceKey.create(Registries.DIMENSION, live), ResourceKey.create(Registries.DIMENSION, mirror));
+
+        assertEquals(List.of(configured, live, shared), WorldCapture.dimensionIds(defined, loaded, "demo"));
+        assertEquals(List.of(configured, live, shared, Level.OVERWORLD.identifier()),
+                WorldCapture.dimensionIds(defined, loaded, ""));
+        assertEquals(List.of(live, shared), WorldCapture.dimensionIds(Set.of(), loaded, "demo"));
+    }
+
+    @Test
+    void skipsWideSearchOnlyForKnownSourcesWithoutTarget() {
+        var plains = TestRegistries.vanilla().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
+        var source = new FixedBiomeSource(plains);
+        var absent = Identifier.parse("demo:missing");
+        assertFalse(WorldCapture.shouldScanWide(source, absent));
+        assertTrue(WorldCapture.shouldScanWide(source, Biomes.PLAINS.identifier()));
+        assertTrue(WorldCapture.shouldScanWide(new FixedBiomeSource(plains) {}, absent));
+    }
+}

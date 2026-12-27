@@ -109,14 +109,9 @@ public final class StructureCapture {
     public static List<ResourceLocation> listStructures(MinecraftServer server, String namespace) {
         Registry<ConfiguredStructureFeature<?, ?>> registry = server.registryAccess()
                 .registryOrThrow(Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY);
-        List<ResourceLocation> out = new ArrayList<>();
-        for (ResourceLocation id : registry.keySet()) {
-            if (namespace == null || namespace.isBlank() || id.getNamespace().equals(namespace)) {
-                out.add(id);
-            }
-        }
-        out.sort(Comparator.comparing(ResourceLocation::toString));
-        return out;
+        return StructureResources.merge(registry.keySet(),
+                server.getResourceManager().listResources("worldgen/structure", path -> path.endsWith(".json")),
+                namespace);
     }
 
     /** 列出一个命名空间里的裸模板（structures/*.nbt）。 */
@@ -307,7 +302,8 @@ public final class StructureCapture {
                 .registryOrThrow(Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY);
         ConfiguredStructureFeature<?, ?> structure = registry.get(id);
         if (structure == null) {
-            throw new IllegalStateException("结构不存在：" + id);
+            return StructureResources.previewUnregistered(server.getResourceManager(), server.getStructureManager()::get,
+                    id, server.registryAccess().registryOrThrow(Registry.BLOCK_REGISTRY));
         }
         try {
             return generate(server, id, structure);
@@ -802,14 +798,18 @@ public final class StructureCapture {
                 List<TemplateSnapshot.Part> parts = new ArrayList<>();
                 int missing = TemplateSnapshot.collect(parts, manager, element, BlockPos.ZERO, Rotation.NONE);
                 if (parts.isEmpty()) continue;
-                StructureData data = TemplateSnapshot.compose(id, parts, lookup, "startPool");
-                data.templateSource.addProperty("unresolvedPieces", missing);
-                if (element instanceof SinglePoolElement single) {
-                    ResourceLocation template = TemplateSnapshot.templateLocation(single);
-                    if (template != null) {
-                        data.templateSource.addProperty("template", template.toString());
-                    }
+                ResourceLocation template = element instanceof SinglePoolElement single
+                        ? TemplateSnapshot.templateLocation(single) : null;
+                StructureData data;
+                if (template != null && parts.size() == 1) {
+                    var resources = server.getResourceManager();
+                    data = TemplateAssembly.preview(resources, manager::get, id, parts.get(0),
+                            StructureResources.definition(resources, id), lookup, "startPool");
+                } else {
+                    data = TemplateSnapshot.compose(id, parts, lookup, "startPool");
                 }
+                data.templateSource.addProperty("unresolvedPieces", missing);
+                if (template != null) data.templateSource.addProperty("template", template.toString());
                 return data;
             } catch (RuntimeException e) {
                 ExporterLog.LOG.debug("结构 {} 起始模板读取失败", id, e);

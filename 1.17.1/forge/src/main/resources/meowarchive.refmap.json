@@ -6,6 +6,9 @@
     "io/github/zgxhzhr/meowarchive/exporter/mixin/ListPoolElementAccess": {
       "elements": "f_69058_:Ljava/util/List;"
     },
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/NoiseBasedChunkGeneratorAccess": {
+      "settings": "f_64318_:Ljava/util/function/Supplier;"
+    },
     "io/github/zgxhzhr/meowarchive/exporter/mixin/SinglePoolElementAccess": {
       "template": "f_69098_:Lcom/mojang/datafixers/util/Either;"
     },
@@ -29,6 +32,9 @@
       },
       "io/github/zgxhzhr/meowarchive/exporter/mixin/ListPoolElementAccess": {
         "elements": "f_69058_:Ljava/util/List;"
+      },
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/NoiseBasedChunkGeneratorAccess": {
+        "settings": "f_64318_:Ljava/util/function/Supplier;"
       },
       "io/github/zgxhzhr/meowarchive/exporter/mixin/SinglePoolElementAccess": {
         "template": "f_69098_:Lcom/mojang/datafixers/util/Either;"

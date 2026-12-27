@@ -6,6 +6,7 @@
       "type": "minecraft:multi_noise",
       "preset": "minecraft:nether"
     },
+    "seed": 0,
     "settings": "minecraft:nether"
   }
 }

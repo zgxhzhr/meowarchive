@@ -199,7 +199,20 @@ public final class AuxiliaryLevels {
         throw new IllegalStateException("找不到服务端维度表");
     }
 
-    private static ResourceManager resourceManager(MinecraftServer server) throws Exception {
+    /** 读取服务端资源管理器；1.16.5 的 MinecraftServer 没有公开入口，沿用反射查找。 */
+    public static ResourceManager resourceManager(MinecraftServer server) {
+        if (server == null) {
+            return null;
+        }
+        try {
+            return resourceManagerChecked(server);
+        } catch (Throwable t) {
+            ExporterLog.LOG.warn("读取服务端资源管理器失败: {}", t.toString());
+            return null;
+        }
+    }
+
+    private static ResourceManager resourceManagerChecked(MinecraftServer server) throws Exception {
         for (Field field : MinecraftServer.class.getDeclaredFields()) {
             if (ServerResources.class.isAssignableFrom(field.getType())) {
                 field.setAccessible(true);

@@ -408,11 +408,13 @@ public final class StructureExportService {
         summary.append(summaryLine(snapshot.id, kindOf(snapshot), result.json));
         String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
                 ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
+        boolean inactive = snapshot.templateSource != null && snapshot.templateSource.has("registered")
+                && !snapshot.templateSource.get("registered").getAsBoolean();
         written.add(new String[]{rel + ".html", snapshot.id.toString(),
                 snapshot.terrainMissing
                         ? job.label + "定义（无地形样本）"
                         : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
-                                + " · " + snapshot.nonAirCount + " 方块" + source});
+                                + " · " + snapshot.nonAirCount + " 方块" + (inactive ? " · 未注册，仅模板预览" : "") + source});
         doneCount++;
         advance();
     }

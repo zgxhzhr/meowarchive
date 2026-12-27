@@ -4,5 +4,5 @@
   "package": "io.github.zgxhzhr.meowarchive.exporter.mixin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "meowarchive.refmap.json",
-  "client": ["TemplateAccess", "TemplatePieceAccess", "SpriteAccess", "AtlasAccess", "SinglePoolElementAccess", "ListPoolElementAccess"]
+  "client": ["TemplateAccess", "TemplatePieceAccess", "SpriteAccess", "AtlasAccess", "SinglePoolElementAccess", "ListPoolElementAccess", "NoiseBasedChunkGeneratorAccess"]
 }

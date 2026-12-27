@@ -489,11 +489,17 @@ public final class StructureExportService {
             finish(job.label + "导出失败：" + rootMessage(t));
             return;
         }
+        boolean inactive = snapshot.templateSource != null && snapshot.templateSource.has("registered")
+                && !snapshot.templateSource.get("registered").getAsBoolean();
+        String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
+                && snapshot.meta.getAsJsonObject("terrainSource").has("label")
+                ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
         written.add(new String[]{rel + ".html", snapshot.id.toString(),
                 snapshot.terrainMissing
                         ? job.label + "定义（无地形样本）"
                         : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
-                                + " · " + snapshot.nonAirCount + " 方块"});
+                                + " · " + snapshot.nonAirCount + " 方块"
+                                + (inactive ? " · 未注册，仅模板预览" : "") + source});
         doneCount++;
         advance();
     }

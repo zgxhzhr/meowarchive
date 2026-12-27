@@ -5,7 +5,9 @@
     "settings": "minecraft:nether",
     "biome_source": {
       "type": "minecraft:multi_noise",
-      "preset": "minecraft:nether"
-    }
+      "preset": "minecraft:nether",
+      "seed": 0
+    },
+    "seed": 0
   }
 }

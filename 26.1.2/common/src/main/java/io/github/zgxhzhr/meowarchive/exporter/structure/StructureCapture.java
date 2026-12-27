@@ -108,14 +108,9 @@ public final class StructureCapture {
     /** 列出一个命名空间里的整体结构（worldgen/structure）。 */
     public static List<Identifier> listStructures(MinecraftServer server, String namespace) {
         Registry<Structure> registry = server.registryAccess().lookupOrThrow(Registries.STRUCTURE);
-        List<Identifier> out = new ArrayList<>();
-        for (Identifier id : registry.keySet()) {
-            if (namespace == null || namespace.isBlank() || id.getNamespace().equals(namespace)) {
-                out.add(id);
-            }
-        }
-        out.sort(Comparator.comparing(Identifier::toString));
-        return out;
+        var files = server.getResourceManager()
+                .listResources("worldgen/structure", file -> file.getPath().endsWith(".json")).keySet();
+        return StructureResources.merge(registry.keySet(), files, namespace);
     }
 
     /** 列出一个命名空间里的裸模板（structures/*.nbt）。 */
@@ -294,7 +289,9 @@ public final class StructureCapture {
         Registry<Structure> registry = server.registryAccess().lookupOrThrow(Registries.STRUCTURE);
         Holder<Structure> structure = registry.get(id).orElse(null);
         if (structure == null) {
-            throw new IllegalStateException("结构不存在：" + id);
+            return StructureResources.previewUnregistered(server.getResourceManager(),
+                    server.getStructureManager()::get, id,
+                    server.registryAccess().lookupOrThrow(Registries.BLOCK));
         }
         try {
             return generate(server, id, structure);
@@ -771,13 +768,17 @@ public final class StructureCapture {
         }
         var pool = startPool(server, holder.value());
         if (pool == null) return null;
+        var definition = StructureResources.definition(server.getResourceManager(), id);
         for (var entry : pool.getTemplates()) {
             var element = entry.getFirst();
             try {
                 List<TemplateSnapshot.Part> parts = new ArrayList<>();
                 int missing = TemplateSnapshot.collect(parts, manager, element, BlockPos.ZERO, Rotation.NONE);
                 if (parts.isEmpty()) continue;
-                StructureData data = TemplateSnapshot.compose(id, parts, lookup, "startPool");
+                StructureData data = parts.size() == 1
+                        ? TemplateAssembly.preview(server.getResourceManager(), manager::get, id, parts.getFirst(),
+                                definition, lookup, "startPool")
+                        : TemplateSnapshot.compose(id, parts, lookup, "startPool");
                 data.templateSource.addProperty("unresolvedPieces", missing);
                 if (element instanceof SinglePoolElement single) {
                     data.templateSource.addProperty("template", single.getTemplateLocation().toString());

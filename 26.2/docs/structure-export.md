@@ -1,6 +1,6 @@
 # 26.2 结构导出设计与排查
 
-本页适用于 26.2 的 Fabric 和 NeoForge。入口见 [README](../README.md)，其他导出格式见 [JSON 说明](export-json.md)，跨版本构建见[仓库构建指南](../../BUILDING.md)。
+本页适用于 26.2 的 Fabric 和 NeoForge，覆盖结构导出与群系、维度地形兜底。入口见 [README](../README.md)，其他导出格式见 [JSON 说明](export-json.md)，跨版本构建见[仓库构建指南](../../BUILDING.md)。
 
 ## 设计目标
 
@@ -39,13 +39,24 @@ flowchart TD
 
 ### 整体结构
 
-[StructureCapture](../common/src/main/java/io/github/zgxhzhr/meowarchive/exporter/structure/StructureCapture.java) 优先使用 `worldgen/structure` 注册项。
+[StructureCapture](../common/src/main/java/io/github/zgxhzhr/meowarchive/exporter/structure/StructureCapture.java) 按 `worldgen/structure` 注册项与当前数据包中的 `worldgen/structure/*.json` 取并集枚举，同一 ID 只处理一次；已注册的结构优先使用注册项。
 
 1. 优先借用地形维度的生成器和随机状态计算布局，再尝试临时维度、实心岩层维度和附近区块。实心岩层能满足部分地下建筑的地形检查。附近区块搜索半径上限为 8，搜索循环设置约 1.2 秒的截止时间。单次生成器调用仍可能超过该时间。
 2. 对成功展开的 `StructureStart`，使用实际区块与包围盒，在专用临时维度尝试原版放置、逐部件处理和适用时的模板直贴。保留这些步骤可以执行模组的自定义代码、处理器和地形修正。
 3. 放置失败但布局可读时，尝试提取 `TemplateStructurePiece` 和拼图池中的单模板、列表模板，按各自的位置与变换合成。未解析的代码生成部件会计数。只要有可用部件就可能产生部分结果。
-4. 仍无法生成时，查找同名模板，再检查起始模板池。原版拼图使用 `getStartPool()`，自定义结构尝试通过注册编解码器读取 `start_pool`、`startPool` 或 `pool`。起始池中的首个可用条目只代表该入口，不能据此认定整座建筑已经还原。
-5. 若命名空间没有整体定义，或所有整体结构都没有成功写出，转为按模板自身的 ID 枚举。部分整体结构成功时，不会自动把整个命名空间的每个零件都导出一遍。注入其他池的部件按单独的部件路径处理。
+4. 仍无法生成时，查找同名模板，再检查起始模板池。原版拼图使用 `getStartPool()`，自定义结构尝试通过注册编解码器读取 `start_pool`、`startPool` 或 `pool`。起始池中的首个可用条目只代表该入口，不能据此认定整座建筑已经还原；起始池条目只解析出单个模板时，会与未注册预览一样沿拼图连接继续合成。
+5. 若命名空间在注册表和数据包中都没有整体定义，或所有整体结构都没有成功写出，转为按模板自身的 ID 枚举。部分整体结构成功时，不会自动把整个命名空间的每个零件都导出一遍。注入其他池的部件按单独的部件路径处理。
+
+### 未注册的条件结构与模板合成
+
+依赖可选模组、运行时条件或数据包注入的结构不一定进入运行时注册表。注册表与资源文件取并集后，这些条目仍会出现在枚举结果中，并改走纯资源读取路径。
+
+1. 读取结构定义，从 `start_pool` 取内联池或对应的 `worldgen/template_pool/<路径>.json`。按文件顺序尝试池中带 `location` 的模板，最后尝试与结构同名的模板。使用当前资源包优先级，不注册结构、不执行条件，也不会在存档中生成被禁用的建筑。
+2. 以可读模板为起始件，按定义的 `size` 逐层展开拼图连接：用 `JigsawBlock.canAttach` 判断名称与方向，按连接点计算子件旋转与偏移，检查包围盒冲突后再合成。旧式模板的空气不覆盖已有方块，每个连接最多接一个。展开上限为 20 层、128 个模板，连接与候选共用 4096 次尝试预算。
+3. 合成仍受 3200 万格体积上限约束。只有空气和连接块且没有可导出实体的空模板不算成功；拼接异常后退回单个起始模板并记录 `assemblyFailed`，达到预算时记录 `truncated`。未匹配的连接数写入 `unresolvedConnections`，可能包含可留空的装饰、反向连接或重叠位置，不能直接当作缺失建筑数。
+4. 未注册条目在 `templateSource` 中写入 `registered: false`、`mode: "unregistered"` 与实际 `template`；定义含 `neoforge:conditions` 时原样复制到 `conditions`。索引页在尺寸与方块数后追加“未注册，仅模板预览”。消费端统计当前实例实际启用的结构时，应排除 `registered: false` 与空占位行。
+
+资源预览不执行模组的地形适配、随机权重和自定义处理器；缺少依赖提供的方块或实体时也无法还原其外观。即使全部连接都能匹配，仍需在依赖齐全的游戏中对照确认。
 
 ### 裸模板直读
 
@@ -108,15 +119,20 @@ flowchart TD
 
 | 字段 | 如何解读 |
 | --- | --- |
-| `templateSource.mode` | `template` 表示裸模板直读，`pieces` 表示按展开布局合成，`sameName` 表示同名模板兜底，`startPool` 表示起始池兜底 |
+| `templateSource.mode` | `template` 表示裸模板直读，`pieces` 表示按展开布局合成，`sameName` 表示同名模板兜底，`startPool` 表示起始池兜底，`unregistered` 表示未注册结构仅按资源定义和模板预览 |
 | `templateSource.templates` | 参与此次合成的模板数量 |
 | `templateSource.unresolvedPieces` | 布局或池条目中未解析的部件数。即使为零，也不能证明处理器已完整执行 |
-| `templateSource.template` | 起始池单模板的真实模板 ID。外层 `id` 仍是请求导出的结构 ID |
+| `templateSource.template` | 起始池单模板或未注册预览实际使用的模板 ID。外层 `id` 与 JSONL 的 `registerName` 仍是请求导出的结构 ID |
+| `templateSource.registered` / `conditions` | 未注册时写入 `registered: false`；定义含 `neoforge:conditions` 时原样记录。未注册也可能有其他原因 |
+| `templateSource.unresolvedConnections` | 尝试拼图合成时未匹配的连接数。可能包括可留空的装饰、反向连接或重叠位置，不能直接当作缺失建筑数量 |
+| `templateSource.truncated` / `assemblyFailed` | 达到模板或尝试预算时标记 `truncated`；拼接出错、退回单个起始模板时标记 `assemblyFailed` |
 | `resourceModels` | 通过标准立方体资源读取恢复的状态数，不是方块实例总数 |
 | `resourcesOnly` | 为真时整次模型构建使用纯资源路径 |
 | `missingModels` | 缺少几何的状态索引，按 `states[index].id` 反查。没有此字段也不能保证每个实体渲染器成功 |
 
 举例，`templateSource.mode = template` 且 `resourceModels = 1`，表示直接读了模板，其中一种状态的面片通过资源文件恢复。若还出现 `resourcesOnly = true`，说明此次整体使用资源构建。仅凭 HTML 能打开，无法判断是不是完整的游戏生成结果。
+
+未注册或仅有模板预览的条目会在索引页 `structures/index.html` 追加“未注册，仅模板预览”。消费端统计当前实例实际启用的结构时，应排除 `registered: false` 以及空占位行；资源预览的精度限制见一、未注册的条件结构与模板合成。
 
 [StructureHtmlWriter](../common/src/main/java/io/github/zgxhzhr/meowarchive/exporter/structure/StructureHtmlWriter.java) 内联可读的 CSS 和 JavaScript，只有模型和图集进入压缩容器。网页无需另外读取同名 JSON。旧页面包含旧查看器，升级后需要重新导出。
 
@@ -132,6 +148,25 @@ HTML 和 JSON 分文件写入临时文件后替换，二者没有跨文件事务
 - 此前 `states.map(cubeFaces)` 会把数组索引传给第二个参数 `transparent`，使非零状态被当作透明模型检查。当前使用 `states.map(st => cubeFaces(st))`，使默认参数生效。回归测试必须覆盖非零状态索引。
 
 16³ 个实心方块的原始面数为 24,576，外壳为 1,536 面。实际结构还有空洞和内室。`nether_spire` 样例有 3,019 个方块，18,114 个原始面经邻面剔除后剩余 5,764 个，减少约 68.2%。**这是候选面数变化。** 实际帧率还取决于像素填充、透明排序、动画和设备。这个优化也不会按相同比例缩小 JSON、HTML 或显存占用。
+
+## 五、群系与维度地形兜底
+
+群系与维度预览由 [WorldCapture](../common/src/main/java/io/github/zgxhzhr/meowarchive/exporter/structure/WorldCapture.java)、[TerrainPreview](../common/src/main/java/io/github/zgxhzhr/meowarchive/exporter/structure/TerrainPreview.java) 和 [TerrainReference](../common/src/main/java/io/github/zgxhzhr/meowarchive/exporter/structure/TerrainReference.java) 生成地形切片；来源写入 `<命名空间>_biomes.jsonl`、`<命名空间>_dimensions.jsonl` 每行的 `data.meta.terrainSource`，预览页显示“切片来源”。
+
+| 字段 | 含义 |
+| --- | --- |
+| `terrainSource.mode` | `world` 实际维度切片，`normal` 原版主世界类型采样维度，`mirror` 镜像维度采样，`fixed` 指定群系固定生成，`noise` 按维度噪声设置在内存重建，`reference` 按群系定义生成的参考地形，`empty` 仅导出定义、没有地形 |
+| `terrainSource.label` | 预览页显示的中文来源说明 |
+| `terrainSource.dimension` | 采样或重建所用维度，能确定时写入 |
+| `terrainSource.x` / `z` | 实际切片所在区块坐标，能确定时写入 |
+
+实际维度采样失败时 `data.meta.terrain` 记录原因；即使之后由内存生成或参考图补出切片，该原因仍保留。兜底顺序如下。
+
+1. 群系优先扫描实际维度；未找到目标群系时再尝试原版主世界类型采样维度 `meowarchive:meow_terrain_normal` 及镜像维度。仍无可用地表时，按目标群系在内存生成噪声与地表（`fixed`）；失败再按群系定义的特征生成参考地形（`reference`）；最后回退 `empty` 仅定义。超平坦存档同样适用。
+2. 维度列表合并维度注册表、存档维度表与服务端已加载维度，按 ID 去重并排除 `meowarchive` 内部采样维度。切片取自目标维度的 2×2 区块；维度未加载或未取得地表时保留定义与维度类型。噪声维度按原群系源与噪声设置在内存重建（`noise`），失败回退参考地形；非噪声生成器或无可用地表时回退 `empty`。
+3. 内存生成只在内存 `ProtoChunk` 上运行噪声与地表阶段，不写入存档；生成时屏蔽结构起始，不执行全部装饰和模组事件。默认方块与流体均为空气的纯虚空维度不会补出地形。实际维度采样、主世界采样、镜像采样、指定群系、维度噪声与参考图的 `mode` 分别为 `world`、`normal`、`mirror`、`fixed`、`noise`、`reference`；仅定义时为 `empty`。
+
+为发现按维度注入的群系和稀有群系，实际维度扫描之后还会对候选维度执行广域补扫；`FixedBiomeSource`、`MultiNoiseBiomeSource`、`TheEndBiomeSource` 等已知原版源在可能群系不含目标时跳过，自定义群系源按需补扫。
 
 ## 回归检查
 
@@ -149,9 +184,14 @@ try {
 }
 ```
 
+定位单个测试类时可加 `--tests '*StructureResourcesTest'` 等参数。
+
 | 检查 | 通过条件 |
 | --- | --- |
 | [TemplateSnapshotTest](../common/src/test/java/io/github/zgxhzhr/meowarchive/exporter/structure/TemplateSnapshotTest.java) | 原版沉船无需放置即可取块。旋转后楼梯、拼图、画作方向与位置正确。覆盖格子时旧方块实体被清除。超过临时世界高度的合法模板可合成 |
+| [StructureResourcesTest](../common/src/test/java/io/github/zgxhzhr/meowarchive/exporter/structure/StructureResourcesTest.java) | 注册表与数据包定义取并集且不重复；起始池模板跟随；未注册结构从空起始板继续拼出塔楼，`templateSource` 记录 `unregistered`、`registered:false`、`conditions`、`template` 与 `templates` |
+| [TerrainPreviewTest](../common/src/test/java/io/github/zgxhzhr/meowarchive/exporter/structure/TerrainPreviewTest.java) | 主世界类型采样维度使用原版主世界类型与多噪声群系源；指定群系内存切片得到对应地表且无上一群系残留；纯虚空不补地形；参考地形按群系地表规则生成且种子稳定 |
+| [WorldCaptureTest](../common/src/test/java/io/github/zgxhzhr/meowarchive/exporter/structure/WorldCaptureTest.java) | 合并已加载与已定义维度并去重、排除镜像；只对未知群系源或明确包含目标的来源执行广域补扫 |
 | [StructureSpritesTest](../common/src/test/java/io/github/zgxhzhr/meowarchive/exporter/structure/StructureSpritesTest.java) | 独立像素副本保留 ARGB，分帧边界和画作路径正确 |
 | [结构面测试](../common/src/test/js/structure-faces.test.cjs) | 检查成对面、透明外壳、切层封顶和非零实心状态索引 |
 | [动态预览测试](../common/src/test/js/structure-motion.test.cjs) | 流体和刷怪笼行为符合测试预期 |
@@ -165,3 +205,5 @@ try {
 3. 对比带自定义处理器的拼图建筑和原版建筑。检查 `templateSource`、`resourcesOnly`、`missingModels`，记录哪些差异来自未执行的运行时代码。
 4. 分别检查透明冰、花草、画、含水楼梯、气泡柱和刷怪笼。切换透视、剖切、暂停动画及自由视角，验证封顶、拾取和透明排序。
 5. 用相同设备、视角、分辨率和动画状态记录加载时间、峰值内存与帧时间。移植到旧版本前，先核对模板字段、映射、图集 API 和打包任务。
+6. 导出仅存在于数据包、条件未满足的结构，检查 `templateSource.registered`、索引页“未注册，仅模板预览”以及塔楼等子件是否可见；启用依赖后同一 ID 应改走注册结构路径。
+7. 在超平坦存档导出依赖地表的群系与未加载的噪声维度，检查 `data.meta.terrainSource.mode` 与 `label` 是否符合上表，以及预览页“切片来源”显示是否正确。

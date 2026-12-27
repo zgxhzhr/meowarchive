@@ -1342,12 +1342,18 @@ function renderStructure(model, pixels) {
       }
       extra += '</div>';
     }
+    const terrainSource = model.meta && model.meta.terrainSource;
     if (model.terrainMissing) {
       extra += '<div class="kv"><span>地形</span><b>没有取到切片，只有定义</b></div>';
+    } else if (terrainSource && terrainSource.label) {
+      const dimension = terrainSource.dimension ? ' · ' + terrainSource.dimension : '';
+      extra += '<div class="kv"><span>切片来源</span><b>' +
+          escapeHtml(terrainSource.label + dimension) + '</b></div>';
     }
     if (model.meta) {
       extra += '<hr>';
       for (const name in model.meta) {
+        if (name === 'terrainSource') continue;
         const value = model.meta[name];
         const text = typeof value === 'string' ? value : JSON.stringify(value);
         extra += '<div class="kv"><span>' + escapeHtml(name) + '</span><b>' +

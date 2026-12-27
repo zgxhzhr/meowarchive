@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
+import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.mixin.TemplatePieceAccess;
 import net.minecraft.client.Minecraft;
@@ -15,6 +16,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -121,14 +123,12 @@ public final class StructureCapture {
     public static List<ResourceLocation> listStructures(MinecraftServer server, String namespace) {
         Registry<ConfiguredStructureFeature<?, ?>> registry = server.registryAccess()
                 .registryOrThrow(Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY);
-        List<ResourceLocation> out = new ArrayList<>();
-        for (ResourceLocation id : registry.keySet()) {
-            if (namespace == null || namespace.trim().isEmpty() || id.getNamespace().equals(namespace)) {
-                out.add(id);
-            }
-        }
-        out.sort(Comparator.comparing(ResourceLocation::toString));
-        return out;
+        // 1.16.5 原版不读取 worldgen/structure 目录；仍扫描资源是为了发现按新格式附带定义的数据包或模组。
+        ResourceManager resources = AuxiliaryLevels.resourceManager(server);
+        return StructureResources.merge(registry.keySet(),
+                resources == null ? java.util.Collections.<ResourceLocation>emptyList()
+                        : resources.listResources("worldgen/structure", path -> path.endsWith(".json")),
+                namespace);
     }
 
     /** 列出一个命名空间里的裸模板（structures/*.nbt）。 */
@@ -309,7 +309,8 @@ public final class StructureCapture {
                 .registryOrThrow(Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY);
         ConfiguredStructureFeature<?, ?> structure = registry.get(id);
         if (structure == null) {
-            throw new IllegalStateException("结构不存在：" + id);
+            return StructureResources.previewUnregistered(AuxiliaryLevels.resourceManager(server),
+                    server.getStructureManager()::get, key -> registeredPool(server, key), id);
         }
         ServerLevel level = voidLevel(server);
         StructureManager manager = server.getStructureManager();
@@ -680,6 +681,10 @@ public final class StructureCapture {
         if (pool == null) {
             return null;
         }
+        int depth = structure.config instanceof JigsawConfiguration
+                ? ((JigsawConfiguration) structure.config).maxDepth() : 0;
+        ResourceManager resources = AuxiliaryLevels.resourceManager(server);
+        JsonObject definition = StructureResources.definition(resources, id);
         java.util.Set<StructurePoolElement> seen = java.util.Collections.newSetFromMap(
                 new java.util.IdentityHashMap<StructurePoolElement, Boolean>());
         for (StructurePoolElement element : pool.getShuffledTemplates(new Random(0L))) {
@@ -693,13 +698,18 @@ public final class StructureCapture {
                 if (parts.isEmpty()) {
                     continue;
                 }
-                StructureData data = TemplateSnapshot.compose(id, parts, "startPool");
+                ResourceLocation template = element instanceof SinglePoolElement
+                        ? TemplateSnapshot.templateLocation((SinglePoolElement) element) : null;
+                StructureData data;
+                if (template != null && parts.size() == 1) {
+                    data = TemplateAssembly.preview(resources, manager::get, key -> registeredPool(server, key),
+                            id, parts.get(0), definition, depth, "startPool");
+                } else {
+                    data = TemplateSnapshot.compose(id, parts, "startPool");
+                }
                 data.templateSource.addProperty("unresolvedPieces", missing);
-                if (element instanceof SinglePoolElement) {
-                    ResourceLocation template = TemplateSnapshot.templateLocation((SinglePoolElement) element);
-                    if (template != null) {
-                        data.templateSource.addProperty("template", template.toString());
-                    }
+                if (template != null) {
+                    data.templateSource.addProperty("template", template.toString());
                 }
                 return data;
             } catch (RuntimeException e) {
@@ -707,6 +717,24 @@ public final class StructureCapture {
             }
         }
         return null;
+    }
+
+    /** 1.16.5 的模板池由代码注册，优先从服务端注册表读取，未同步时回退内置注册表。 */
+    private static StructureTemplatePool registeredPool(MinecraftServer server, ResourceLocation id) {
+        try {
+            StructureTemplatePool pool = server.registryAccess()
+                    .registryOrThrow(Registry.TEMPLATE_POOL_REGISTRY).get(id);
+            if (pool != null) {
+                return pool;
+            }
+        } catch (Throwable ignored) {
+            // 注册表不可用时继续尝试内置注册表
+        }
+        try {
+            return net.minecraft.data.BuiltinRegistries.TEMPLATE_POOL.get(id);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static StructureTemplatePool startPool(ConfiguredStructureFeature<?, ?> structure) {

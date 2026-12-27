@@ -417,11 +417,17 @@ public final class StructureExportService {
                         result.json.getAsJsonArray("missingModels").size());
             }
             writeSummaryLine(snapshot, result);
+            String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
+                    && snapshot.meta.getAsJsonObject("terrainSource").has("label")
+                    ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
+            boolean inactive = snapshot.templateSource != null && snapshot.templateSource.has("registered")
+                    && !snapshot.templateSource.get("registered").getAsBoolean();
             written.add(new String[]{rel, snapshot.id.toString(),
                     snapshot.terrainMissing
                             ? job.label + "定义（无地形样本）"
                             : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
-                                    + " · " + snapshot.nonAirCount + " 方块"});
+                                    + " · " + snapshot.nonAirCount + " 方块" + source
+                                    + (inactive ? " · 未注册，仅模板预览" : "")});
             doneCount++;
         } catch (Throwable t) {
             failures.add(current + "：" + rootMessage(t));
