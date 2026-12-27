@@ -29,7 +29,7 @@ import java.util.Set;
 
 /**
  * 把 StructureData 烘焙成预览页可用的 JSON 数据（方块状态四边形 + 图集 + 方块实体/实体信息）。
- * 1.7.10 没有烘焙模型系统，这里按方块图标（原版 IIcon / 纹理图集精灵）拼出六面立方体作为等价预览；
+ * 1.7.10 没有烘焙模型系统，这里按方块图标（原版 IIcon / 纹理图集精灵）拼出立方体或交叉植物面；
  * 方块实体与实体信息只输出 JSON，不做顶点级几何录制。
  */
 public final class StructureModelBuilder {
@@ -46,7 +46,7 @@ public final class StructureModelBuilder {
         }
     }
 
-    private static final class Quad {
+    static final class Quad {
         final float[] xyz = new float[12];
         final float[] uv = new float[8];
         float r = 1.0F;
@@ -55,7 +55,7 @@ public final class StructureModelBuilder {
         int sprite;
     }
 
-    private static final class Sprite {
+    static final class Sprite {
         final BufferedImage image;
         int x;
         int y;
@@ -86,7 +86,7 @@ public final class StructureModelBuilder {
         }
     }
 
-    private static final class Atlas {
+    static final class Atlas {
         final List<Sprite> sprites = new ArrayList<>();
         final Map<String, Integer> indices = new HashMap<>();
         int failed;
@@ -104,6 +104,17 @@ public final class StructureModelBuilder {
             int id = sprites.size();
             sprites.add(sprite);
             indices.put(key, id);
+            return id;
+        }
+
+        /** 实体贴片：每张单独占一个格子，不按名字去重。 */
+        int add(BufferedImage image) {
+            if (image == null) {
+                return -1;
+            }
+            Sprite sprite = new Sprite(image);
+            int id = sprites.size();
+            sprites.add(sprite);
             return id;
         }
     }
@@ -156,11 +167,17 @@ public final class StructureModelBuilder {
         Atlas atlas = new Atlas();
         List<List<Quad>> stateQuads = new ArrayList<>();
         JsonArray statesJson = new JsonArray();
+        // 部分方块的染色会读取当前位置的 metadata，不能给所有状态传选区原点。
+        int[] samples = hasWorldOrigin ? sampleCells(data) : null;
         for (int si = 0; si < data.states.size(); si++) {
             StructureData.StateRef state = data.states.get(si);
             List<Quad> quads = new ArrayList<>();
             try {
-                appendBlockCube(quads, state, atlas, mc, originX, originY, originZ, hasWorldOrigin);
+                boolean hasSample = samples != null && samples[si] >= 0;
+                int cell = hasSample ? samples[si] : 0;
+                appendBlockModel(quads, state, atlas, mc,
+                        originX + cell % data.sizeX, originY + cell / data.sizeX / data.sizeZ,
+                        originZ + cell / data.sizeX % data.sizeZ, hasSample);
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("结构方块模型烘焙失败 {}：{}", state, t.toString());
             }
@@ -171,12 +188,11 @@ public final class StructureModelBuilder {
                     sprite = atlas.indexOf("synthetic-missing", checkerImage());
                 }
                 for (int side = 0; side < 6 && sprite >= 0; side++) {
-                    Quad quad = new Quad();
+                    Quad quad = cubeFace(side);
                     quad.sprite = sprite;
                     quad.r = SHADE[side];
                     quad.g = SHADE[side];
                     quad.b = SHADE[side];
-                    appendCubeFace(quad, side);
                     quads.add(quad);
                 }
             }
@@ -195,6 +211,9 @@ public final class StructureModelBuilder {
             statesJson.add(stateJson);
         }
 
+        // 实体贴片必须在图集打包前加入，打包后才知道每个贴片的 UV。
+        StructureEntityPreview.Capture entityPreview = StructureEntityPreview.capture(
+                data, originX, originY, originZ, hasWorldOrigin, atlas);
         int[] outHeight = new int[1];
         BufferedImage atlasImage = packAtlas(atlas.sprites, outHeight);
         ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
@@ -212,10 +231,8 @@ public final class StructureModelBuilder {
                     quadsJson.add(new JsonPrimitive(round(quad.xyz[v * 3])));
                     quadsJson.add(new JsonPrimitive(round(quad.xyz[v * 3 + 1])));
                     quadsJson.add(new JsonPrimitive(round(quad.xyz[v * 3 + 2])));
-                    quadsJson.add(new JsonPrimitive(round((sprite.x + quad.uv[v * 2] * sprite.w)
-                            / atlasImage.getWidth())));
-                    quadsJson.add(new JsonPrimitive(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h)
-                            / atlasImage.getHeight())));
+                    quadsJson.add(new JsonPrimitive(atlasUv(sprite.x, sprite.w, quad.uv[v * 2], atlasImage.getWidth())));
+                    quadsJson.add(new JsonPrimitive(atlasUv(sprite.y, sprite.h, quad.uv[v * 2 + 1], atlasImage.getHeight())));
                 }
                 quadsJson.add(new JsonPrimitive(round(quad.r)));
                 quadsJson.add(new JsonPrimitive(round(quad.g)));
@@ -285,9 +302,15 @@ public final class StructureModelBuilder {
             pos.add(new JsonPrimitive(round((float) snap.z)));
             entity.add("pos", pos);
             entity.addProperty("nbt", snap.nbt);
+            entity.add("box", entityPreview.boxOf(snap));
             entities.add(entity);
         }
         root.add("entities", entities);
+        JsonArray entitySprites = entityPreview.spritesJson(atlas,
+                atlasImage.getWidth(), atlasImage.getHeight());
+        if (entitySprites.size() > 0) {
+            root.add("entitySprites", entitySprites);
+        }
         if (data.meta != null) {
             root.add("meta", data.meta);
         }
@@ -300,10 +323,23 @@ public final class StructureModelBuilder {
         return new Result(root, atlasImage);
     }
 
-    /** 用方块六个面的 IIcon 拼出立方体。 */
-    private static void appendBlockCube(List<Quad> out, StructureData.StateRef state, Atlas atlas,
-                                        Minecraft mc, int originX, int originY, int originZ,
-                                        boolean hasWorldOrigin) {
+    static int[] sampleCells(StructureData data) {
+        int[] samples = new int[data.states.size()];
+        java.util.Arrays.fill(samples, -1);
+        int remaining = samples.length;
+        for (int i = 0; remaining > 0 && i < data.cells.length; i++) {
+            int state = data.cells[i];
+            if (state >= 0 && samples[state] < 0) {
+                samples[state] = i;
+                remaining--;
+            }
+        }
+        return samples;
+    }
+
+    private static void appendBlockModel(List<Quad> out, StructureData.StateRef state, Atlas atlas,
+                                        Minecraft mc, int sampleX, int sampleY, int sampleZ,
+                                        boolean hasSample) {
         Block block = state.block;
         if (block == null || block == Blocks.air) {
             return;
@@ -311,8 +347,8 @@ public final class StructureModelBuilder {
         int meta = state.meta;
         int color = -1;
         try {
-            if (hasWorldOrigin && mc.theWorld != null) {
-                color = block.colorMultiplier(mc.theWorld, originX, originY, originZ);
+            if (hasSample && mc.theWorld != null) {
+                color = block.colorMultiplier(mc.theWorld, sampleX, sampleY, sampleZ);
             } else {
                 color = block.getRenderColor(meta);
             }
@@ -329,6 +365,27 @@ public final class StructureModelBuilder {
             tr = ((color >> 16) & 0xFF) / 255.0F;
             tg = ((color >> 8) & 0xFF) / 255.0F;
             tb = (color & 0xFF) / 255.0F;
+        }
+        // RenderBlocks 的交叉植物用两张对角面，预览器会双面绘制单面几何。
+        boolean crossed = false;
+        try {
+            crossed = block.getRenderType() == 1;
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.warn("读取 {} 渲染类型失败，按立方体导出", state, e);
+        }
+        if (crossed) {
+            int sprite = spriteId(mc, atlas, safeIcon(block, 0, meta));
+            if (sprite >= 0) {
+                for (int i = 0; i < 2; i++) {
+                    Quad plant = plantFace(i != 0);
+                    plant.sprite = sprite;
+                    plant.r = tr;
+                    plant.g = tg;
+                    plant.b = tb;
+                    out.add(plant);
+                }
+                return;
+            }
         }
         int[] spriteIds = new int[6];
         for (int side = 0; side < 6; side++) {
@@ -353,13 +410,14 @@ public final class StructureModelBuilder {
             if (sprite < 0) {
                 continue;
             }
-            Quad quad = new Quad();
+            Quad quad = cubeFace(side);
             quad.sprite = sprite;
             float shade = SHADE[side];
-            quad.r = tr * shade;
-            quad.g = tg * shade;
-            quad.b = tb * shade;
-            appendCubeFace(quad, side);
+            // 草方块侧面和底面已有泥土底色，不能整张乘上草色。
+            boolean tint = block != Blocks.grass || side == 1;
+            quad.r = tint ? tr * shade : shade;
+            quad.g = tint ? tg * shade : shade;
+            quad.b = tint ? tb * shade : shade;
             out.add(quad);
         }
     }
@@ -379,6 +437,8 @@ public final class StructureModelBuilder {
         String name = icon.getIconName();
         // 1.7.10 上传图集后会把非动画贴图的帧数据清空（getFrameTextureData 读不到像素），
         // 优先按图标名从资源包读取原始 PNG；读不到再退回图集帧数据。
+        Integer existing = atlas.indices.get(name);
+        if (existing != null) return existing;
         BufferedImage image = readSpriteResource(mc, name);
         if (image == null) {
             image = spriteImage(lookupSprite(mc, name));
@@ -498,47 +558,41 @@ public final class StructureModelBuilder {
         return image;
     }
 
-    /** 给一个立方体面填满局部 0..1 坐标与 UV（side 索引同 Block.getIcon）。 */
-    private static void appendCubeFace(Quad quad, int side) {
-        switch (side) {
-            case 0: // DOWN
-                setVertex(quad, 0, 0, 0, 1, 0, 1);
-                setVertex(quad, 1, 1, 0, 1, 1, 1);
-                setVertex(quad, 2, 1, 0, 0, 1, 0);
-                setVertex(quad, 3, 0, 0, 0, 0, 0);
-                break;
-            case 1: // UP
-                setVertex(quad, 0, 0, 1, 0, 0, 1);
-                setVertex(quad, 1, 1, 1, 0, 1, 1);
-                setVertex(quad, 2, 1, 1, 1, 1, 0);
-                setVertex(quad, 3, 0, 1, 1, 0, 0);
-                break;
-            case 2: // NORTH
-                setVertex(quad, 0, 1, 0, 0, 0, 1);
-                setVertex(quad, 1, 1, 1, 0, 0, 0);
-                setVertex(quad, 2, 0, 1, 0, 1, 0);
-                setVertex(quad, 3, 0, 0, 0, 1, 1);
-                break;
-            case 3: // SOUTH
-                setVertex(quad, 0, 0, 0, 0, 0, 1);
-                setVertex(quad, 1, 0, 1, 0, 0, 0);
-                setVertex(quad, 2, 1, 1, 0, 1, 0);
-                setVertex(quad, 3, 1, 0, 0, 1, 1);
-                break;
-            case 4: // WEST
-                setVertex(quad, 0, 0, 0, 0, 0, 1);
-                setVertex(quad, 1, 0, 0, 1, 1, 1);
-                setVertex(quad, 2, 0, 1, 1, 1, 0);
-                setVertex(quad, 3, 0, 1, 0, 0, 0);
-                break;
-            case 5: // EAST
-            default:
-                setVertex(quad, 0, 1, 0, 1, 0, 1);
-                setVertex(quad, 1, 1, 0, 0, 1, 1);
-                setVertex(quad, 2, 1, 1, 0, 1, 0);
-                setVertex(quad, 3, 1, 1, 1, 0, 0);
-                break;
+    // 每面从贴图左下角起逆时针排列，法线向外。方向顺序同 Block.getIcon。
+    private static final int[][] CUBE_FACES = {
+            {0,0,0,  1,0,0,  1,0,1,  0,0,1}, // DOWN
+            {0,1,1,  1,1,1,  1,1,0,  0,1,0}, // UP
+            {1,0,0,  0,0,0,  0,1,0,  1,1,0}, // NORTH
+            {0,0,1,  1,0,1,  1,1,1,  0,1,1}, // SOUTH
+            {0,0,0,  0,0,1,  0,1,1,  0,1,0}, // WEST
+            {1,0,1,  1,0,0,  1,1,0,  1,1,1}  // EAST
+    };
+
+    static Quad cubeFace(int side) {
+        Quad quad = new Quad();
+        int[] face = CUBE_FACES[side];
+        for (int v = 0; v < 4; v++) {
+            int i = v * 3;
+            setVertex(quad, v, face[i], face[i + 1], face[i + 2],
+                    v == 1 || v == 2 ? 1 : 0, v < 2 ? 1 : 0);
         }
+        return quad;
+    }
+
+    static Quad plantFace(boolean reverse) {
+        Quad quad = new Quad();
+        float left = reverse ? 0.95F : 0.05F;
+        float right = reverse ? 0.05F : 0.95F;
+        setVertex(quad, 0, 0.05F, 0, left, 0, 1);
+        setVertex(quad, 1, 0.95F, 0, right, 1, 1);
+        setVertex(quad, 2, 0.95F, 1, right, 1, 0);
+        setVertex(quad, 3, 0.05F, 1, left, 0, 0);
+        return quad;
+    }
+
+    // 图集相邻精灵没有留白，保留 UV 精度并将边缘内缩少量像素。
+    static float atlasUv(int offset, int length, float uv, int atlasLength) {
+        return (offset + 0.02F + uv * (length - 0.04F)) / atlasLength;
     }
 
     private static void setVertex(Quad quad, int v, float x, float y, float z, float u, float vv) {
