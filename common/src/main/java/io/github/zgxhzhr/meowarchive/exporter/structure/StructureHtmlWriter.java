@@ -26,6 +26,11 @@ public final class StructureHtmlWriter {
     }
 
     public static void write(Path html, Path jsonFile, StructureModelBuilder.Result result) throws IOException {
+        writePacked(html, jsonFile, result);
+    }
+
+    /** JSONL 与 HTML 共用同一份载荷。独立 JSON 的 UV 调整在压缩后进行。 */
+    static String writePacked(Path html, Path jsonFile, StructureModelBuilder.Result result) throws IOException {
         String blobText = StructureHtmlPacker.pack(result.json, result.atlas);
         // 静态资源只读取一次，按原文内联。只有模型和图集进入压缩数据段。
         Page page = page(result.json.has("motion"));
@@ -42,6 +47,7 @@ public final class StructureHtmlWriter {
             ExporterVersion.stamp(result.json);
             ExportFiles.writeText(jsonFile, writer -> PRETTY.toJson(result.json, writer));
         }
+        return blobText;
     }
 
     private record Page(String beforeData, String afterData) {
@@ -142,4 +148,4 @@ public final class StructureHtmlWriter {
             </body>
             </html>
             """;
-}
+}
