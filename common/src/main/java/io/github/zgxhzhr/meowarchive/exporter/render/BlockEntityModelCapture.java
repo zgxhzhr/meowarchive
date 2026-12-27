@@ -65,7 +65,73 @@ public final class BlockEntityModelCapture {
         if (state == null) {
             return new ArrayList<>();
         }
-        return capture(BlockIconRenderer.createBlockEntity(state, tag));
+        return capturePart(state, tag).orElseGet(ArrayList::new);
+    }
+
+    /**
+     * 多格方块的类型注册表只校验方块种类，具体哪一格创建实体由方块自己决定。
+     * empty 表示该部件明确没有实体，不应补画外壳。存在但为空的列表表示未录到面片，仍可兜底。
+     * 1.15.2 的方块工厂只接收 BlockGetter（没有坐标/状态），由方块自行决定返回值。
+     */
+    public static Optional<List<Quad>> capturePart(BlockState state, CompoundTag tag) {
+        if (state == null) {
+            return Optional.of(new ArrayList<>());
+        }
+        net.minecraft.world.level.block.Block block = state.getBlock();
+        if (block.isEntityBlock()) {
+            BlockEntity entity;
+            try {
+                entity = createFromBlockFactory(block);
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.debug("方块实体创建失败，尝试注册类型 {}", state, failure);
+                return Optional.of(capture(BlockIconRenderer.createBlockEntity(state, tag)));
+            }
+            if (entity == null) {
+                // 移动活塞等由专用逻辑创建，模板中存在实体记录时仍尝试恢复。
+                if (tag == null || !tag.contains("id")) return Optional.empty();
+                return Optional.of(capture(BlockIconRenderer.createBlockEntity(state, tag)));
+            }
+            return Optional.of(capture(BlockIconRenderer.prepareBlockEntity(entity, tag)));
+        }
+        // 普通方块不必逐状态扫描整个方块实体注册表。
+        return Optional.of(tag == null ? new ArrayList<>() : capture(BlockIconRenderer.createBlockEntity(state, tag)));
+    }
+
+    /**
+     * 1.15.2 的 EntityBlock 工厂是 newBlockEntity(BlockGetter)；Forge 构建会把接口改成
+     * ITileEntityProvider，因此按签名查找工厂方法，避免在 common 里直接引用会被改名的接口。
+     */
+    private static BlockEntity createFromBlockFactory(net.minecraft.world.level.block.Block block) {
+        Minecraft mc = Minecraft.getInstance();
+        java.lang.reflect.Method factory = null;
+        for (java.lang.reflect.Method candidate : block.getClass().getMethods()) {
+            if (java.lang.reflect.Modifier.isStatic(candidate.getModifiers())
+                    || candidate.isSynthetic() || candidate.isBridge()
+                    || candidate.getParameterCount() != 1
+                    || !BlockEntity.class.isAssignableFrom(candidate.getReturnType())) {
+                continue;
+            }
+            Class<?> parameter = candidate.getParameterTypes()[0];
+            if (!parameter.isAssignableFrom(net.minecraft.world.level.BlockGetter.class)) {
+                continue;
+            }
+            factory = candidate;
+            break;
+        }
+        if (factory == null) {
+            throw new IllegalStateException("方块实体工厂方法缺失: " + block.getClass().getName());
+        }
+        try {
+            Object created = factory.invoke(block, mc == null ? null : mc.level);
+            return (BlockEntity) created;
+        } catch (java.lang.reflect.InvocationTargetException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+            if (cause instanceof Error) throw (Error) cause;
+            throw new RuntimeException(cause);
+        } catch (IllegalAccessException failure) {
+            throw new IllegalStateException(failure);
+        }
     }
 
     /**
