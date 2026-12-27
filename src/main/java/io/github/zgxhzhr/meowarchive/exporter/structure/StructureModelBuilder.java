@@ -22,8 +22,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 把 StructureData 烘焙成预览页可用的 JSON 数据（方块状态四边形 + 图集 + 方块实体/实体信息）。
@@ -222,6 +224,11 @@ public final class StructureModelBuilder {
             statesJson.get(i).getAsJsonObject().add("q", quadsJson);
         }
 
+        // 多格方块可能在每格返回同一份完整模型：只给确认是副本的格子打隐藏标记，
+        // 保留原始状态、方块实体、拾取与碰撞，前端不再重复铺状态模型。
+        // 1.7.10 的状态 id 只有 方块+元数据（不含 part 等属性），不会识别出部件，hiddenCells 为空。
+        Set<Integer> hiddenCells = new HashSet<>();
+        new StructureParts(statesJson).hideCopies(data, hiddenCells);
         JsonArray blocksJson = new JsonArray();
         for (int y = 0; y < data.sizeY; y++) {
             for (int z = 0; z < data.sizeZ; z++) {
@@ -236,6 +243,9 @@ public final class StructureModelBuilder {
                     block.add(new JsonPrimitive(y));
                     block.add(new JsonPrimitive(z));
                     block.add(new JsonPrimitive(state));
+                    if (hiddenCells.contains(cell)) {
+                        block.add(new JsonPrimitive(1));
+                    }
                     blocksJson.add(block);
                 }
             }
