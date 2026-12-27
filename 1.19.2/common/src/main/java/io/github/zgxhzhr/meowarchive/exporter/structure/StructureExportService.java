@@ -406,11 +406,13 @@ public final class StructureExportService {
         }
         // 汇总流一旦写坏就中止整批，不能继续追加到半行后面。
         summary.append(summaryLine(snapshot.id, kindOf(snapshot), result.json));
+        String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
+                ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
         written.add(new String[]{rel + ".html", snapshot.id.toString(),
                 snapshot.terrainMissing
                         ? job.label + "定义（无地形样本）"
                         : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
-                                + " · " + snapshot.nonAirCount + " 方块"});
+                                + " · " + snapshot.nonAirCount + " 方块" + source});
         doneCount++;
         advance();
     }
