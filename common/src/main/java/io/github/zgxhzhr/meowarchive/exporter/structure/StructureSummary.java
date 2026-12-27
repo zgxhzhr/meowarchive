@@ -22,6 +22,17 @@ final class StructureSummary implements AutoCloseable {
         this.target = target;
     }
 
+    static void addPayload(JsonObject line, boolean structure, String payload) {
+        String key = structure ? "structure" : "data";
+        if (payload == null) {
+            // 失败记录保留原有空对象，不标为可解压数据。
+            line.add(key, new JsonObject());
+            return;
+        }
+        line.addProperty("encoding", "meowarchive-v1");
+        line.addProperty(key, payload);
+    }
+
     void append(JsonObject line) throws IOException {
         if (writer == null) {
             Files.createDirectories(target.getParent());
