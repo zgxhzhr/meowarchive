@@ -11,9 +11,11 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -66,7 +68,35 @@ public final class BlockEntityModelCapture {
         if (state == null) {
             return new ArrayList<>();
         }
-        return capture(BlockIconRenderer.createBlockEntity(state, tag));
+        return capturePart(state, tag).orElseGet(ArrayList::new);
+    }
+
+    /**
+     * 多格方块的类型注册表只校验方块种类，具体哪一格创建实体由方块自己决定。
+     * empty 表示该部件明确没有实体，不应补画外壳。存在但为空的列表表示未录到面片，仍可兜底。
+     */
+    public static Optional<List<Quad>> capturePart(BlockState state, CompoundTag tag) {
+        if (state == null) {
+            return Optional.of(new ArrayList<>());
+        }
+        if (state.getBlock() instanceof EntityBlock) {
+            EntityBlock factory = (EntityBlock) state.getBlock();
+            BlockEntity entity;
+            try {
+                entity = factory.newBlockEntity(BlockPos.ZERO, state);
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.debug("方块实体创建失败，尝试注册类型 {}", state, failure);
+                return Optional.of(capture(BlockIconRenderer.createBlockEntity(state, tag)));
+            }
+            if (entity == null) {
+                // 移动活塞等由专用逻辑创建，模板中存在实体记录时仍尝试恢复。
+                if (tag == null || !tag.contains("id")) return Optional.empty();
+                return Optional.of(capture(BlockIconRenderer.createBlockEntity(state, tag)));
+            }
+            return Optional.of(capture(BlockIconRenderer.prepareBlockEntity(entity, tag)));
+        }
+        // 普通方块不必逐状态扫描整个方块实体注册表。
+        return Optional.of(tag == null ? new ArrayList<>() : capture(BlockIconRenderer.createBlockEntity(state, tag)));
     }
 
     /**
