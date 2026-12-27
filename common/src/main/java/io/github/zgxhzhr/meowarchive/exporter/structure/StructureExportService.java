@@ -411,12 +411,12 @@ public final class StructureExportService {
             String name = rel.substring(0, rel.length() - ".html".length());
             Path html = dir.resolve(rel);
             Files.createDirectories(html.getParent());
-            StructureHtmlWriter.write(html, dir.resolve(name + ".json"), result);
+            String payload = StructureHtmlWriter.writePacked(html, dir.resolve(name + ".json"), result);
             if (result.json.has("missingModels")) {
                 ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
                         result.json.getAsJsonArray("missingModels").size());
             }
-            writeSummaryLine(snapshot, result);
+            writeSummaryLine(snapshot, payload);
             String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
                     && snapshot.meta.getAsJsonObject("terrainSource").has("label")
                     ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
@@ -444,7 +444,7 @@ public final class StructureExportService {
      * <p>逐条写盘，不缓存整张表；单条含内联图集，结构大时可能几 MB，
      * 边生成边写能避免峰值内存翻倍。
      */
-    private void writeSummaryLine(StructureData snapshot, StructureModelBuilder.Result result) {
+    private void writeSummaryLine(StructureData snapshot, String payload) {
         try {
             if (summary == null) {
                 // 和 _items.json / _entities.json 放在同一层，方便按命名空间整体取用
@@ -460,7 +460,7 @@ public final class StructureExportService {
             line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
             // 结构沿用 structure 键，群系与维度用 data，避免和方块体素混淆
             line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
-            line.add(job == Job.STRUCTURE ? "structure" : "data", result.json);
+            StructureSummary.addPayload(line, job == Job.STRUCTURE, payload);
             summary.append(line);
         } catch (Exception e) {
             ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
