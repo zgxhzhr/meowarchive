@@ -24,16 +24,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceProvider;
-import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.decoration.painting.Painting;
-import net.minecraft.world.entity.EntitySpawnReason;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.AbstractSkullBlock;
 import net.minecraft.world.level.block.SkullBlock;
@@ -41,9 +34,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
-import net.minecraft.world.level.storage.TagValueInput;
-import net.minecraft.world.level.storage.ValueInput;
-import net.minecraft.world.phys.AABB;
 import org.joml.Vector3fc;
 
 import javax.imageio.ImageIO;
@@ -90,7 +80,7 @@ public final class StructureModelBuilder {
     }
 
     /** 一个待输出的四边形：4 个顶点的局部坐标与 sprite 局部 UV。 */
-    private static final class Quad {
+    static final class Quad {
         final float[] xyz = new float[12];
         final float[] uv = new float[8];
         float r;
@@ -99,7 +89,7 @@ public final class StructureModelBuilder {
         int sprite;
     }
 
-    private static final class Sprite {
+    static final class Sprite {
         final BufferedImage image;
         final int w;
         final int h;
@@ -146,7 +136,7 @@ public final class StructureModelBuilder {
     }
 
     /** 图集：sprite → 序号，同时负责按需读图。 */
-    private static final class Atlas {
+    static final class Atlas {
         final Map<TextureAtlasSprite, Integer> indices = new IdentityHashMap<>();
         final Map<Identifier, Integer> textures = new HashMap<>();
         final List<Sprite> sprites = new ArrayList<>();
@@ -158,6 +148,11 @@ public final class StructureModelBuilder {
         int add(BufferedImage image) {
             sprites.add(new Sprite(image));
             return sprites.size() - 1;
+        }
+
+        /** 打包当前图集并回填每张 sprite 的格子位置；结构导出与离线测试共用同一入口。 */
+        BufferedImage pack() {
+            return packAtlas(sprites);
         }
 
         /**
@@ -351,7 +346,8 @@ public final class StructureModelBuilder {
         private final List<List<Quad>> stateQuads = new ArrayList<>();
         private final List<Quad> extraQuads = new ArrayList<>();
         private final List<Quad> entityQuads = new ArrayList<>();
-        private final Map<StructureData.EntitySnap, JsonArray> entityBounds = new IdentityHashMap<>();
+        /** 一次导出的实体预览：三维录制、主模型兜底、GeckoLib 适配与异步贴片都归它管。 */
+        private StructureEntities previews;
         private final Set<Integer> hiddenCells = new HashSet<>();
         private final Set<Integer> fluidStateIndices = new HashSet<>();
         private final Map<String, Integer> fluidSpriteCache = new HashMap<>();
@@ -380,11 +376,22 @@ public final class StructureModelBuilder {
             if (worldOrigin != null) {
                 captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
             }
-            appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads, entityBounds);
+            // 实体预览独立初始化：capture 中途抛错时也要保留已创建的 StructureEntities 与已发起的
+            // 异步贴片；有 pending 时由 tick() 的 pollIcons 继续等待，不提前打包、不重复 finish。
+            try {
+                previews = new StructureEntities(atlas);
+                previews.capture(data, worldOrigin, extraQuads, entityQuads);
+            } catch (Throwable t) {
+                ExporterLog.LOG.warn("结构实体预览初始化失败: {}", t.toString());
+            }
         }
 
         /** 推进一帧；还在等异步图标时返回 null，构建完成返回结果。 */
         public Result tick() {
+            // 实体贴片走 GPU 异步回读：必须先等到图并放进图集，才能继续处理方块状态与打包。
+            if (previews != null && !previews.pollIcons(WAIT_FRAMES)) {
+                return null;
+            }
             if (pending != null) {
                 if (!pending.isDone()) {
                     pending.frames++;
@@ -892,6 +899,10 @@ public final class StructureModelBuilder {
 
         private Result finishBuild() {
             Minecraft mc = resourcesOnly ? null : Minecraft.getInstance();
+            // 兜底：正常由 tick() 等到贴片回读后再进入这里；确保贴片图在打包前已全部进图集。
+            if (previews != null) {
+                previews.finishIcons();
+            }
             // 连接纹理/覆盖率这类外观取决于邻居，按状态共享的几何画不出来，逐格补录
             if (worldOrigin != null) {
                 captureWorldModels(mc, data, worldOrigin, atlas, stateQuads, extraQuads, hiddenCells);
@@ -1014,11 +1025,15 @@ public final class StructureModelBuilder {
                 pos.add(round((float) snap.z));
                 entity.add("pos", pos);
                 // 空数组表示未录到模型，旧版没有 box 字段。
-                entity.add("box", entityBounds.getOrDefault(snap, new JsonArray()));
+                entity.add("box", previews == null ? new JsonArray() : previews.bounds(snap));
                 entity.addProperty("nbt", snap.nbt);
                 entities.add(entity);
             }
             root.add("entities", entities);
+            // 贴片 UV 依赖图集排版后的格子位置，只能在 packAtlas 之后写。
+            if (previews != null) {
+                previews.writeSprites(root, atlasImage);
+            }
             // 群系/维度把定义与色卡一起塞进预览数据，页面左侧直接展示
             if (data.meta != null) {
                 root.add("meta", data.meta);
@@ -1379,132 +1394,6 @@ public final class StructureModelBuilder {
         out.add(round(quad.r));
         out.add(round(quad.g));
         out.add(round(quad.b));
-    }
-
-    /**
-     * 选区导出时把选区内实体真实还原进预览：按服务端保存的实体 NBT 复原实体，
-     * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
-     */
-    private static void appendLiveEntityModels(StructureData data, BlockPos origin, Atlas atlas,
-                                               List<Quad> decorations, List<Quad> entities,
-                                               Map<StructureData.EntitySnap, JsonArray> bounds) {
-        if (data.entities.isEmpty()) {
-            return;
-        }
-        var level = Minecraft.getInstance().level;
-        if (level == null) {
-            return;
-        }
-        List<Entity> live = new ArrayList<>();
-        if (origin != null) {
-            AABB area = new AABB(origin.getX(), origin.getY(), origin.getZ(),
-                    origin.getX() + data.sizeX, origin.getY() + data.sizeY, origin.getZ() + data.sizeZ);
-            live = level.getEntities((Entity) null, area,
-                    e -> !(e instanceof Player));
-        }
-        boolean[] claimed = new boolean[live.size()];
-        int rendered = 0;
-        int failed = 0;
-        for (StructureData.EntitySnap snap : data.entities) {
-            double wx = (origin == null ? 0.0 : origin.getX()) + snap.x;
-            double wy = (origin == null ? 0.0 : origin.getY()) + snap.y;
-            double wz = (origin == null ? 0.0 : origin.getZ()) + snap.z;
-            int best = -1;
-            double bestDist = 9.0;
-            for (int i = 0; origin != null && i < live.size(); i++) {
-                if (claimed[i]) {
-                    continue;
-                }
-                Entity candidate = live.get(i);
-                Identifier type = BuiltInRegistries.ENTITY_TYPE.getKey(candidate.getType());
-                if (!snap.type.equals(type)) {
-                    continue;
-                }
-                double dx = candidate.getX() - wx;
-                double dy = candidate.getY() - wy;
-                double dz = candidate.getZ() - wz;
-                double dist = dx * dx + dy * dy + dz * dz;
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    best = i;
-                }
-            }
-            if (best >= 0) {
-                claimed[best] = true;
-            }
-            Entity entity = null;
-            boolean fromNbt = false;
-            try {
-                CompoundTag tag = TagParser.parseCompoundFully(snap.nbt);
-                ValueInput input = TagValueInput.create(ProblemReporter.DISCARDING,
-                        level.registryAccess(), tag);
-                entity = EntityType.create(input, level, EntitySpawnReason.COMMAND).orElse(null);
-                fromNbt = entity != null;
-            } catch (Throwable ignored) {
-                // NBT 复原失败时退回现场的客户端实体
-            }
-            if (entity == null && best >= 0) {
-                entity = live.get(best);
-            }
-            if (entity == null) {
-                failed++;
-                continue;
-            }
-            if (fromNbt) {
-                entity.setPos(0.0, 0.0, 0.0);
-                entity.setId(1);
-            }
-            List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.captureEntity(entity);
-            if (quads.isEmpty() && best >= 0 && entity != live.get(best)) {
-                quads = BlockEntityModelCapture.captureEntity(live.get(best));
-            }
-            if (quads.isEmpty()) {
-                failed++;
-                continue;
-            }
-            // 画作随建筑显示，独立于预览中的生物开关。
-            List<Quad> target = entity instanceof Painting ? decorations : entities;
-            // 用最终写入的世界坐标顶点计算拾取范围，包含画作朝向和模组实体缩放。
-            float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE,
-                    -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
-            float ox = (float) snap.x;
-            float oy = (float) snap.y;
-            float oz = (float) snap.z;
-            for (BlockEntityModelCapture.Quad source : quads) {
-                Quad quad = new Quad();
-                for (int v = 0; v < 4; v++) {
-                    quad.xyz[v * 3] = source.xyz[v * 3] + ox;
-                    quad.xyz[v * 3 + 1] = source.xyz[v * 3 + 1] + oy;
-                    quad.xyz[v * 3 + 2] = source.xyz[v * 3 + 2] + oz;
-                }
-                System.arraycopy(source.uv, 0, quad.uv, 0, quad.uv.length);
-                int sprite = atlas.resolve(source.texture, quad.uv);
-                if (sprite < 0) {
-                    continue;
-                }
-                quad.r = source.r;
-                quad.g = source.g;
-                quad.b = source.b;
-                quad.sprite = sprite;
-                target.add(quad);
-                for (int k = 0; k < 12; k++) {
-                    int axis = k % 3;
-                    box[axis] = Math.min(box[axis], quad.xyz[k]);
-                    box[axis + 3] = Math.max(box[axis + 3], quad.xyz[k]);
-                }
-            }
-            if (box[0] > box[3]) {
-                failed++;
-                continue;
-            }
-            JsonArray limits = new JsonArray();
-            for (float value : box) limits.add(round(value));
-            bounds.put(snap, limits);
-            rendered++;
-        }
-        if (rendered > 0 || failed > 0) {
-            ExporterLog.LOG.info("结构实体预览：{} 个实体录制成功，{} 个失败", rendered, failed);
-        }
     }
 
     /**
