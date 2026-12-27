@@ -29,6 +29,13 @@ public final class EntityIconRenderer {
      */
     private static final float LIGHTMAP_DIM = 0.55F;
 
+    /** 预览中的贴片与原始贴图同场显示，抵消独立图标的额外压暗。 */
+    public static BufferedImage renderForStructure(Entity entity, int size) {
+        EntityRenderOptions options = new EntityRenderOptions();
+        options.brightness = 1.0F / LIGHTMAP_DIM;
+        return render(entity, size, options);
+    }
+
     /** 最近一次离屏渲染吞掉的异常，供虚空拍照做「渲染器探针」。 */
     private static volatile Throwable lastError;
 

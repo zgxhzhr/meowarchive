@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.render;
 
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -13,8 +14,9 @@ import java.util.List;
  *
  * <p>1.14.4 的 {@code BlockEntityRenderer#render(BlockEntity, double, double, double, float, int)}
  * 直接往固定管线里画，没有 PoseStack / MultiBufferSource / VertexConsumer 这类可替换的顶点输入，
- * 顶点无法在 Java 层截获。这里保留与高版本一致的 {@link Quad} 约定，录制一律返回空表，
+ * 顶点无法在 Java 层截获。这里保留与高版本一致的 {@link Quad} 约定，方块实体录制返回空表，
  * 由调用方退回原来的六面离屏渲染（{@link BlockIconRenderer#renderCubeFace}）与方块本体模型。
+ * 生物则可以直接读取渲染器提供的模型部件。
  */
 public final class BlockEntityModelCapture {
     /** 录制出来的一条四边形（顶点顺序为逆时针，颜色已乘上方向明暗）。 */
@@ -49,15 +51,13 @@ public final class BlockEntityModelCapture {
         return new ArrayList<>();
     }
 
-    /**
-     * 录制实体的真实模型几何。1.14.4 的 {@code EntityRenderer#render} 直接把顶点交给固定管线，
-     * 没有可替换的顶点缓冲，无法在 Java 层截获，因此恒返回空表；结构与选区预览里
-     * 实体模型贴片会按失败计数跳过（保留实体元数据输出）。
-     *
-     * @param entity 要录制的实体，可为 null
-     * @return 恒为空表
-     */
+    /** 直接读取渲染器使用的模型。没有可用模型时交给调用方渲染贴片。 */
     public static List<Quad> captureEntity(net.minecraft.world.entity.Entity entity) {
-        return new ArrayList<>();
+        try {
+            return LegacyEntityModels.capture(entity);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+            ExporterLog.LOG.debug("无法读取实体模型 {}，尝试贴片", entity.getType(), ex);
+            return java.util.Collections.emptyList();
+        }
     }
 }
