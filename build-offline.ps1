@@ -389,7 +389,7 @@ $results = @()
 # 只有需要临时改名全局镜像脚本时，才让 Gradle 2.14.1 独占队列。
 $isolateLegacy = ('1.8.9' -in $targets) -and (Test-Path $initScript)
 if ($isolateLegacy) { $targets = @('1.8.9') + @($targets | Where-Object { $_ -ne '1.8.9' }) }
-$workers = [Math]::Max(1, [Math]::Min(8, [int][Math]::Floor([Environment]::ProcessorCount / [Math]::Min($Jobs,$targets.Count))))
+$workers = 8
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $lastLine = @{}
@@ -447,20 +447,6 @@ function Show-RunningProgress($running) {
     Save-ProgressPage
 }
 
-# 反编译会额外启动 JVM。按可用物理内存和提交余量中较小者补位，
-# 新开的任务在前 20 秒预留启动峰值，避免下一轮轮询立即填满并发上限。
-function Get-LaunchLimit($running) {
-    $active = $running.Count
-    if ($active -ge $Jobs) { return $Jobs }
-    try {
-        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
-        $free = [Math]::Min($os.FreePhysicalMemory, $os.FreeVirtualMemory) * 1KB
-        $recent = @($running | Where-Object { $state[$_.Name.Substring(6)].Timer.Elapsed.TotalSeconds -lt 20 }).Count
-        $slots = [int][Math]::Floor(([double]$free - 3GB - $recent * 4GB) / 5GB)
-        return [Math]::Min($Jobs, [Math]::Max(1, $active + $slots))
-    } catch { return [Math]::Min($Jobs, 2) }
-}
-
 $queue = [System.Collections.Queue]::new()
 foreach ($v in $targets) { $queue.Enqueue($v) }
 $running = @()
@@ -469,7 +455,7 @@ $failed = 0
 $total = $targets.Count
 Write-Host "并发构建 $total 个版本（并发上限 $Jobs，每个 Gradle 最多 $workers 个工作线程，日志目录 $logDir）"
 while ($queue.Count -gt 0 -or $running.Count -gt 0) {
-    $limit = if ($isolateLegacy) { 1 } elseif ($queue.Count -gt 0) { Get-LaunchLimit $running } else { 0 }
+    $limit = if ($isolateLegacy) { 1 } elseif ($queue.Count -gt 0) { $Jobs } else { 0 }
     while ($queue.Count -gt 0 -and $running.Count -lt $limit) {
         $v = [string]$queue.Dequeue()
         $dir = Join-Path $root $v
