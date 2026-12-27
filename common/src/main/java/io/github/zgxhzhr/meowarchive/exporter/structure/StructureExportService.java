@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 结构导出编排：枚举模板 → 服务端放置/读取 → 客户端烘焙模型 → 落 HTML。
+ * 结构导出编排：枚举 → 模板直读或游戏生成 → 模型与资源合成 → JSON 和单文件 HTML。
  *
  * <p>服务端工作通过 {@code server.submit} 异步跑，客户端每个 tick 检查一次结果，
  * 不阻塞主线程；每个结构一帧，界面始终可用。
@@ -281,6 +281,10 @@ public final class StructureExportService {
         ids = listFuture.join();
         listFuture = null;
         if (ids.isEmpty()) {
+            if (job == Job.STRUCTURE && !wholeStructure && (summary != null || !injected.isEmpty())) {
+                phase = Phase.CAPTURE;
+                return;
+            }
             if (job == Job.STRUCTURE && wholeStructure && !fallbackTried) {
                 // 没有 worldgen 定义的模组只能退回到裸模板
                 fallbackTried = true;
@@ -306,12 +310,22 @@ public final class StructureExportService {
                 finish(job.label + "导出完成：" + doneCount + " 个 → " + output, true);
                 return;
             }
+            if (wholeStructure && !partMode && doneCount == 0 && !fallbackTried) {
+                // 自定义 worldgen 和模板可能不同名。仅在整体结构一条都没产出时，
+                // 以模板自身的 ID 另行导出，避免把无关模板冒充为某座结构。
+                fallbackTried = true;
+                wholeStructure = false;
+                index = 0;
+                phase = Phase.LIST;
+                message = "整体结构生成失败，尝试直接读取模板";
+                return;
+            }
             if (!partsTried) {
                 partsTried = true;
                 List<Identifier> parts = new ArrayList<>();
                 synchronized (injected) {
                     for (InjectedParts.Injection injection : injected) {
-                        if (!parts.contains(injection.template())) {
+                        if ((wholeStructure || !ids.contains(injection.template())) && !parts.contains(injection.template())) {
                             parts.add(injection.template());
                         }
                     }
@@ -362,17 +376,25 @@ public final class StructureExportService {
     }
 
     private void tickBuild() throws Exception {
-        if (data != null) {
-            buildData = data;
-            data = null;
-            build = StructureModelBuilder.start(buildData);
+        StructureModelBuilder.Result result;
+        try {
+            if (data != null) {
+                buildData = data;
+                data = null;
+                build = StructureModelBuilder.start(buildData);
+            }
+            if (build == null || buildData == null) {
+                phase = Phase.CAPTURE;
+                return;
+            }
+            result = build.tick();
+        } catch (RuntimeException | LinkageError failure) {
+            if (job != Job.STRUCTURE || buildData == null) throw failure;
+            // 丢弃本次失败的半成品，重新构造图集与面片，不复用上条记录或磁盘旧文件。
+            build = null;
+            ExporterLog.LOG.warn("结构 {} 模型构建失败，改从资源合成", current, failure);
+            result = StructureModelBuilder.fromResources(buildData, Minecraft.getInstance().getResourceManager());
         }
-        if (build == null || buildData == null) {
-            phase = Phase.CAPTURE;
-            return;
-        }
-        // 每帧推进一次；还在等图标异步回读时返回 null，等下一帧再继续
-        StructureModelBuilder.Result result = build.tick();
         if (result == null) {
             return;
         }
@@ -390,12 +412,22 @@ public final class StructureExportService {
             Path html = dir.resolve(rel);
             Files.createDirectories(html.getParent());
             StructureHtmlWriter.write(html, dir.resolve(name + ".json"), result);
+            if (result.json.has("missingModels")) {
+                ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
+                        result.json.getAsJsonArray("missingModels").size());
+            }
             writeSummaryLine(snapshot, result);
+            String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
+                    && snapshot.meta.getAsJsonObject("terrainSource").has("label")
+                    ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
+            boolean inactive = snapshot.templateSource != null && snapshot.templateSource.has("registered")
+                    && !snapshot.templateSource.get("registered").getAsBoolean();
             written.add(new String[]{rel, snapshot.id.toString(),
                     snapshot.terrainMissing
                             ? job.label + "定义（无地形样本）"
                             : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
-                                    + " · " + snapshot.nonAirCount + " 方块"});
+                                    + " · " + snapshot.nonAirCount + " 方块" + source
+                                    + (inactive ? " · 未注册，仅模板预览" : "")});
             doneCount++;
         } catch (Throwable t) {
             failures.add(current + "：" + rootMessage(t));
@@ -552,7 +584,7 @@ public final class StructureExportService {
 
     private void finish(String text, boolean completed) {
         try (StructureSummary pendingSummary = summary) {
-            if (completed) {
+            if (completed && pendingSummary != null) {
                 pendingSummary.commit();
             }
         } catch (Exception e) {
@@ -561,7 +593,7 @@ public final class StructureExportService {
             ExporterLog.LOG.error(text, e);
         }
         summary = null;
-        if (completed && !written.isEmpty()) {
+        if (completed && (!written.isEmpty() || job == Job.STRUCTURE)) {
             try {
                 Path dir = output.resolve(namespace).resolve(job.folder);
                 Files.createDirectories(dir);
