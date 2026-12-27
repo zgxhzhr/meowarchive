@@ -19,6 +19,21 @@ final class StructureMesh {
         float g;
         float b;
         int sprite;
+
+        /** 原版 1.14 每个顶点占 7 个整数，模组可能在 UV 后追加属性。 */
+        boolean readVertices(int[] vertices) {
+            if (vertices == null || vertices.length < 24 || vertices.length % 4 != 0) return false;
+            int stride = vertices.length / 4;
+            for (int i = 0; i < 4; i++) {
+                int base = i * stride;
+                xyz[i * 3] = Float.intBitsToFloat(vertices[base]);
+                xyz[i * 3 + 1] = Float.intBitsToFloat(vertices[base + 1]);
+                xyz[i * 3 + 2] = Float.intBitsToFloat(vertices[base + 2]);
+                uv[i * 2] = Float.intBitsToFloat(vertices[base + 4]);
+                uv[i * 2 + 1] = Float.intBitsToFloat(vertices[base + 5]);
+            }
+            return true;
+        }
     }
 
     /** 立方体六个面：顶点按「本面平面内的 U/V」排好，顺序与 {@link #CUBE_FACES} 一致。 */

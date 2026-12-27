@@ -6,7 +6,6 @@ import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
 import io.github.zgxhzhr.meowarchive.exporter.render.BlockEntityModelCapture;
 import io.github.zgxhzhr.meowarchive.exporter.render.EntityIconRenderer;
-import io.github.zgxhzhr.meowarchive.exporter.render.EntityRenderOptions;
 import io.github.zgxhzhr.meowarchive.exporter.render.ModelContextQuads;
 import io.github.zgxhzhr.meowarchive.exporter.structure.StructureAtlas.Sprite;
 import io.github.zgxhzhr.meowarchive.exporter.structure.StructureMesh.Quad;
@@ -84,7 +83,10 @@ public final class StructureModelBuilder {
         Minecraft mc = resourcesOnly ? null : Minecraft.getInstance();
         BlockRenderDispatcher dispatcher = mc == null ? null : mc.getBlockRenderer();
         BlockColors blockColors = mc == null ? null : mc.getBlockColors();
-        BlockPos tintPos = mc == null || mc.player == null ? BlockPos.ZERO : new BlockPos(mc.player.position());
+        BlockPos tintPos = worldOrigin;
+        if (tintPos == null) {
+            tintPos = mc == null || mc.player == null ? BlockPos.ZERO : new BlockPos(mc.player.position());
+        }
         StructureAtlas atlas = new StructureAtlas();
         JsonArray missingModels = new JsonArray();
         int[] resourceModels = {0};
@@ -398,7 +400,8 @@ public final class StructureModelBuilder {
                     e -> !(e instanceof Player));
         }
         boolean[] claimed = new boolean[live.size()];
-        int rendered = 0;
+        int models = 0;
+        int billboards = 0;
         int failed = 0;
         for (StructureData.EntitySnap snap : data.entities) {
             double wx = (origin == null ? 0.0 : origin.getX()) + snap.x;
@@ -446,37 +449,17 @@ public final class StructureModelBuilder {
                 entity = live.get(best);
                 quads = BlockEntityModelCapture.captureEntity(entity);
             }
-            if (quads.isEmpty()) {
-                // 1.14.4 实体渲染是固定管线，无法录顶点；用真实离屏渲染结果做相机朝向公告板
-                if (sprites.size() < 96) {
-                    BufferedImage icon = EntityIconRenderer.render(entity, 64, new EntityRenderOptions());
-                    if (icon != null) {
-                        int tile = atlas.add(icon);
-                        float bw = Math.max(entity.getBbWidth(), 0.2F);
-                        float bh = Math.max(entity.getBbHeight(), 0.2F);
-                        float side = Math.max(bw, bh) * 1.45F;
-                        sprites.add(new EntitySprite(tile, (float) snap.x, (float) snap.y, (float) snap.z, side, side));
-                        JsonArray limits = new JsonArray();
-                        limits.add(round((float) (snap.x - bw / 2.0)));
-                        limits.add(round((float) snap.y));
-                        limits.add(round((float) (snap.z - bw / 2.0)));
-                        limits.add(round((float) (snap.x + bw / 2.0)));
-                        limits.add(round((float) (snap.y + bh)));
-                        limits.add(round((float) (snap.z + bw / 2.0)));
-                        bounds.put(snap, limits);
-                        rendered++;
-                        continue;
-                    }
-                }
-                failed++;
-                continue;
-            }
             List<Quad> out = entity instanceof Painting ? decorations : entities;
-            List<TextureAtlasSprite> preferred = entity instanceof Painting
+            List<TextureAtlasSprite> preferred = !quads.isEmpty() && entity instanceof Painting
                     ? StructureSprites.paintingSprites((Painting) entity) : java.util.Collections.emptyList();
             int before = out.size();
-            if (StructureMesh.appendCaptured(out, quads, atlas,
-                    (float) snap.x, (float) snap.y, (float) snap.z, preferred)) {
+            if (!quads.isEmpty()) {
+                StructureMesh.appendCaptured(out, quads, atlas,
+                        (float) snap.x, (float) snap.y, (float) snap.z, preferred);
+                // 缺少主贴图或附加图层时，不留下残缺模型和重复贴片。
+                if (out.size() - before != quads.size()) out.subList(before, out.size()).clear();
+            }
+            if (out.size() > before) {
                 float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE,
                         -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
                 for (int q = before; q < out.size(); q++) {
@@ -490,13 +473,34 @@ public final class StructureModelBuilder {
                 JsonArray limits = new JsonArray();
                 for (float value : box) limits.add(round(value));
                 bounds.put(snap, limits);
-                rendered++;
-            } else {
-                failed++;
+                models++;
+                continue;
             }
+            // 自定义渲染器或运行时贴图无法读取时，保留游戏离屏渲染的结果。
+            if (sprites.size() < 96) {
+                BufferedImage icon = EntityIconRenderer.renderForStructure(entity, 64);
+                if (icon != null) {
+                    int tile = atlas.add(icon);
+                    float bw = Math.max(entity.getBbWidth(), 0.2F);
+                    float bh = Math.max(entity.getBbHeight(), 0.2F);
+                    float side = Math.max(bw, bh) * 1.45F;
+                    sprites.add(new EntitySprite(tile, (float) snap.x, (float) snap.y, (float) snap.z, side, side));
+                    JsonArray limits = new JsonArray();
+                    limits.add(round((float) (snap.x - bw / 2.0)));
+                    limits.add(round((float) snap.y));
+                    limits.add(round((float) (snap.z - bw / 2.0)));
+                    limits.add(round((float) (snap.x + bw / 2.0)));
+                    limits.add(round((float) (snap.y + bh)));
+                    limits.add(round((float) (snap.z + bw / 2.0)));
+                    bounds.put(snap, limits);
+                    billboards++;
+                    continue;
+                }
+            }
+            failed++;
         }
-        if (rendered > 0 || failed > 0) {
-            ExporterLog.LOG.info("结构实体预览：{} 个实体录制成功，{} 个失败", rendered, failed);
+        if (models + billboards + failed > 0) {
+            ExporterLog.LOG.info("结构实体预览：三维模型 {}，贴片 {}，失败 {}", models, billboards, failed);
         }
     }
 
@@ -710,12 +714,12 @@ public final class StructureModelBuilder {
 
     private static void appendQuad(List<Quad> out, BakedQuad quad, BlockState state, BlockColors blockColors,
                                    Minecraft mc, BlockPos tintPos, StructureAtlas atlas) {
-        TextureAtlasSprite sprite = spriteOf(quad);
+        TextureAtlasSprite sprite = quad.getSprite();
         if (sprite == null) {
             return;
         }
-        int[] vertices = quad.getVertices();
-        if (vertices == null || vertices.length < 32) {
+        Quad target = new Quad();
+        if (!target.readVertices(quad.getVertices())) {
             return;
         }
         int tint = 0xFFFFFF;
@@ -734,19 +738,10 @@ public final class StructureModelBuilder {
             tint = StructureFluids.tint(Fluids.WATER, Services.PLATFORM.fluidTint(Fluids.WATER));
         }
         float shade = shadeOf(quad.getDirection());
-        Quad target = new Quad();
         target.r = ((tint >> 16) & 0xFF) / 255.0F * shade;
         target.g = ((tint >> 8) & 0xFF) / 255.0F * shade;
         target.b = (tint & 0xFF) / 255.0F * shade;
         target.sprite = atlas.indexOf(sprite);
-        for (int i = 0; i < 4; i++) {
-            int base = i * 8;
-            target.xyz[i * 3] = Float.intBitsToFloat(vertices[base]);
-            target.xyz[i * 3 + 1] = Float.intBitsToFloat(vertices[base + 1]);
-            target.xyz[i * 3 + 2] = Float.intBitsToFloat(vertices[base + 2]);
-            target.uv[i * 2] = Float.intBitsToFloat(vertices[base + 4]);
-            target.uv[i * 2 + 1] = Float.intBitsToFloat(vertices[base + 5]);
-        }
         normalizeUv(sprite, target.uv);
         if (!UV_LOGGED) {
             UV_LOGGED = true;
@@ -757,38 +752,13 @@ public final class StructureModelBuilder {
         out.add(target);
     }
 
+    private static boolean UV_LOGGED;
+
     /**
      * 不同版本 / 不同模组的 BakedQuad 有两种 UV：sprite 局部 0~1，或者直接是原版图集 UV。
      * 判断依据是四个顶点是否都落在该 sprite 在图集里的范围内；是的话先归一化回 0~1，
      * 否则按局部 UV 直接用。不做这一步，图集 UV 会被当成 0~1 再压一遍，整张贴图缩成一个像素。
      */
-    private static final java.lang.reflect.Field SPRITE_FIELD = findSpriteField();
-
-    private static java.lang.reflect.Field findSpriteField() {
-        for (java.lang.reflect.Field field : BakedQuad.class.getDeclaredFields()) {
-            if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())
-                    && TextureAtlasSprite.class.isAssignableFrom(field.getType())) {
-                try {
-                    field.setAccessible(true);
-                    return field;
-                } catch (SecurityException ignored) {
-                    // Fall back to the model's particle sprite.
-                }
-            }
-        }
-        return null;
-    }
-
-    private static TextureAtlasSprite spriteOf(BakedQuad quad) {
-        try {
-            return SPRITE_FIELD == null ? null : (TextureAtlasSprite) SPRITE_FIELD.get(quad);
-        } catch (IllegalAccessException ignored) {
-            return null;
-        }
-    }
-
-    private static boolean UV_LOGGED;
-
     private static void normalizeUv(TextureAtlasSprite sprite, float[] uv) {
         float u0 = sprite.getU0();
         float u1 = sprite.getU1();
