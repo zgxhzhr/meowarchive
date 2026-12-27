@@ -369,4 +369,42 @@ class ItemExportTest {
             assertEquals(mode == ExportMode.FULL || mode == ExportMode.JSON_ONLY, request.needsIcon(128));
         }
     }
+
+    @Test
+    void onlyNewSearchVariantsNeedDistinctIcons() {
+        var base = item("lamp", new ItemStack(Items.LANTERN));
+        var same = item("lamp_1", lamp(1));
+        var different = item("lamp_2", lamp(2));
+        var repeat = item("lamp_3", lamp(3));
+        var merged = item("lamp_4", lamp(4));
+        var classified = item("lamp_5", lamp(5));
+        var missing = item("lamp_6", lamp(6));
+        same.searchVariant = different.searchVariant = repeat.searchVariant = merged.searchVariant = missing.searchVariant = true;
+        merged.itemSource = Target.ItemSource.BOTH;
+        var batch = List.of(base, classified, same, different, repeat, merged, missing);
+        for (Target target : batch) {
+            target.icons.put(32, new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB));
+            if (target == missing) continue;
+            BufferedImage icon = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+            icon.setRGB(64, 64, target == different || target == repeat ? 0xffff0000 : 0xff0000ff);
+            target.icons.put(128, icon);
+        }
+        var filter = new ItemVariantFilter(batch, new ExportRequest(ExportMode.FULL));
+        batch.forEach(filter::accept);
+        assertEquals(List.of(base, classified, different, merged), filter.retained(batch));
+        assertEquals("minecraft:lantern", PreviewWriter.giveName(base.stack));
+        assertTrue(PreviewWriter.giveName(different.stack).contains("minecraft:custom_model_data=2"));
+        assertTrue(PreviewWriter.giveName(different.stack).contains("minecraft:custom_data="));
+    }
+
+    @Test
+    void emptyComponentValuesAreNotRemovalFlags() {
+        var stack = new ItemStack(Items.IRON_SWORD);
+        stack.set(DataComponents.HIDE_TOOLTIP, net.minecraft.util.Unit.INSTANCE);
+        stack.remove(DataComponents.ATTRIBUTE_MODIFIERS);
+        String name = PreviewWriter.giveName(stack);
+        assertTrue(name.contains("minecraft:hide_tooltip={}"), name);
+        assertTrue(name.contains("!minecraft:attribute_modifiers"), name);
+        assertFalse(name.contains("minecraft:damage="), name);
+    }
 }
