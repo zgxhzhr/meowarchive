@@ -14,7 +14,8 @@
     "license": "${license}",
     "environment": "client",
     "mixins": [
-        "meowarchive.mixins.json"
+        "meowarchive.mixins.json",
+        "meowarchive.structure.mixins.json"
     ],
     "entrypoints": {
         "main": [
