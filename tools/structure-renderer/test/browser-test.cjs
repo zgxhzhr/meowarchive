@@ -1,0 +1,303 @@
+'use strict';
+
+// tools/structure-renderer 浏览器冒烟测试：用无头 Chrome/Edge（DevTools 协议）打开 index.html，
+// 验证 JSONL（现代/旧四版/真实本地样本）经适配层解码后能真正调用 renderStructure，
+// 以及导出 HTML 直接显示路径。运行：node tools/structure-renderer/test/browser-test.cjs
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+const { spawn, execFileSync } = require('node:child_process');
+const helpers = require('./helpers.cjs');
+
+const TOOL = path.resolve(__dirname, '..');
+const REPO = path.resolve(TOOL, '..', '..');
+
+function findBrowser() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function decodeLocalBlob(html) {
+  const codecSource = fs.readFileSync(path.join(TOOL, 'assets', 'codec.js'), 'utf8');
+  const context = {
+    TextDecoder, DataView, Uint8Array, Uint16Array, Uint32Array, Int32Array, Float32Array,
+    ArrayBuffer, Math, JSON, atob, console, String, Error, Object, Number
+  };
+  vm.createContext(context);
+  vm.runInContext(codecSource, context, { filename: 'assets/codec.js' });
+  const match = /<script[^>]*\bid=["']blob["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  if (!match) return null;
+  return { decodeStructure: context.decodeStructure, blob: match[1] };
+}
+
+function buildFixtures() {
+  const modern = helpers.makeModernSynthetic().structure;
+  const old4 = helpers.makeOld4Synthetic().structure;
+  const modernRow = {
+    name: '合成现代结构', Englishname: 'synthetic', registerName: 'example:synthetic',
+    kind: 'structure', kindName: '结构', exporterVersion: '2.6.0', structure: modern
+  };
+  const old4Row = {
+    name: '合成旧四版结构', Englishname: 'old4', registerName: 'example:old4',
+    kind: 'structure', kindName: '结构', exporterVersion: '2.6.0', structure: old4
+  };
+  const emptyRow = {
+    name: '空占位', Englishname: 'empty', registerName: 'example:empty',
+    kind: '', kindName: '', exporterVersion: '2.6.0', structure: {}
+  };
+  const fixtures = {
+    '/sample-modern.jsonl': [modernRow, emptyRow].map((row) => JSON.stringify(row)).join('\n') + '\n',
+    '/sample-old4.jsonl': JSON.stringify(old4Row) + '\n',
+    // 旧四版导出 HTML 自包含但没有 #blob；这里用最小页面验证“自包含 HTML 直接显示”分支。
+    '/legacy-preview.html': '<!DOCTYPE html><html><body><h1>legacy self-contained preview</h1></body></html>\n'
+  };
+
+  const previewPath = path.join(REPO, 'previews', 'the_retreat-fixed.html');
+  if (fs.existsSync(previewPath)) {
+    const html = fs.readFileSync(previewPath, 'utf8');
+    const decoded = decodeLocalBlob(html);
+    if (decoded) {
+      const reference = decoded.decodeStructure(decoded.blob);
+      const structure = helpers.structureFromDecodedModel(reference.model, reference.texture, 1);
+      const row = {
+        name: '真实样本 the_retreat', Englishname: 'the_retreat',
+        registerName: 'touhou_little_maid_spell:the_retreat', kind: 'structure', kindName: '结构',
+        exporterVersion: reference.model.exporterVersion || '', structure
+      };
+      fixtures['/real.jsonl'] = JSON.stringify(row) + '\n';
+      fixtures['/exported.html'] = html;
+    }
+  }
+  return fixtures;
+}
+
+function contentType(file) {
+  if (file.endsWith('.html')) return 'text/html; charset=utf-8';
+  if (file.endsWith('.js') || file.endsWith('.cjs')) return 'text/javascript; charset=utf-8';
+  if (file.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (file.endsWith('.jsonl') || file.endsWith('.json')) return 'application/json; charset=utf-8';
+  return 'application/octet-stream';
+}
+
+function startServer(fixtures) {
+  return new Promise((resolve) => {
+    const server = http.createServer((request, response) => {
+      const url = new URL(request.url, 'http://127.0.0.1');
+      const pathname = decodeURIComponent(url.pathname);
+      if (Object.prototype.hasOwnProperty.call(fixtures, pathname)) {
+        response.writeHead(200, { 'Content-Type': contentType(pathname), 'Cache-Control': 'no-store' });
+        response.end(fixtures[pathname]);
+        return;
+      }
+      const target = path.resolve(TOOL, '.' + pathname);
+      if (!target.startsWith(TOOL + path.sep) || !fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+        response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        response.end('not found: ' + pathname);
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': contentType(target), 'Cache-Control': 'no-store' });
+      response.end(fs.readFileSync(target));
+    });
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  });
+}
+
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+async function waitForFile(file, timeoutMs) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (fs.existsSync(file)) {
+      const text = fs.readFileSync(file, 'utf8').trim();
+      if (text) return text;
+    }
+    await sleep(100);
+  }
+  throw new Error('等待 ' + file + ' 超时');
+}
+
+/** 极简 CDP 客户端：只够跑一个页面、取状态/控制台/异常/截图。 */
+async function openPage(browser, url, timeoutMs = 45000) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mama-structure-renderer-'));
+  const args = [
+    '--headless=new', '--no-sandbox', '--disable-gpu', '--enable-unsafe-swiftshader',
+    '--disable-extensions', '--no-first-run', '--disable-background-networking',
+    '--remote-debugging-port=0', '--remote-allow-origins=*',
+    '--window-size=1280,900', '--hide-scrollbars',
+    '--user-data-dir=' + profile, 'about:blank'
+  ];
+  const child = spawn(browser, args, { stdio: 'ignore', windowsHide: true });
+  let socket = null;
+  const consoleLines = [];
+  const exceptions = [];
+  try {
+    const portAndPath = (await waitForFile(path.join(profile, 'DevToolsActivePort'), 15000)).split(/\r?\n/);
+    const port = Number(portAndPath[0]);
+    if (!port) throw new Error('DevToolsActivePort 无效：' + portAndPath.join('|'));
+
+    let target = null;
+    for (let attempt = 0; attempt < 50 && !target; attempt++) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+        const list = await response.json();
+        target = list.find((item) => item.type === 'page' && item.webSocketDebuggerUrl) || null;
+      } catch (ignored) {
+        // Chrome 刚启动，稍后重试
+      }
+      if (!target) await sleep(150);
+    }
+    if (!target) throw new Error('找不到可用的页面 target');
+
+    socket = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      socket.addEventListener('open', resolve, { once: true });
+      socket.addEventListener('error', () => reject(new Error('CDP WebSocket 连接失败')), { once: true });
+    });
+    let nextId = 1;
+    const pending = new Map();
+    socket.addEventListener('message', (event) => {
+      let message;
+      try { message = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data)); } catch (ignored) { return; }
+      if (message.id && pending.has(message.id)) {
+        const { resolve, reject } = pending.get(message.id);
+        pending.delete(message.id);
+        if (message.error) reject(new Error(message.error.message || JSON.stringify(message.error)));
+        else resolve(message.result);
+        return;
+      }
+      if (message.method === 'Runtime.consoleAPICalled') {
+        const text = (message.params.args || []).map((arg) => arg.value !== undefined ? arg.value : (arg.description || arg.type)).join(' ');
+        if (message.params.type === 'error' || message.params.type === 'warning') consoleLines.push(`[${message.params.type}] ${text}`);
+      } else if (message.method === 'Runtime.exceptionThrown') {
+        const details = message.params.exceptionDetails || {};
+        exceptions.push((details.exception && (details.exception.description || details.exception.value)) || details.text || '未知异常');
+      }
+    });
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+    const evaluate = async (expression) => {
+      const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.text || '页面脚本求值异常');
+      return result.result && result.result.value;
+    };
+
+    await send('Runtime.enable');
+    await send('Page.enable');
+    await send('Page.navigate', { url });
+
+    const start = Date.now();
+    let snapshot = null;
+    while (Date.now() - start < timeoutMs) {
+      await sleep(250);
+      snapshot = await evaluate(`JSON.stringify({
+        status: (document.getElementById('status') || {}).textContent || '',
+        render: document.body ? (document.body.dataset.render || '') : '',
+        options: (document.getElementById('rows') || {}).options ? document.getElementById('rows').options.length : 0
+      })`).then((text) => JSON.parse(text)).catch(() => null);
+      // 等窗口加载事件 + 一轮渲染；HTML 模式没有 data-render，用状态文本判定。
+      if (snapshot && (snapshot.render === 'ok' || snapshot.render === 'error' ||
+        snapshot.status.includes('HTML 预览已加载') || snapshot.status.includes('失败') || snapshot.status.includes('没有可渲染'))) {
+        // 再等一小会儿，确保 HUD 的二次 RAF 回报已经到达（render 会在第二次 RAF 后置位）。
+        if (snapshot.render === 'ok' || snapshot.render === 'error' || snapshot.status.includes('HTML 预览已加载') ||
+          snapshot.status.includes('失败') || snapshot.status.includes('没有可渲染')) break;
+      }
+    }
+    let screenshot = null;
+    if (process.env.SAVE_SHOTS) {
+      try {
+        const shot = await send('Page.captureScreenshot', { format: 'png' });
+        const out = path.join(process.env.SAVE_SHOTS, path.basename(url.replace(/[?&]/g, '_')) + '.png');
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        fs.writeFileSync(out, Buffer.from(shot.data, 'base64'));
+        screenshot = out;
+      } catch (ignored) {}
+    }
+    return { snapshot, consoleLines, exceptions, screenshot };
+  } finally {
+    try { if (socket) socket.close(); } catch (ignored) {}
+    try { child.kill(); } catch (ignored) {}
+    if (process.platform === 'win32') {
+      try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch (ignored) {}
+    }
+    await sleep(300);
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch (ignored) {}
+  }
+}
+
+(async () => {
+  const browser = findBrowser();
+  if (!browser) {
+    console.log('SKIP - 未找到 Chrome/Edge（可设置 CHROME_PATH）；浏览器冒烟测试未运行');
+    return;
+  }
+  console.log('browser:', browser);
+  const fixtures = buildFixtures();
+  const blob = fs.readFileSync(path.join(__dirname, 'fixtures/the_retreat.blob.txt'), 'utf8');
+  fixtures['/packed.jsonl'] = JSON.stringify({encoding:'meowarchive-v1',data:blob});
+  const { server, port } = await startServer(fixtures);
+  const base = `http://127.0.0.1:${port}/index.html`;
+  const cases = [
+    { name: '压缩 JSONL 维度', url: `${base}?url=/packed.jsonl`, expect: '渲染完成 · touhou_little_maid_spell:the_retreat', render:'ok' },
+    { name: 'JSONL 现代结构（额外几何/实体贴片/画作）', url: `${base}?url=/sample-modern.jsonl&row=0`, expect: '渲染完成 · example:synthetic', render: 'ok' },
+    { name: 'JSONL 旧四版结构（translucent→qAlpha、旧 9 项贴片）', url: `${base}?url=/sample-old4.jsonl&row=0`, expect: '渲染完成 · example:old4', render: 'ok' }
+  ];
+  if (fixtures['/real.jsonl']) {
+    cases.push({ name: 'JSONL 真实导出样本（the_retreat，含 motion/大量方块）', url: `${base}?url=/real.jsonl&row=0`, expect: '渲染完成 · touhou_little_maid_spell:the_retreat', render: 'ok' });
+    cases.push({ name: '导出 HTML 使用统一渲染器', url: `${base}?url=/exported.html`, expect: '渲染完成 · touhou_little_maid_spell:the_retreat', render: 'ok' });
+  }
+  cases.push({ name: '旧四版自包含 HTML（无 #blob）直接显示', url: `${base}?url=/legacy-preview.html`, expect: 'HTML 预览已加载', render: null });
+  let failures = 0;
+  try {
+    for (const item of cases) {
+      let result;
+      try {
+        result = await openPage(browser, item.url);
+        const snapshot = result.snapshot || { status: '', render: '' };
+        assert.equal(snapshot.status.length > 0, true, '页面状态为空');
+        if (item.render) assert.equal(snapshot.render, item.render, `data-render=${snapshot.render}，状态：${snapshot.status}`);
+        assert.ok(snapshot.status.includes(item.expect), `状态文本不符：期望包含「${item.expect}」，实际「${snapshot.status}」`);
+        if (result.exceptions.length) assert.fail('页面异常：' + result.exceptions.join(' | '));
+        console.log('ok - ' + item.name + '（' + snapshot.status + '）' + (result.screenshot ? ' [截图 ' + result.screenshot + ']' : ''));
+        if (result.consoleLines.length) console.log('  console: ' + result.consoleLines.slice(0, 3).join(' ; '));
+      } catch (error) {
+        failures++;
+        console.error('FAIL - ' + item.name);
+        console.error('  ' + (error && error.message || error));
+        if (result) {
+          console.error('  snapshot: ' + JSON.stringify(result.snapshot));
+          if (result.exceptions.length) console.error('  exceptions: ' + result.exceptions.join(' | '));
+          if (result.consoleLines.length) console.error('  console: ' + result.consoleLines.join(' | '));
+        }
+      }
+    }
+  } finally {
+    server.close();
+  }
+  if (failures) {
+    console.error(`\n浏览器冒烟测试失败：${failures}/${cases.length}`);
+    process.exitCode = 1;
+  } else {
+    console.log(`\n浏览器冒烟测试全部通过：${cases.length}/${cases.length}`);
+  }
+})().catch((error) => {
+  console.error(error && error.stack || error);
+  process.exitCode = 1;
+});

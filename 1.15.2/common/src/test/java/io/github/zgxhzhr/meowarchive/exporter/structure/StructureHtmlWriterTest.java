@@ -26,7 +26,7 @@ class StructureHtmlWriterTest {
         JsonObject data = sample("[[0,0,0,0],[1,1,0,1,1]]");
         String payload = StructureHtmlPacker.pack(data, atlas);
         Path page = dir.resolve("test.html");
-        StructureHtmlWriter.write(page, null, new StructureModelBuilder.Result(data, atlas));
+        assertEquals(payload, StructureHtmlWriter.writePacked(page, null, new StructureModelBuilder.Result(data, atlas)));
         String html = new String(Files.readAllBytes(page), java.nio.charset.StandardCharsets.UTF_8);
         String marker = "id=\"blob\">";
         int start = html.indexOf(marker);

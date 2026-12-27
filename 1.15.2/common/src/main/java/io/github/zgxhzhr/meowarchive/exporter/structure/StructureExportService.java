@@ -381,7 +381,7 @@ public final class StructureExportService {
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}抓取失败 {}: {}", job.label, current, rootMessage(t));
             if (job == Job.STRUCTURE && summary != null) {
-                summary.append(summaryLine(ids.get(index), "", new JsonObject()));
+                summary.append(summaryLine(ids.get(index), "", null));
             }
             index++;
             phase = Phase.CAPTURE;
@@ -406,11 +406,12 @@ public final class StructureExportService {
             ExporterLog.LOG.warn("结构 {} 模型构建失败，改从资源合成", current, failure);
             result = StructureModelBuilder.fromResources(snapshot, Minecraft.getInstance().getResourceManager());
         }
+        String payload;
         try {
             Path dir = output.resolve(namespace).resolve(job.folder);
             Path html = dir.resolve(rel + ".html");
             Files.createDirectories(html.getParent());
-            StructureHtmlWriter.write(html, dir.resolve(rel + ".json"), result);
+            payload = StructureHtmlWriter.writePacked(html, dir.resolve(rel + ".json"), result);
             if (result.json.has("missingModels")) {
                 ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
                         result.json.getAsJsonArray("missingModels").size());
@@ -419,13 +420,13 @@ public final class StructureExportService {
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}写入失败 {}: {}", job.label, current, rootMessage(t));
             if (job == Job.STRUCTURE && summary != null) {
-                summary.append(summaryLine(snapshot.id, "", new JsonObject()));
+                summary.append(summaryLine(snapshot.id, "", null));
             }
             advance();
             return;
         }
         // 汇总流一旦写坏就中止整批，不能继续追加到半行后面。
-        summary.append(summaryLine(snapshot.id, kindOf(snapshot), result.json));
+        summary.append(summaryLine(snapshot.id, kindOf(snapshot), payload));
         String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
                 && snapshot.meta.getAsJsonObject("terrainSource").has("label")
                 ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
@@ -448,7 +449,7 @@ public final class StructureExportService {
         ExporterLog.LOG.warn("{}构建失败 {}: {}", job.label, label, rootMessage(t), t);
         if (job == Job.STRUCTURE && failed != null && summary != null) {
             try {
-                summary.append(summaryLine(failed, "", new JsonObject()));
+                summary.append(summaryLine(failed, "", null));
             } catch (Throwable e) {
                 ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, failed, e.toString());
             }
@@ -463,7 +464,7 @@ public final class StructureExportService {
         progressHint();
     }
 
-    private JsonObject summaryLine(ResourceLocation id, String kind, JsonObject content) {
+    private JsonObject summaryLine(ResourceLocation id, String kind, String payload) {
         JsonObject line = new JsonObject();
         line.addProperty("name", localizedName(id));
         line.addProperty("Englishname", id.getPath());
@@ -471,7 +472,7 @@ public final class StructureExportService {
         line.addProperty("kind", kind);
         line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
         line.addProperty(ExporterVersion.FIELD, ExporterVersion.VERSION);
-        line.add(job == Job.STRUCTURE ? "structure" : "data", content);
+        StructureSummary.addPayload(line, job == Job.STRUCTURE, payload);
         return line;
     }
 

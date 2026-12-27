@@ -14,6 +14,31 @@ class StructureSummaryTest {
     @TempDir Path dir;
 
     @Test
+    void packedRecordsRemainSingleLinesAndFailuresStayEmpty() throws IOException {
+        Path path = dir.resolve("models.jsonl");
+        String payload = " \n\t\"\\\u0100 ";
+        try (StructureSummary summary = new StructureSummary(path)) {
+            for (boolean structure : new boolean[]{true, false}) {
+                JsonObject row = new JsonObject();
+                StructureSummary.addPayload(row, structure, payload);
+                summary.append(row);
+            }
+            summary.commit();
+        }
+        var lines = Files.readAllLines(path);
+        assertEquals(2, lines.size());
+        for (int i = 0; i < lines.size(); i++) {
+            var row = com.google.gson.JsonParser.parseString(lines.get(i)).getAsJsonObject();
+            assertEquals("meowarchive-v1", row.get("encoding").getAsString());
+            assertEquals(payload, row.get(i == 0 ? "structure" : "data").getAsString());
+        }
+        JsonObject failed = new JsonObject();
+        StructureSummary.addPayload(failed, true, null);
+        assertFalse(failed.has("encoding"));
+        assertTrue(failed.getAsJsonObject("structure").isEmpty());
+    }
+
+    @Test
     void cancellationKeepsPreviousSummary() throws IOException {
         Path file = Files.writeString(dir.resolve("result.jsonl"), "old\n");
         try (var summary = new StructureSummary(file)) {

@@ -225,42 +225,87 @@ function renderStructure(model, pixels) {
   }
 
   const meshes = [], surface = [];
-  // 透明整方块只保留外壳。同材质的内部顶面在对应剖切层才出现。
-  function transparentShell(state, q, a, dirs) {
+  // 普通玻璃的透明像素在 q，染色玻璃通常在 qAlpha。只合并同材质且接触范围相同的面。
+  // 窗格的连接状态可能不同，比较边界上的四个角，保留没有接上的端面。
+  function glassFaces(st) {
+    const id = String(st.id || '');
+    const match = /^(?:Block\{)?(minecraft:(?:[a-z_]+_)?glass(?:_pane)?)(?=[}\[@]|$)/.exec(id);
+    if (!match) return null;
+    const material = match[1] + (id.match(/(?:color=|@)[a-z0-9_]+/) || [''])[0];
+    const groups = new Map(), edges = new Set();
+    for (const q of [st.q,st.qAlpha]) {
+      if (!q) continue;
+      const alpha = q === st.qAlpha;
+      for (let i=0; i<q.length; i+=23) {
+        let dir = -1, patch = '';
+        for (let axis=0; axis<3; axis++) {
+          const j=i+axis, p=q[j];
+          if ((p!==0 && p!==1) || q[j+5]!==p || q[j+10]!==p || q[j+15]!==p) continue;
+          dir=axis*2+p;
+          const corners=[];
+          for (let k=i; k<i+20; k+=5) corners.push(q[k+(axis+1)%3]+','+q[k+(axis+2)%3]);
+          patch=corners.sort().join('|');
+          edges.add(dir+':'+patch);
+          break;
+        }
+        const key=alpha+':'+dir+':'+patch;
+        if (!groups.has(key)) groups.set(key,{dir,patch,alpha,face:[]});
+        groups.get(key).face.push(...q.slice(i,i+23));
+      }
+    }
+    return {material,edges,groups};
+  }
+  const glass = model.states.map(glassFaces);
+  function transparentShell(state, q, a, dirs, pane) {
+    if (pane) {
+      for (const {face,dir,alpha,patch} of pane.groups.values()) shellFace(state,face,a,dir,alpha,patch);
+    } else {
+      dirs.forEach((dir,j) => shellFace(state,q.slice(j*23,j*23+23),a,dir,true));
+    }
+  }
+
+  // 内部顶面只在剖切层出现。dir=-1 为窗格内部的可见侧壁。
+  function shellFace(state, face, a, dir, alpha, patch) {
     const [w,h,d]=size, stride=w*d;
     const delta=[-1,1,-stride,stride,-w,w];
     const offsets=new Float32Array(a.length);
-    for (let j=0; j<6; j++) {
-      const dir=dirs[j], axis=dir>>1, edge=dir%2 ? size[axis]-1 : 0;
-      const face=q.slice(j*23,j*23+23), levels=new Uint32Array(h+1);
-      const caps=new Map();
-      let n=0;
-      for (let k=0; k<a.length; k+=3) {
-        const x=a[k], y=a[k+1], z=a[k+2];
-        if (a[k+axis]!==edge && grid[y*stride+z*w+x+delta[dir]]===state) {
+    const axis=dir>>1, edge=dir<0 ? -1 : dir%2 ? size[axis]-1 : 0;
+    const levels=new Uint32Array(h+1), caps=new Map();
+    const opposite=(dir^1)+':'+patch;
+    let n=0;
+    for (let k=0; k<a.length; k+=3) {
+      const x=a[k], y=a[k+1], z=a[k+2];
+      if (dir>=0 && a[k+axis]!==edge) {
+        const other=grid[y*stride+z*w+x+delta[dir]];
+        const joined = patch!==undefined
+          ? glass[other]?.material===glass[state].material && glass[other].edges.has(opposite)
+          : other===state;
+        if (joined) {
           if (dir===3) {
             if (!caps.has(y+1)) caps.set(y+1,[]);
             caps.get(y+1).push(x,y,z);
           }
           continue;
         }
-        offsets[n++]=x; offsets[n++]=y; offsets[n++]=z;
-        levels[y+1]++;
       }
-      if (n) {
-        for (let y=1; y<=h; y++) levels[y]+=levels[y-1];
-        const m=makeMesh(face,offsets.subarray(0,n));
-        m.levels=levels;
-        m.translucent=m.cull=true;
-        meshes.push(m);
-        surface.push(m);
-      }
-      for (const [layer,coords] of caps) {
-        const cap=makeMesh(face,new Float32Array(coords));
-        cap.translucent=cap.cull=true;
-        cap.capLayer=layer;
-        meshes.push(cap);
-      }
+      offsets[n++]=x; offsets[n++]=y; offsets[n++]=z;
+      levels[y+1]++;
+    }
+    if (n) {
+      for (let y=1; y<=h; y++) levels[y]+=levels[y-1];
+      const m=makeMesh(face,offsets.subarray(0,n));
+      m.levels=levels;
+      m.translucent=alpha;
+      m.cull=true;
+      meshes.push(m);
+      surface.push(m);
+    }
+    for (const [layer,coords] of caps) {
+      const cap=makeMesh(face,new Float32Array(coords));
+      cap.translucent=alpha;
+      cap.cull=true;
+      cap.capLayer=layer;
+      meshes.push(cap);
     }
   }
   const cubes = model.states.map(st => cubeFaces(st));
@@ -308,9 +353,9 @@ function renderStructure(model, pixels) {
     }
     st.pickBox=Number.isFinite(box[0]) ? box : [0,0,0,1,1,1];
     if (!a.length) continue;
-    const shell=cubeFaces(st,true);
-    if (shell) {
-      transparentShell(i,st.qAlpha,a,shell);
+    const shell=glass[i] ? null : cubeFaces(st,true);
+    if (glass[i] || shell) {
+      transparentShell(i,st.qAlpha,a,shell,glass[i]);
       st.q=st.qAlpha=null;
       continue;
     }
@@ -336,6 +381,7 @@ function renderStructure(model, pixels) {
   }
   model.instances=null;
   // 额外几何不按方块分层，仍按顶点位置裁切。
+  glass.length=0; // 释放已上传的窗格面和连接索引。
   if (used) surface.push(makeMesh(small.subarray(0,used),origin));
   small=null;
   // 绝对坐标的额外几何

@@ -1,0 +1,422 @@
+'use strict';
+
+// tools/structure-renderer 离线测试：不依赖浏览器与网络。
+// 运行：node tools/structure-renderer/test/run-tests.cjs
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const TOOL = path.resolve(__dirname, '..');
+const REPO = path.resolve(TOOL, '..', '..');
+const ASSETS = path.join(TOOL, 'assets');
+const adapter = require(path.join(TOOL, 'structure-model.js'));
+const helpers = require('./helpers.cjs');
+
+const ASSET_NAMES = ['codec.js', 'motion.js', 'preview.css', 'preview.html', 'viewer.js'];
+
+function loadCodec() {
+  const context = {
+    TextDecoder, DataView, Uint8Array, Uint16Array, Uint32Array, Int32Array, Float32Array,
+    ArrayBuffer, Math, JSON, atob, console, String, Error, Object, Number
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(ASSETS, 'codec.js'), 'utf8'), context, { filename: 'assets/codec.js' });
+  return context.decodeStructure;
+}
+
+/** 跨 realm、允许 TypedArray/普通数组互比的深度相等（大样本不复制数组，避免内存放大）。 */
+function sameValue(a, b) {
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i])) return false;
+    return true;
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const keysA = Object.keys(a).filter((key) => a[key] !== undefined).sort();
+    const keysB = Object.keys(b).filter((key) => b[key] !== undefined).sort();
+    if (keysA.length !== keysB.length) return false;
+    for (let i = 0; i < keysA.length; i++) {
+      if (keysA[i] !== keysB[i] || !sameValue(a[keysA[i]], b[keysB[i]])) return false;
+    }
+    return true;
+  }
+  return a === b;
+}
+
+function firstDiff(a, b, at) {
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a)) return `${at}：实际是 ${typeof a}，期望 TypedArray`;
+    if (!ArrayBuffer.isView(b)) return `${at}：实际是 TypedArray，期望 ${typeof b}`;
+    if (a.length !== b.length) return `${at}：长度 ${a.length} != ${b.length}`;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return `${at}[${i}]：${a[i]} != ${b[i]}`;
+    return at;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return `${at}：数组类型不一致`;
+    if (a.length !== b.length) return `${at}：长度 ${a.length} != ${b.length}`;
+    for (let i = 0; i < a.length; i++) {
+      if (!sameValue(a[i], b[i])) return firstDiff(a[i], b[i], `${at}[${i}]`);
+    }
+    return at;
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const keysA = Object.keys(a).filter((key) => a[key] !== undefined).sort();
+    const keysB = Object.keys(b).filter((key) => b[key] !== undefined).sort();
+    for (const key of keysA) {
+      if (!(key in b)) return `${at}.${key}：实际存在、期望缺失`;
+    }
+    for (const key of keysB) {
+      if (!(key in a)) return `${at}.${key}：实际缺失、期望存在`;
+      if (!sameValue(a[key], b[key])) return firstDiff(a[key], b[key], `${at}.${key}`);
+    }
+    return at;
+  }
+  return `${at}：${String(a)} != ${String(b)}`;
+}
+
+function assertSameModel(actual, expected, label) {
+  if (!sameValue(actual, expected)) {
+    assert.fail((label ? label + '：' : '') + '模型不一致，首个差异 ' + firstDiff(actual, expected, 'model'));
+  }
+}
+
+function assertSameBytes(actual, expected, label) {
+  const a = Buffer.from(actual.buffer, actual.byteOffset, actual.length);
+  const b = Buffer.from(expected.buffer, expected.byteOffset, expected.length);
+  assert.equal(a.length, b.length, (label || '') + ' 字节长度不一致');
+  assert.ok(a.equals(b), (label || '') + ' 像素字节不一致');
+}
+
+function readBlobFixture() {
+  const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'the_retreat.blob.txt'), 'utf8');
+  return text.replace(/\n$/, ''); // fixture 末尾仅追加了一个换行；#blob 本身不含换行
+}
+
+const tests = [];
+function test(name, fn) { tests.push({ name, fn }); }
+
+test('assets 与 1.21.1 参考实现逐字节一致（1.15.2–26.4 同一套渲染器）', () => {
+  for (const name of ASSET_NAMES) {
+    const bundled = fs.readFileSync(path.join(ASSETS, name));
+    const reference = fs.readFileSync(path.join(REPO, '1.21.1', 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', name));
+    assert.ok(bundled.equals(reference), `assets/${name} 与 1.21.1 不一致，请重新从 1.21.1 复制`);
+  }
+  // 26.4 与 1.21.1 的五个资源也一致（1.14.4 仅 viewer.js 不同）
+  for (const name of ASSET_NAMES) {
+    const bundled = fs.readFileSync(path.join(ASSETS, name));
+    const latest = fs.readFileSync(path.join(REPO, '26.4', 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', name));
+    assert.ok(bundled.equals(latest), `assets/${name} 与 26.4 不一致`);
+  }
+});
+
+test('真实 #blob 样本：decodeStructure 与 modelFromStructure(反推 JSON) 等价，PNG 贴图还原一致', async () => {
+  const decodeStructure = loadCodec();
+  const blob = readBlobFixture();
+  const reference = decodeStructure(blob);
+  assert.equal(reference.model.id, 'touhou_little_maid_spell:the_retreat');
+  assert.ok(reference.model.states.length > 0);
+  assert.ok(reference.model.motion, '样本应包含 motion');
+  assert.ok(reference.model.instances.length > 0);
+
+  const structure = helpers.structureFromDecodedModel(reference.model, reference.texture, 0);
+  const model = adapter.modelFromStructure(structure);
+  assertSameModel(model, reference.model, 'modelFromStructure');
+
+  const decoded = await adapter.decodeStructureJson(structure);
+  assertSameModel(decoded.model, reference.model, 'decodeStructureJson');
+  assertSameBytes(decoded.texture, reference.texture, '真实样本贴图');
+});
+
+test('本地 previews 里的真实导出样本（含额外几何/实体/motion）往返一致', async () => {
+  const previewsDir = path.join(REPO, 'previews');
+  if (!fs.existsSync(previewsDir)) {
+    console.log('  （跳过：本地 previews/ 不存在）');
+    return;
+  }
+  const decodeStructure = loadCodec();
+  const files = fs.readdirSync(previewsDir).filter((name) => name.endsWith('.html'));
+  let checked = 0;
+  for (const file of files) {
+    const html = fs.readFileSync(path.join(previewsDir, file), 'utf8');
+    const blob = adapter.extractBlobFromHtml(html);
+    if (blob === null) continue;
+    const reference = decodeStructure(blob);
+    const structure = helpers.structureFromDecodedModel(reference.model, reference.texture, checked % 5);
+    const model = adapter.modelFromStructure(structure);
+    assertSameModel(model, reference.model, file);
+    const decoded = await adapter.decodeStructureJson(structure);
+    assertSameBytes(decoded.texture, reference.texture, file);
+    checked++;
+    console.log(`  ✓ ${file}（states=${reference.model.states.length}，entities=${reference.model.entities?.length || 0}）`);
+  }
+  if (checked === 0) console.log('  （previews/ 里没有带 #blob 的样本，跳过）');
+});
+
+test('合成现代 fixture：blocks→grid/instances/hidden、额外几何、实体贴片、贴图解码', async () => {
+  const { structure, pixels } = helpers.makeModernSynthetic();
+  const snapshot = JSON.stringify(structure);
+  const model = adapter.modelFromStructure(structure);
+  assert.equal(JSON.stringify(structure), snapshot, 'modelFromStructure 不应修改输入对象');
+
+  // 状态与半透明：现代数据不动 q/qAlpha
+  assert.equal(model.states.length, 2);
+  assert.ok(model.states[0].q instanceof Float32Array);
+  assert.equal(model.states[0].q.length, 138);
+  assert.equal(model.states[1].translucent, true);
+  assert.equal(model.states[1].q.length, 0);
+  assert.equal(model.states[1].qAlpha.length, 23);
+
+  // 额外几何 / 实体几何保持 Float32Array
+  for (const key of ['extra', 'extraAlpha', 'entityExtra', 'entityAlpha']) {
+    assert.ok(model[key] instanceof Float32Array, key + ' 应为 Float32Array');
+    assert.equal(model[key].length, 23);
+  }
+
+  // blocks → grid/instances/hidden（size [3,2,2]）
+  assert.equal(model.grid.length, 12);
+  assert.deepEqual(Array.from(model.grid), [0, 0, 1, -1, 0, -1, 2, 1, -1, -1, -1, -1]);
+  assert.deepEqual(Array.from(model.hidden), [6]);
+  assert.equal(model.instances.length, 2);
+  assert.deepEqual(Array.from(model.instances[0]), [0, 0, 0, 1, 0, 0, 1, 0, 1]);
+  assert.deepEqual(Array.from(model.instances[1]), [2, 0, 0, 1, 1, 0]);
+  assert.equal(model.blockCount, 6);
+  assert.equal('blocks' in model, false);
+  assert.equal('atlasImage' in model, false);
+  assert.equal('entitySprites' in model, true);
+  assert.deepEqual(model.entitySprites, structure.entitySprites);
+  assert.deepEqual(model.entities, structure.entities);
+  assert.deepEqual(model.blockEntities, structure.blockEntities);
+  assert.equal(model.atlas.w, 16);
+
+  // 贴图（PNG 行过滤器轮换 1,2,3,4,0）
+  const { model: decodedModel, texture } = await adapter.decodeStructureJson(structure);
+  assert.equal(decodedModel.states.length, 2);
+  assert.deepEqual(Array.from(texture), Array.from(pixels));
+});
+
+test('1.14.4 形态：现代字段齐全时不做旧四版 translucency 迁移；旧 9 项画作贴片补 [9]，普通贴片保持不动', () => {
+  const { structure } = helpers.makeModernSynthetic();
+  // 加一个现代语义的半透明状态：q 与 qAlpha 都有（pass-through 标志 + 混色四边形），不能被迁移
+  structure.states.push({
+    id: 'Block{minecraft:glass}',
+    translucent: true,
+    q: helpers.face(0, 0, 0, 1, 1, 0),
+    qAlpha: helpers.face(0.1, 0.1, 0.1, 0.9, 0.9, 0.9)
+  });
+  // 模拟本轮对齐前的 1.14.4 导出：9 项贴片（无第 10 项常显标记），实体 box 已在
+  structure.entitySprites = [
+    [1, 0, 1, 1, 2, 0.5, 0.5, 0.75, 0.75],
+    [2, 0, 1, 1, 1, 0.5, 0.5, 0.75, 0.75]
+  ];
+  structure.extra = []; // 现代根 JSON 恒有这些键（哪怕为空），旧四版没有
+  structure.extraAlpha = [];
+  const model = adapter.modelFromStructure(structure);
+  const glass = model.states[2];
+  assert.equal(glass.translucent, true);
+  assert.equal(glass.q.length, 23, '现代 translucent 标志不应把 q 迁到 qAlpha');
+  assert.equal(glass.qAlpha.length, 23);
+  assert.equal(model.entitySprites.length, 2);
+  assert.equal(model.entitySprites[0].length, 9, '普通贴片不补第十项');
+  assert.equal(model.entitySprites[1].length, 10, '画作贴片按实体位置补 [9]=true');
+  assert.equal(model.entitySprites[1][9], true);
+  assert.deepEqual(model.entities[1].box, [1.6, 0, 0.6, 2.4, 1.2, 1.4]);
+});
+
+test('旧四版形态：无 extra*/entityExtra*；translucent 状态 q→qAlpha；无 box/9 项贴片保持兼容', async () => {
+  const { structure, pixels } = helpers.makeOld4Synthetic();
+  const snapshot = JSON.stringify(structure);
+  const model = adapter.modelFromStructure(structure);
+  assert.equal(JSON.stringify(structure), snapshot, 'modelFromStructure 不应修改输入对象');
+
+  assert.equal('extra' in model, false);
+  assert.equal('extraAlpha' in model, false);
+  assert.equal('entityExtra' in model, false);
+  assert.equal('entityAlpha' in model, false);
+
+  // 不透明状态原样保留；旧四版半透明状态迁到 qAlpha、q 清空
+  assert.equal(model.states[0].translucent, false);
+  assert.equal(model.states[0].q.length, 23);
+  assert.equal('qAlpha' in model.states[0], false);
+  assert.equal(model.states[1].translucent, true);
+  assert.equal(model.states[1].q.length, 0);
+  assert.equal(model.states[1].qAlpha.length, 23);
+  assert.deepEqual(Array.from(model.states[1].qAlpha), structure.states[1].q);
+
+  // size [2,1,2]：grid / instances
+  assert.deepEqual(Array.from(model.grid), [0, 1, 0, -1]);
+  assert.deepEqual(Array.from(model.hidden), []);
+  assert.deepEqual(Array.from(model.instances[0]), [0, 0, 0, 0, 0, 1]);
+  assert.deepEqual(Array.from(model.instances[1]), [1, 0, 0]);
+  assert.equal(model.blockCount, 3);
+
+  // 旧数据：无 box、9 项贴片；画作按实体位置补常显标记，普通贴片不动
+  assert.equal('box' in model.entities[0], false);
+  assert.equal('box' in model.entities[1], false);
+  assert.equal(model.entitySprites[0].length, 9);
+  assert.equal(model.entitySprites[1].length, 10);
+  assert.equal(model.entitySprites[1][9], true);
+
+  const { model: decodedModel, texture } = await adapter.decodeStructureJson(structure);
+  assert.equal(decodedModel.states.length, 2);
+  assert.deepEqual(Array.from(texture), Array.from(pixels));
+});
+
+test('JSONL / JSON / HTML 读取辅助：空占位行、单结构 JSON、错误提示', () => {
+  const { structure: modern } = helpers.makeModernSynthetic();
+  const { structure: old4 } = helpers.makeOld4Synthetic();
+  const rows = [
+    { name: '合成结构', Englishname: 'synthetic', registerName: 'example:synthetic', kind: 'structure', kindName: '结构', exporterVersion: '2.6.0', structure: modern },
+    { name: '空占位', Englishname: 'empty', registerName: 'example:empty', kind: '', kindName: '', exporterVersion: '2.6.0', structure: {} },
+    { name: '旧版结构', Englishname: 'old4', registerName: 'example:old4', kind: 'structure', kindName: '结构', exporterVersion: '2.6.0', structure: old4 }
+  ];
+  const text = rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
+  const parsed = adapter.parseStructuresJsonl(text);
+  assert.equal(parsed.length, 3);
+  assert.deepEqual(parsed.map(adapter.hasStructureData), [true, false, true]);
+  assert.equal(adapter.structureOfRow(parsed[0]), parsed[0].structure);
+  assert.equal(adapter.structureOfRow(parsed[1]).states, undefined);
+
+  const fromText = adapter.rowsFromText(text);
+  assert.equal(fromText.length, 3);
+  assert.deepEqual(fromText.map(adapter.hasStructureData), [true, false, true]);
+
+  // 单个结构 JSON（structures/<path>.json）
+  const single = adapter.rowsFromText(JSON.stringify(modern, null, 2));
+  assert.equal(single.length, 1);
+  assert.equal(single[0].registerName, 'example:synthetic');
+  assert.equal(single[0].kind, 'structure');
+  assert.deepEqual(single[0].structure, modern);
+  assert.equal(adapter.hasStructureData(single[0]), true);
+
+  // 单行包装 JSON
+  const singleWrapper = adapter.rowsFromText(JSON.stringify(rows[0]));
+  assert.equal(singleWrapper.length, 1);
+  assert.equal(singleWrapper[0].name, '合成结构');
+
+  // 群系/维度风格：模型在 data 字段
+  assert.equal(adapter.hasStructureData({ name: 'b', data: modern }), true);
+  assert.equal(adapter.structureOfRow({ data: modern }), modern);
+
+  assert.deepEqual(adapter.rowsFromText(''), []);
+  assert.throws(() => adapter.parseStructuresJsonl('{"ok":1}\nnot-json'), /第 2 行/);
+
+  // HTML #blob 提取：保留首尾空白、兼容属性顺序/单引号；旧四版 HTML 没有 #blob
+  assert.equal(adapter.extractBlobFromHtml('<script type="application/octet-stream" id="blob">ABC</script>'), 'ABC');
+  assert.equal(adapter.extractBlobFromHtml('<script id=\'blob\' type="x"> A \nB </script>'), ' A \nB ');
+  assert.equal(adapter.extractBlobFromHtml('<html><body>old preview</body></html>'), null);
+  const blob = readBlobFixture();
+  const fakeHtml = '<!DOCTYPE html><script type="application/octet-stream" id="blob">' + blob + '</script>';
+  assert.equal(adapter.extractBlobFromHtml(fakeHtml), blob);
+});
+
+test('非法输入：缺字段/尺寸不符/非 PNG 明确报错', async () => {
+  assert.throws(() => adapter.modelFromStructure(null), /JSON 对象/);
+  assert.throws(() => adapter.modelFromStructure({}), /size/);
+  assert.throws(() => adapter.modelFromStructure({ size: [1, 1, 1], atlas: {}, states: [] }), /atlas/);
+  assert.throws(() => adapter.modelFromStructure({ size: [1, 1, 1], atlas: { w: 16, h: 16 } }), /states/);
+
+  const { structure } = helpers.makeModernSynthetic();
+  const noAtlasImage = Object.assign({}, structure);
+  delete noAtlasImage.atlasImage;
+  assert.equal(adapter.modelFromStructure(noAtlasImage).states.length, 2);
+  await assert.rejects(() => adapter.decodeStructureJson(noAtlasImage), /atlasImage/);
+
+  const wrongSize = Object.assign({}, structure, { atlas: { w: 32, h: 16 }, atlasImage: helpers.pngDataUrl(new Uint8Array(16 * 16 * 4), 16, 16) });
+  await assert.rejects(() => adapter.decodeStructureJson(wrongSize), /不一致/);
+
+  await assert.rejects(
+    () => adapter.decodeStructureJson(Object.assign({}, structure, { atlasImage: 'data:image/png;base64,AAAA' })),
+    /PNG/
+  );
+  await assert.rejects(
+    () => adapter.decodeStructureJson(Object.assign({}, structure, { atlasImage: 'not-a-data-url' })),
+    /PNG data URL/
+  );
+});
+
+test('压缩 JSONL 按需解码，兼容两种字段及普通记录', async () => {
+  const blob = fs.readFileSync(path.join(__dirname, 'fixtures/the_retreat.blob.txt'), 'utf8');
+  const lines = ['structure','data'].map(key => JSON.stringify({encoding:'meowarchive-v1', [key]:blob}));
+  const rows = adapter.rowsFromText(lines.join('\n'));
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.ok(adapter.hasStructureData(row));
+    const value = adapter.structureOfRow(row);
+    assert.equal(value, blob);
+    const {model,texture} = await adapter.decodeStructureJson(value, loadCodec());
+    assert.equal(model.id, 'touhou_little_maid_spell:the_retreat');
+    assert.equal(texture.length, model.atlas.w * model.atlas.h * 4);
+  }
+  const legacy = await adapter.decodeStructureJson('blob', () => ({model:{
+    entities:[{type:'minecraft:painting',pos:[1,2,3]}],entitySprites:[[1,2,3,1,1,0,0,1,1]]
+  }}));
+  assert.equal(legacy.model.entitySprites[0][9],true);
+  assert.equal(adapter.hasStructureData({encoding:'future',data:blob}),false);
+  assert.equal(adapter.structureOfRow({encoding:'meowarchive-v1',structure:' \n '}),' \n ');
+});
+
+test('玻璃只移除同材质接触面，保留端面、颜色交界和剖切封顶', () => {
+  const viewer = fs.readFileSync(path.join(ASSETS, 'viewer.js'), 'utf8');
+  const shell = viewer.slice(viewer.indexOf('  const meshes ='), viewer.indexOf('  const cubes ='));
+  function pair(id, neighbor, vertical, alpha, inset) {
+    const states = [id,neighbor].map((name, index) => {
+      const faces = [];
+      for (const side of [0,1]) {
+        for (const [a,b] of [[0,0],[1,0],[1,1],[0,1]]) {
+          const z = index && inset ? b/2 : b;
+          faces.push(...(vertical ? [a,side,z] : [side,a,z]),0,0);
+        }
+        faces.push(1,1,1);
+      }
+      return {id:name, q:alpha ? [] : faces, qAlpha:alpha ? faces : []};
+    });
+    return vm.runInNewContext(shell + `
+      for (const [i,g] of glass.entries()) {
+        for (const {face,dir,alpha,patch} of g.groups.values()) {
+          shellFace(i,face,size[1]===2 ? [0,i,0] : [i,0,0],dir,alpha,patch);
+        }
+      }
+      ({surface,meshes})
+    `, { model:{states}, grid:[0,1], size:vertical ? [1,2,1] : [2,1,1],
+         makeMesh:(faces,offsets) => ({faces,offsets}) });
+  }
+  const clear='Block{minecraft:glass}';
+  const pane='Block{minecraft:yellow_stained_glass_pane}';
+  const a=pane+'[east=true]', b=pane+'[west=true]';
+  const floor=pair(clear,clear,false,false);
+  assert.equal(floor.surface.length,2);
+  assert.ok(floor.surface.every(m=>m.cull && !m.translucent));
+  const joined=pair(a,b,true,true);
+  assert.equal(joined.surface.length,2);
+  assert.ok(joined.surface.every(m=>m.translucent && m.cull));
+  assert.equal(joined.meshes.filter(m=>m.capLayer===1).length,1);
+  assert.equal(pair(a,b.replace('yellow','blue'),false,true).surface.length,4);
+  assert.equal(pair(a,b,false,true,true).surface.length,4);
+});
+
+(async () => {
+  let passed = 0;
+  for (const { name, fn } of tests) {
+    try {
+      await fn();
+      console.log('ok - ' + name);
+      passed++;
+    } catch (error) {
+      console.error('FAIL - ' + name);
+      console.error(error && error.stack || error);
+      process.exitCode = 1;
+      return;
+    }
+  }
+  console.log(`\n全部通过：${passed}/${tests.length}`);
+})().catch((error) => {
+  console.error(error && error.stack || error);
+  process.exitCode = 1;
+});

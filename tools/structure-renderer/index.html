@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeowArchive 结构预览 · 统一查看器</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column;
+    background: #0c1216; color: #d7e0e8;
+    font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 10px 14px; background: #121b22; border-bottom: 1px solid #22303b;
+  }
+  header .brand { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+  header .brand b { font-size: 15px; color: #f0c674; }
+  header .brand span { font-size: 12px; color: #8797a6; }
+  .pick {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    background: #1b2a34; border: 1px solid #2f4351; border-radius: 6px; cursor: pointer; color: #cfe3f2;
+  }
+  .pick:hover { background: #22343f; }
+  .pick input { display: none; }
+  #status { flex: 1 1 320px; min-width: 200px; font-size: 12px; color: #9fb0c0; }
+  #status.ok { color: #8bd49c; }
+  #status.err { color: #f08a8a; }
+  #status.busy { color: #e8c37a; }
+  #status code { color: #cfd8e0; background: #1a262f; padding: 0 4px; border-radius: 3px; }
+  main { flex: 1; display: flex; min-height: 0; }
+  aside {
+    width: 300px; flex: none; display: flex; flex-direction: column; gap: 8px;
+    padding: 10px; background: #101920; border-right: 1px solid #22303b; min-height: 0;
+  }
+  aside .hint { font-size: 12px; color: #8797a6; }
+  aside select {
+    flex: 1; min-height: 120px; width: 100%; background: #0e161c; color: #d7e0e8;
+    border: 1px solid #2a3b47; border-radius: 6px; padding: 4px; font: inherit;
+  }
+  aside select option { padding: 2px 4px; }
+  #meta { font-size: 12px; color: #8fa3b4; word-break: break-all; min-height: 1.5em; }
+  #stage { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #0a100e; position: relative; }
+  #preview { flex: 1; width: 100%; border: 0; background: #0a100e; }
+  #empty {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #667786; font-size: 13px; text-align: center; padding: 20px; pointer-events: none;
+  }
+  #stage.has-preview #empty { display: none; }
+  @media (max-width: 720px) {
+    main { flex-direction: column; }
+    aside { width: auto; max-height: 34vh; border-right: 0; border-bottom: 1px solid #22303b; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>MeowArchive 结构预览</b><span>统一查看器（JSONL / JSON / HTML）</span></div>
+  <label class="pick">选择文件<input id="file" type="file" accept=".jsonl,.json,.html,.htm"></label>
+  <span id="status">请选择 <code>_structures.jsonl</code>、单个结构 <code>.json</code> 或已导出的 <code>.html</code></span>
+</header>
+<main>
+  <aside>
+    <div class="hint">JSONL 每行一条，失败/空占位行自动跳过；可拖拽文件到页面。渲染使用 <code>assets/</code> 里的现代渲染器与 <code>structure-model.js</code> 适配层。</div>
+    <select id="rows" size="12" aria-label="结构列表"></select>
+    <div id="meta"></div>
+  </aside>
+  <section id="stage">
+    <iframe sandbox="allow-scripts allow-pointer-lock allow-popups allow-popups-to-escape-sandbox" id="preview" title="结构预览"></iframe>
+    <div id="empty">选择文件并点选一条结构后，这里会显示 3D 预览。<br>（支持压缩和普通 JSONL、独立 JSON 及单文件 HTML。）</div>
+  </section>
+</main>
+<script src="structure-model.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var fileInput = $('file');
+  var rowsSelect = $('rows');
+  var metaBox = $('meta');
+  var preview = $('preview');
+  var stage = $('stage');
+  var statusBox = $('status');
+
+  var state = {
+    entries: [],        // 可渲染条目（HTML 或 JSON 行）
+    currentToken: 0,
+    assets: null,
+    autoRow: 0
+  };
+
+  function setStatus(text, kind) {
+    statusBox.textContent = text;
+    statusBox.className = kind || '';
+  }
+
+  function loadAssets() {
+    if (state.assets) return Promise.resolve(state.assets);
+    var names = ['preview.html', 'preview.css', 'codec.js', 'motion.js', 'viewer.js'];
+    var fetches = names.map(function (name) {
+      return fetch('assets/' + name).then(function (response) {
+        if (!response.ok) throw new Error('读取 assets/' + name + ' 失败（HTTP ' + response.status + '）');
+        return response.text();
+      });
+    });
+    fetches.push(fetch('structure-model.js').then(function (response) {
+      if (!response.ok) throw new Error('读取 structure-model.js 失败（HTTP ' + response.status + '）');
+      return response.text();
+    }));
+    return Promise.all(fetches).then(function (texts) {
+      state.assets = {
+        preview: texts[0], css: texts[1], codec: texts[2], motion: texts[3], viewer: texts[4],
+        model: texts[5]
+      };
+      return state.assets;
+    });
+  }
+
+  function populate(entries) {
+    rowsSelect.innerHTML = '';
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var option = document.createElement('option');
+      option.value = String(i);
+      option.textContent = entry.label + (entry.sub ? ' — ' + entry.sub : '');
+      rowsSelect.appendChild(option);
+    }
+  }
+
+  function handleText(text, sourceName) {
+    ++state.currentToken;
+    state.entries = [];
+    rowsSelect.innerHTML = '';
+    metaBox.textContent = '';
+    stage.classList.remove('has-preview');
+
+    if (/^\s*(?:<!doctype\s+html|<html[\s>])/i.test(text)) {
+      // 现代页只读取数据，使用当前渲染器。旧版 HTML 没有 #blob，保留自带的渲染器。
+      var blob = MeowArchiveStructure.extractBlobFromHtml(text);
+      var modern = blob !== null && location.protocol !== 'file:';
+      state.entries = [{
+        row: modern ? {encoding:'meowarchive-v1', structure:blob} : null,
+        html: modern ? null : text,
+        label: sourceName || '导出 HTML 预览',
+        sub: modern ? '使用统一渲染器' : '使用导出页自带渲染器'
+      }];
+      populate(state.entries);
+      selectEntry(state.entries[0]);
+      return;
+    }
+
+    var rows;
+    try {
+      rows = MeowArchiveStructure.rowsFromText(text);
+    } catch (error) {
+      setStatus('解析失败：' + error.message, 'err');
+      return;
+    }
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (!row || typeof row !== 'object') { skipped++; continue; }
+      if (!MeowArchiveStructure.hasStructureData(row)) { skipped++; continue; }
+      var label = row.name || row.Englishname || row.registerName || ('第 ' + (i + 1) + ' 行');
+      var subParts = [];
+      if (row.registerName) subParts.push(row.registerName);
+      if (row.kindName || row.kind) subParts.push(row.kindName || row.kind);
+      if (row.exporterVersion) subParts.push('v' + row.exporterVersion);
+      state.entries.push({ row: row, label: label, sub: subParts.join(' · ') });
+    }
+    if (!state.entries.length) {
+      setStatus('文件里没有可渲染的结构' + (skipped ? '（跳过 ' + skipped + ' 条空占位/失败行）' : ''), 'err');
+      return;
+    }
+    populate(state.entries);
+    setStatus('已读取 ' + rows.length + ' 行，其中 ' + state.entries.length + ' 条可预览' +
+      (skipped ? '（跳过 ' + skipped + ' 条空占位/失败行）' : ''), 'ok');
+    var index = Math.min(Math.max(0, state.autoRow), state.entries.length - 1);
+    rowsSelect.value = String(index);
+    selectEntry(state.entries[index]);
+  }
+
+  function buildBootstrap(token) {
+    return '(function () {\n' +
+      '  var token = ' + JSON.stringify(token) + ';\n' +
+      '  function report(payload) {\n' +
+      '    try {\n' +
+      '      if (window.parent !== window) window.parent.postMessage(Object.assign({ type: "meowarchive-rendered", token: token }, payload), "*");\n' +
+      '    } catch (ignored) {}\n' +
+      '  }\n' +
+      '  window.addEventListener("error", function (event) {\n' +
+      '    report({ ok: false, error: String((event && (event.message || event.error)) || "未知错误") });\n' +
+      '  });\n' +
+      '  window.addEventListener("unhandledrejection", function (event) {\n' +
+      '    report({ ok: false, error: String((event && event.reason && event.reason.message) || event.reason || "未知错误") });\n' +
+      '  });\n' +
+      '  try {\n' +
+      '    var source = document.getElementById("structure-json");\n' +
+      '    var structure = JSON.parse(source.textContent);\n' +
+      '    source.remove();\n' +
+      '    MeowArchiveStructure.decodeStructureJson(structure).then(function (result) {\n' +
+      '      renderStructure(result.model, result.texture);\n' +
+      '      requestAnimationFrame(function () { requestAnimationFrame(function () {\n' +
+      '        var hud = document.getElementById("hud");\n' +
+      '        report({ ok: true, hud: hud ? hud.textContent.replace(/\\s+/g, " ").trim().slice(0, 140) : "" });\n' +
+      '      }); });\n' +
+      '    }).catch(function (error) { report({ ok: false, error: String((error && error.stack) || error) }); });\n' +
+      '  } catch (error) { report({ ok: false, error: String((error && error.stack) || error) }); }\n' +
+      '})();';
+  }
+
+  function buildJsonDocument(assets, row, token) {
+    var structure = MeowArchiveStructure.structureOfRow(row);
+    // 注意：内联脚本里不能直接写出 HTML 注释起始符或 script 开标签字面量，否则 HTML 解析器会进入
+    // script data escaped/double-escaped 状态，把后面的结束标签当文本吞掉。这里拆开拼接。
+    var marker = '<' + '!-- 只有本段内容随结构变化';
+    var openScript = '<scr' + 'ipt';
+    var closeScript = '</scr' + 'ipt>';
+    var cut = assets.preview.indexOf(marker);
+    if (cut < 0) throw new Error('assets/preview.html 缺少数据段标记，无法生成 JSON 预览页');
+    var html = assets.preview.slice(0, cut)
+      .replace('{{STYLE}}', assets.css)
+      .replace('{{CODEC}}', assets.codec)
+      .replace('{{VIEWER}}', assets.motion + '\n' + assets.viewer);
+    // 内联 JSON 时转义 </，避免提前闭合 <script>；与导出器处理 data 段的方式一致。
+    var json = JSON.stringify(structure).replace(/<\//g, '<\\/');
+    html += openScript + ' type="application/json" id="structure-json">' + json + closeScript + '\n';
+    html += openScript + '>\n' + assets.model + '\n' + closeScript + '\n';
+    html += openScript + '>\n' + buildBootstrap(token) + '\n' + closeScript + '\n';
+    return html;
+  }
+
+  function selectEntry(entry) {
+    if (!entry) return;
+    metaBox.textContent = entry.label + (entry.sub ? '（' + entry.sub + '）' : '');
+    if (entry.html) {
+      ++state.currentToken;
+      preview.srcdoc = entry.html;
+      stage.classList.add('has-preview');
+      setStatus('HTML 预览已加载（单文件自带渲染器）', 'ok');
+      return;
+    }
+    var token = ++state.currentToken;
+    setStatus('正在准备渲染资源…', 'busy');
+    loadAssets().then(function (assets) {
+      if (token !== state.currentToken) return;
+      preview.srcdoc = buildJsonDocument(assets, entry.row, token);
+      stage.classList.add('has-preview');
+      setStatus('正在渲染…', 'busy');
+    }).catch(function (error) {
+      if (token !== state.currentToken) return;
+      setStatus('加载渲染资源失败：' + error.message + '（请通过本地 HTTP 服务打开本页，例如在仓库根目录运行 python -m http.server）', 'err');
+    });
+  }
+
+  rowsSelect.addEventListener('change', function () {
+    selectEntry(state.entries[Number(rowsSelect.value)]);
+  });
+
+  fileInput.addEventListener('change', function () {
+    var file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    file.text().then(function (text) {
+      handleText(text, file.name);
+    }).catch(function (error) {
+      setStatus('读取文件失败：' + error.message, 'err');
+    });
+    fileInput.value = '';
+  });
+
+  window.addEventListener('dragover', function (event) { event.preventDefault(); });
+  window.addEventListener('drop', function (event) {
+    event.preventDefault();
+    var file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (!file) return;
+    file.text().then(function (text) { handleText(text, file.name); })
+      .catch(function (error) { setStatus('读取文件失败：' + error.message, 'err'); });
+  });
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== preview.contentWindow) return;
+    var data = event.data || {};
+    if (data.type !== 'meowarchive-rendered' || data.token !== state.currentToken) return;
+    if (data.ok) {
+      document.body.dataset.render = 'ok';
+      setStatus('渲染完成' + (data.hud ? ' · ' + data.hud : ''), 'ok');
+    } else {
+      document.body.dataset.render = 'error';
+      setStatus('渲染失败：' + (data.error || '未知错误'), 'err');
+    }
+  });
+
+  // 测试/深链：?url=...&row=N 自动读取一个文件并选第 N 条可预览结构。
+  (function autoLoad() {
+    var params = new URLSearchParams(location.search);
+    var url = params.get('url');
+    if (!url) return;
+    var row = Number(params.get('row') || '0');
+    state.autoRow = Number.isFinite(row) && row > 0 ? Math.floor(row) : 0;
+    fetch(url).then(function (response) {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return response.text();
+    }).then(function (text) {
+      handleText(text, url.split('/').pop());
+    }).catch(function (error) {
+      setStatus('自动加载失败：' + error.message, 'err');
+    });
+  })();
+})();
+</script>
+</body>
+</html>
