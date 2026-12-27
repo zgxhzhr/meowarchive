@@ -451,6 +451,7 @@ public final class StructureModelBuilder {
                 }
             }
             BlockStateModel model = null;
+            boolean skipRest = false;
             try {
                 BlockStateModelSet models = modelSet(mc);
                 model = models == null ? null : models.get(state);
@@ -472,7 +473,8 @@ public final class StructureModelBuilder {
                     // 方块模型里没有这些面片，靠现场录制补进来；录制不到时下面再兜底。
                     // 刷怪笼笼体由方块模型绘制，展示生物另按生成数据分组录制并旋转。
                     if (!StructureSpawners.handles(state)) {
-                        appendBlockEntityGeometry(quads, state, stateTags.get(stateIndex), atlas);
+                        // 占位格仍可有独立的烘焙面片，只禁止额外补出实体或粒子方块。
+                        skipRest = !appendBlockEntityGeometry(quads, state, stateTags.get(stateIndex), atlas);
                     }
                 }
             } catch (RuntimeException | LinkageError t) {
@@ -480,6 +482,8 @@ public final class StructureModelBuilder {
                 if (!appendResourceCube(state, quads) && quads.isEmpty()) missingModels.add(stateIndex);
                 return null;
             }
+            // 明确没有实体的部件在排队前就结束：保留已有烘焙面片，不补外壳也不计入缺模型。
+            if (skipRest) return null;
             if (!quads.isEmpty() || appendResourceCube(state, quads)) return null;
             if (model == null) {
                 missingModels.add(stateIndex);
@@ -1630,15 +1634,18 @@ public final class StructureModelBuilder {
     /**
      * 录制方块实体渲染器实际画出的几何：位置已经在方块局部 0~1 空间，UV 是各自贴图的 0~1。
      * 贴图读不到的面片直接丢弃（例如容器里物品用的动态方块图集），不影响其余部分。
+     * @return 仅当方块明确不为该部件创建实体时返回 false，禁止后续补画。
      */
-    private static void appendBlockEntityGeometry(List<Quad> out, BlockState state, CompoundTag tag,
-                                                  Atlas atlas) {
+    private static boolean appendBlockEntityGeometry(List<Quad> out, BlockState state, CompoundTag tag,
+                                                     Atlas atlas) {
         List<BlockEntityModelCapture.Quad> captured;
         try {
-            captured = BlockEntityModelCapture.capture(state, tag);
+            var part = BlockEntityModelCapture.capturePart(state, tag);
+            if (part.isEmpty()) return false;
+            captured = part.get();
         } catch (Throwable t) {
             ExporterLog.LOG.debug("结构方块实体录制失败 {}: {}", state, t.toString());
-            return;
+            return true;
         }
         for (BlockEntityModelCapture.Quad source : captured) {
             Quad quad = new Quad();
@@ -1654,6 +1661,7 @@ public final class StructureModelBuilder {
             quad.sprite = sprite;
             out.add(quad);
         }
+        return true;
     }
 
     /**
