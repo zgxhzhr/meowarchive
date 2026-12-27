@@ -45,6 +45,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -57,7 +58,6 @@ public final class RegistryScanner {
     /** 创造栏搜索页展示的带 NBT 物品栈，仅作为待比对的补充候选。 */
     private static Map<Item, List<ItemStack>> searchVariants;
     private static java.lang.ref.WeakReference<net.minecraft.world.World> creativeWorld;
-    private static Map<Item, String> oreDict;
     /** 创造栏名的解析依赖扫描时构建的语言表，避免依赖客户端 I18n（部分环境读不到模组语言）。 */
     private static LanguagePair scanLang;
     private static long scanLangAt;
@@ -108,7 +108,7 @@ public final class RegistryScanner {
                             t.nameEn = (t.nameEn + " (" + variant.label() + ")").trim();
                         }
                         t.creativeTab = creativeTab(item);
-                        t.tags = oreDictNames(item);
+                        t.tags = oreDictNames(variantStack);
                         out.add(t);
                 }
             }
@@ -723,44 +723,18 @@ public final class RegistryScanner {
         }
     }
 
-    /** 1.12.2 用矿物词典代替标签，把条目所属的全部矿物词典名拼成列表。 */
-    private static String oreDictNames(Item item) {
-        if (oreDict == null) {
-            oreDict = new HashMap<>();
-            try {
-                for (String name : OreDictionary.getOreNames()) {
-                    if (name == null) {
-                        continue;
-                    }
-                    for (ItemStack stack : OreDictionary.getOres(name, false)) {
-                        if (stack == null || stack.isEmpty()) {
-                            continue;
-                        }
-                        String existing = oreDict.get(stack.getItem());
-                        if (existing == null) {
-                            oreDict.put(stack.getItem(), name);
-                        } else if (!existing.contains(name)) {
-                            oreDict.put(stack.getItem(), existing + "," + name);
-                        }
-                    }
-                }
-            } catch (Throwable e) {
-                ExporterLog.LOG.warn("读取矿物词典失败: {}", e.toString());
+    /** 1.12.2 用矿物词典代替标签。Forge 同时匹配当前元数据和通配矿辞，按完整名称去重。 */
+    static String oreDictNames(ItemStack stack) {
+        try {
+            Set<String> names = new TreeSet<>();
+            for (int id : OreDictionary.getOreIDs(stack)) {
+                names.add(OreDictionary.getOreName(id));
             }
-        }
-        String names = oreDict.get(item);
-        if (names == null) {
+            return "[" + String.join(",", names) + "]";
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.warn("读取物品矿物词典失败: {}", stack, e);
             return "[]";
         }
-        StringBuilder sb = new StringBuilder("[");
-        String[] parts = names.split(",");
-        for (int i = 0; i < parts.length; i++) {
-            if (i > 0) {
-                sb.append(',');
-            }
-            sb.append(parts[i]);
-        }
-        return sb.append(']').toString();
     }
 
     /** 界面上可选的命名空间集合：只要物品/效果/实体里出现过就算。 */

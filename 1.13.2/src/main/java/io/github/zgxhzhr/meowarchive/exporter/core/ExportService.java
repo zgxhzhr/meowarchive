@@ -18,6 +18,7 @@ import io.github.zgxhzhr.meowarchive.exporter.render.ItemAnimationRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.render.ItemIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.scan.RegistryScanner;
 import net.minecraft.client.Minecraft;
+import net.minecraft.tags.ItemTags;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -102,6 +103,10 @@ public final class ExportService {
         } else {
             try {
                 targets = RegistryScanner.scan(req);
+                if (req.kinds.contains(Target.Kind.ITEM)
+                        && (req.mode == ExportMode.FULL || req.mode == ExportMode.JSON_ONLY)) {
+                    ItemTagIndex.populate(targets, ItemTags.getCollection());
+                }
             } catch (Throwable t) {
                 ExporterLog.LOG.error("扫描注册表失败", t);
                 return "扫描失败：" + t.getMessage();
@@ -177,6 +182,8 @@ public final class ExportService {
         if (targets.isEmpty()) {
             return "所选命名空间没有可导出的内容";
         }
+        // 数据包物品的注册名是 dp1 等内部编号，标签统一按真实物品栈读取。
+        ItemTagIndex.populate(targets, ItemTags.getCollection());
         total = targets.size();
         iconNames = new IconNames(targets);
         webpAnimated = ExporterConfig.get().webpAnimated();

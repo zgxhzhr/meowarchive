@@ -4,13 +4,22 @@ import com.google.gson.JsonParser;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.component.PatchedDataComponentMap;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.tags.TagKey;
+import net.minecraft.tags.TagLoader;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -24,12 +33,20 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ItemExportTest {
+    /** 26.2 起 ItemTags 不再暴露 SLABS 常量，但数据包里的 minecraft:slabs 物品标签仍然存在。 */
+    private static final TagKey<Item> SLABS = TagKey.create(Registries.ITEM,
+            Identifier.fromNamespaceAndPath("minecraft", "slabs"));
+
     @BeforeAll
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
@@ -40,6 +57,7 @@ class ItemExportTest {
         PatchedDataComponentMap swordDefaults = new PatchedDataComponentMap(DataComponentMap.EMPTY);
         swordDefaults.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
         Items.IRON_SWORD.builtInRegistryHolder().bindComponents(swordDefaults);
+        Items.OAK_SLAB.builtInRegistryHolder().bindComponents(DataComponentMap.EMPTY);
     }
 
     private static Target item(String path) {
@@ -58,6 +76,10 @@ class ItemExportTest {
 
     private static Target item(String path, ItemStack stack) {
         return Target.item(Identifier.fromNamespaceAndPath("demo", path), stack);
+    }
+
+    private static DatapackItemExport.Snapshot snapshot(Map<String, List<ItemStack>> items) {
+        return new DatapackItemExport.Snapshot(List.copyOf(items.keySet()), Map.of(), items);
     }
 
     private static ExporterConfig config(Path output) {
@@ -156,6 +178,55 @@ class ItemExportTest {
     @Test
     void previewKeepsEmptyGiveName() {
         assertEquals("", PreviewWriter.giveName(ItemStack.EMPTY));
+    }
+
+    @Test
+    void datapackVariantsKeepRealItemTagsInArchive(@TempDir Path output) throws IOException {
+        // Bootstrap 已冻结内置注册表：bindTags 会触发 validateWrite 抛 "Registry is already frozen"，
+        // 且不会刷新各 Holder 的标签集合；标签重载必须走公开的 prepareTagReload(...).apply()。
+        MappedRegistry<Item> registry = (MappedRegistry<Item>) (Object) BuiltInRegistries.ITEM;
+        Map<TagKey<Item>, List<Holder<Item>>> previous = new LinkedHashMap<>();
+        registry.getTags().forEach(named -> previous.put(named.key(), named.stream().toList()));
+        var slab = new ItemStack(Items.OAK_SLAB);
+        slab.set(DataComponents.CUSTOM_NAME, Component.literal("Wind Moor Slab"));
+        try {
+            // 未加载标签（Bootstrap 后各持有者标签为空集合）时读取不抛异常，写出空列表。
+            assertEquals("[]", item("plain", new ItemStack(Items.OAK_SLAB)).tags);
+            // 持有者本身未绑定（key 已设、value 未设）时同样不抛异常，直接回落空列表。
+            Holder.Reference<Item> unbound = Holder.Reference.createStandAlone(registry,
+                    ResourceKey.create(Registries.ITEM,
+                            Identifier.fromNamespaceAndPath("demo", "unbound_slab")));
+            unbound.bindComponents(DataComponentMap.EMPTY);
+            assertEquals("[]", Target.item(Identifier.fromNamespaceAndPath("demo", "unbound_slab"),
+                    new ItemStack(unbound, 1)).tags);
+            Holder<Item> holder = registry.wrapAsHolder(Items.OAK_SLAB);
+            registry.prepareTagReload(new TagLoader.LoadResult<>(registry.key(),
+                    Map.of(ItemTags.WOODEN_SLABS, List.of(holder), SLABS, List.of(holder)))).apply();
+            assertEquals(Set.of(SLABS, ItemTags.WOODEN_SLABS),
+                    new ItemStack(Items.OAK_SLAB).typeHolder().tags().collect(Collectors.toSet()));
+            var batch = new ArrayList<Target>();
+            batch.add(item("slab", slab.copy()));
+            var pack = snapshot(Map.of("demo", List.of(slab), "other", List.of(slab)));
+            DatapackItemExport.appendTargets(batch, Set.of("demo", "other"), pack);
+            assertEquals(2, batch.size());
+            assertEquals(Target.ItemSource.BOTH, batch.get(0).itemSource);
+            assertEquals(Target.ItemSource.DATAPACK, batch.get(1).itemSource);
+            String expected = "[minecraft:slabs,minecraft:wooden_slabs]";
+            // 独立数据包条目（appendTargets 与 start(String) 的建表逻辑）同样从真实栈读取标签。
+            assertEquals(expected, batch.get(1).tags);
+            assertEquals(expected, Target.item(Identifier.fromNamespaceAndPath("other", "dp1"), slab).tags);
+            assertEquals("[]", Target.item(Identifier.fromNamespaceAndPath("demo", "dp2"),
+                    new ItemStack(Items.LANTERN)).tags);
+            ArchiveWriter.write(output, batch, false, "BUFF");
+            for (String ns : List.of("demo", "other")) {
+                var file = output.resolve(ns).resolve(ns + "_items.json");
+                var row = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                assertEquals(expected, row.get("OredictList").getAsString());
+            }
+        } finally {
+            // 恢复测试前标签表并刷新各 Holder，避免影响其它测试。
+            registry.prepareTagReload(new TagLoader.LoadResult<>(registry.key(), previous)).apply();
+        }
     }
 
     @Test

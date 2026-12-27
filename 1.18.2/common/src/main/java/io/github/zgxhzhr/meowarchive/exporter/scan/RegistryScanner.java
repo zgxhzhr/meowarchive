@@ -14,7 +14,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TranslatableComponent;
 import net.minecraft.core.NonNullList;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -33,7 +32,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import net.minecraft.nbt.CompoundTag;
 import java.util.HashSet;
@@ -80,10 +78,6 @@ public final class RegistryScanner {
                         t.nameEn = locKey;
                     }
                     t.creativeTab = creativeTab(item, mc);
-                    t.tags = variantStack.getTags()
-                            .map(TagKey::location)
-                            .map(ResourceLocation::toString)
-                            .collect(Collectors.joining(",", "[", "]"));
                     out.add(t);
                 }
             }

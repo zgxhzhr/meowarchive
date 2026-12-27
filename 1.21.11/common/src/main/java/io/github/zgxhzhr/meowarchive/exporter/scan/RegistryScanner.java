@@ -11,7 +11,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -31,7 +30,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.nbt.CompoundTag;
@@ -96,10 +94,6 @@ public final class RegistryScanner {
                         t.nameEn = locKey;
                     }
                     t.creativeTab = creativeTab(item, mc);
-                    t.tags = variantStack.getTags()
-                            .map(TagKey::location)
-                            .map(Identifier::toString)
-                            .collect(Collectors.joining(",", "[", "]"));
                     out.add(t);
                 }
             }

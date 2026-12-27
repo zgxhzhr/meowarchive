@@ -15,7 +15,6 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -40,7 +39,6 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 public final class RegistryScanner {
     private static final int MAX_VARIANTS = 256;
@@ -93,10 +91,6 @@ public final class RegistryScanner {
                         t.nameEn = locKey;
                     }
                     t.creativeTab = creativeTab(item, mc);
-                    t.tags = variantStack.typeHolder().tags()
-                            .map(TagKey::location)
-                            .map(Identifier::toString)
-                            .collect(Collectors.joining(",", "[", "]"));
                     out.add(t);
                 }
             }

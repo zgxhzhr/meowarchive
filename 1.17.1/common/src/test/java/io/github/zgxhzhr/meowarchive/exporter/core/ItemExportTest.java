@@ -8,7 +8,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.Tag;
+import net.minecraft.tags.TagCollection;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,6 +25,7 @@ import net.minecraft.world.level.material.Fluids;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -134,6 +138,52 @@ class ItemExportTest {
             assertTrue(lines.stream().anyMatch(o -> o.get("CreativeTabName").getAsString().equals("Lighting")));
             assertEquals(3, lines.stream().map(o -> o.get("registerName").getAsString()).distinct().count());
         }
+    }
+
+    @Test
+    void itemTagsFollowRealStacksAfterMergeAndReload(@TempDir Path output) throws IOException {
+        List<Target> targets = new ArrayList<>();
+        targets.add(Target.item(new ResourceLocation("minecraft", "stone"), new ItemStack(Items.STONE)));
+        DatapackItemExport.appendTargets(targets, Set.of("minecraft"),
+                snapshot(Map.of("minecraft", List.of(new ItemStack(Items.STONE, 4)))));
+        assertEquals(Target.ItemSource.BOTH, targets.get(0).itemSource);
+        ItemStack variant = new ItemStack(Items.STONE);
+        variant.getOrCreateTag().putInt("CustomModelData", 8);
+        DatapackItemExport.appendTargets(targets, Set.of("demo"), snapshot(Map.of("demo", List.of(variant))));
+        assertEquals(Target.ItemSource.DATAPACK, targets.get(1).itemSource);
+        targets.add(item("lamp", lamp(1)));
+        Map<ResourceLocation, Tag<Item>> tags = new HashMap<>();
+        tags.put(new ResourceLocation("demo:stones"), Tag.fromSet(Set.of(Items.STONE)));
+        tags.put(new ResourceLocation("demo:stone"), new Tag<Item>() {
+            @Override
+            public List<Item> getValues() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean contains(Item item) {
+                if (item == Items.LANTERN) throw new IllegalStateException();
+                return item == Items.STONE;
+            }
+        });
+        ItemTagIndex.populate(targets, TagCollection.of(tags));
+        assertEquals("[]", targets.get(2).tags);
+        ArchiveWriter.write(output, targets, false, "neutral");
+        PreviewWriter.write(output, targets);
+        String expected = "[demo:stone,demo:stones]";
+        for (String ns : List.of("minecraft", "demo")) {
+            Path dir = output.resolve(ns);
+            String row = Files.readAllLines(dir.resolve(ns + "_items.json")).stream()
+                    .filter(line -> line.contains("minecraft:stone")).findFirst().get();
+            assertEquals(expected, new JsonParser().parse(row)
+                    .getAsJsonObject().get("OredictList").getAsString());
+            assertTrue(Files.readString(dir.resolve("preview.html")).contains(expected));
+        }
+        ItemTagIndex.populate(targets, TagCollection.empty());
+        assertEquals("[]", targets.get(0).tags);
+        assertEquals("[]", targets.get(1).tags);
+        ItemTagIndex.populate(targets, null);
+        assertEquals("[]", targets.get(0).tags);
     }
 
     @Test

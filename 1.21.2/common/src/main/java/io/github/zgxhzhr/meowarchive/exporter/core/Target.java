@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.ItemStack;
@@ -10,6 +11,7 @@ import net.minecraft.world.level.material.Fluid;
 import java.awt.image.BufferedImage;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 public final class Target {
     public enum ItemSource { REGISTRY, DATAPACK, BOTH }
@@ -42,7 +44,7 @@ public final class Target {
     public String nameZh = "";
     public String nameEn = "";
     public String creativeTab = "未知";
-    public String tags = "[]";
+    public final String tags;
     public String entityCategory = "";
     public double width;
     public double height;
@@ -83,6 +85,11 @@ public final class Target {
         this.kind = kind;
         this.id = id;
         this.stack = stack;
+        // 数据包条目的 id 可能是 dp1 等临时编号，标签统一从真实物品栈读取。
+        this.tags = kind == Kind.ITEM && !stack.isEmpty()
+                ? stack.getTags().map(TagKey::location).map(ResourceLocation::toString)
+                        .sorted().collect(Collectors.joining(",", "[", "]"))
+                : "[]";
         this.entityType = entityType;
         this.effect = effect;
         this.fluid = fluid;

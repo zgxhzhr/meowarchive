@@ -3,11 +3,15 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 import com.google.gson.JsonParser;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
@@ -109,6 +113,39 @@ class ItemExportTest {
         buckets.add("other", lamp(11));
         assertEquals(2, buckets.items.get("demo").size());
         assertEquals(1, buckets.items.get("other").size());
+    }
+
+    @Test
+    void datapackVariantsKeepRealItemTagsInArchive(@TempDir Path output) throws IOException {
+        var registry = Registry.ITEM;
+        var previous = registry.getTags().collect(java.util.stream.Collectors.toMap(
+                pair -> pair.getFirst(), pair -> pair.getSecond().stream().toList()));
+        var slab = new ItemStack(Items.OAK_SLAB);
+        slab.getOrCreateTag().putString("Note", "wind_moor_slab");
+        try {
+            Holder<Item> holder = Items.OAK_SLAB.builtInRegistryHolder();
+            registry.bindTags(Map.of(ItemTags.WOODEN_SLABS, List.of(holder), ItemTags.SLABS, List.of(holder)));
+            var batch = new ArrayList<Target>();
+            batch.add(item("slab", slab.copy()));
+            var pack = snapshot(Map.of("demo", List.of(slab), "other", List.of(slab)));
+            DatapackItemExport.appendTargets(batch, Set.of("demo", "other"), pack);
+            assertEquals(2, batch.size());
+            assertEquals(Target.ItemSource.BOTH, batch.get(0).itemSource);
+            assertEquals(Target.ItemSource.DATAPACK, batch.get(1).itemSource);
+            assertEquals("[minecraft:slabs,minecraft:wooden_slabs]", item("slab", slab.copy()).tags);
+            assertEquals("[minecraft:slabs,minecraft:wooden_slabs]",
+                    Target.item(new ResourceLocation("other", "dp1"), slab).tags);
+            assertEquals("[]", item("lamp", lamp(1)).tags);
+            ArchiveWriter.write(output, batch, false, "BUFF");
+            for (String ns : List.of("demo", "other")) {
+                var file = output.resolve(ns).resolve(ns + "_items.json");
+                var row = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                assertEquals("[minecraft:slabs,minecraft:wooden_slabs]", row.get("OredictList").getAsString());
+            }
+        } finally {
+            registry.resetTags();
+            registry.bindTags(previous);
+        }
     }
 
     @Test

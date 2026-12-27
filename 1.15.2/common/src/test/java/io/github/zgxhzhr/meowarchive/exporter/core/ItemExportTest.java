@@ -3,6 +3,9 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.Tag;
+import net.minecraft.tags.TagCollection;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
@@ -14,9 +17,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -73,6 +80,74 @@ class ItemExportTest {
         assertEquals(1, targets.size());
         assertEquals("minecraft:stone", targets.get(0).id.toString());
         assertEquals(Target.ItemSource.BOTH, targets.get(0).itemSource);
+    }
+
+    @Test
+    void itemTagsFollowRealStacksAfterMergeAndReload(@org.junit.jupiter.api.io.TempDir Path root)
+            throws java.io.IOException {
+        List<Target> targets = mergedBatch();
+        ItemStack variant = new ItemStack(Items.STONE);
+        variant.getOrCreateTag().putInt("CustomModelData", 8);
+        DatapackItemExport.appendTargets(targets, Collections.singleton("demo"),
+                new DatapackItemExport.Snapshot(Collections.singletonList("demo"), Collections.emptyMap(),
+                        Collections.singletonMap("demo", Collections.singletonList(variant))));
+        assertEquals(Target.ItemSource.DATAPACK, targets.get(1).itemSource);
+        targets.add(item("lamp", lamp(1)));
+        Map<ResourceLocation, Tag<Item>> table = new HashMap<>();
+        table.put(new ResourceLocation("demo:stones"),
+                Tag.Builder.<Item>tag().add(Items.STONE).build(new ResourceLocation("demo:stones")));
+        table.put(new ResourceLocation("demo:stone"), new Tag<Item>(new ResourceLocation("demo:stone")) {
+            @Override
+            public Collection<Item> getValues() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean contains(Item item) {
+                if (item == Items.LANTERN) throw new IllegalStateException();
+                return item == Items.STONE;
+            }
+        });
+        ItemTagIndex.populate(targets, tagTable(table));
+        assertEquals("[]", targets.get(2).tags);
+        ArchiveWriter.write(root, targets, false, "neutral");
+        PreviewWriter.write(root, targets);
+        String expected = "[demo:stone,demo:stones]";
+        List<String> namespaces = Arrays.asList("minecraft", "demo");
+        List<String> registerNames = Arrays.asList("minecraft:stone", "demo:dp1");
+        for (int i = 0; i < namespaces.size(); i++) {
+            String ns = namespaces.get(i);
+            Path dir = root.resolve(ns);
+            String registerName = registerNames.get(i);
+            String row = null;
+            for (String line : Files.readAllLines(dir.resolve(ns + "_items.json"))) {
+                if (registerName.equals(new com.google.gson.JsonParser().parse(line)
+                        .getAsJsonObject().get("registerName").getAsString())) {
+                    row = line;
+                    break;
+                }
+            }
+            assertNotNull(row, "缺少 " + registerName + " 的导出行");
+            assertEquals(expected, new com.google.gson.JsonParser().parse(row)
+                    .getAsJsonObject().get("OredictList").getAsString());
+            assertTrue(new String(Files.readAllBytes(dir.resolve("preview.html")), StandardCharsets.UTF_8)
+                    .contains(expected));
+        }
+        ItemTagIndex.populate(targets, tagTable(Collections.<ResourceLocation, Tag<Item>>emptyMap()));
+        assertEquals("[]", targets.get(0).tags);
+        assertEquals("[]", targets.get(1).tags);
+        assertEquals("[]", targets.get(2).tags);
+        ItemTagIndex.populate(targets, null);
+        assertEquals("[]", targets.get(0).tags);
+    }
+
+    private static TagCollection<Item> tagTable(final Map<ResourceLocation, Tag<Item>> tags) {
+        return new TagCollection<Item>(id -> Optional.empty(), "items", false, "items") {
+            @Override
+            public Map<ResourceLocation, Tag<Item>> getAllTags() {
+                return tags;
+            }
+        };
     }
 
     private List<Target> mergedBatch() {

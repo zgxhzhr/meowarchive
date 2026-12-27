@@ -182,7 +182,7 @@ src/main/resources/  META-INF/mods.toml、语言文件（JSON）、模型与贴�
 - 结构预览的多格模型去重依赖状态 id 中的 `part`/`half`/`segment`/`piece`/`section`/`position`/`side`/`master`/`controller`/`dummy`/`slave`/`proxy` 属性（1.13.2 的 `IBlockState.toString()` 形如 `Block{mod:block}[facing=north,half=head]`）以及部件几何、朝向与其余状态完全一致；缺少主格、上下半/头脚方向或几何不匹配、仅边缘越界时保留原模型。预览里成对反向面才会开启背面剔除，单面几何仍双面显示。
 - 物品默认条目是不带 NBT 的默认 ItemStack；NBT 变体从创造物品栏与搜索页展示集合抓取（`ItemGroup.SEARCH.fill` 只收集带 NBT 的栈），抓不到就不展开。搜索页补充项只保留带 NBT、且所有请求尺寸的完整图标编码（含动图标志）与同物品已有条目都不同的候选；同图、缺图或无可比基准的候选不写入 JSON/索引/计数，分类页来源不会被搜索项覆盖。
 - 1.13 取消了物品元数据，同一注册名的变体（药水、附魔书等）按 NBT 区分为独立条目，`metadata` 字段固定写损伤值（通常为 0）。
-- 1.13 移除了矿物词典，`OredictList` 固定输出 `[]`。
+- 1.13 移除了矿物词典，`OredictList` 改按当前世界的物品标签集合读取（完整标签 ID 去重排序，数据包物品共用真实物品栈的标签）；标签表尚未加载或读取失败时为空 `[]`。
 - 配方只在 Forge 客户端导出，产物是 `<ns>/<ns>_recipes.json`（JSONL）。
 - 配方导出只含配方本身（类型、机器类别、产出、输入），且需要先进入世界，因为数据来自客户端的配方管理器。
 - 配方缺槽位几何、GUI 底图、文字层与预览页：这几项依赖助手模组（fork 过的 JEI）按类别绘制布局，1.13.2 没有这条链路，属已知缺口。

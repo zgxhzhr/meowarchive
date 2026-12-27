@@ -102,8 +102,6 @@ public final class RegistryScanner {
                             t.nameEn = (t.nameEn + " (" + variant.label() + ")").trim();
                         }
                         t.creativeTab = creativeTab(item);
-                        // 1.13 移除了矿物词典，改用标签体系；这里保持空列表以维持输出结构
-                        t.tags = "[]";
                         out.add(t);
                 }
             }
