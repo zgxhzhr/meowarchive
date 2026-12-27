@@ -23,7 +23,6 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
@@ -32,9 +31,6 @@ import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.AbstractSkullBlock;
 import net.minecraft.world.level.block.SkullBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -50,7 +46,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -125,7 +120,8 @@ public final class StructureModelBuilder {
         private final List<List<Quad>> stateQuads = new ArrayList<>();
         private final List<Quad> extraQuads = new ArrayList<>();
         private final List<Quad> entityQuads = new ArrayList<>();
-        private final Map<StructureData.EntitySnap, JsonArray> entityBounds = new java.util.IdentityHashMap<>();
+        // 每次导出独立的实体预览：三维录制同步完成，贴片异步回调结束后通过 iconsDone 唤醒构建
+        private final StructureEntities previews = new StructureEntities(atlas, this::iconsDone);
         private final java.util.Set<Integer> hiddenCells = new java.util.HashSet<>();
         private final FluidState[] fluids;
         private final JsonArray statesJson = new JsonArray();
@@ -135,6 +131,7 @@ public final class StructureModelBuilder {
         private List<Quad> currentQuads;
         private BlockStateModel currentModel;
         private int pendingFaces;
+        private boolean entitiesStarted;
         private BufferedImage billboardFront;
         private BufferedImage billboardSide;
         private BufferedImage[] cubeImages;
@@ -190,7 +187,6 @@ public final class StructureModelBuilder {
                 if (worldOrigin != null) {
                     captureLiveBlockEntities(data, worldOrigin, atlas, extraQuads, hiddenCells);
                 }
-                appendLiveEntityModels(data, worldOrigin, atlas, extraQuads, entityQuads, entityBounds);
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("结构模型初始化失败: {}", t.toString());
                 done.accept(null);
@@ -216,7 +212,26 @@ public final class StructureModelBuilder {
             try {
                 while (true) {
                     resumeRequested = false;
+                    // 实体预览独立初始化：即使中途抛错，已创建的 StructureEntities 与已发起的异步贴片
+                    // 也要保留；有 pending 时先返回，等回调唤醒后再继续烘焙方块状态与打包图集。
+                    if (!entitiesStarted) {
+                        entitiesStarted = true;
+                        if (!resourcesOnly && data != null) {
+                            try {
+                                previews.capture(data, worldOrigin, extraQuads, entityQuads);
+                            } catch (Throwable t) {
+                                ExporterLog.LOG.warn("结构实体预览初始化失败: {}", t.toString());
+                            }
+                            // 贴片在后续帧回调里完成；等它们全部落盘再继续。
+                            if (previews.pendingIcons() > 0) {
+                                return;
+                            }
+                        }
+                    }
                     if (si >= data.states.size()) {
+                        if (previews.pendingIcons() > 0) {
+                            return;
+                        }
                         try {
                             finish();
                         } catch (Throwable t) {
@@ -252,6 +267,16 @@ public final class StructureModelBuilder {
             } else {
                 advance();
             }
+        }
+
+        /** 所有实体贴片回调结束（或全部同步失败）后恢复烘焙；贴片请求只在 advance() 首次进入时发起。 */
+        private void iconsDone() {
+            if (inAdvance) {
+                resumeRequested = true;
+                return;
+            }
+            waiting = false;
+            advance();
         }
 
         private void requestBillboard(BlockState state, CompoundTag tag) {
@@ -579,11 +604,12 @@ public final class StructureModelBuilder {
                 pos.add(round((float) snap.z));
                 entity.add("pos", pos);
                 // 空数组表示未录到模型，旧版没有 box 字段。
-                entity.add("box", entityBounds.getOrDefault(snap, new JsonArray()));
+                entity.add("box", previews.bounds(snap));
                 entity.addProperty("nbt", snap.nbt);
                 entities.add(entity);
             }
             root.add("entities", entities);
+            previews.writeSprites(root, atlasImage);
             if (data.meta != null) {
                 root.add("meta", data.meta);
             }
@@ -594,110 +620,6 @@ public final class StructureModelBuilder {
                 root.addProperty("terrainMissing", true);
             }
             finishWith(new Result(root, atlasImage));
-        }
-    }
-
-    /**
-     * 选区导出时把选区内实体真实还原进预览：按服务端保存的实体 NBT 复原实体，
-     * 调用实体渲染器把模型、姿势、装备层真正画出的四边形录下来，放进结构坐标系。
-     */
-    private static void appendLiveEntityModels(StructureData data, BlockPos origin, StructureAtlas atlas,
-                                               List<Quad> decorations, List<Quad> out,
-                                               java.util.Map<StructureData.EntitySnap, JsonArray> bounds) {
-        if (data.entities.isEmpty()) {
-            return;
-        }
-        var level = Minecraft.getInstance().level;
-        if (level == null) {
-            return;
-        }
-        List<Entity> live = new ArrayList<>();
-        if (origin != null) {
-            AABB area = new AABB(origin.getX(), origin.getY(), origin.getZ(),
-                    origin.getX() + data.sizeX, origin.getY() + data.sizeY, origin.getZ() + data.sizeZ);
-            live = level.getEntities((Entity) null, area,
-                    e -> !(e instanceof Player));
-        }
-        boolean[] claimed = new boolean[live.size()];
-        int rendered = 0;
-        int failed = 0;
-        for (StructureData.EntitySnap snap : data.entities) {
-            double wx = (origin == null ? 0.0 : origin.getX()) + snap.x;
-            double wy = (origin == null ? 0.0 : origin.getY()) + snap.y;
-            double wz = (origin == null ? 0.0 : origin.getZ()) + snap.z;
-            int best = -1;
-            double bestDist = 9.0;
-            for (int i = 0; origin != null && i < live.size(); i++) {
-                if (claimed[i]) {
-                    continue;
-                }
-                Entity candidate = live.get(i);
-                ResourceLocation type = BuiltInRegistries.ENTITY_TYPE.getKey(candidate.getType());
-                if (!snap.type.equals(type)) {
-                    continue;
-                }
-                double dx = candidate.getX() - wx;
-                double dy = candidate.getY() - wy;
-                double dz = candidate.getZ() - wz;
-                double dist = dx * dx + dy * dy + dz * dz;
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    best = i;
-                }
-            }
-            if (best >= 0) {
-                claimed[best] = true;
-            }
-            Entity entity = null;
-            try {
-                CompoundTag tag = net.minecraft.nbt.TagParser.parseCompoundFully(snap.nbt);
-                entity = net.minecraft.world.entity.EntityType.create(tag, level,
-                        net.minecraft.world.entity.EntitySpawnReason.COMMAND).orElse(null);
-            } catch (Throwable ignored) {
-                // NBT 复原失败时退回现场的客户端实体
-            }
-            if (entity == null && best >= 0) {
-                entity = live.get(best);
-            }
-            if (entity == null) {
-                failed++;
-                continue;
-            }
-            List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.captureEntity(entity);
-            if (quads.isEmpty() && best >= 0 && entity != live.get(best)) {
-                quads = BlockEntityModelCapture.captureEntity(live.get(best));
-            }
-            if (quads.isEmpty()) {
-                failed++;
-                continue;
-            }
-            List<Quad> target = entity instanceof net.minecraft.world.entity.decoration.Painting
-                    ? decorations : out;
-            List<TextureAtlasSprite> preferred = entity instanceof net.minecraft.world.entity.decoration.Painting painting
-                    ? StructureSprites.paintingSprites(painting) : List.of();
-            int before = target.size();
-            if (StructureMesh.appendCaptured(target, quads, atlas,
-                    (float) snap.x, (float) snap.y, (float) snap.z, preferred)) {
-                float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE,
-                        -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
-                for (int q = before; q < target.size(); q++) {
-                    Quad added = target.get(q);
-                    for (int k = 0; k < 12; k++) {
-                        int axis = k % 3;
-                        box[axis] = Math.min(box[axis], added.xyz[k]);
-                        box[axis + 3] = Math.max(box[axis + 3], added.xyz[k]);
-                    }
-                }
-                JsonArray limits = new JsonArray();
-                for (float value : box) limits.add(round(value));
-                bounds.put(snap, limits);
-                rendered++;
-            } else {
-                failed++;
-            }
-        }
-        if (rendered > 0 || failed > 0) {
-            ExporterLog.LOG.info("结构实体预览：{} 个实体录制成功，{} 个失败", rendered, failed);
         }
     }
 

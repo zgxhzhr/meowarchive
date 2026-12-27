@@ -4,7 +4,10 @@ import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.Entity;
@@ -99,6 +102,12 @@ public final class EntityIconRenderer {
             normalizeSpawnState(entity);
             normalizeGrowth(entity);
 
+            // 预抽取一次渲染状态：后续的空图/贴边重试只需重画同一份状态，不再读取实体。
+            // 调用方（如结构贴片的现场实体快照/还原）可在 renderAsync 返回后立即还原实体，
+            // 不会影响后续重试的朝向、姿态与动画时刻。
+            EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
+            EntityRenderState state = renderState(dispatcher, entity);
+
             float bbH = Math.max(entity.getBbHeight(), 0.2F);
             float bbW = Math.max(entity.getBbWidth(), 0.2F);
             int canvas = Math.max(size * 2, 128);
@@ -106,7 +115,7 @@ public final class EntityIconRenderer {
             float center = canvas / 2.0F;
             float modelHeight = bbH;
 
-            capture(entity, options, size, canvas, center, modelHeight, scale, 0, done);
+            capture(entity, dispatcher, state, options, size, canvas, center, modelHeight, scale, 0, done);
         } catch (Throwable t) {
             lastError = t;
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("实体渲染异常 " + source.getType(), t);
@@ -114,11 +123,23 @@ public final class EntityIconRenderer {
         }
     }
 
+    /** 与 dispatcher.render(Entity, …) 内部一样抽取渲染状态；失败时返回 null 退回实体直绘。 */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static EntityRenderState renderState(EntityRenderDispatcher dispatcher, Entity entity) {
+        try {
+            EntityRenderer renderer = dispatcher.getRenderer(entity);
+            return renderer == null ? null : renderer.createRenderState(entity, 0.0F);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     /**
      * 异步捕获一张图标；内容为空或贴边（碰撞箱远小于实际模型的泰坦类在初始比例下
      * 会整块落在画布外）时把比例减半重试，直到模型完整落进画布。
      */
-    private static void capture(Entity entity, EntityRenderOptions options, int size,
+    private static void capture(Entity entity, EntityRenderDispatcher dispatcher, EntityRenderState state,
+                                EntityRenderOptions options, int size,
                                 int canvas, float center, float modelHeight,
                                 float scale, int attempt, Consumer<BufferedImage> done) {
         Minecraft mc = Minecraft.getInstance();
@@ -133,8 +154,11 @@ public final class EntityIconRenderer {
                 pose.mulPose(Axis.XP.rotationDegrees(options.pitch));
             }
             Lighting.setupForEntityInInventory();
-            mc.getEntityRenderDispatcher().render(entity, 0.0, 0.0, 0.0, 0.0F, pose,
-                    buffers, FULL_BRIGHT);
+            if (state != null) {
+                dispatcher.render(state, 0.0, 0.0, 0.0, pose, buffers, FULL_BRIGHT);
+            } else {
+                dispatcher.render(entity, 0.0, 0.0, 0.0, 0.0F, pose, buffers, FULL_BRIGHT);
+            }
             graphics.flush();
             Lighting.setupFor3DItems();
             pose.popPose();
@@ -144,7 +168,8 @@ public final class EntityIconRenderer {
             boolean clipped = probe != null && (probe[0] <= 0 || probe[1] <= 0
                     || probe[2] >= canvas - 1 || probe[3] >= canvas - 1);
             if ((blank || clipped) && attempt < 18) {
-                capture(entity, options, size, canvas, center, modelHeight, scale * 0.5F, attempt + 1, done);
+                capture(entity, dispatcher, state, options, size, canvas, center, modelHeight,
+                        scale * 0.5F, attempt + 1, done);
                 return;
             }
             if (blank) {
