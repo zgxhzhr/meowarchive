@@ -274,6 +274,10 @@ public final class StructureModelBuilder {
         return out;
     }
 
+    private static float localUv(float uv, float min, float max) {
+        return Math.abs(max - min) < 1.0E-6F ? 0.0F : (uv - min) / (max - min);
+    }
+
     private static void appendQuad(List<Quad> out, BakedQuad baked, IBlockState state,
                                    BlockColors blockColors, Minecraft mc, BlockPos tintPos, Atlas atlas) {
         TextureAtlasSprite icon = baked.getSprite();
@@ -282,18 +286,20 @@ public final class StructureModelBuilder {
             return;
         }
         int[] data = baked.getVertexData();
-        if (data == null || data.length < 28) {
-            return;
-        }
+        if (data == null || data.length % 4 != 0) return;
+        int stride = data.length / 4;
+        int uvOffset = baked.getFormat() != null && baked.getFormat().hasUvOffset(0)
+                ? baked.getFormat().getUvOffsetById(0) / 4 : 4;
+        if (uvOffset < 3 || uvOffset + 1 >= stride) return;
+        // FaceBakery 已将 0..16 换算成原图集的 UV，重新打包前先还原精灵局部坐标。
         Quad quad = new Quad();
         for (int v = 0; v < 4; v++) {
-            int base = v * 7;
+            int base = v * stride;
             quad.xyz[v * 3] = Float.intBitsToFloat(data[base]);
             quad.xyz[v * 3 + 1] = Float.intBitsToFloat(data[base + 1]);
             quad.xyz[v * 3 + 2] = Float.intBitsToFloat(data[base + 2]);
-            // 1.12.2 烘焙四边形 UV 以 0..16 像素存储
-            quad.uv[v * 2] = Float.intBitsToFloat(data[base + 4]) / 16.0F;
-            quad.uv[v * 2 + 1] = Float.intBitsToFloat(data[base + 5]) / 16.0F;
+            quad.uv[v * 2] = localUv(Float.intBitsToFloat(data[base + uvOffset]), icon.getMinU(), icon.getMaxU());
+            quad.uv[v * 2 + 1] = localUv(Float.intBitsToFloat(data[base + uvOffset + 1]), icon.getMinV(), icon.getMaxV());
         }
         EnumFacing face = baked.getFace();
         float shade = face == null ? 1.0F : SHADE[face.getIndex()];
@@ -355,46 +361,22 @@ public final class StructureModelBuilder {
         return true;
     }
 
-    /** 给一个立方体面填满局部 0..1 坐标与 UV。 */
+    // 每面从贴图左下角起逆时针排列，法线向外。方向顺序同 Block.getIcon。
+    private static final int[][] CUBE_FACES = {
+            {0,0,0,  1,0,0,  1,0,1,  0,0,1}, // DOWN
+            {0,1,1,  1,1,1,  1,1,0,  0,1,0}, // UP
+            {1,0,0,  0,0,0,  0,1,0,  1,1,0}, // NORTH
+            {0,0,1,  1,0,1,  1,1,1,  0,1,1}, // SOUTH
+            {0,0,0,  0,0,1,  0,1,1,  0,1,0}, // WEST
+            {1,0,1,  1,0,0,  1,1,0,  1,1,1}  // EAST
+    };
+
     private static void appendCubeFace(Quad quad, EnumFacing face) {
-        switch (face) {
-            case DOWN:
-                setVertex(quad, 0, 0, 0, 1, 0, 1);
-                setVertex(quad, 1, 1, 0, 1, 1, 1);
-                setVertex(quad, 2, 1, 0, 0, 1, 0);
-                setVertex(quad, 3, 0, 0, 0, 0, 0);
-                break;
-            case UP:
-                setVertex(quad, 0, 0, 1, 0, 0, 1);
-                setVertex(quad, 1, 1, 1, 0, 1, 1);
-                setVertex(quad, 2, 1, 1, 1, 1, 0);
-                setVertex(quad, 3, 0, 1, 1, 0, 0);
-                break;
-            case NORTH:
-                setVertex(quad, 0, 1, 0, 0, 0, 1);
-                setVertex(quad, 1, 1, 1, 0, 0, 0);
-                setVertex(quad, 2, 0, 1, 0, 1, 0);
-                setVertex(quad, 3, 0, 0, 0, 1, 1);
-                break;
-            case SOUTH:
-                setVertex(quad, 0, 0, 0, 0, 0, 1);
-                setVertex(quad, 1, 0, 1, 0, 0, 0);
-                setVertex(quad, 2, 1, 1, 0, 1, 0);
-                setVertex(quad, 3, 1, 0, 0, 1, 1);
-                break;
-            case WEST:
-                setVertex(quad, 0, 0, 0, 0, 0, 1);
-                setVertex(quad, 1, 0, 0, 1, 1, 1);
-                setVertex(quad, 2, 0, 1, 1, 1, 0);
-                setVertex(quad, 3, 0, 1, 0, 0, 0);
-                break;
-            case EAST:
-            default:
-                setVertex(quad, 0, 1, 0, 1, 0, 1);
-                setVertex(quad, 1, 1, 0, 0, 1, 1);
-                setVertex(quad, 2, 1, 1, 0, 1, 0);
-                setVertex(quad, 3, 1, 1, 1, 0, 0);
-                break;
+        int[] corners = CUBE_FACES[face.getIndex()];
+        for (int v = 0; v < 4; v++) {
+            int i = v * 3;
+            setVertex(quad, v, corners[i], corners[i + 1], corners[i + 2],
+                    v == 1 || v == 2 ? 1 : 0, v < 2 ? 1 : 0);
         }
     }
 
@@ -505,6 +487,12 @@ public final class StructureModelBuilder {
         }
     }
 
+    // 图集精灵紧邻存放。仅在边缘内缩，避免三位小数舍入越过精灵边界。
+    private static float atlasUv(int offset, int length, float uv, int atlasLength) {
+        float pixel = Math.max(0.02F, Math.min(length - 0.02F, uv * length));
+        return (offset + pixel) / atlasLength;
+    }
+
     private static float round(float v) {
         return Math.round(v * 1000.0F) / 1000.0F;
     }
@@ -609,8 +597,8 @@ public final class StructureModelBuilder {
                     quadsJson.add(round(quad.xyz[v * 3]));
                     quadsJson.add(round(quad.xyz[v * 3 + 1]));
                     quadsJson.add(round(quad.xyz[v * 3 + 2]));
-                    quadsJson.add(round((sprite.x + quad.uv[v * 2] * sprite.w) / atlasImage.getWidth()));
-                    quadsJson.add(round((sprite.y + quad.uv[v * 2 + 1] * sprite.h) / atlasImage.getHeight()));
+                    quadsJson.add(atlasUv(sprite.x, sprite.w, quad.uv[v * 2], atlasImage.getWidth()));
+                    quadsJson.add(atlasUv(sprite.y, sprite.h, quad.uv[v * 2 + 1], atlasImage.getHeight()));
                 }
                 quadsJson.add(round(quad.r));
                 quadsJson.add(round(quad.g));
