@@ -135,6 +135,42 @@ final class StructureAtlas {
         return index;
     }
 
+    /** 从资源包读取一张贴图并缓存；供标准立方体兜底和纯资源合成使用。 */
+    int resourceTexture(ResourceLocation file, net.minecraft.server.packs.resources.ResourceManager resources) {
+        Integer existing = textures.get(file);
+        if (existing != null) {
+            return existing;
+        }
+        int index = -1;
+        try (net.minecraft.server.packs.resources.Resource resource = resources.getResource(file)) {
+            BufferedImage image = ImageIO.read(resource.getInputStream());
+            if (image != null) {
+                net.minecraft.client.resources.metadata.animation.AnimationMetadataSection animation =
+                        resource.getMetadata(net.minecraft.client.resources.metadata.animation.AnimationMetadataSection.SERIALIZER);
+                if (animation != null) {
+                    int frameWidth = animation.getFrameWidth();
+                    int frameHeight = animation.getFrameHeight();
+                    if (frameWidth <= 0) {
+                        frameWidth = image.getWidth();
+                    }
+                    if (frameHeight <= 0) {
+                        frameHeight = image.getHeight();
+                    }
+                    frameWidth = Math.min(frameWidth, image.getWidth());
+                    frameHeight = Math.min(frameHeight, image.getHeight());
+                    index = add(image.getSubimage(0, 0, frameWidth, frameHeight));
+                    motion.add(index, image, animation, frameWidth, frameHeight, -1, 255);
+                } else {
+                    index = add(image);
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            ExporterLog.LOG.debug("标准方块资源不可用 {}", file, e);
+        }
+        textures.put(file, index);
+        return index;
+    }
+
     /** RenderType 里存的已经是 {@code textures/xxx.png}，少数模组只给裸路径，补齐后再读。 */
     private static BufferedImage readEntityTexture(ResourceLocation texture) {
         String normalized = texture.getPath();
@@ -192,8 +228,16 @@ final class StructureAtlas {
         return image;
     }
 
-    /** 图集里的一块精灵：按贴图名从资源包读 PNG，动画贴图只取第一帧。 */
+    /** 优先读取客户端已处理的像素；不可用时再按资源包路径读取。 */
     private static BufferedImage toImage(TextureAtlasSprite sprite) {
+        try {
+            BufferedImage frame = StructureSprites.firstFrame(sprite);
+            if (frame != null) {
+                return frame;
+            }
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.debug("精灵像素不可读，转用资源包", e);
+        }
         try {
             int w = sprite.getWidth();
             int h = sprite.getHeight();

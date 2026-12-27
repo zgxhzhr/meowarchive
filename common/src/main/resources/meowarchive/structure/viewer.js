@@ -82,7 +82,7 @@ function renderStructure(model, pixels) {
   void main() {
     if (vLayer >= 0.0) {
       if (vLayer >= uCutLayer - 0.001) discard;
-    } else if (vY > uCut + 0.001) discard;
+    } else if (vY >= uCut - 0.001) discard;
     vec4 c = texture(uTex, vUV);
     if (c.a < 0.05) discard;
     fragColor = vec4(c.rgb * vCol, c.a * uAlpha);
@@ -192,19 +192,36 @@ function renderStructure(model, pixels) {
     }
     return true;
   }
-  // 花草的交叉面通常有两份反向顶点，UV 各自独立。只绘制朝向相机的一份。
-  // 单面模型仍双面显示。仅检查小模型，不扫描整座建筑的附加几何。
-  function pairedFaces(q) {
-    if (!q.length || q.length%46 || q.length>32*23) return false;
-    const pairs=new Set();
+  // 同一平面两侧的明暗和 UV 可能不同。将成对的反向面与真正的单面几何分开绘制。
+  // 仅按方块状态分组一次，整座建筑的附加几何和实例坐标都不参与匹配。
+  function faceGroups(q) {
+    if (q.length<46) return [[q,false]];
+    const pending=new Map(), paired=new Uint8Array(q.length/23);
+    let matched=0;
     for (let i=0; i<q.length; i+=23) {
       const points=[];
       for (let j=i; j<i+20; j+=5) points.push(q[j]+','+q[j+1]+','+q[j+2]);
       const first=points.indexOf(points.slice().sort()[0]);
       const [a,b,c,d]=points.slice(first).concat(points.slice(0,first));
-      if (!pairs.delete([a,d,c,b].join('|'))) pairs.add([a,b,c,d].join('|'));
+      if (a===b || a===c || a===d || b===c || b===d || c===d) continue;
+      const reverse=pending.get([a,d,c,b].join('|'));
+      if (reverse && reverse.length) {
+        paired[reverse.pop()]=paired[i/23]=1;
+        matched+=46;
+      } else {
+        const key=[a,b,c,d].join('|');
+        if (!pending.has(key)) pending.set(key,[]);
+        pending.get(key).push(i/23);
+      }
     }
-    return !pairs.size;
+    if (!matched || matched===q.length) return [[q,matched>0]];
+    const fronts=new Float32Array(matched), singles=new Float32Array(q.length-matched);
+    let f=0, s=0;
+    for (let i=0; i<q.length; i+=23) {
+      if (paired[i/23]) { fronts.set(q.slice(i,i+23),f); f+=23; }
+      else { singles.set(q.slice(i,i+23),s); s+=23; }
+    }
+    return [[fronts,true],[singles,false]];
   }
 
   const meshes = [], surface = [];
@@ -246,7 +263,7 @@ function renderStructure(model, pixels) {
       }
     }
   }
-  const cubes = model.states.map(cubeFaces);
+  const cubes = model.states.map(st => cubeFaces(st));
   function visibleFaces(q, a, dirs) {
     const [w,h,d]=size, stride=w*d;
     const delta=[-1,1,-stride,stride,-w,w];
@@ -303,13 +320,17 @@ function renderStructure(model, pixels) {
     for (let y=1; y<levels.length; y++) levels[y]+=levels[y-1];
     for (const q of [st.q,st.qAlpha]) {
       if (!q || !q.length) continue;
-      const m=makeMesh(q,a);
-      m.translucent=q!==st.q;
-      m.cull=pairedFaces(q) || /^Block\{minecraft:chorus_(flower|plant)\}/.test(st.id);
-      m.levels=levels;
-      meshes.push(m);
-      if (cubes[i] && a.length>=384) visibleFaces(q,a,cubes[i]);
-      else if (m.translucent || m.cull || !mergeSmall(q,a)) surface.push(m);
+      const groups=cubes[i] ? [[q,false]] : /^Block\{minecraft:chorus_(flower|plant)\}/.test(st.id)
+          ? [[q,true]] : faceGroups(q);
+      for (const [faces,cull] of groups) {
+        const m=makeMesh(faces,a);
+        m.translucent=q!==st.q;
+        m.cull=cull;
+        m.levels=levels;
+        meshes.push(m);
+        if (cubes[i] && a.length>=384) visibleFaces(q,a,cubes[i]);
+        else if (m.translucent || m.cull || !mergeSmall(faces,a)) surface.push(m);
+      }
     }
     st.q=st.qAlpha=null;
   }
@@ -334,6 +355,25 @@ function renderStructure(model, pixels) {
     entityMeshes.push(mesh);
   }
 
+  // 1.14.4 固定管线实体兜底：离屏渲染图作为始终朝向相机的公告板
+  const entitySprites = model.entitySprites || [];
+  let spriteVao = null, spriteVbo = null, spriteData = null;
+  if (entitySprites.length) {
+    spriteData = new Float32Array(entitySprites.length * 6 * 8);
+    spriteVao = gl.createVertexArray();
+    spriteVbo = gl.createBuffer();
+    gl.bindVertexArray(spriteVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, spriteVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, spriteData.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(loc.pos);
+    gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(loc.uv);
+    gl.vertexAttribPointer(loc.uv, 2, gl.FLOAT, false, 32, 12);
+    gl.enableVertexAttribArray(loc.col);
+    gl.vertexAttribPointer(loc.col, 3, gl.FLOAT, false, 32, 20);
+    gl.bindVertexArray(null);
+  }
+
   // 展示生物属于方块本身，不受工具栏「生物」开关控制。
   const displays = [];
   for (const group of model.motion?.spawners || []) {
@@ -349,7 +389,7 @@ function renderStructure(model, pixels) {
     }
     group.q = group.qAlpha = group.offsets = null;
   }
-  model.extra=model.extraAlpha=model.entityExtra=model.entityAlpha=null;
+  model.extra=model.extraAlpha=model.entityExtra=model.entityAlpha=model.entitySprites=null;
   // 第五字段标记的额外几何恢复为普通状态索引，供拾取和碰撞使用。
   for (let i of model.hidden) grid[i]-=model.states.length;
   model.hidden=null;
@@ -476,7 +516,9 @@ function renderStructure(model, pixels) {
 
   function moveFree(dt) {
     let speed = maxDim * 0.55 * flySpeed * dt;
-    if (keys.has('ShiftLeft') || keys.has('ShiftRight')) speed *= 3;
+    const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const moving = keys.has('KeyW') || keys.has('KeyA') || keys.has('KeyS') || keys.has('KeyD');
+    if (shift && moving) speed *= 3;
     const d = viewDir();
     const rx = Math.cos(fy), rz = -Math.sin(fy);
     let mx = 0, my = 0, mz = 0;
@@ -485,6 +527,7 @@ function renderStructure(model, pixels) {
     if (keys.has('KeyD') || keys.has('ArrowRight')) { mx += rx; mz += rz; }
     if (keys.has('KeyA') || keys.has('ArrowLeft')) { mx -= rx; mz -= rz; }
     if (keys.has('Space')) my += 1;
+    if (shift && !moving) my -= 1;
     // 摇杆：向上推沿视线方向前进（抬头/低头时自然升降），左右为平移
     if (joyActive) {
       mx += d[0] * -joyY + rx * joyX;
@@ -583,6 +626,7 @@ function renderStructure(model, pixels) {
 
     const proj = perspective(mat4(), Math.PI / 4, cw / ch, 0.1, maxDim * 12);
     const cam = camera();
+    updateEntitySprites(cam);
     const view = lookAt(mat4(), cam.eye, cam.at, [0, 1, 0]);
     const vp = multiply(mat4(), proj, view);
     gl.uniformMatrix4fv(loc.vp, false, vp);
@@ -622,6 +666,28 @@ function renderStructure(model, pixels) {
     drawPass(true,batch,cam.eye);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+  }
+
+  function updateEntitySprites(cam) {
+    if (!spriteVao || !showEntities) return;
+    let fx = cam.at[0] - cam.eye[0], fz = cam.at[2] - cam.eye[2];
+    const fl = Math.hypot(fx, fz) || 1;
+    fx /= fl; fz /= fl;
+    const rx = -fz, rz = fx;
+    let p = 0;
+    function put(x, y, z, u, v) {
+      spriteData[p++] = x; spriteData[p++] = y; spriteData[p++] = z;
+      spriteData[p++] = u; spriteData[p++] = v;
+      spriteData[p++] = 1; spriteData[p++] = 1; spriteData[p++] = 1;
+    }
+    for (const s of entitySprites) {
+      const cx=s[0], y=s[1], cz=s[2], hw=s[3]/2, hh=s[4];
+      const xl=cx-rx*hw, zl=cz-rz*hw, xr=cx+rx*hw, zr=cz+rz*hw;
+      put(xl, y, zl, s[5], s[8]); put(xr, y, zr, s[7], s[8]); put(xr, y+hh, zr, s[7], s[6]);
+      put(xl, y, zl, s[5], s[8]); put(xr, y+hh, zr, s[7], s[6]); put(xl, y+hh, zl, s[5], s[6]);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, spriteVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, spriteData);
   }
 
   const planes=new Float32Array(24);
@@ -680,6 +746,10 @@ function renderStructure(model, pixels) {
         if (m.count === 0 || m.translucent !== translucent) continue;
         gl.bindVertexArray(m.vao);
         gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, 1);
+      }
+      if (translucent && spriteVao) {
+        gl.bindVertexArray(spriteVao);
+        gl.drawArrays(gl.TRIANGLES, 0, entitySprites.length * 6);
       }
     }
     gl.bindVertexArray(null);
@@ -1023,7 +1093,7 @@ function renderStructure(model, pixels) {
   const speedLabel = document.getElementById('speedLabel');
   function updateSpeedLabel() {
     speedLabel.innerHTML = '速度 ' + flySpeed.toFixed(2)
-        + '× <span class="key">滚轮</span> 变速 <span class="key">Shift</span> 加速';
+        + '× <span class="key">滚轮</span> 变速 <span class="key">Shift</span> + WASD 加速 / 单独下降';
   }
   updateModeLabel();
   updateModeTitle();
@@ -1293,12 +1363,18 @@ function renderStructure(model, pixels) {
       }
       extra += '</div>';
     }
+    const terrainSource = model.meta && model.meta.terrainSource;
     if (model.terrainMissing) {
       extra += '<div class="kv"><span>地形</span><b>没有取到切片，只有定义</b></div>';
+    } else if (terrainSource && terrainSource.label) {
+      const dimension = terrainSource.dimension ? ' · ' + terrainSource.dimension : '';
+      extra += '<div class="kv"><span>切片来源</span><b>' +
+          escapeHtml(terrainSource.label + dimension) + '</b></div>';
     }
     if (model.meta) {
       extra += '<hr>';
       for (const name in model.meta) {
+        if (name === 'terrainSource') continue;
         const value = model.meta[name];
         const text = typeof value === 'string' ? value : JSON.stringify(value);
         extra += '<div class="kv"><span>' + escapeHtml(name) + '</span><b>' +
