@@ -61,7 +61,7 @@ public final class StructureModelBuilder {
         int sprite;
     }
 
-    private static final class Sprite {
+    static final class Sprite {
         final BufferedImage image;
         int x;
         int y;
@@ -92,7 +92,7 @@ public final class StructureModelBuilder {
         }
     }
 
-    private static final class Atlas {
+    static final class Atlas {
         final List<Sprite> sprites = new ArrayList<>();
         final Map<TextureAtlasSprite, Integer> indices = new IdentityHashMap<>();
         int failed;
@@ -581,6 +581,12 @@ public final class StructureModelBuilder {
             statesJson.add(stateJson);
         }
 
+        // 实体贴片必须在图集打包前加入，打包后才知道每个贴片的 UV。
+        int originX = worldOrigin == null ? 0 : worldOrigin.getX();
+        int originY = worldOrigin == null ? 0 : worldOrigin.getY();
+        int originZ = worldOrigin == null ? 0 : worldOrigin.getZ();
+        StructureEntityPreview.Capture entityPreview = StructureEntityPreview.capture(
+                data, originX, originY, originZ, worldOrigin != null, atlas);
         int[] outHeight = new int[1];
         BufferedImage atlasImage = packAtlas(atlas.sprites, outHeight);
         ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
@@ -667,9 +673,15 @@ public final class StructureModelBuilder {
             pos.add(round((float) snap.z));
             entity.add("pos", pos);
             entity.addProperty("nbt", snap.nbt);
+            entity.add("box", entityPreview.boxOf(snap));
             entities.add(entity);
         }
         root.add("entities", entities);
+        JsonArray entitySprites = entityPreview.spritesJson(atlas,
+                atlasImage.getWidth(), atlasImage.getHeight());
+        if (entitySprites.size() > 0) {
+            root.add("entitySprites", entitySprites);
+        }
         if (data.meta != null) {
             root.add("meta", data.meta);
         }

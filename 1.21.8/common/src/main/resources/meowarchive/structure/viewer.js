@@ -70,6 +70,12 @@ function renderStructure(model, pixels) {
     }
     p += aOff;
     vY = p.y; vUV = aUV; vCol = aCol;
+    // 贴片顶点存中心位置，aCol.x 存半宽。每帧只更新相机右方向。
+    if (uBlockMode < -0.5) {
+      int corner = gl_VertexID % 4;
+      p.xz += uSpin * ((corner == 0 || corner == 3) ? -aCol.x : aCol.x);
+      vCol = vec3(1.0);
+    }
     vLayer = uBlockMode > 0.5 ? aOff.y : -1.0;
     gl_Position = uVP * vec4(p, 1.0);
   }`;
@@ -355,6 +361,21 @@ function renderStructure(model, pixels) {
     entityMeshes.push(mesh);
   }
 
+  // 仅无法提取三维模型的实体使用贴片，合并为一次绘制。
+  let billboards = null;
+  if (model.entitySprites?.length) {
+    const quads = [];
+    // 常显的装饰排在前面，关闭生物时仅绘制这部分索引。
+    const sprites = model.entitySprites;
+    sprites.sort((a,b) => Number(!!b[9]) - Number(!!a[9]));
+    for (const [x,y,z,w,h,u0,v0,u1,v1] of sprites) {
+      quads.push(x,y,z,u0,v1, x,y,z,u1,v1, x,y+h,z,u1,v0, x,y+h,z,u0,v0, w/2,0,0);
+    }
+    billboards = makeMesh(quads, origin);
+    billboards.decorations = sprites.filter(s => s[9]).length * 6;
+    model.entitySprites = null;
+  }
+
   // 展示生物属于方块本身，不受工具栏「生物」开关控制。
   const displays = [];
   for (const group of model.motion?.spawners || []) {
@@ -607,6 +628,12 @@ function renderStructure(model, pixels) {
 
     const proj = perspective(mat4(), Math.PI / 4, cw / ch, 0.1, maxDim * 12);
     const cam = camera();
+    if (billboards && (showEntities || billboards.decorations)) {
+      const dx = cam.at[0] - cam.eye[0], dz = cam.at[2] - cam.eye[2];
+      const length = Math.hypot(dx, dz);
+      billboards.rightX = length ? -dz / length : 1;
+      billboards.rightZ = length ? dx / length : 0;
+    }
     const view = lookAt(mat4(), cam.eye, cam.at, [0, 1, 0]);
     const vp = multiply(mat4(), proj, view);
     gl.uniformMatrix4fv(loc.vp, false, vp);
@@ -705,6 +732,14 @@ function renderStructure(model, pixels) {
         gl.bindVertexArray(m.vao);
         gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, 1);
       }
+    }
+    if (translucent && billboards && (showEntities || billboards.decorations)) {
+      gl.uniform1f(loc.blockMode, -1);
+      gl.uniform2f(loc.spin, billboards.rightX, billboards.rightZ);
+      gl.bindVertexArray(billboards.vao);
+      const count = showEntities ? billboards.count : billboards.decorations;
+      gl.drawElementsInstanced(gl.TRIANGLES, count, billboards.type, 0, 1);
+      gl.uniform1f(loc.blockMode, 0);
     }
     gl.bindVertexArray(null);
   }

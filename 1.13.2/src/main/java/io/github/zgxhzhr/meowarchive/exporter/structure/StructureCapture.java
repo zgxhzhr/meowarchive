@@ -501,7 +501,11 @@ public final class StructureCapture {
         }
         StructureData dst = new StructureData(src.id, nx, ny, nz);
         dst.states.addAll(src.states);
-        dst.entities.addAll(src.entities);
+        // 实体坐标随裁边平移，否则贴片会相对裁剪后的方块偏移
+        for (StructureData.EntitySnap snap : src.entities) {
+            dst.entities.add(new StructureData.EntitySnap(snap.type, snap.x - minX,
+                    snap.y - minY, snap.z - minZ, snap.nbt));
+        }
         dst.meta = src.meta;
         dst.colors = src.colors;
         dst.terrainMissing = src.terrainMissing;

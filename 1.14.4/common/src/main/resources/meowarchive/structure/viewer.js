@@ -357,6 +357,11 @@ function renderStructure(model, pixels) {
 
   // 1.14.4 固定管线实体兜底：离屏渲染图作为始终朝向相机的公告板
   const entitySprites = model.entitySprites || [];
+  // 常显装饰（画作贴片）排在前面，关闭生物时仅绘制这部分索引。
+  entitySprites.sort((a,b) => Number(!!b[9]) - Number(!!a[9]));
+  const spriteDecorations = entitySprites.filter(s => !!s[9]).length;
+  const decorationKeys = new Set();
+  for (const s of entitySprites) if (s[9]) decorationKeys.add(s[0]+','+s[1]+','+s[2]);
   let spriteVao = null, spriteVbo = null, spriteData = null;
   if (entitySprites.length) {
     spriteData = new Float32Array(entitySprites.length * 6 * 8);
@@ -669,7 +674,7 @@ function renderStructure(model, pixels) {
   }
 
   function updateEntitySprites(cam) {
-    if (!spriteVao || !showEntities) return;
+    if (!spriteVao || (!showEntities && !spriteDecorations)) return;
     let fx = cam.at[0] - cam.eye[0], fz = cam.at[2] - cam.eye[2];
     const fl = Math.hypot(fx, fz) || 1;
     fx /= fl; fz /= fl;
@@ -747,9 +752,13 @@ function renderStructure(model, pixels) {
         gl.bindVertexArray(m.vao);
         gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, 1);
       }
-      if (translucent && spriteVao) {
+    }
+    if (translucent && spriteVao) {
+      // 生物关闭时只绘制排在前面的常显装饰（画作）贴片，其余贴片随开关隐藏。
+      const count = showEntities ? entitySprites.length : spriteDecorations;
+      if (count > 0) {
         gl.bindVertexArray(spriteVao);
-        gl.drawArrays(gl.TRIANGLES, 0, entitySprites.length * 6);
+        gl.drawArrays(gl.TRIANGLES, 0, count * 6);
       }
     }
     gl.bindVertexArray(null);
@@ -1217,7 +1226,9 @@ function renderStructure(model, pixels) {
   }
   const entities=(model.entities || []).map((e,i)=>({
     key:'entity:'+i, type:'entity', id:e.type, pos:e.pos, nbt:e.nbt,
-    box:e.box || legacyBounds(e), decoration:e.type==='minecraft:painting'
+    box:e.box || legacyBounds(e),
+    decoration:e.type==='minecraft:painting'
+      || decorationKeys.has(e.pos[0]+','+e.pos[1]+','+e.pos[2])
   }));
 
   // 射线与包围盒的交段。近平面以内和剖切层以上都不参与拾取。

@@ -3,6 +3,8 @@ package io.github.zgxhzhr.meowarchive.exporter.render;
 import com.mojang.blaze3d.platform.Lighting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -161,7 +163,12 @@ public final class EntityIconRenderer {
             normalizeSpawnState(entity);
             normalizeGrowth(entity);
 
+            // 预抽取一次渲染状态：后续的空图/贴边重试只需重画同一份状态，不再读取实体。
+            // 调用方（如结构贴片的现场实体快照/还原）可在 renderAsync 返回后立即还原实体，
+            // 不会影响后续重试的朝向、姿态与动画时刻。
             EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
+            EntityRenderState state = renderState(dispatcher, entity);
+
             float bbW = Math.max(entity.getBbWidth(), 0.2F);
             float bbH = Math.max(entity.getBbHeight(), 0.2F);
 
@@ -173,11 +180,22 @@ public final class EntityIconRenderer {
             float modelHeight = bbH;
 
             mc.gameRenderer.getLighting().setupFor(Lighting.Entry.ENTITY_IN_UI);
-            capture(entity, dispatcher, options, size, canvas, center, modelHeight, scale, 0, done);
+            capture(entity, dispatcher, options, state, size, canvas, center, modelHeight, scale, 0, done);
         } catch (Throwable t) {
             lastError = t;
             io.github.zgxhzhr.meowarchive.exporter.ExporterLog.LOG.error("实体渲染异常 " + source.getType(), t);
             done.accept(null);
+        }
+    }
+
+    /** 与 dispatcher.render(Entity, …) 内部一样抽取渲染状态；失败时返回 null 退回实体直绘。 */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static EntityRenderState renderState(EntityRenderDispatcher dispatcher, Entity entity) {
+        try {
+            EntityRenderer renderer = dispatcher.getRenderer(entity);
+            return renderer == null ? null : renderer.createRenderState(entity, 0.0F);
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -186,7 +204,7 @@ public final class EntityIconRenderer {
      * 会整块落在画布外）时把比例减半重试，直到模型完整落进画布。
      */
     private static void capture(Entity entity, EntityRenderDispatcher dispatcher, EntityRenderOptions options,
-                                int size, int canvas, float center, float modelHeight,
+                                EntityRenderState state, int size, int canvas, float center, float modelHeight,
                                 float scale, int attempt, Consumer<BufferedImage> done) {
         Minecraft mc = Minecraft.getInstance();
         mc.gameRenderer.getLighting().setupFor(Lighting.Entry.ENTITY_IN_UI);
@@ -198,7 +216,11 @@ public final class EntityIconRenderer {
                         pose.mulPose(new org.joml.Matrix4f()
                                 .rotationX((float) Math.toRadians(options.pitch)));
                     }
-                    dispatcher.render(entity, 0.0, 0.0, 0.0, 0.0F, pose, buffers, FULL_BRIGHT);
+                    if (state != null) {
+                        dispatcher.render(state, 0.0, 0.0, 0.0, pose, buffers, FULL_BRIGHT);
+                    } else {
+                        dispatcher.render(entity, 0.0, 0.0, 0.0, 0.0F, pose, buffers, FULL_BRIGHT);
+                    }
                 },
                 image -> {
                     int[] probe = image == null ? null : ImageUtil.bounds(image);
@@ -206,7 +228,7 @@ public final class EntityIconRenderer {
                     boolean clipped = probe != null && (probe[0] <= 0 || probe[1] <= 0
                             || probe[2] >= canvas - 1 || probe[3] >= canvas - 1);
                     if ((blank || clipped) && attempt < 18) {
-                        capture(entity, dispatcher, options, size, canvas, center, modelHeight,
+                        capture(entity, dispatcher, options, state, size, canvas, center, modelHeight,
                                 scale * 0.5F, attempt + 1, done);
                         return;
                     }

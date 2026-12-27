@@ -55,7 +55,7 @@ public final class StructureModelBuilder {
         int sprite;
     }
 
-    private static final class Sprite {
+    static final class Sprite {
         final BufferedImage image;
         int x;
         int y;
@@ -86,7 +86,7 @@ public final class StructureModelBuilder {
         }
     }
 
-    private static final class Atlas {
+    static final class Atlas {
         final List<Sprite> sprites = new ArrayList<>();
         final Map<String, Integer> indices = new HashMap<>();
         int failed;
@@ -104,6 +104,17 @@ public final class StructureModelBuilder {
             int id = sprites.size();
             sprites.add(sprite);
             indices.put(key, id);
+            return id;
+        }
+
+        /** 实体贴片：每张单独占一个格子，不按名字去重。 */
+        int add(BufferedImage image) {
+            if (image == null) {
+                return -1;
+            }
+            Sprite sprite = new Sprite(image);
+            int id = sprites.size();
+            sprites.add(sprite);
             return id;
         }
     }
@@ -200,6 +211,9 @@ public final class StructureModelBuilder {
             statesJson.add(stateJson);
         }
 
+        // 实体贴片必须在图集打包前加入，打包后才知道每个贴片的 UV。
+        StructureEntityPreview.Capture entityPreview = StructureEntityPreview.capture(
+                data, originX, originY, originZ, hasWorldOrigin, atlas);
         int[] outHeight = new int[1];
         BufferedImage atlasImage = packAtlas(atlas.sprites, outHeight);
         ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
@@ -288,9 +302,15 @@ public final class StructureModelBuilder {
             pos.add(new JsonPrimitive(round((float) snap.z)));
             entity.add("pos", pos);
             entity.addProperty("nbt", snap.nbt);
+            entity.add("box", entityPreview.boxOf(snap));
             entities.add(entity);
         }
         root.add("entities", entities);
+        JsonArray entitySprites = entityPreview.spritesJson(atlas,
+                atlasImage.getWidth(), atlasImage.getHeight());
+        if (entitySprites.size() > 0) {
+            root.add("entitySprites", entitySprites);
+        }
         if (data.meta != null) {
             root.add("meta", data.meta);
         }

@@ -46,7 +46,7 @@ import java.util.Optional;
  * 由调用方退回原来的六面离屏渲染，不能让整个结构导出失败。
  */
 public final class BlockEntityModelCapture {
-    private static final int LIGHT = 0xF000F0;
+    static final int LIGHT = 0xF000F0;
 
     /** 录制出来的一条四边形（顶点顺序为逆时针，颜色已乘上方向明暗）。 */
     public static final class Quad {
@@ -108,6 +108,22 @@ public final class BlockEntityModelCapture {
             return out;
         }
         return recorder.build(out);
+    }
+
+    @FunctionalInterface
+    interface ModelDraw {
+        void draw(VertexConsumer vertices) throws ReflectiveOperationException;
+    }
+
+    /** 只录制给定贴图的模型本体，不再触发可能失败的渲染层或全局缓冲。 */
+    static List<Quad> recordModel(Identifier texture, ModelDraw draw) throws ReflectiveOperationException {
+        if (texture == null) return List.of();
+        Buffer buffer = new Buffer(null, texture);
+        draw.draw(buffer);
+        buffer.flushVertex();
+        List<Quad> out = new ArrayList<>();
+        buffer.emit(out);
+        return out;
     }
 
     /** 录制异常的计数，只把前几次提到 info，避免整片方块实体刷屏。 */
@@ -461,6 +477,7 @@ public final class BlockEntityModelCapture {
     /** 单个 RenderType 的顶点收集器。渲染器按 addVertex → setColor/setUv → 下一个 addVertex 调用。 */
     private static final class Buffer implements VertexConsumer {
         private final RenderType type;
+        private final Identifier fallbackTexture;
         private final List<float[]> vertices = new ArrayList<>();
         private float x;
         private float y;
@@ -473,7 +490,12 @@ public final class BlockEntityModelCapture {
         private boolean pending;
 
         Buffer(RenderType type) {
+            this(type, TextureAtlas.LOCATION_BLOCKS);
+        }
+
+        Buffer(RenderType type, Identifier fallbackTexture) {
             this.type = type;
+            this.fallbackTexture = fallbackTexture;
         }
 
         @Override
@@ -543,7 +565,7 @@ public final class BlockEntityModelCapture {
         }
 
         void emit(List<Quad> out) {
-            VertexFormat.Mode mode = type.mode();
+            VertexFormat.Mode mode = type == null ? VertexFormat.Mode.QUADS : type.mode();
             int stride;
             if (mode == VertexFormat.Mode.QUADS) {
                 stride = 4;
@@ -558,7 +580,7 @@ public final class BlockEntityModelCapture {
             }
             // 格雷科技这类模组的机器外观用 cutout/translucent 这种「不带贴图状态」的渲染类型绘制，
             // 真正采样的是方块图集；取不到贴图就退回方块图集，靠 UV 反查精灵
-            Identifier texture = textureOf(type).orElse(TextureAtlas.LOCATION_BLOCKS);
+            Identifier texture = type == null ? fallbackTexture : textureOf(type).orElse(fallbackTexture);
             for (int start = 0; start + stride <= vertices.size(); start += stride) {
                 Quad quad = new Quad();
                 quad.texture = texture;

@@ -57,7 +57,7 @@ import java.util.Optional;
  * 任何一个渲染器出错时返回空表，由调用方退回原来的六面离屏渲染，不能让整个结构导出失败。
  */
 public final class BlockEntityModelCapture {
-    private static final int LIGHT = 0xF000F0;
+    static final int LIGHT = 0xF000F0;
 
     /** 录制出来的一条四边形（顶点顺序为逆时针，颜色已乘上方向明暗）。 */
     public static final class Quad {
@@ -159,6 +159,29 @@ public final class BlockEntityModelCapture {
     }
 
     private static int ENTITY_FAILURES;
+
+    @FunctionalInterface
+    interface ModelDraw {
+        void draw(VertexConsumer vertices) throws ReflectiveOperationException;
+    }
+
+    /**
+     * 只录制给定贴图的模型本体，不经过 RenderType、提交节点或全局缓冲。
+     *
+     * <p>常规生物主模型与 GeckoLib 兜底都自己知道主贴图，直接让模型往本类的顶点桶写几何即可；
+     * 最后一个待提交顶点在这里补发，避免模型少写一次颜色/UV 而丢掉最后一面。
+     */
+    static List<Quad> recordModel(Identifier texture, ModelDraw draw) throws ReflectiveOperationException {
+        if (texture == null) {
+            return List.of();
+        }
+        Buffer buffer = new Buffer(texture, PrimitiveTopology.QUADS);
+        draw.draw(buffer);
+        buffer.flushVertex();
+        List<Quad> out = new ArrayList<>();
+        buffer.emit(out);
+        return out;
+    }
 
     /** 录制异常的计数，只把前几次提到 info，避免整片方块实体刷屏。 */
     private static int FAILURES;

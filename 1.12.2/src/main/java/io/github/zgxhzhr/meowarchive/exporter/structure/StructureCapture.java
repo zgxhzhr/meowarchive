@@ -5,6 +5,7 @@ import net.minecraft.block.Block;
 import net.minecraft.block.properties.IProperty;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.init.Blocks;
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
@@ -436,7 +437,7 @@ public final class StructureCapture {
                     origin.getX() + sx, origin.getY() + sy, origin.getZ() + sz);
             List<Entity> entities = world.getEntitiesWithinAABB(Entity.class, box);
             for (Entity entity : entities) {
-                if (entity == null) {
+                if (entity == null || entity instanceof EntityPlayer) {
                     continue;
                 }
                 NBTTagCompound nbt = new NBTTagCompound();
@@ -493,7 +494,11 @@ public final class StructureCapture {
         }
         StructureData dst = new StructureData(src.id, nx, ny, nz);
         dst.states.addAll(src.states);
-        dst.entities.addAll(src.entities);
+        // 实体坐标随裁边平移，否则贴片会相对裁剪后的方块偏移
+        for (StructureData.EntitySnap snap : src.entities) {
+            dst.entities.add(new StructureData.EntitySnap(snap.type, snap.x - minX,
+                    snap.y - minY, snap.z - minZ, snap.nbt));
+        }
         dst.meta = src.meta;
         dst.colors = src.colors;
         dst.terrainMissing = src.terrainMissing;
