@@ -11,7 +11,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -31,7 +30,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import net.minecraft.nbt.CompoundTag;
 import java.util.HashSet;
@@ -41,6 +39,7 @@ public final class RegistryScanner {
     private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> creativeLevel;
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
+    private static Map<Item, List<ItemStack>> searchVariants;
 
     private RegistryScanner() {
     }
@@ -68,6 +67,7 @@ public final class RegistryScanner {
                             : new ResourceLocation(id.getNamespace(),
                                     id.getPath() + "_" + variant.label());
                     Target t = Target.item(variantId, variantStack);
+                    t.searchVariant = variant.searchOnly();
                     fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
                     if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
                         // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
@@ -76,10 +76,6 @@ public final class RegistryScanner {
                         t.nameEn = locKey;
                     }
                     t.creativeTab = creativeTab(item, mc);
-                    t.tags = variantStack.getTags()
-                            .map(TagKey::location)
-                            .map(ResourceLocation::toString)
-                            .collect(Collectors.joining(",", "[", "]"));
                     out.add(t);
                 }
             }
@@ -471,6 +467,7 @@ public final class RegistryScanner {
         creativeLevel = new java.lang.ref.WeakReference<>(mc.level);
         creativeTabs = new HashMap<>();
         creativeVariants = new HashMap<>();
+        searchVariants = new HashMap<>();
         // 原版只在打开创造模式物品栏时才构建标签页内容，自动导出前先手动构建一次
         try {
             if (mc.level != null && mc.player != null) {
@@ -482,10 +479,20 @@ public final class RegistryScanner {
             ExporterLog.LOG.warn("构建创造模式标签页失败: {}", e.toString());
         }
         for (CreativeModeTab tab : CreativeModeTabs.tabs()) {
-            // 搜索页包含所有物品，会把真实分类覆盖掉
-            if (tab == null || tab.getType() == CreativeModeTab.Type.SEARCH) {
-                continue;
+            if (tab == null) continue;
+            // 分类页的搜索集合还含 SEARCH_TAB_ONLY。只收集带改动的栈，不用搜索页覆盖原分类。
+            boolean search = tab.getType() == CreativeModeTab.Type.SEARCH;
+            try {
+                var candidates = search ? tab.getDisplayItems() : tab.getSearchTabDisplayItems();
+                for (var stack : candidates) {
+                    if (stack != null && !stack.isEmpty() && stack.hasTag()) {
+                        searchVariants.computeIfAbsent(stack.getItem(), k -> new ArrayList<>()).add(stack);
+                    }
+                }
+            } catch (RuntimeException failure) {
+                ExporterLog.LOG.warn("读取搜索物品变体失败", failure);
             }
+            if (search) continue;
             String name;
             try {
                 name = tab.getDisplayName().getString();
@@ -511,23 +518,19 @@ public final class RegistryScanner {
     private static List<Variant> itemVariants(Item item, Minecraft mc) {
         ensureCreativeCache(mc);
         List<Variant> out = new ArrayList<>();
-        out.add(new Variant(new ItemStack(item), ""));
-        List<ItemStack> candidates = creativeVariants.get(item);
-        if (candidates == null || candidates.isEmpty()) {
-            return out;
-        }
+        out.add(new Variant(new ItemStack(item), "", false));
+        if (!creativeVariants.containsKey(item) && !searchVariants.containsKey(item)) return out;
         Set<ItemIdentity> seen = new HashSet<>();
         seen.add(new ItemIdentity(out.get(0).stack()));
         Set<String> labels = new HashSet<>();
-        for (ItemStack creative : candidates) {
-            if (creative == null || creative.isEmpty() || !seen.add(new ItemIdentity(creative))) {
-                continue;
-            }
-            // 标签只用于文件名，完整 NBT 参与判等。
-            String label = uniqueLabel(labelOf(creative.hasTag() ? creative.getTag() : new CompoundTag(), out.size()), labels);
-            out.add(new Variant(creative.copyWithCount(1), label));
-            if (out.size() >= MAX_VARIANTS) {
-                break;
+        for (boolean searchOnly : new boolean[]{false, true}) {
+            var candidates = (searchOnly ? searchVariants : creativeVariants).get(item);
+            if (candidates == null) continue;
+            for (ItemStack stack : candidates) {
+                if (out.size() >= MAX_VARIANTS) return out;
+                if (stack == null || stack.isEmpty() || !seen.add(new ItemIdentity(stack))) continue;
+                String label = uniqueLabel(labelOf(stack.hasTag() ? stack.getTag() : new CompoundTag(), out.size()), labels);
+                out.add(new Variant(stack.copyWithCount(1), label, searchOnly));
             }
         }
         return out;
@@ -589,23 +592,7 @@ public final class RegistryScanner {
         return sb.toString().replaceAll("^_+|_+$", "");
     }
 
-    private static final class Variant {
-        private final ItemStack stack;
-        private final String label;
-
-        private Variant(ItemStack stack, String label) {
-            this.stack = stack;
-            this.label = label;
-        }
-
-        private ItemStack stack() {
-            return stack;
-        }
-
-        private String label() {
-            return label;
-        }
-    }
+    private record Variant(ItemStack stack, String label, boolean searchOnly) {}
 
     private static final class LanguagePair {
         ClientLanguage zh;
