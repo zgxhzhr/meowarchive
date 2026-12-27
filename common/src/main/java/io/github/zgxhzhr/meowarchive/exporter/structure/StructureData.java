@@ -35,6 +35,8 @@ public final class StructureData {
     public com.google.gson.JsonObject colors;
     /** true = 没取到地形切片，只有元数据。 */
     public boolean terrainMissing;
+    /** 模板直读时的来源信息，普通放置快照为 null。 */
+    public com.google.gson.JsonObject templateSource;
 
     /**
      * 选区六个面紧邻外侧的非空气方块，去重后最多留几项就够提示用了。

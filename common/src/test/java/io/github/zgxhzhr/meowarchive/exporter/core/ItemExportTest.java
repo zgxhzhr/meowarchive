@@ -1,19 +1,28 @@
 package io.github.zgxhzhr.meowarchive.exporter.core;
 
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.Tag;
+import net.minecraft.tags.TagCollection;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.awt.image.BufferedImage;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -80,6 +89,77 @@ class ItemExportTest {
                 Collections.singletonMap("minecraft", Collections.singletonList(new ItemStack(Items.STONE, 4))));
         DatapackItemExport.appendTargets(targets, Collections.singleton("minecraft"), snapshot);
         return targets;
+    }
+
+    @Test
+    void itemTagsFollowRealStacksAfterMergeAndReload(@org.junit.jupiter.api.io.TempDir Path root)
+            throws java.io.IOException {
+        List<Target> targets = mergedBatch();
+        ItemStack variant = new ItemStack(Items.STONE);
+        variant.getOrCreateTag().putInt("CustomModelData", 8);
+        DatapackItemExport.appendTargets(targets, Collections.singleton("demo"),
+                new DatapackItemExport.Snapshot(Collections.singletonList("demo"), Collections.emptyMap(),
+                        Collections.singletonMap("demo", Collections.singletonList(variant))));
+        assertEquals(Target.ItemSource.DATAPACK, targets.get(1).itemSource);
+        targets.add(item("lamp", lamp(1)));
+        Map<ResourceLocation, Tag<Item>> tags = new HashMap<>();
+        tags.put(new ResourceLocation("demo:stones"), Tag.fromSet(Collections.singleton(Items.STONE)));
+        tags.put(new ResourceLocation("demo:stone"), new Tag<Item>() {
+            public List<Item> getValues() { throw new UnsupportedOperationException(); }
+            public boolean contains(Item item) {
+                if (item == Items.LANTERN) throw new IllegalStateException();
+                return item == Items.STONE;
+            }
+        });
+        ItemTagIndex.populate(targets, TagCollection.of(tags));
+        assertEquals("[]", targets.get(2).tags);
+        ArchiveWriter.write(root, targets, false, "neutral");
+        PreviewWriter.write(root, targets);
+        String expected = "[demo:stone,demo:stones]";
+        for (String ns : Arrays.asList("minecraft", "demo")) {
+            Path dir = root.resolve(ns);
+            String row = Files.readAllLines(dir.resolve(ns + "_items.json")).stream()
+                    .filter(line -> line.contains("minecraft:stone")).findFirst().get();
+            assertEquals(expected, new com.google.gson.JsonParser().parse(row)
+                    .getAsJsonObject().get("OredictList").getAsString());
+            assertTrue(new String(Files.readAllBytes(dir.resolve("preview.html")), StandardCharsets.UTF_8)
+                    .contains(expected));
+        }
+        ItemTagIndex.populate(targets, TagCollection.empty());
+        assertEquals("[]", targets.get(0).tags);
+        assertEquals("[]", targets.get(1).tags);
+    }
+
+    private static ItemStack lamp(int model) {
+        ItemStack stack = new ItemStack(Items.LANTERN);
+        CompoundTag tag = new CompoundTag();
+        tag.putString("family", "lamp");
+        tag.putInt("CustomModelData", model);
+        stack.setTag(tag);
+        return stack;
+    }
+
+    private static Target item(String path, ItemStack stack) {
+        return Target.item(new ResourceLocation("demo", path), stack);
+    }
+
+    private static io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig config(Path output) {
+        io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig config =
+                new io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig();
+        config.outputDir = output.toString();
+        config.embedIcons = false;
+        return config;
+    }
+
+    /** 模拟两个尺寸均已命中动图缓存，使整条收尾路径不依赖 OpenGL。 */
+    private static Target animated() {
+        Target t = item("lamp", lamp(11));
+        assertFalse(t.hasIcon());
+        for (int size : Arrays.asList(32, 128)) {
+            t.animatedGifs.put(size, new byte[]{'G', 'I', 'F', '8', '9', 'a'});
+        }
+        assertTrue(t.hasIcon());
+        return t;
     }
 
     @Test
@@ -171,5 +251,95 @@ class ItemExportTest {
         assertEquals(1, service.total());
         assertEquals(1, service.done());
         assertEquals(1.0, service.progressFraction());
+    }
+
+    @Test
+    void onlyNewSearchVariantsNeedDistinctIcons() {
+        Target base = item("lamp", new ItemStack(Items.LANTERN));
+        Target same = item("lamp_1", lamp(1));
+        Target different = item("lamp_2", lamp(2));
+        Target repeat = item("lamp_3", lamp(3));
+        Target merged = item("lamp_4", lamp(4));
+        Target classified = item("lamp_5", lamp(5));
+        Target missing = item("lamp_6", lamp(6));
+        same.searchVariant = different.searchVariant = repeat.searchVariant = merged.searchVariant = missing.searchVariant = true;
+        merged.itemSource = Target.ItemSource.BOTH;
+        List<Target> batch = Arrays.asList(base, classified, same, different, repeat, merged, missing);
+        for (Target target : batch) {
+            target.icons.put(32, new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB));
+            if (target == missing) continue;
+            BufferedImage icon = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+            icon.setRGB(64, 64, target == different || target == repeat ? 0xffff0000 : 0xff0000ff);
+            target.icons.put(128, icon);
+        }
+        ItemVariantFilter filter = new ItemVariantFilter(batch, new ExportRequest(ExportMode.FULL));
+        for (Target target : batch) filter.accept(target);
+        assertEquals(Arrays.asList(base, classified, different, merged), filter.retained(batch));
+        assertEquals("minecraft:lantern", DatapackItemExport.giveName(base.stack));
+        assertNull(base.stack.getTag());
+        assertEquals("minecraft:lantern" + different.stack.getTag(), DatapackItemExport.giveName(different.stack));
+    }
+
+    @Test
+    void searchIconsRespectRequestedSizesAndExplicitSelection() {
+        Target base = animated();
+        Target extra = item("lamp_alt", lamp(12));
+        extra.searchVariant = true;
+        extra.animatedGifs.put(32, base.animatedGifs.get(32).clone());
+        extra.animatedGifs.put(128, new byte[]{'G', 'I', 'F', '8', '9', 'a', 1});
+        List<Target> batch = Arrays.asList(base, extra);
+        ExportRequest request = new ExportRequest(ExportMode.ICONS_ONLY);
+        request.sizes.add(32);
+        ItemVariantFilter small = new ItemVariantFilter(batch, request);
+        for (Target target : batch) small.accept(target);
+        assertEquals(Collections.singletonList(base), small.retained(batch));
+
+        request.sizes.add(128);
+        ItemVariantFilter both = new ItemVariantFilter(batch, request);
+        for (Target target : batch) both.accept(target);
+        assertEquals(batch, both.retained(batch));
+
+        ExportRequest single = new ExportRequest(ExportMode.SINGLE_ICON);
+        single.sizes.add(32);
+        ItemVariantFilter selected = new ItemVariantFilter(Collections.singletonList(extra), single);
+        assertFalse(selected.candidate(extra));
+        assertTrue(selected.accept(extra));
+    }
+
+    @Test
+    void batchWritesOnlyDistinctNbtVariants(@org.junit.jupiter.api.io.TempDir Path output)
+            throws java.io.IOException {
+        Target base = item("lamp", new ItemStack(Items.LANTERN));
+        Target note = item("lamp_note", new ItemStack(Items.LANTERN));
+        note.stack.getOrCreateTag().putString("Note", "same icon");
+        Target changed = item("lamp_alt", lamp(7));
+        note.searchVariant = changed.searchVariant = true;
+        List<Target> batch = Arrays.asList(base, note, changed);
+        for (Target target : batch) {
+            for (int size : Arrays.asList(32, 128)) {
+                BufferedImage icon = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+                icon.setRGB(0, 0, target == changed ? 0xff00ff00 : 0xff0000ff);
+                target.icons.put(size, icon);
+            }
+        }
+        ExportService service = new ExportService();
+        ExportRequest request = new ExportRequest(ExportMode.FULL);
+        request.sizes.add(32);
+        assertNull(service.startBatch(request, batch, config(output)));
+        for (int i = 0; i < batch.size(); i++) service.onHudRender(null);
+        assertEquals("", service.error());
+        assertEquals(2, service.total());
+        assertFalse(Files.exists(output.resolve("demo/icons/lamp_note_32.png")));
+        assertTrue(Files.exists(output.resolve("demo/icons/lamp_alt_32.png")));
+        assertFalse(Files.exists(output.resolve("demo/icons/lamp_alt_128.png")));
+        List<String> rows = Files.readAllLines(output.resolve("demo/demo_items.json"));
+        assertEquals(2, rows.size());
+        Set<String> names = new HashSet<>();
+        for (String row : rows) {
+            names.add(new com.google.gson.JsonParser().parse(row).getAsJsonObject()
+                    .get("registerName").getAsString());
+        }
+        assertEquals(new HashSet<>(Arrays.asList("minecraft:lantern",
+                "minecraft:lantern" + changed.stack.getTag())), names);
     }
 }
