@@ -1,6 +1,7 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.mixin.AtlasAccess;
 import io.github.zgxhzhr.meowarchive.exporter.mixin.SpriteAccess;
 import net.minecraft.client.Minecraft;
@@ -87,16 +88,15 @@ final class StructureSprites {
 
     private static List<TextureAtlasSprite> loadSprites(ResourceLocation location) {
         Minecraft mc = Minecraft.getInstance();
-        TextureAtlas atlas;
         try {
-            atlas = mc.getTextureManager().getTexture(location) instanceof TextureAtlas found
+            TextureAtlas atlas = mc.getTextureManager().getTexture(location) instanceof TextureAtlas found
                     ? found : mc.getModelManager().getAtlas(location);
-        } catch (RuntimeException missing) {
-            // AtlasSet 对未注册的图集会抛异常。只跳过对应面，不能让整个结构失败。
-            return List.of();
-        }
-        if (atlas instanceof AtlasAccess access) {
-            return List.copyOf(access.meowarchive$sprites().values());
+            if (atlas instanceof AtlasAccess access) {
+                return List.copyOf(access.meowarchive$sprites().values());
+            }
+        } catch (RuntimeException | LinkageError missing) {
+            // 可选 Mixin 注入失败时 instanceof 仍可能成立。缓存本次空结果，保留其他图集和方块。
+            ExporterLog.LOG.debug("结构图集 {} 不可读，跳过相关面片", location, missing);
         }
         return List.of();
     }

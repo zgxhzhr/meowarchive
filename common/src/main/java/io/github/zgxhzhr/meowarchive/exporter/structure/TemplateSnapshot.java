@@ -55,11 +55,18 @@ final class TemplateSnapshot {
         }
         var size = template.getSize();
         checkSize(size.getX(), size.getY(), size.getZ());
-        var palettes = access.meowarchive$palettes();
+        List<StructureTemplate.Palette> palettes;
+        List<StructureEntityInfo> entities;
+        try {
+            palettes = access.meowarchive$palettes();
+            entities = settings.isIgnoreEntities() ? List.of() : access.meowarchive$entities();
+        } catch (LinkageError failure) {
+            // 与未注入接口走同一条回退路径，避免中断后续模板的读取。
+            throw new IllegalStateException("客户端模板读取接口不可用", failure);
+        }
         var blocks = palettes.isEmpty() ? List.<StructureBlockInfo>of()
                 : settings.getRandomPalette(palettes, position).blocks();
-        return new Part(position, settings, template.getBoundingBox(settings, position), blocks,
-                settings.isIgnoreEntities() ? List.of() : access.meowarchive$entities(), ignoreAir);
+        return new Part(position, settings, template.getBoundingBox(settings, position), blocks, entities, ignoreAir);
     }
 
     /** 只有整体生成失败时才使用部件布局。未知的代码生成件不能冒充已经合成。 */
