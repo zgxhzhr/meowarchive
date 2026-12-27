@@ -34,6 +34,7 @@ import java.util.Set;
  * 因此不会出现滚动条错位、热区重叠或「界面高度不足」。来源列表与选项区各自独立滚动。
  */
 public final class ExporterScreen extends GuiScreen {
+    private static final String DISABLED_TIP = "由于喵呜机大手限制，相关功能暂不可用";
     private static final int ROW_STEP = 30;
     private static final int ROW_H = 28;
     private static final int LIST_PAD = 2;
@@ -311,8 +312,8 @@ public final class ExporterScreen extends GuiScreen {
             int w1 = tw("MeowArchive 导出器");
             text(" · 1.13.2", titleX + w1, titleY + 1, MeowArchiveStyle.SUBTEXT_COLOR);
         }
-        drawButton(l.selection, "选区导出…", "ghost", false, mx, my,
-                "框选一块区域，导出其中的结构 / 群系 / 维度");
+        drawButton(l.selection, "选区导出…", "disabled", false, mx, my,
+                DISABLED_TIP);
         MeowArchiveStyle.fill(l.panelX + l.pad, l.headerY + l.headerH + 1, l.panelX + l.panelW - l.pad,
                 l.headerY + l.headerH + 2, MeowArchiveStyle.SEPARATOR);
     }
@@ -660,7 +661,11 @@ public final class ExporterScreen extends GuiScreen {
         int fill;
         int border;
         int color;
-        if ("primary".equals(style)) {
+        if ("disabled".equals(style)) {
+            fill = MeowArchiveStyle.BUTTON_BG;
+            border = MeowArchiveStyle.BUTTON_BORDER;
+            color = MeowArchiveStyle.MUTED_COLOR;
+        } else if ("primary".equals(style)) {
             fill = hover ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.PRIMARY_BG;
             border = MeowArchiveStyle.PRIMARY_BORDER;
             color = MeowArchiveStyle.PRIMARY_TEXT;
@@ -1250,6 +1255,10 @@ public final class ExporterScreen extends GuiScreen {
     }
 
     private void toggleField(String field) {
+
+        if ("structures".equals(field) || "biomes".equals(field) || "dimensions".equals(field)) {
+            return;
+        }
         if ("items".equals(field)) {
             items = !items;
         } else if ("entities".equals(field)) {
@@ -1505,8 +1514,6 @@ public final class ExporterScreen extends GuiScreen {
         Layout l = L;
         if (clickRect(l.selection, mx, my)) {
             searchFocused = false;
-            SelectionMode.begin();
-            mc.displayGuiScreen(null);
             return true;
         }
         // 底部操作按钮

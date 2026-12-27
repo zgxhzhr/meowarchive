@@ -30,6 +30,7 @@ import java.util.Set;
  * 实际窗口更小时整体等比缩放；来源列表与选项区各自独立滚动。
  */
 public final class ExporterScreen extends Screen {
+    private static final String DISABLED_TIP = "由于喵呜机大手限制，相关功能暂不可用";
     private static final int ROW_STEP = 30;
     private static final int ROW_H = 28;
     private static final int LIST_PAD = 2;
@@ -57,9 +58,9 @@ public final class ExporterScreen extends Screen {
     private boolean entities = true;
     private boolean effects = true;
     private boolean fluids = true;
-    private boolean structures = true;
-    private boolean biomes = true;
-    private boolean dimensions = true;
+    private boolean structures = false;
+    private boolean biomes = false;
+    private boolean dimensions = false;
     private boolean size32 = true;
     private boolean size128 = true;
     private ItemRenderMode itemRenderMode = ItemRenderMode.VANILLA;
@@ -331,8 +332,8 @@ public final class ExporterScreen extends Screen {
                         MeowArchiveStyle.SUBTEXT_COLOR, false);
             }
         }
-        drawButton(g, l.selection, "选区导出…", "ghost", false, mx, my,
-                "框选一块区域，导出其中的结构 / 群系 / 维度");
+        drawButton(g, l.selection, "选区导出…", "disabled", false, mx, my,
+                DISABLED_TIP);
         g.fill(l.panelX + l.pad, l.headerY + l.headerH + 1, l.panelX + l.panelW - l.pad,
                 l.headerY + l.headerH + 2, MeowArchiveStyle.SEPARATOR);
     }
@@ -624,7 +625,7 @@ public final class ExporterScreen extends Screen {
                 continue;
             }
             if (c.type == OptControl.CHIP) {
-                drawChip(g, cx, cy, c.w, c.h, c.text, c.on, hover);
+                drawChip(g, cx, cy, c.w, c.h, c.text, c.on, hover, c.disabled);
             } else if (c.type == OptControl.SEG) {
                 drawSegButton(g, new Rect(cx, cy, c.w, c.h), c.text, c.on, mx, my, null);
             } else {
@@ -643,10 +644,12 @@ public final class ExporterScreen extends Screen {
     }
 
     private void drawChip(GuiGraphics g, int x, int y, int w, int h, String label,
-                          boolean on, boolean hover) {
-        int fill = on ? MeowArchiveStyle.CHECKED_BG
+                          boolean on, boolean hover, boolean disabled) {
+        int fill = disabled ? MeowArchiveStyle.BUTTON_BG
+                : on ? MeowArchiveStyle.CHECKED_BG
                 : (hover ? MeowArchiveStyle.BUTTON_BG_HOVER : MeowArchiveStyle.BUTTON_BG);
-        int border = on ? MeowArchiveStyle.CHECKED_BORDER
+        int border = disabled ? MeowArchiveStyle.BUTTON_BORDER
+                : on ? MeowArchiveStyle.CHECKED_BORDER
                 : (hover ? MeowArchiveStyle.ACCENT_SOFT : MeowArchiveStyle.BUTTON_BORDER);
         MeowArchiveStyle.box(g, x, y, w, h, 3, fill, border);
         int cbX = x + 5;
@@ -654,7 +657,8 @@ public final class ExporterScreen extends Screen {
         int tx = cbX + 9 + 4;
         int maxW = x + w - 4 - tx;
         g.drawString(font, MeowArchiveStyle.clamp(font, label, maxW), tx, y + (h - 9) / 2,
-                on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR, false);
+                disabled ? MeowArchiveStyle.MUTED_COLOR
+                : (on ? MeowArchiveStyle.ACCENT : MeowArchiveStyle.TEXT_COLOR), false);
     }
 
     private void drawSegButton(GuiGraphics g, Rect r, String label, boolean on,
@@ -682,7 +686,11 @@ public final class ExporterScreen extends Screen {
         int fill;
         int border;
         int color;
-        if ("primary".equals(style)) {
+        if ("disabled".equals(style)) {
+            fill = MeowArchiveStyle.BUTTON_BG;
+            border = MeowArchiveStyle.BUTTON_BORDER;
+            color = MeowArchiveStyle.MUTED_COLOR;
+        } else if ("primary".equals(style)) {
             fill = hover ? MeowArchiveStyle.PRIMARY_BG_HOVER : MeowArchiveStyle.PRIMARY_BG;
             border = MeowArchiveStyle.PRIMARY_BORDER;
             color = MeowArchiveStyle.PRIMARY_TEXT;
@@ -1009,7 +1017,14 @@ public final class ExporterScreen extends Screen {
                 c.text = defs[i][0];
                 c.on = fieldValue(fieldKey);
                 c.tip = defs[i][2];
-                c.action = () -> toggleField(fieldKey);
+                if ("structures".equals(fieldKey) || "biomes".equals(fieldKey) || "dimensions".equals(fieldKey)) {
+                    c.on = false;
+                    c.disabled = true;
+                    c.tip = DISABLED_TIP;
+                    c.action = null;
+                } else {
+                    c.action = () -> toggleField(fieldKey);
+                }
                 controls.add(c);
             }
             int chipRows = (defs.length + cols - 1) / cols;
@@ -1251,6 +1266,10 @@ public final class ExporterScreen extends Screen {
     }
 
     private void toggleField(String field) {
+
+        if ("structures".equals(field) || "biomes".equals(field) || "dimensions".equals(field)) {
+            return;
+        }
         switch (field) {
             case "items" -> items = !items;
             case "entities" -> entities = !entities;
@@ -1491,8 +1510,6 @@ public final class ExporterScreen extends Screen {
         Layout l = L;
         if (clickRect(l.selection, mx, my)) {
             searchFocused = false;
-            io.github.zgxhzhr.meowarchive.exporter.SelectionMode.begin();
-            Minecraft.getInstance().setScreen(null);
             return true;
         }
         // 底部操作按钮
@@ -1982,6 +1999,7 @@ public final class ExporterScreen extends Screen {
         String tip = "";
         String style = "";
         boolean on;
+        boolean disabled;
         Runnable action;
         float value;
         float min;
