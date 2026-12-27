@@ -135,6 +135,35 @@ final class StructureAtlas {
         return index;
     }
 
+    /** 从资源包读取一张贴图并缓存；供标准立方体兜底和纯资源合成使用。 */
+    int resourceTexture(ResourceLocation file, net.minecraft.server.packs.resources.ResourceProvider resources) {
+        Integer existing = textures.get(file);
+        if (existing != null) {
+            return existing;
+        }
+        int index = -1;
+        try (var in = resources.open(file)) {
+            BufferedImage image = ImageIO.read(in);
+            if (image != null) {
+                var animation = resources.getResourceOrThrow(file).metadata()
+                        .getSection(net.minecraft.client.resources.metadata.animation.AnimationMetadataSection.SERIALIZER);
+                if (animation.isPresent()) {
+                    var size = animation.get().getFrameSize(image.getWidth(), image.getHeight());
+                    int width = size.getFirst();
+                    int height = size.getSecond();
+                    index = add(image.getSubimage(0, 0, width, height));
+                    motion.add(index, image, animation.get(), width, height, -1, 255);
+                } else {
+                    index = add(image);
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            ExporterLog.LOG.debug("标准方块资源不可用 {}", file, e);
+        }
+        textures.put(file, index);
+        return index;
+    }
+
     /** RenderType 里存的已经是 {@code textures/xxx.png}，少数模组只给裸路径，补齐后再读。 */
     private static BufferedImage readEntityTexture(ResourceLocation texture) {
         String normalized = texture.getPath();
@@ -192,8 +221,14 @@ final class StructureAtlas {
         return image;
     }
 
-    /** 图集里的一块精灵：按贴图名从资源包读 PNG，动画贴图只取第一帧。 */
+    /** 优先读取客户端已处理的像素；不可用时再按资源包路径读取。 */
     private static BufferedImage toImage(TextureAtlasSprite sprite) {
+        try {
+            BufferedImage frame = StructureSprites.firstFrame(sprite);
+            if (frame != null) return frame;
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.debug("精灵像素不可读，转用资源包", e);
+        }
         try {
             int w = sprite.getWidth();
             int h = sprite.getHeight();
