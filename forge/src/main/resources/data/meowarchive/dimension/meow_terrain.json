@@ -6,6 +6,7 @@
       "type": "minecraft:multi_noise",
       "preset": "minecraft:overworld"
     },
+    "seed": 0,
     "settings": "minecraft:overworld"
   }
 }

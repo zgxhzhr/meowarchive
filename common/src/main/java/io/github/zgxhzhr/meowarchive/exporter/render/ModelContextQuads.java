@@ -62,7 +62,9 @@ public final class ModelContextQuads {
             if (hook.modelData != null) {
                 modelData = hook.modelData.invoke(model, level, pos, state, modelData);
             }
-            Random random = new Random(state.getSeed(pos));
+            // 与按状态构建几何时使用同一随机种子，静态模型才能被判定为几何一致，
+            // 不被误搬到逐格附加几何里（那样既撑大输出，又会失去按层剖切和双面剔除）。
+            Random random = new Random(42L);
             List<BakedQuad> out = new ArrayList<>();
             if (hook.quadsWithType != null) {
                 for (Object type : renderTypes(hook, model, state, random, modelData)) {
