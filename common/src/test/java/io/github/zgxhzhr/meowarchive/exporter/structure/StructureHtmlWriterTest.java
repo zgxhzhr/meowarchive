@@ -29,7 +29,7 @@ class StructureHtmlWriterTest {
         JsonObject data = sample("[[0,0,0,0],[1,1,0,1,1]]");
         String payload = StructureHtmlPacker.pack(data, atlas);
         Path page = dir.resolve("test.html");
-        StructureHtmlWriter.write(page, null, new StructureModelBuilder.Result(data, atlas));
+        assertEquals(payload, StructureHtmlWriter.writePacked(page, null, new StructureModelBuilder.Result(data, atlas)));
         String html = Files.readString(page);
         String marker = "id=\"blob\">";
         int start = html.indexOf(marker);
