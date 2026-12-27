@@ -335,7 +335,7 @@ public final class BlockIconRenderer {
     /** 按方块状态找到对应的方块实体类型并复制一份，再把现场 NBT 灌进去。 */
     private static BlockEntity createBlockEntity(BlockState state, BlockPos pos, CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) {
+        if (mc == null || mc.level == null) {
             return null;
         }
         BlockEntityType<?> type = null;
@@ -348,8 +348,17 @@ public final class BlockIconRenderer {
         if (type == null) {
             return null;
         }
-        BlockEntity created = type.create();
-        if (created == null) {
+        return prepareBlockEntity(type.create(), pos, state, tag);
+    }
+
+    static BlockEntity prepareBlockEntity(BlockEntity created, BlockState state, CompoundTag tag) {
+        return prepareBlockEntity(created, BlockPos.ZERO, state, tag);
+    }
+
+    /** 只初始化新建的预览实例，不能改写世界中的方块实体。 */
+    static BlockEntity prepareBlockEntity(BlockEntity created, BlockPos pos, BlockState state, CompoundTag tag) {
+        Minecraft mc = Minecraft.getInstance();
+        if (created == null || mc == null || mc.level == null) {
             return null;
         }
         created.setLevelAndPosition(mc.level, pos);

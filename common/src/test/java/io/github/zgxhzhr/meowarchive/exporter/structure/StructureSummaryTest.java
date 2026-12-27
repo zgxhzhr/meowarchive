@@ -14,6 +14,31 @@ class StructureSummaryTest {
     @TempDir Path dir;
 
     @Test
+    void packedRecordsRemainSingleLinesAndFailuresStayEmpty() throws IOException {
+        Path path = dir.resolve("models.jsonl");
+        String payload = " \n\t\"\\\u0100 ";
+        try (StructureSummary summary = new StructureSummary(path)) {
+            for (boolean structure : new boolean[]{true, false}) {
+                JsonObject row = new JsonObject();
+                StructureSummary.addPayload(row, structure, payload);
+                summary.append(row);
+            }
+            summary.commit();
+        }
+        java.util.List<String> lines = Files.readAllLines(path, java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(2, lines.size());
+        for (int i = 0; i < lines.size(); i++) {
+            JsonObject row = new com.google.gson.JsonParser().parse(lines.get(i)).getAsJsonObject();
+            assertEquals("meowarchive-v1", row.get("encoding").getAsString());
+            assertEquals(payload, row.get(i == 0 ? "structure" : "data").getAsString());
+        }
+        JsonObject failed = new JsonObject();
+        StructureSummary.addPayload(failed, true, null);
+        assertFalse(failed.has("encoding"));
+        assertEquals(0, failed.getAsJsonObject("structure").size());
+    }
+
+    @Test
     void cancellationKeepsPreviousSummary() throws IOException {
         Path file = Files.write(dir.resolve("result.jsonl"), "old\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         try (StructureSummary summary = new StructureSummary(file)) {
