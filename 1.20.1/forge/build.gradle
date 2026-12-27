@@ -41,12 +41,18 @@ legacyForge {
 
 sourceSets.main.resources.srcDir 'src/generated/resources'
 
+mixin {
+    add sourceSets.main, 'meowarchive.refmap.json'
+    config 'meowarchive.structure.mixins.json'
+}
+
 configurations {
     // 无损 WebP 编解码库：运行时平铺进模组 jar，编译期不依赖
     webpEmbed
 }
 
 dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
     implementation files('../common/libs/xz-1.10.jar')
     compileOnly project(":common")
     webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
