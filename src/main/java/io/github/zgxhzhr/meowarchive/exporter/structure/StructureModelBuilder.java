@@ -389,7 +389,8 @@ public final class StructureModelBuilder {
     }
 
     /** 模型没有四边形时：退回原有离屏渲染图标，贴到南面作为一个平面。 */
-    private static boolean appendOffscreenIcon(List<Quad> out, IBlockState state, Atlas atlas,
+    private static boolean appendOffscreenIcon(List<Quad> out, IBlockState state, NBTTagCompound tag,
+                                               Atlas atlas,
                                                BlockColors blockColors, Minecraft mc, BlockPos tintPos) {
         if (mc.world == null) {
             return false;
@@ -397,7 +398,7 @@ public final class StructureModelBuilder {
         BufferedImage icon;
         try {
             BlockRenderOptions options = new BlockRenderOptions();
-            icon = BlockIconRenderer.render(state, tintPos, null, 64, options);
+            icon = BlockIconRenderer.render(state, tintPos, tag, 64, options);
         } catch (Throwable t) {
             icon = null;
         }
@@ -539,11 +540,20 @@ public final class StructureModelBuilder {
         BlockPos tintPos = mc.player == null ? new BlockPos(0, 0, 0)
                 : new BlockPos(mc.player.posX, mc.player.posY, mc.player.posZ);
         Atlas atlas = new Atlas();
+        // 每种状态挑一份方块实体 NBT 当代表：模型几何按状态共享，做不到逐块贴不同内容
+        Map<Integer, NBTTagCompound> stateTags = new HashMap<>();
+        for (Map.Entry<Integer, NBTTagCompound> entry : data.blockEntities.entrySet()) {
+            int cell = entry.getKey();
+            if (cell >= 0 && cell < data.cells.length) {
+                stateTags.putIfAbsent(data.cells[cell], entry.getValue());
+            }
+        }
 
         List<List<Quad>> stateQuads = new ArrayList<>();
         JsonArray statesJson = new JsonArray();
         for (int si = 0; si < data.states.size(); si++) {
             IBlockState state = data.states.get(si);
+            NBTTagCompound stateTag = stateTags.get(si);
             List<Quad> quads = new ArrayList<>();
             try {
                 IBakedModel model = dispatcher.getModelForState(state);
@@ -557,8 +567,10 @@ public final class StructureModelBuilder {
                         appendQuad(quads, quad, state, blockColors, mc, tintPos, atlas);
                     }
                     if (quads.isEmpty()) {
-                        if (!appendFluidCube(quads, state, atlas, blockColors, mc, tintPos)
-                                && !appendOffscreenIcon(quads, state, atlas, blockColors, mc, tintPos)) {
+                        if (BlockIconRenderer.isExplicitlyEmpty(state, stateTag)) {
+                            // 方块明确不为该状态创建实体：保留普通烘焙几何（这里为空），不补投影或粒子。
+                        } else if (!appendFluidCube(quads, state, atlas, blockColors, mc, tintPos)
+                                && !appendOffscreenIcon(quads, state, stateTag, atlas, blockColors, mc, tintPos)) {
                             appendFallbackCube(quads, particleIcon(model, state), atlas);
                         }
                     }
