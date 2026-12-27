@@ -98,6 +98,10 @@ public final class ExportService {
                 if (req.kinds.contains(Target.Kind.ITEM) && !req.datapackNamespaces.isEmpty()) {
                     DatapackItemExport.appendTargets(batch, req.datapackNamespaces, DatapackItemExport.snapshot());
                 }
+                if (req.kinds.contains(Target.Kind.ITEM)
+                        && (req.mode == ExportMode.FULL || req.mode == ExportMode.JSON_ONLY)) {
+                    ItemTagIndex.populate(batch, mc.level.getTagManager().getItems());
+                }
             } catch (Throwable t) {
                 ExporterLog.LOG.error("扫描注册表失败", t);
                 return "扫描失败：" + t.getMessage();

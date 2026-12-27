@@ -3,6 +3,9 @@ package io.github.zgxhzhr.meowarchive.exporter.core;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.Tag;
+import net.minecraft.tags.TagCollection;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
@@ -17,6 +20,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -84,6 +89,45 @@ class ItemExportTest {
                 Collections.singletonMap("minecraft", Collections.singletonList(new ItemStack(Items.STONE, 4))));
         DatapackItemExport.appendTargets(targets, Collections.singleton("minecraft"), snapshot);
         return targets;
+    }
+
+    @Test
+    void itemTagsFollowRealStacksAfterMergeAndReload(@org.junit.jupiter.api.io.TempDir Path root)
+            throws java.io.IOException {
+        List<Target> targets = mergedBatch();
+        ItemStack variant = new ItemStack(Items.STONE);
+        variant.getOrCreateTag().putInt("CustomModelData", 8);
+        DatapackItemExport.appendTargets(targets, Collections.singleton("demo"),
+                new DatapackItemExport.Snapshot(Collections.singletonList("demo"), Collections.emptyMap(),
+                        Collections.singletonMap("demo", Collections.singletonList(variant))));
+        assertEquals(Target.ItemSource.DATAPACK, targets.get(1).itemSource);
+        targets.add(item("lamp", lamp(1)));
+        Map<ResourceLocation, Tag<Item>> tags = new HashMap<>();
+        tags.put(new ResourceLocation("demo:stones"), Tag.fromSet(Collections.singleton(Items.STONE)));
+        tags.put(new ResourceLocation("demo:stone"), new Tag<Item>() {
+            public List<Item> getValues() { throw new UnsupportedOperationException(); }
+            public boolean contains(Item item) {
+                if (item == Items.LANTERN) throw new IllegalStateException();
+                return item == Items.STONE;
+            }
+        });
+        ItemTagIndex.populate(targets, TagCollection.of(tags));
+        assertEquals("[]", targets.get(2).tags);
+        ArchiveWriter.write(root, targets, false, "neutral");
+        PreviewWriter.write(root, targets);
+        String expected = "[demo:stone,demo:stones]";
+        for (String ns : Arrays.asList("minecraft", "demo")) {
+            Path dir = root.resolve(ns);
+            String row = Files.readAllLines(dir.resolve(ns + "_items.json")).stream()
+                    .filter(line -> line.contains("minecraft:stone")).findFirst().get();
+            assertEquals(expected, new com.google.gson.JsonParser().parse(row)
+                    .getAsJsonObject().get("OredictList").getAsString());
+            assertTrue(new String(Files.readAllBytes(dir.resolve("preview.html")), StandardCharsets.UTF_8)
+                    .contains(expected));
+        }
+        ItemTagIndex.populate(targets, TagCollection.empty());
+        assertEquals("[]", targets.get(0).tags);
+        assertEquals("[]", targets.get(1).tags);
     }
 
     private static ItemStack lamp(int model) {

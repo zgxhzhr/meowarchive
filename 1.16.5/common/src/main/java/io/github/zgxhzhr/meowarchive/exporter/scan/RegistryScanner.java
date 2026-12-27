@@ -13,7 +13,6 @@ import net.minecraft.core.Registry;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TranslatableComponent;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.ItemTags;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -73,7 +72,6 @@ public final class RegistryScanner {
                         t.nameEn = locKey;
                     }
                     t.creativeTab = creativeTab(item, mc);
-                    t.tags = itemTags(item);
                     out.add(t);
                 }
             }
@@ -258,21 +256,6 @@ public final class RegistryScanner {
             }
         }
         return null;
-    }
-
-    /** 1.16.5 没有 ItemStack#getTags，从标签表反查该物品所属标签。 */
-    private static String itemTags(Item item) {
-        try {
-            java.util.Collection<?> tags = ItemTags.getAllTags().getMatchingTags(item);
-            List<String> ids = new ArrayList<>();
-            for (Object tag : tags) {
-                ids.add(String.valueOf(tag));
-            }
-            java.util.Collections.sort(ids);
-            return "[" + String.join(",", ids) + "]";
-        } catch (Throwable e) {
-            return "[]";
-        }
     }
 
     private static void fillNames(Target t, LanguagePair lang, String descId,
