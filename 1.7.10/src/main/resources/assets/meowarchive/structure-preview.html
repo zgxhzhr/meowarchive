@@ -237,11 +237,49 @@ function makeMesh(q, offsets) {
   return mesh;
 }
 
+// 同一平面两侧的明暗和 UV 可能不同。将成对的反向面与真正的单面几何分开绘制：
+// 成对部分开启背面剔除，单面部分保持双面，避免整株植物背面消失。
+// 仅按方块状态分组一次，整座建筑的附加几何和实例坐标都不参与匹配。
+function faceGroups(q) {
+  if (q.length < 46) return [[q, false]];
+  const pending = new Map(), paired = new Uint8Array(q.length / 23);
+  let matched = 0;
+  for (let i = 0; i < q.length; i += 23) {
+    const points = [];
+    for (let j = i; j < i + 20; j += 5) points.push(q[j] + ',' + q[j + 1] + ',' + q[j + 2]);
+    const first = points.indexOf(points.slice().sort()[0]);
+    const [a, b, c, d] = points.slice(first).concat(points.slice(0, first));
+    if (a === b || a === c || a === d || b === c || b === d || c === d) continue;
+    const reverse = pending.get([a, d, c, b].join('|'));
+    if (reverse && reverse.length) {
+      paired[reverse.pop()] = paired[i / 23] = 1;
+      matched += 46;
+    } else {
+      const key = [a, b, c, d].join('|');
+      if (!pending.has(key)) pending.set(key, []);
+      pending.get(key).push(i / 23);
+    }
+  }
+  if (!matched || matched === q.length) return [[q, matched > 0]];
+  const fronts = new Float32Array(matched), singles = new Float32Array(q.length - matched);
+  let f = 0, s = 0;
+  for (let i = 0; i < q.length; i += 23) {
+    if (paired[i / 23]) { fronts.set(q.slice(i, i + 23), f); f += 23; }
+    else { singles.set(q.slice(i, i + 23), s); s += 23; }
+  }
+  return [[fronts, true], [singles, false]];
+}
+
 const meshes = [];
 for (let i = 0; i < DATA.states.length; i++) {
-  const mesh = makeMesh(DATA.states[i].q, instances[i]);
-  mesh.translucent = !!DATA.states[i].translucent;
-  meshes.push(mesh);
+  const st = DATA.states[i];
+  if (!st.q || !st.q.length) continue;
+  for (const group of faceGroups(st.q)) {
+    const mesh = makeMesh(group[0], instances[i]);
+    mesh.translucent = !!st.translucent;
+    mesh.cull = group[1];
+    meshes.push(mesh);
+  }
 }
 // 方块实体单独录到的几何：坐标已是结构绝对坐标，一份实例固定在原点
 const extraMeshes = [];
@@ -520,9 +558,13 @@ function drawPass(translucent) {
   for (let i = 0; i < meshes.length; i++) {
     const m = meshes[i];
     if (!m.offsets || m.count === 0 || m.translucent !== translucent) continue;
+    // 只有正反成对的面组开启背面剔除；单面几何沿用双面显示
+    if (m.cull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(m.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0, m.offsets);
   }
+  // 方块实体单独录到的几何保持双面显示
+  gl.disable(gl.CULL_FACE);
   for (const m of extraMeshes) {
     if (m.count === 0 || m.translucent !== translucent) continue;
     gl.bindVertexArray(m.vao);

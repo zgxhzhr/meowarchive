@@ -15,6 +15,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityList;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.passive.EntityTameable;
+import net.minecraft.enchantment.Enchantment;
 import net.minecraft.init.Items;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemBlock;
@@ -40,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -53,6 +55,8 @@ public final class RegistryScanner {
     /** 只改状态/展示、不影响物品身份或外观的 NBT，生成变体时忽略并从变体栈里剔除。 */
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
+    /** 创造栏搜索页展示的带 NBT 物品栈，仅作为待比对的补充候选。 */
+    private static Map<Item, List<ItemStack>> searchVariants;
     private static java.lang.ref.WeakReference<net.minecraft.world.World> creativeWorld;
     private static Map<Item, String> oreDict;
     /** 创造栏名的解析依赖扫描时构建的语言表，避免依赖客户端 I18n（部分环境读不到模组语言）。 */
@@ -188,6 +192,7 @@ public final class RegistryScanner {
                                 : new ResourceLocation(id.getResourceDomain(),
                                         id.getResourcePath() + "_" + label);
                         Target t = Target.item(variantId, variantStack);
+                        t.searchVariant = variant.searchOnly();
                         // 保留注册表原始大小写键，避免 ResourceLocation 把 domain 转小写后
                         // 写出的 registerName 与游戏注册表（大小写敏感）不一致
                         t.idKey = label.isEmpty() ? key : key + "_" + label;
@@ -935,6 +940,7 @@ public final class RegistryScanner {
         creativeWorld = new java.lang.ref.WeakReference<>(world);
         creativeTabs = new HashMap<>();
         creativeVariants = new HashMap<>();
+        searchVariants = new HashMap<>();
         for (CreativeTabs tab : CreativeTabs.creativeTabArray) {
             if (tab == null) {
                 continue;
@@ -981,6 +987,63 @@ public final class RegistryScanner {
                 variants.add(stack.copy());
             }
         }
+        collectSearchVariants();
+    }
+
+    /**
+     * 收集搜索页展示的带 NBT 物品栈。1.8.9 的搜索页由 {@code GuiContainerCreative} 自行组装，
+     * 不会通过 {@code tabAllSearch.displayAllReleventItems} 返回全部物品，因此这里复刻它的做法：
+     * 遍历物品注册表对所有有创造栏的物品调用 {@code getSubItems(item, null, list)}，
+     * 再补上全部附魔书（updateFilteredItems）。只保留带 NBT 的栈作为补充候选，失败只告警。
+     */
+    @SuppressWarnings("unchecked")
+    private static void collectSearchVariants() {
+        List<ItemStack> items = new ArrayList<>();
+        try {
+            Iterator iterator = Item.itemRegistry.iterator();
+            while (iterator.hasNext()) {
+                Object value = iterator.next();
+                if (!(value instanceof Item)) {
+                    continue;
+                }
+                Item item = (Item) value;
+                if (item.getCreativeTab() == null) {
+                    continue;
+                }
+                try {
+                    item.getSubItems(item, (CreativeTabs) null, items);
+                } catch (Throwable e) {
+                    ExporterLog.LOG.warn("读取搜索页物品失败 {}: {}", item, e.toString());
+                }
+            }
+        } catch (Throwable e) {
+            ExporterLog.LOG.warn("读取搜索页物品失败: {}", e.toString());
+        }
+        try {
+            for (Enchantment enchantment : Enchantment.enchantmentsBookList) {
+                if (enchantment != null && enchantment.type != null) {
+                    Items.enchanted_book.getAll(enchantment, items);
+                }
+            }
+        } catch (Throwable e) {
+            ExporterLog.LOG.warn("读取搜索页附魔书失败: {}", e.toString());
+        }
+        for (ItemStack stack : items) {
+            if (stack == null || stack.getItem() == null) {
+                continue;
+            }
+            NBTTagCompound tag = stack.getTagCompound();
+            if (tag == null || tag.hasNoTags()) {
+                continue;
+            }
+            Item item = stack.getItem();
+            List<ItemStack> variants = searchVariants.get(item);
+            if (variants == null) {
+                variants = new ArrayList<>();
+                searchVariants.put(item, variants);
+            }
+            variants.add(stack.copy());
+        }
     }
 
     /** 1.7.10 用矿物词典代替标签，把条目所属的全部矿物词典名拼成列表。 */
@@ -1023,35 +1086,44 @@ public final class RegistryScanner {
         return sb.append(']').toString();
     }
 
-    /** 物品本体 + 该物品在创造物品栏里实际出现的元数据/NBT 变体。 */
+    /** 物品本体 + 该物品在创造物品栏里实际出现的元数据/NBT 变体 + 搜索页补充候选。 */
     private static List<Variant> itemVariants(Item item) {
         List<Variant> out = new ArrayList<>();
-        out.add(new Variant(new ItemStack(item), ""));
-        List<ItemStack> candidates = creativeVariants == null ? null : creativeVariants.get(item);
-        if (candidates == null || candidates.isEmpty()) {
+        out.add(new Variant(new ItemStack(item), "", false));
+        List<ItemStack> creative = creativeVariants == null ? null : creativeVariants.get(item);
+        List<ItemStack> search = searchVariants == null ? null : searchVariants.get(item);
+        if ((creative == null || creative.isEmpty()) && (search == null || search.isEmpty())) {
             return out;
         }
         Map<Integer, Set<NBTTagCompound>> seen = new HashMap<>();
         Set<String> labels = new HashSet<>();
-        int ordinal = 0;
-        for (ItemStack creative : candidates) {
-            if (creative == null || creative.getItem() == null) {
+        boolean full = false;
+        // 先基础栈与分类页条目，最后才处理搜索页候选；搜索项不能覆盖真实分类。
+        for (int pass = 0; pass < 2 && !full; pass++) {
+            boolean searchOnly = pass == 1;
+            List<ItemStack> candidates = searchOnly ? search : creative;
+            if (candidates == null) {
                 continue;
             }
-            // 可损坏物品的损伤值是耐久，不是变体身份；其余物品的损伤值就是老版本的元数据。
-            int meta = creative.getMaxDamage() > 0 ? 0 : creative.getItemDamage();
-            NBTTagCompound tag = creative.getTagCompound();
-            if (tag != null && tag.hasNoTags()) tag = null;
-            if (meta == 0 && tag == null) continue;
-            // 保留展示名、附魔、模组自定义字段，按 NBT 内容判等，忽略堆叠数量。
-            if (!seen.computeIfAbsent(meta, ignored -> new HashSet<>()).add(tag)) continue;
-            ItemStack stack = new ItemStack(item, 1, meta);
-            if (tag != null) stack.setTagCompound((NBTTagCompound) tag.copy());
-            ordinal++;
-            String label = uniqueLabel(labelOf(tag, meta, ordinal), labels);
-            out.add(new Variant(stack, label));
-            if (out.size() >= MAX_VARIANTS) {
-                break;
+            for (ItemStack creativeStack : candidates) {
+                if (creativeStack == null || creativeStack.getItem() == null) {
+                    continue;
+                }
+                if (out.size() >= MAX_VARIANTS) {
+                    full = true;
+                    break;
+                }
+                // 可损坏物品的损伤值是耐久，不是变体身份；其余物品的损伤值就是老版本的元数据。
+                int meta = creativeStack.getMaxDamage() > 0 ? 0 : creativeStack.getItemDamage();
+                NBTTagCompound tag = creativeStack.getTagCompound();
+                if (tag != null && tag.hasNoTags()) tag = null;
+                if (meta == 0 && tag == null) continue;
+                // 保留展示名、附魔、模组自定义字段，按 NBT 内容判等，忽略堆叠数量。
+                if (!seen.computeIfAbsent(meta, ignored -> new HashSet<>()).add(tag)) continue;
+                ItemStack stack = new ItemStack(item, 1, meta);
+                if (tag != null) stack.setTagCompound((NBTTagCompound) tag.copy());
+                String label = uniqueLabel(labelOf(tag, meta, out.size()), labels);
+                out.add(new Variant(stack, label, searchOnly));
             }
         }
         return out;
@@ -1121,10 +1193,12 @@ public final class RegistryScanner {
     private static final class Variant {
         private final ItemStack stack;
         private final String label;
+        private final boolean searchOnly;
 
-        private Variant(ItemStack stack, String label) {
+        private Variant(ItemStack stack, String label, boolean searchOnly) {
             this.stack = stack;
             this.label = label;
+            this.searchOnly = searchOnly;
         }
 
         private ItemStack stack() {
@@ -1133,6 +1207,10 @@ public final class RegistryScanner {
 
         private String label() {
             return label;
+        }
+
+        private boolean searchOnly() {
+            return searchOnly;
         }
     }
 

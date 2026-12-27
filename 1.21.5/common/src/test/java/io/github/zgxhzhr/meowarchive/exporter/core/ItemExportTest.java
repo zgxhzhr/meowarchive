@@ -370,4 +370,135 @@ class ItemExportTest {
             assertEquals(mode == ExportMode.FULL || mode == ExportMode.JSON_ONLY, request.needsIcon(128));
         }
     }
+
+    @Test
+    void onlyNewSearchVariantsNeedDistinctIcons() {
+        var base = item("lamp", new ItemStack(Items.LANTERN));
+        var same = item("lamp_1", lamp(1));
+        var different = item("lamp_2", lamp(2));
+        var repeat = item("lamp_3", lamp(3));
+        var merged = item("lamp_4", lamp(4));
+        var classified = item("lamp_5", lamp(5));
+        var missing = item("lamp_6", lamp(6));
+        same.searchVariant = different.searchVariant = repeat.searchVariant = merged.searchVariant = missing.searchVariant = true;
+        merged.itemSource = Target.ItemSource.BOTH;
+        var batch = List.of(base, classified, same, different, repeat, merged, missing);
+        for (Target target : batch) {
+            target.icons.put(32, new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB));
+            if (target == missing) continue;
+            BufferedImage icon = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+            icon.setRGB(64, 64, target == different || target == repeat ? 0xffff0000 : 0xff0000ff);
+            target.icons.put(128, icon);
+        }
+        var filter = new ItemVariantFilter(batch, new ExportRequest(ExportMode.FULL));
+        batch.forEach(filter::accept);
+        assertEquals(List.of(base, classified, different, merged), filter.retained(batch));
+        assertEquals("minecraft:lantern", PreviewWriter.giveName(base.stack));
+        assertTrue(base.stack.getComponentsPatch().isEmpty());
+        String name = PreviewWriter.giveName(different.stack);
+        assertTrue(name.startsWith("minecraft:lantern["), name);
+        assertTrue(name.contains("minecraft:custom_model_data="), name);
+        assertTrue(name.contains("minecraft:custom_data="), name);
+    }
+
+    @Test
+    void emptyComponentValuesAreNotRemovalFlags() {
+        // 1.21.5 起 HIDE_TOOLTIP 被 TooltipDisplay 取代；Unit 组件（如 unbreakable）编码成空 compound，
+        // 不能被当作移除标记。移除的键名带 ! 前缀。
+        var stack = new ItemStack(Items.IRON_SWORD);
+        stack.set(DataComponents.UNBREAKABLE, net.minecraft.util.Unit.INSTANCE);
+        stack.set(DataComponents.TOOLTIP_DISPLAY,
+                new net.minecraft.world.item.component.TooltipDisplay(true, new java.util.LinkedHashSet<>()));
+        stack.remove(DataComponents.ATTRIBUTE_MODIFIERS);
+        String name = PreviewWriter.giveName(stack);
+        assertTrue(name.contains("minecraft:unbreakable={}"), name);
+        assertTrue(name.contains("minecraft:tooltip_display={hide_tooltip:1b}"), name);
+        assertTrue(name.contains("!minecraft:attribute_modifiers"), name);
+        assertFalse(name.contains("!minecraft:unbreakable"), name);
+        assertFalse(name.contains("!minecraft:tooltip_display"), name);
+        assertFalse(name.contains("minecraft:damage="), name);
+    }
+
+    @Test
+    void searchIconsRespectRequestedSizesAndExplicitSelection() {
+        var base = animated();
+        var extra = item("lamp_alt", lamp(12));
+        extra.searchVariant = true;
+        extra.animatedGifs.put(32, base.animatedGifs.get(32).clone());
+        extra.animatedGifs.put(128, new byte[] {'G', 'I', 'F', '8', '9', 'a', 1});
+        var batch = List.of(base, extra);
+        var request = new ExportRequest(ExportMode.ICONS_ONLY);
+        request.sizes.add(32);
+        var small = new ItemVariantFilter(batch, request);
+        batch.forEach(small::accept);
+        assertEquals(List.of(base), small.retained(batch));
+
+        request.sizes.add(128);
+        var both = new ItemVariantFilter(batch, request);
+        batch.forEach(both::accept);
+        assertEquals(batch, both.retained(batch));
+
+        // 仅 JSON 导出仍需比较内嵌的 32 和 128 两个尺寸。
+        var jsonOnly = new ItemVariantFilter(batch, new ExportRequest(ExportMode.JSON_ONLY));
+        batch.forEach(jsonOnly::accept);
+        assertEquals(batch, jsonOnly.retained(batch));
+
+        var single = new ExportRequest(ExportMode.SINGLE_ICON);
+        single.sizes.add(32);
+        var selected = new ItemVariantFilter(List.of(extra), single);
+        assertFalse(selected.candidate(extra));
+        assertFalse(selected.compares(extra));
+        assertTrue(selected.accept(extra));
+    }
+
+    @Test
+    void batchWritesOnlyDistinctComponentVariants(@TempDir Path output) throws IOException {
+        var base = item("lamp", new ItemStack(Items.LANTERN));
+        var note = item("lamp_note", new ItemStack(Items.LANTERN));
+        CompoundTag noteTag = new CompoundTag();
+        noteTag.putString("family", "note");
+        note.stack.set(DataComponents.CUSTOM_DATA, CustomData.of(noteTag));
+        var changed = item("lamp_alt", lamp(7));
+        note.searchVariant = changed.searchVariant = true;
+        var batch = List.of(base, note, changed);
+        for (var target : batch) {
+            for (int size : List.of(32, 128)) {
+                var icon = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+                icon.setRGB(0, 0, target == changed ? 0xff00ff00 : 0xff0000ff);
+                target.icons.put(size, icon);
+            }
+        }
+        var service = new ExportService();
+        var request = new ExportRequest(ExportMode.FULL);
+        request.sizes.add(32);
+        assertNull(service.startBatch(request, batch, config(output)));
+        for (var ignored : batch) service.onHudRender(null);
+        assertEquals("", service.error());
+        assertEquals(2, service.total());
+        assertEquals(2, service.done());
+        assertEquals(0, service.failed());
+        assertFalse(Files.exists(output.resolve("demo/icons/lamp_note_32.png")));
+        assertTrue(Files.exists(output.resolve("demo/icons/lamp_alt_32.png")));
+        assertFalse(Files.exists(output.resolve("demo/icons/lamp_alt_128.png")));
+        var rows = Files.readAllLines(output.resolve("demo/demo_items.json"));
+        assertEquals(2, rows.size());
+        var names = new java.util.HashSet<String>();
+        rows.forEach(row -> names.add(JsonParser.parseString(row).getAsJsonObject().get("registerName").getAsString()));
+        assertEquals(Set.of("minecraft:lantern", PreviewWriter.giveName(changed.stack)), names);
+
+        // 内嵌图标路径同样按保留后的清单写 JSON，且不写出被拒候选的条目。
+        var embeddedConfig = config(output);
+        embeddedConfig.embedIcons = true;
+        assertNull(service.startBatch(request, batch, embeddedConfig));
+        for (var ignored : batch) service.onHudRender(null);
+        assertEquals("", service.error());
+        assertEquals(2, service.total());
+        var embeddedNames = new java.util.HashSet<String>();
+        for (var row : Files.readAllLines(output.resolve("demo/demo_items.json"))) {
+            var item = JsonParser.parseString(row).getAsJsonObject();
+            embeddedNames.add(item.get("registerName").getAsString());
+            assertFalse(item.get("largeIcon").getAsString().isEmpty());
+        }
+        assertEquals(Set.of("minecraft:lantern", PreviewWriter.giveName(changed.stack)), embeddedNames);
+    }
 }

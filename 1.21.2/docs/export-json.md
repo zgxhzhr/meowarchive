@@ -20,6 +20,12 @@
 | `smallIcon` | string | base64 PNG 32×32; empty in JSON-only mode |
 | `largeIcon` | string | base64 PNG 128×128; empty in JSON-only mode |
 
+## 物品的组件变体
+
+同一物品的不同变体各占一行。`registerName` 保留真实物品 ID，变体在其后附加可用于 `/give` 的组件参数。文件名里的变体后缀只用于区分图标。基础物品没有组件改动时只写物品 ID。
+
+扫描先保留基础物品、创造栏分类和数据包提供的条目。搜索栏补充的物品栈先按物品和组件去重，再与该物品已导出的图标比较。仅当能编码组件、图标完整且与已有图标不同时，才新增该搜索变体。完整导出比较 32 和 128 两个尺寸，动图比较完整编码。已有分类和数据包条目即使同图也可能用途不同，仍按原规则保留。每个物品最多收集 256 个创造栏候选，包含基础物品。不会穷举任意 NBT。
+
 ## Entities — `<namespace>/<namespace>_entities.json`
 
 | Field | Type | Notes |

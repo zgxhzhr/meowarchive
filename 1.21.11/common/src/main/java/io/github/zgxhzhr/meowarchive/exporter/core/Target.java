@@ -37,6 +37,8 @@ public final class Target {
     public final Map<Integer, byte[]> stillAnimatedGifs = new LinkedHashMap<>();
     /** 只有纯数据包条目使用本轮临时编号，合并条目仍沿用注册表 ID。 */
     public ItemSource itemSource = ItemSource.REGISTRY;
+    /** 仅由创造栏搜索页发现的候选。经过图标比对才能作为新增变体写出。 */
+    public boolean searchVariant;
     public String nameZh = "";
     public String nameEn = "";
     public String creativeTab = "未知";

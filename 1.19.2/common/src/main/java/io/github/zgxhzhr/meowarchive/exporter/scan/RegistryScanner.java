@@ -47,6 +47,7 @@ public final class RegistryScanner {
     private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> creativeLevel;
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
+    private static Map<Item, List<ItemStack>> searchVariants;
 
     private RegistryScanner() {
     }
@@ -74,6 +75,7 @@ public final class RegistryScanner {
                             : new ResourceLocation(id.getNamespace(),
                                     id.getPath() + "_" + variant.label());
                     Target t = Target.item(variantId, variantStack);
+                    t.searchVariant = variant.searchOnly();
                     fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
                     if (t.nameZh.isBlank() && t.nameEn.isBlank()) {
                         // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
@@ -490,9 +492,26 @@ public final class RegistryScanner {
         creativeLevel = new java.lang.ref.WeakReference<>(mc.level);
         creativeTabs = new HashMap<>();
         creativeVariants = new HashMap<>();
+        searchVariants = new HashMap<>();
         for (CreativeModeTab tab : CreativeModeTab.TABS) {
-            // 搜索页包含所有物品，会把真实分类覆盖掉
-            if (tab == null || tab == CreativeModeTab.TAB_SEARCH) {
+            if (tab == null) {
+                continue;
+            }
+            // 1.17.1~1.19.2 没有搜索页展示集合接口，只收集搜索标签页里带 NBT 的栈作为补充候选。
+            // 搜索页包含所有物品，不能覆盖真实分类，收集后直接跳过分类统计。
+            if (tab == CreativeModeTab.TAB_SEARCH) {
+                net.minecraft.core.NonNullList<ItemStack> searchItems = net.minecraft.core.NonNullList.create();
+                try {
+                    tab.fillItemList(searchItems);
+                } catch (Throwable e) {
+                    ExporterLog.LOG.warn("读取搜索标签页失败: {}", e.toString());
+                    continue;
+                }
+                for (ItemStack stack : searchItems) {
+                    if (stack != null && !stack.isEmpty() && stack.hasTag()) {
+                        searchVariants.computeIfAbsent(stack.getItem(), k -> new ArrayList<>()).add(stack.copy());
+                    }
+                }
                 continue;
             }
             String name;
@@ -523,23 +542,29 @@ public final class RegistryScanner {
     private static List<Variant> itemVariants(Item item, Minecraft mc) {
         ensureCreativeCache(mc);
         List<Variant> out = new ArrayList<>();
-        out.add(new Variant(new ItemStack(item), ""));
-        List<ItemStack> candidates = creativeVariants.get(item);
-        if (candidates == null || candidates.isEmpty()) {
+        out.add(new Variant(new ItemStack(item), "", false));
+        if (!creativeVariants.containsKey(item) && !searchVariants.containsKey(item)) {
             return out;
         }
         Set<ItemIdentity> seen = new HashSet<>();
         seen.add(new ItemIdentity(out.get(0).stack()));
         Set<String> labels = new HashSet<>();
-        for (ItemStack creative : candidates) {
-            if (creative == null || creative.isEmpty() || !seen.add(new ItemIdentity(creative))) {
+        // 先分类页（含基础栈之后的真实分类），最后才是搜索页补充项。
+        for (boolean searchOnly : new boolean[]{false, true}) {
+            List<ItemStack> candidates = (searchOnly ? searchVariants : creativeVariants).get(item);
+            if (candidates == null) {
                 continue;
             }
-            // 标签只用于文件名，完整 NBT 参与判等。
-            String label = uniqueLabel(labelOf(creative.hasTag() ? creative.getTag() : new CompoundTag(), out.size()), labels);
-            out.add(new Variant(singleCopy(creative), label));
-            if (out.size() >= MAX_VARIANTS) {
-                break;
+            for (ItemStack stack : candidates) {
+                if (out.size() >= MAX_VARIANTS) {
+                    return out;
+                }
+                if (stack == null || stack.isEmpty() || !seen.add(new ItemIdentity(stack))) {
+                    continue;
+                }
+                // 标签只用于文件名，完整 NBT 参与判等。
+                String label = uniqueLabel(labelOf(stack.hasTag() ? stack.getTag() : new CompoundTag(), out.size()), labels);
+                out.add(new Variant(singleCopy(stack), label, searchOnly));
             }
         }
         return out;
@@ -601,23 +626,7 @@ public final class RegistryScanner {
         return sb.toString().replaceAll("^_+|_+$", "");
     }
 
-    private static final class Variant {
-        private final ItemStack stack;
-        private final String label;
-
-        private Variant(ItemStack stack, String label) {
-            this.stack = stack;
-            this.label = label;
-        }
-
-        private ItemStack stack() {
-            return stack;
-        }
-
-        private String label() {
-            return label;
-        }
-    }
+    private record Variant(ItemStack stack, String label, boolean searchOnly) {}
 
     private static final class LanguagePair {
         Language zh;

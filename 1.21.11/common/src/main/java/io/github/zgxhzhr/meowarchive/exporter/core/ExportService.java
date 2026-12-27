@@ -67,6 +67,7 @@ public final class ExportService {
     private List<Target> targets = List.of();
     private int batchSize;
     private IconNames iconNames;
+    private ItemVariantFilter variantFilter;
     private int index;
     private final Map<String, String> failures = new LinkedHashMap<>();
     private final Map<String, String> noVisualTargets = new LinkedHashMap<>();
@@ -140,6 +141,7 @@ public final class ExportService {
         targets = batch;
         batchSize = batch.size();
         iconNames = new IconNames(batch);
+        variantFilter = new ItemVariantFilter(batch, req);
         request = req;
         embedIcons = req.mode == ExportMode.JSON_ONLY || config.embedIcons;
         webpAnimated = config.webpAnimated();
@@ -292,7 +294,7 @@ public final class ExportService {
                 }
                 if (image != null && !ImageUtil.blank(image)) {
                     writePng(target, size, image);
-                    if (target.kind == Target.Kind.ITEM) {
+                    if (target.kind == Target.Kind.ITEM && !variantFilter.candidate(target)) {
                         cleanupIconFiles(target, size, false, "png");
                     }
                 } else {
@@ -395,10 +397,36 @@ public final class ExportService {
     }
 
     private void finalizeTarget(Target target) {
+        boolean accepted = true;
         try {
-            finalizeTargetDetails(target);
-        } catch (Throwable t) {
-            recordTargetError(target, "finalize", t);
+            // 受理必须在 finalizeTargetDetails 之前：被拒候选不算渲染为空，也不写失败记录。
+            accepted = variantFilter.accept(target);
+            if (!accepted) {
+                target.forgetStoredIcons();
+            } else if (variantFilter.candidate(target)) {
+                // 比较完所有请求尺寸再写文件，避免同图候选留下多余的 PNG 或动图。
+                for (int size : ALL_ICON_SIZES) {
+                    if (!request.writesIcon(size)) continue;
+                    byte[] icon = target.iconBytes(size);
+                    if (icon == null) continue;
+                    boolean animated = target.hasAnimation(size);
+                    String ext = animated ? ImageUtil.animatedFormatName(icon) : "png";
+                    ExportFiles.writeBytes(iconFile(target, size, ext), icon);
+                    cleanupIconFiles(target, size, animated, ext);
+                }
+            }
+        } catch (java.io.UncheckedIOException ex) {
+            fail("读取变体图标失败：" + ex.getMessage());
+            return;
+        } catch (IOException ex) {
+            recordTargetError(target, "write_variant", ex);
+        }
+        if (accepted) {
+            try {
+                finalizeTargetDetails(target);
+            } catch (Throwable t) {
+                recordTargetError(target, "finalize", t);
+            }
         }
         index++;
         if (request.mode == ExportMode.ICONS_ONLY) {
@@ -490,9 +518,10 @@ public final class ExportService {
     private int resumeExisting(List<Target> targets) {
         int reused = 0;
         for (Target target : targets) {
-            if (target.kind == Target.Kind.FLUID || target.itemSource == Target.ItemSource.DATAPACK
+            if (target.kind == Target.Kind.FLUID || variantFilter.compares(target)
+                    || target.itemSource == Target.ItemSource.DATAPACK
                     || iconNames.ambiguous(target)) {
-                // 流体、临时编号和旧版同名文件无法确定原图归属。
+                // 流体、需要比较图标的物品、临时编号和旧版同名文件无法确定原图归属。
                 continue;
             }
             boolean any = false;
@@ -569,7 +598,7 @@ public final class ExportService {
     private boolean writePng(Target target, int size, BufferedImage image) {
         byte[] bytes = ImageUtil.png(image);
         target.rememberPng(size, image, retainGenerated(bytes));
-        if (!request.writesIcon(size)) {
+        if (variantFilter.candidate(target) || !request.writesIcon(size)) {
             return true;
         }
         try {
@@ -597,13 +626,16 @@ public final class ExportService {
                             var icon = probe.animation();
                             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis,
                                     webpAnimated);
-                            if (!writeAnimated(target, size, animated)) {
+                            if (variantFilter.candidate(target) || writeAnimated(target, size, animated)) {
+                                target.rememberAnimation(size, retainGenerated(animated));
+                                if (!variantFilter.candidate(target)) {
+                                    cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
+                                }
+                            } else {
                                 // 动图写盘失败：同样回退静态渲染，避免该尺寸什么都没落地
                                 onMissing.run();
                                 return;
                             }
-                            target.rememberAnimation(size, retainGenerated(animated));
-                            cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
                             log.add("动图 " + target.id + " @" + size + "：" + icon.frames.size() + " 帧");
                             // 动图已产出：该尺寸不再生成静态 PNG
                             capturing = false;
@@ -612,7 +644,7 @@ public final class ExportService {
                         if (probe.still() != null && !ImageUtil.blank(probe.still())) {
                             // 探测帧直接作为静态图，避免再渲染、读回一次
                             writePng(target, size, probe.still());
-                            if (target.kind == Target.Kind.ITEM) {
+                            if (target.kind == Target.Kind.ITEM && !variantFilter.candidate(target)) {
                                 cleanupIconFiles(target, size, false, "png");
                             }
                             capturing = false;
@@ -737,6 +769,8 @@ public final class ExportService {
 
     private void finish(String message) {
         try {
+            targets = variantFilter.retained(targets);
+            index = batchSize = targets.size();
             if (request.mode == ExportMode.FULL || request.mode == ExportMode.JSON_ONLY) {
                 ArchiveWriter.write(output, targets, embedIcons, effectNeutral);
                 PreviewWriter.write(output, targets, effectNeutral);
@@ -786,6 +820,7 @@ public final class ExportService {
             }
             targets = List.of();
             iconNames = null;
+            variantFilter = null;
             animReport.clear();
         }
     }

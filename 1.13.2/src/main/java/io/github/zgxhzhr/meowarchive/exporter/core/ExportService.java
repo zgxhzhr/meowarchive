@@ -55,6 +55,7 @@ public final class ExportService {
     private int index;
     private int total;
     private IconNames iconNames;
+    private ItemVariantFilter variantFilter;
     private boolean webpAnimated;
     private String effectNeutral;
     private final Map<String, String> failures = new LinkedHashMap<>();
@@ -114,6 +115,7 @@ public final class ExportService {
         webpAnimated = ExporterConfig.get().webpAnimated();
         effectNeutral = ExporterConfig.get().effectNeutral;
         request = req;
+        variantFilter = new ItemVariantFilter(targets, req);
         running = true;
         index = 0;
         cancelRequested = false;
@@ -185,6 +187,7 @@ public final class ExportService {
         req.sizes.add(32);
         req.sizes.add(128);
         request = req;
+        variantFilter = new ItemVariantFilter(targets, req);
         running = true;
         index = 0;
         cancelRequested = false;
@@ -237,6 +240,26 @@ public final class ExportService {
         }
         if (pending) {
             return;
+        }
+        try {
+            if (!variantFilter.accept(target)) {
+                target.forgetStoredIcons();
+            } else if (variantFilter.candidate(target)) {
+                // 比较完所有请求尺寸再写文件，避免同图候选留下多余的 PNG 或动图。
+                for (int size : ALL_ICON_SIZES) {
+                    if (!writesIcon(size)) continue;
+                    byte[] icon = target.iconBytes(size);
+                    boolean animated = target.hasAnimation(size);
+                    String ext = animated ? ImageUtil.animatedFormatName(icon) : "png";
+                    ExportFiles.writeBytes(iconFile(target, size, "", ext), icon);
+                    cleanupIconFiles(target, size, animated, ext);
+                }
+            }
+        } catch (UncheckedIOException ex) {
+            fail("读取变体图标失败：" + ex.getMessage());
+            return;
+        } catch (IOException ex) {
+            recordTargetError(target, "write_variant", ex);
         }
         if (request.mode == ExportMode.ICONS_ONLY) {
             target.forgetStoredIcons();
@@ -296,7 +319,7 @@ public final class ExportService {
                 } else if (still != null && !ImageUtil.blank(still)) {
                     base = still;
                     boolean written = writePng(target, baseSize, base);
-                    if (written) cleanupIconFiles(target, baseSize, false, "png");
+                    if (written && !variantFilter.candidate(target)) cleanupIconFiles(target, baseSize, false, "png");
                     any = true;
                 }
             }
@@ -319,7 +342,7 @@ public final class ExportService {
                     BufferedImage image = base != null ? ImageUtil.fit(base, size) : still;
                     if (image != null && !ImageUtil.blank(image)) {
                         boolean written = writePng(target, size, image);
-                        if (written) cleanupIconFiles(target, size, false, "png");
+                        if (written && !variantFilter.candidate(target)) cleanupIconFiles(target, size, false, "png");
                         any = true;
                     }
                     continue;
@@ -435,7 +458,7 @@ public final class ExportService {
     private int resumeExisting(List<Target> targets) {
         int reused = 0;
         for (Target target : targets) {
-            if (target.kind == Target.Kind.FLUID || iconNames.ambiguous(target)) {
+            if (target.kind == Target.Kind.FLUID || variantFilter.compares(target) || iconNames.ambiguous(target)) {
                 // 同名缓存无法确认归属。流体每次按统一规则重新生成，避免复用历史重复图标
                 continue;
             }
@@ -512,7 +535,7 @@ public final class ExportService {
     private boolean writePng(Target target, int size, BufferedImage image) {
         byte[] bytes = ImageUtil.png(image);
         target.rememberPng(size, image, retainGenerated(bytes));
-        if (!writesIcon(size)) return true;
+        if (variantFilter.candidate(target) || !writesIcon(size)) return true;
         try {
             ExportFiles.writeBytes(iconFile(target, size, "", "png"), bytes);
             return true;
@@ -541,9 +564,9 @@ public final class ExportService {
                 return probe.still();
             }
             byte[] animated = ImageUtil.animated(icon.frames, icon.delaysMillis, webpAnimated);
-            if (writeAnimated(target, size, animated)) {
+            if (variantFilter.candidate(target) || writeAnimated(target, size, animated)) {
                 target.rememberAnimation(size, retainGenerated(animated));
-                cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
+                if (!variantFilter.candidate(target)) cleanupIconFiles(target, size, true, ImageUtil.animatedFormatName(animated));
                 animReport.add(target.uid() + " @" + size + "：动图 " + icon.frames.size() + " 帧");
                 log.add("动图 " + target.uid() + " @" + size + "：" + icon.frames.size() + " 帧");
                 return null;
@@ -717,6 +740,7 @@ public final class ExportService {
         running = false;
         request = null;
         iconNames = null;
+        variantFilter = null;
         // 保留进度和诊断信息，结束后不再让单例持有整批图标编码。
         for (Target target : targets) {
             target.forgetStoredIcons();
@@ -742,6 +766,11 @@ public final class ExportService {
     private void finish(String message) {
         resetCaptureBackend();
         try {
+            // 被图标筛选拒绝的搜索候选不进入 JSON、预览、索引与统计。
+            targets = variantFilter.retained(targets);
+            index = targets.size();
+            total = targets.size();
+            pruneRejectedEntries();
             if (request.mode == ExportMode.FULL || request.mode == ExportMode.JSON_ONLY) {
                 ArchiveWriter.write(output, targets, true, effectNeutral);
                 PreviewWriter.write(output, targets);
@@ -767,6 +796,17 @@ public final class ExportService {
         }
         releaseBatch();
         restorePacks();
+    }
+
+    /** 移除被拒候选在失败/无图/可疑统计里的残留条目。 */
+    private void pruneRejectedEntries() {
+        Set<String> kept = new HashSet<>();
+        for (Target target : targets) {
+            kept.add(target.uid());
+        }
+        failures.keySet().retainAll(kept);
+        noVisualTargets.keySet().retainAll(kept);
+        suspectTargets.keySet().retainAll(kept);
     }
 
     private void fail(String message) {

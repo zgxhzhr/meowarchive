@@ -239,6 +239,7 @@ public final class StructureModelBuilder {
         JsonArray entityAlphaJson = new JsonArray();
         appendQuadList(entityQuads, entityJson, entityAlphaJson, atlasImage, atlas);
 
+        new StructureParts(statesJson).hideCopies(data, hiddenCells);
         JsonArray blocksJson = new JsonArray();
         for (int y = 0; y < data.sizeY; y++) {
             for (int z = 0; z < data.sizeZ; z++) {
@@ -254,7 +255,7 @@ public final class StructureModelBuilder {
                     block.add(z);
                     block.add(state);
                     if (hiddenCells.contains(cell)) {
-                        // 这个格子的几何已经由真实方块实体单独录制，前端别再铺状态模型
+                        // 真实方块实体或相邻主格已经绘制完整模型。保留本格的状态、拾取和碰撞。
                         block.add(1);
                     }
                     blocksJson.add(block);

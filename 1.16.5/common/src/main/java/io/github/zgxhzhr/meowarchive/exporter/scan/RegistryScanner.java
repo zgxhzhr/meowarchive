@@ -38,6 +38,7 @@ public final class RegistryScanner {
     private static final int MAX_VARIANTS = 256;
     private static Map<Item, String> creativeTabs;
     private static Map<Item, List<ItemStack>> creativeVariants;
+    private static Map<Item, List<ItemStack>> searchVariants;
 
     private RegistryScanner() {
     }
@@ -63,6 +64,7 @@ public final class RegistryScanner {
                             : new ResourceLocation(id.getNamespace(),
                                     id.getPath() + "_" + variant.label());
                     Target t = Target.item(variantId, variantStack);
+                    t.searchVariant = variant.searchOnly();
                     fillNames(t, lang, item.getDescriptionId(), variantStack::getHoverName);
                     if (t.nameZh.trim().isEmpty() && t.nameEn.trim().isEmpty()) {
                         // 中英文翻译都缺失时退化为本地化 key（item.foo.bar），避免 JSON 里名称为空
@@ -407,9 +409,30 @@ public final class RegistryScanner {
             creativeLevel = new java.lang.ref.WeakReference<>(mc.level);
             creativeTabs = new HashMap<>();
             creativeVariants = new HashMap<>();
+            searchVariants = new HashMap<>();
             for (CreativeModeTab tab : CreativeModeTab.TABS) {
-                // 搜索页包含所有物品，会把真实分类覆盖掉；快捷栏页在客户端填充时直接抛异常
-                if (tab == null || tab == CreativeModeTab.TAB_SEARCH || tab == CreativeModeTab.TAB_HOTBAR) {
+                if (tab == null) {
+                    continue;
+                }
+                // 搜索页包含所有物品，会把真实分类覆盖掉。1.14.4～1.16.5 没有搜索页显示集合接口，
+                // 这里直接填充搜索标签页，只收集带 NBT 的栈作为搜索栏补充候选，不参与分类。
+                if (tab == CreativeModeTab.TAB_SEARCH) {
+                    NonNullList<ItemStack> searchItems = NonNullList.create();
+                    try {
+                        tab.fillItemList(searchItems);
+                    } catch (Throwable e) {
+                        ExporterLog.LOG.warn("读取搜索标签页失败: {}", e.toString());
+                        continue;
+                    }
+                    for (ItemStack stack : searchItems) {
+                        if (stack != null && !stack.isEmpty() && stack.hasTag()) {
+                            searchVariants.computeIfAbsent(stack.getItem(), k -> new ArrayList<>()).add(stack.copy());
+                        }
+                    }
+                    continue;
+                }
+                // 快捷栏页在客户端填充时直接抛异常
+                if (tab == CreativeModeTab.TAB_HOTBAR) {
                     continue;
                 }
                 String name;
@@ -440,22 +463,24 @@ public final class RegistryScanner {
     /** 物品本体 + 该物品在创造物品栏里实际出现的 NBT 变体。 */
     private static List<Variant> itemVariants(Item item) {
         List<Variant> out = new ArrayList<>();
-        out.add(new Variant(new ItemStack(item), ""));
-        List<ItemStack> candidates = creativeVariants == null ? null : creativeVariants.get(item);
-        if (candidates == null || candidates.isEmpty()) {
-            return out;
-        }
+        out.add(new Variant(new ItemStack(item), "", false));
+        if (creativeVariants == null && searchVariants == null) return out;
+        if ((creativeVariants == null || !creativeVariants.containsKey(item))
+                && (searchVariants == null || !searchVariants.containsKey(item))) return out;
         Set<ItemIdentity> seen = new HashSet<>();
         seen.add(new ItemIdentity(out.get(0).stack()));
         Set<String> labels = new HashSet<>();
-        for (ItemStack creative : candidates) {
-            if (creative == null || creative.isEmpty() || !seen.add(new ItemIdentity(creative))) continue;
-            ItemStack stack = creative.copy();
-            stack.setCount(1);
-            String label = uniqueLabel(labelOf(stack.hasTag() ? stack.getTag() : new CompoundTag(), out.size()), labels);
-            out.add(new Variant(stack, label));
-            if (out.size() >= MAX_VARIANTS) {
-                break;
+        for (boolean searchOnly : new boolean[]{false, true}) {
+            Map<Item, List<ItemStack>> source = searchOnly ? searchVariants : creativeVariants;
+            List<ItemStack> candidates = source == null ? null : source.get(item);
+            if (candidates == null) continue;
+            for (ItemStack creative : candidates) {
+                if (out.size() >= MAX_VARIANTS) return out;
+                if (creative == null || creative.isEmpty() || !seen.add(new ItemIdentity(creative))) continue;
+                ItemStack stack = creative.copy();
+                stack.setCount(1);
+                String label = uniqueLabel(labelOf(stack.hasTag() ? stack.getTag() : new CompoundTag(), out.size()), labels);
+                out.add(new Variant(stack, label, searchOnly));
             }
         }
         return out;
@@ -521,10 +546,12 @@ public final class RegistryScanner {
     private static final class Variant {
         private final ItemStack stack;
         private final String label;
+        private final boolean searchOnly;
 
-        private Variant(ItemStack stack, String label) {
+        private Variant(ItemStack stack, String label, boolean searchOnly) {
             this.stack = stack;
             this.label = label;
+            this.searchOnly = searchOnly;
         }
 
         private ItemStack stack() {
@@ -533,6 +560,10 @@ public final class RegistryScanner {
 
         private String label() {
             return label;
+        }
+
+        private boolean searchOnly() {
+            return searchOnly;
         }
     }
 

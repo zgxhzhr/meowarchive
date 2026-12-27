@@ -192,19 +192,36 @@ function renderStructure(model, pixels) {
     }
     return true;
   }
-  // 花草的交叉面通常有两份反向顶点，UV 各自独立。只绘制朝向相机的一份。
-  // 单面模型仍双面显示。仅检查小模型，不扫描整座建筑的附加几何。
-  function pairedFaces(q) {
-    if (!q.length || q.length%46 || q.length>32*23) return false;
-    const pairs=new Set();
+  // 同一平面两侧的明暗和 UV 可能不同。将成对的反向面与真正的单面几何分开绘制。
+  // 仅按方块状态分组一次，整座建筑的附加几何和实例坐标都不参与匹配。
+  function faceGroups(q) {
+    if (q.length<46) return [[q,false]];
+    const pending=new Map(), paired=new Uint8Array(q.length/23);
+    let matched=0;
     for (let i=0; i<q.length; i+=23) {
       const points=[];
       for (let j=i; j<i+20; j+=5) points.push(q[j]+','+q[j+1]+','+q[j+2]);
       const first=points.indexOf(points.slice().sort()[0]);
       const [a,b,c,d]=points.slice(first).concat(points.slice(0,first));
-      if (!pairs.delete([a,d,c,b].join('|'))) pairs.add([a,b,c,d].join('|'));
+      if (a===b || a===c || a===d || b===c || b===d || c===d) continue;
+      const reverse=pending.get([a,d,c,b].join('|'));
+      if (reverse && reverse.length) {
+        paired[reverse.pop()]=paired[i/23]=1;
+        matched+=46;
+      } else {
+        const key=[a,b,c,d].join('|');
+        if (!pending.has(key)) pending.set(key,[]);
+        pending.get(key).push(i/23);
+      }
     }
-    return !pairs.size;
+    if (!matched || matched===q.length) return [[q,matched>0]];
+    const fronts=new Float32Array(matched), singles=new Float32Array(q.length-matched);
+    let f=0, s=0;
+    for (let i=0; i<q.length; i+=23) {
+      if (paired[i/23]) { fronts.set(q.slice(i,i+23),f); f+=23; }
+      else { singles.set(q.slice(i,i+23),s); s+=23; }
+    }
+    return [[fronts,true],[singles,false]];
   }
 
   const meshes = [], surface = [];
@@ -303,13 +320,17 @@ function renderStructure(model, pixels) {
     for (let y=1; y<levels.length; y++) levels[y]+=levels[y-1];
     for (const q of [st.q,st.qAlpha]) {
       if (!q || !q.length) continue;
-      const m=makeMesh(q,a);
-      m.translucent=q!==st.q;
-      m.cull=pairedFaces(q) || /^Block\{minecraft:chorus_(flower|plant)\}/.test(st.id);
-      m.levels=levels;
-      meshes.push(m);
-      if (cubes[i] && a.length>=384) visibleFaces(q,a,cubes[i]);
-      else if (m.translucent || m.cull || !mergeSmall(q,a)) surface.push(m);
+      const groups=cubes[i] ? [[q,false]] : /^Block\{minecraft:chorus_(flower|plant)\}/.test(st.id)
+          ? [[q,true]] : faceGroups(q);
+      for (const [faces,cull] of groups) {
+        const m=makeMesh(faces,a);
+        m.translucent=q!==st.q;
+        m.cull=cull;
+        m.levels=levels;
+        meshes.push(m);
+        if (cubes[i] && a.length>=384) visibleFaces(q,a,cubes[i]);
+        else if (m.translucent || m.cull || !mergeSmall(faces,a)) surface.push(m);
+      }
     }
     st.q=st.qAlpha=null;
   }

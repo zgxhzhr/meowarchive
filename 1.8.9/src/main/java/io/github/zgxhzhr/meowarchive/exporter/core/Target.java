@@ -70,6 +70,8 @@ public final class Target {
     public final Map<Integer, BufferedImage> stillIcons = new LinkedHashMap<>();
     /** 流体：平面图标的来源（texture / bucket / 空）。 */
     public String fluidStillIconSource = "";
+    /** 仅由创造栏搜索页发现的候选。经过图标比对才能作为新增变体写出。 */
+    public boolean searchVariant;
 
     private Target(Kind kind, ResourceLocation id, ItemStack stack,
                    Class<? extends Entity> entityClass, Potion effect, Fluid fluid) {

@@ -13,14 +13,28 @@ function load(name, end) {
   assert.ok(start >= 0);
   vm.runInNewContext(viewer.slice(start, viewer.indexOf(end,start)), ctx);
 }
-load('pairedFaces','  const meshes =');
+load('faceGroups','  const meshes =');
 load('transparentShell','  const cubes =');
 
 const front = [0,1,0,0,0, 0,0,0,0,1, 1,0,1,1,1, 1,1,1,1,0, 1,1,1];
 const back = [1,1,1,0,0, 1,0,1,0,1, 0,0,0,1,1, 0,1,0,1,0, 1,1,1];
-assert.equal(ctx.pairedFaces(front),false);
-assert.equal(ctx.pairedFaces([...front,...front]),false);
-assert.equal(ctx.pairedFaces([...front,...back]),true);
+const lone = [0,1,0,0,0, 0,0,0,0,1, 1,0,0,1,1, 1,1,0,1,0, 1,1,1];
+const groups = (q) => Array.from(ctx.faceGroups(q), ([faces, cull]) => [Array.from(faces), cull]);
+
+// 单面几何保持原样，不启用背面剔除；过短的输入也只返回一组。
+assert.deepEqual(groups(front), [[front, false]]);
+assert.deepEqual(groups(front.slice(0, 22)), [[front.slice(0, 22), false]]);
+// 两份同向面没有反向配对，仍保留全部面且不剔除。
+assert.deepEqual(groups([...front, ...front]), [[[...front, ...front], false]]);
+// 正反成对的面合并为一组开启背面剔除，顶点顺序保持原样。
+assert.deepEqual(groups([...front, ...back]), [[[...front, ...back], true]]);
+// 混合模型拆成成对组与单面组，避免整株植物背面消失。
+assert.deepEqual(groups([...front, ...back, ...lone]), [
+  [[...front, ...back], true],
+  [[...lone], false]
+]);
+// 三份同向面仍是单面组。
+assert.deepEqual(groups([...front, ...front, ...front]), [[[...front, ...front, ...front], false]]);
 
 // Two stacked ice blocks have ten outside faces. Only the lower cut needs an extra lid.
 ctx.transparentShell(3,Array(138).fill(0),[0,0,0,0,1,0],[0,1,2,3,4,5]);
@@ -47,4 +61,4 @@ vm.runInNewContext(viewer.slice(viewer.indexOf('  const cubes ='),viewer.indexOf
 assert.equal(vm.runInNewContext('cubes.map(Boolean).join()',solid),'false,true,true,false');
 vm.runInNewContext('visibleFaces(model.states[1].q,coords,cubes[1])',solid);
 assert.equal(solid.surface.reduce((n,m)=>n+m.offsets,0),6*side*side);
-console.log('Paired faces, transparent shells and opaque surface tests passed');
+console.log('Face groups, transparent shells and opaque surface tests passed');

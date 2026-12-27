@@ -1,10 +1,21 @@
 package io.github.zgxhzhr.meowarchive.exporter.core;
 
+import com.google.gson.JsonParser;
+import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.render.ImageUtil;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.component.PatchedDataComponentMap;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,10 +34,48 @@ class ItemExportTest {
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        // 26.x 的物品默认组件由数据包重载统一绑定，单元测试没有完整重载流程；
+        // 这里只为本测试用到的物品绑定最小默认组件，使物品栈可构造且可产生移除标记。
+        Items.LANTERN.builtInRegistryHolder().bindComponents(DataComponentMap.EMPTY);
+        PatchedDataComponentMap swordDefaults = new PatchedDataComponentMap(DataComponentMap.EMPTY);
+        swordDefaults.set(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
+        Items.IRON_SWORD.builtInRegistryHolder().bindComponents(swordDefaults);
     }
 
     private static Target item(String path) {
         return Target.item(Identifier.fromNamespaceAndPath("demo", path), ItemStack.EMPTY);
+    }
+
+    private static ItemStack lamp(int model) {
+        ItemStack stack = new ItemStack(Items.LANTERN);
+        CompoundTag tag = new CompoundTag();
+        tag.putString("family", "lamp");
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        stack.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(
+                List.of((float) model), List.of(), List.of(), List.of()));
+        return stack;
+    }
+
+    private static Target item(String path, ItemStack stack) {
+        return Target.item(Identifier.fromNamespaceAndPath("demo", path), stack);
+    }
+
+    private static ExporterConfig config(Path output) {
+        ExporterConfig config = new ExporterConfig();
+        config.outputDir = output.toString();
+        config.embedIcons = false;
+        return config;
+    }
+
+    /** 模拟两个尺寸均已命中动图缓存，使整条收尾路径不依赖 OpenGL。 */
+    private static Target animated() {
+        Target t = item("lamp", lamp(11));
+        assertFalse(t.hasIcon());
+        for (int size : List.of(32, 128)) {
+            t.animatedGifs.put(size, new byte[] { 'G', 'I', 'F', '8', '9', 'a' });
+        }
+        assertTrue(t.hasIcon());
+        return t;
     }
 
     @Test
@@ -107,5 +156,108 @@ class ItemExportTest {
     @Test
     void previewKeepsEmptyGiveName() {
         assertEquals("", PreviewWriter.giveName(ItemStack.EMPTY));
+    }
+
+    @Test
+    void onlyNewSearchVariantsNeedDistinctIcons() {
+        var base = item("lamp", new ItemStack(Items.LANTERN));
+        var same = item("lamp_1", lamp(1));
+        var different = item("lamp_2", lamp(2));
+        var repeat = item("lamp_3", lamp(3));
+        var merged = item("lamp_4", lamp(4));
+        var classified = item("lamp_5", lamp(5));
+        var missing = item("lamp_6", lamp(6));
+        same.searchVariant = different.searchVariant = repeat.searchVariant = merged.searchVariant = missing.searchVariant = true;
+        merged.itemSource = Target.ItemSource.BOTH;
+        var batch = List.of(base, classified, same, different, repeat, merged, missing);
+        for (Target target : batch) {
+            target.icons.put(32, new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB));
+            if (target == missing) continue;
+            BufferedImage icon = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+            icon.setRGB(64, 64, target == different || target == repeat ? 0xffff0000 : 0xff0000ff);
+            target.icons.put(128, icon);
+        }
+        var filter = new ItemVariantFilter(batch, new ExportRequest(ExportMode.FULL));
+        batch.forEach(filter::accept);
+        assertEquals(List.of(base, classified, different, merged), filter.retained(batch));
+        assertEquals("minecraft:lantern", PreviewWriter.giveName(base.stack));
+        assertTrue(base.stack.getComponentsPatch().isEmpty());
+        assertTrue(PreviewWriter.giveName(different.stack).contains("minecraft:custom_model_data="),
+                PreviewWriter.giveName(different.stack));
+        assertTrue(PreviewWriter.giveName(different.stack).contains("minecraft:custom_data="),
+                PreviewWriter.giveName(different.stack));
+    }
+
+    @Test
+    void searchIconsRespectRequestedSizesAndExplicitSelection() {
+        var base = animated();
+        var extra = item("lamp_alt", lamp(12));
+        extra.searchVariant = true;
+        extra.animatedGifs.put(32, base.animatedGifs.get(32).clone());
+        extra.animatedGifs.put(128, new byte[] {'G', 'I', 'F', '8', '9', 'a', 1});
+        var batch = List.of(base, extra);
+        var request = new ExportRequest(ExportMode.ICONS_ONLY);
+        request.sizes.add(32);
+        var small = new ItemVariantFilter(batch, request);
+        batch.forEach(small::accept);
+        assertEquals(List.of(base), small.retained(batch));
+
+        request.sizes.add(128);
+        var both = new ItemVariantFilter(batch, request);
+        batch.forEach(both::accept);
+        assertEquals(batch, both.retained(batch));
+
+        var single = new ExportRequest(ExportMode.SINGLE_ICON);
+        single.sizes.add(32);
+        var selected = new ItemVariantFilter(List.of(extra), single);
+        assertFalse(selected.candidate(extra));
+        assertTrue(selected.accept(extra));
+    }
+
+    @Test
+    void emptyComponentValuesAreNotRemovalFlags() {
+        var stack = new ItemStack(Items.IRON_SWORD);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(new CompoundTag()));
+        stack.remove(DataComponents.ATTRIBUTE_MODIFIERS);
+        String name = PreviewWriter.giveName(stack);
+        assertTrue(name.contains("minecraft:custom_data={}"), name);
+        assertTrue(name.contains("!minecraft:attribute_modifiers"), name);
+        assertFalse(name.contains("!minecraft:custom_data"), name);
+        assertFalse(name.contains("minecraft:damage="), name);
+    }
+
+    @Test
+    void batchWritesOnlyDistinctComponentVariants(@TempDir Path output) throws IOException {
+        var base = item("lamp", new ItemStack(Items.LANTERN));
+        var note = item("lamp_note", new ItemStack(Items.LANTERN));
+        note.stack.set(DataComponents.CUSTOM_NAME, Component.literal("same icon"));
+        var changed = item("lamp_alt", lamp(7));
+        note.searchVariant = changed.searchVariant = true;
+        var batch = List.of(base, note, changed);
+        for (var target : batch) {
+            for (int size : List.of(32, 128)) {
+                var icon = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+                icon.setRGB(0, 0, target == changed ? 0xff00ff00 : 0xff0000ff);
+                target.icons.put(size, icon);
+            }
+        }
+        var service = ExportService.get();
+        var request = new ExportRequest(ExportMode.FULL);
+        request.sizes.add(32);
+        assertNull(service.startBatch(request, batch, config(output)));
+        for (var ignored : batch) service.onHudRender(null);
+        assertEquals("", service.error());
+        assertEquals(2, service.total());
+        try (var icons = Files.list(output.resolve("demo/icons"))) {
+            // 基础条目与同图候选都不落盘；只有接受的搜索变体按请求尺寸写 32，128 未勾选不写。
+            assertEquals(Set.of("lamp_alt_32.png"),
+                    icons.map(path -> path.getFileName().toString())
+                            .collect(java.util.stream.Collectors.toSet()));
+        }
+        var rows = Files.readAllLines(output.resolve("demo/demo_items.json"));
+        assertEquals(2, rows.size());
+        var names = new java.util.HashSet<String>();
+        rows.forEach(row -> names.add(JsonParser.parseString(row).getAsJsonObject().get("registerName").getAsString()));
+        assertEquals(Set.of("minecraft:lantern", PreviewWriter.giveName(changed.stack)), names);
     }
 }
