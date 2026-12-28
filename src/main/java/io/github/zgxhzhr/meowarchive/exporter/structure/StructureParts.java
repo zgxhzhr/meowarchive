@@ -16,10 +16,13 @@ import java.util.regex.Pattern;
  * 不依赖各版本可能不同的 Minecraft Direction 枚举。部件属性来自状态 id：
  * 1.8.9/1.12.2 为 {@code mod:block[part=...]}，1.13.2 为 {@code Block{mod:block}[part=...]}。
  * 1.7.10 的 id 是 {@code mod:block@meta}，不含部件属性，因此不会识别出任何部件，保留原模型。
+ * 左右双格只识别命名属性 {@code type=left/right}；依赖数值 metadata、没有对应状态属性或缺少几何的
+ * 方块保留原模型，不做猜测。
  */
 final class StructureParts {
     private static final Pattern PART = Pattern.compile("(?<=[\\[,])"
-            + "(part|half|segment|piece|section|position|side|master|controller|dummy|slave|proxy)=([a-z0-9_]+)(?=[,\\]])");
+            + "(part|half|segment|piece|section|position|side|master|controller|dummy|slave|proxy|type(?==(?:left|right)[,\\]])"
+            + ")=([a-z0-9_]+)(?=[,\\]])");
     /** 水平朝向名与对应步进，顺序与 Direction.Plane.HORIZONTAL 一致。 */
     private static final String[] HORIZONTAL = {"north", "south", "west", "east"};
     private static final int[][] STEPS = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
@@ -127,10 +130,13 @@ final class StructureParts {
 
     void hideCopies(StructureData data, Set<Integer> hidden) {
         if (!hasParts) return;
+        hideLateralCopies(data, hidden);
         for (int cell = 0; cell < data.cells.length; cell++) {
             int index = data.cells[cell];
             if (index < 0 || index >= parts.length || parts[index] == null) continue;
             Part owner = parts[index];
+            // 左右双格需要沿模型延伸方向整排配对，已在上面的步骤单独处理。
+            if ("left".equals(owner.role) || "right".equals(owner.role)) continue;
             boolean hasEntity = data.blockEntities.containsKey(cell);
             if (!hasEntity && !isOwner(owner)) continue;
             int x = cell % data.sizeX, z = cell / data.sizeX % data.sizeZ, y = cell / (data.sizeX * data.sizeZ);
@@ -153,6 +159,78 @@ final class StructureParts {
         }
     }
 
+    /**
+     * 左右两格共用同一份完整模型时，沿模型延伸方向把互补的两格两两配对：
+     * 每对中模型覆盖邻格中心的一格是主格，另一格只隐藏重复模型。
+     * 相邻的独立双格方块会重新配对，不会把下一张桌子的主格当成副本。
+     */
+    private void hideLateralCopies(StructureData data, Set<Integer> hidden) {
+        byte[] paired = new byte[data.cells.length]; // 0 未判定，1 主格，2 副本
+        for (int cell = 0; cell < data.cells.length; cell++) {
+            if (paired[cell] != 0) continue;
+            Part part = lateralPart(data, cell);
+            if (part == null) continue;
+            int[] step = lateralStep(part);
+            if (step == null) continue;
+            // 沿延伸方向的反方向走到这一排的起点，再按主格、副本交替标记。
+            int first = cell;
+            while (true) {
+                int previous = lateralNeighbor(data, first, step, -1);
+                if (previous < 0) break;
+                first = previous;
+            }
+            byte state = 1;
+            for (int current = first; current >= 0; ) {
+                paired[current] = state;
+                if (state == 2) hidden.add(current);
+                current = lateralNeighbor(data, current, step, 1);
+                state = (byte) (3 - state);
+            }
+        }
+    }
+
+    private Part lateralPart(StructureData data, int cell) {
+        int index = data.cells[cell];
+        if (index < 0 || index >= parts.length || parts[index] == null) return null;
+        Part part = parts[index];
+        if (!"left".equals(part.role) && !"right".equals(part.role)) return null;
+        return lateralPair(part) ? part : null;
+    }
+
+    /** 返回沿模型延伸方向相邻的互补格；模型不一致、角色不互补或越界时返回 -1。 */
+    private int lateralNeighbor(StructureData data, int cell, int[] step, int sign) {
+        Part part = lateralPart(data, cell);
+        if (part == null) return -1;
+        int x = cell % data.sizeX, z = cell / data.sizeX % data.sizeZ, y = cell / (data.sizeX * data.sizeZ);
+        int nx = x + step[0] * sign, nz = z + step[1] * sign;
+        if (nx < 0 || nx >= data.sizeX || nz < 0 || nz >= data.sizeZ) return -1;
+        int neighbor = data.index(nx, y, nz);
+        Part other = lateralPart(data, neighbor);
+        if (other == null || other.model != part.model) return -1;
+        String expected = "left".equals(part.role) ? "right" : "left";
+        return expected.equals(other.role) ? neighbor : -1;
+    }
+
+    /** 模型相对本格只沿横轴单侧延伸一格时返回延伸方向；否则返回 null。 */
+    private static int[] lateralStep(Part part) {
+        Bounds b = part.bounds;
+        if (b.x1 != b.x0) return new int[]{b.x1 != 0 ? 1 : -1, 0};
+        if (b.z1 != b.z0) return new int[]{0, b.z1 != 0 ? 1 : -1};
+        return null;
+    }
+
+    /** 模型必须沿 facing 的横轴单侧覆盖恰好一个相邻格中心，沿朝向轴延伸的不算。 */
+    private static boolean lateralPair(Part part) {
+        Bounds b = part.bounds;
+        if (b.y0 != 0 || b.y1 != 0 || b.x1 - b.x0 + b.z1 - b.z0 != 1) return false;
+        for (int i = 0; i < HORIZONTAL.length; i++) {
+            if (part.model.family.contains("facing=" + HORIZONTAL[i])) {
+                return STEPS[i][0] != 0 ? b.z1 != b.z0 : b.x1 != b.x0;
+            }
+        }
+        return false;
+    }
+
     private static boolean isOwner(Part part) {
         String role = part.role;
         if ("center".equals(role) || "main".equals(role) || "master".equals(role) || "origin".equals(role)
@@ -165,6 +243,9 @@ final class StructureParts {
         }
         if ("foot".equals(role)) {
             return towardOtherEnd(part, 1);
+        }
+        if ("left".equals(role) || "right".equals(role)) {
+            return lateralPair(part);
         }
         return false;
     }
