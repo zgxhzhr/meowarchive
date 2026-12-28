@@ -41,6 +41,8 @@ final class StructureComparison {
     }
 
     void protect(BitSet keep) {
+        // 平台重放不能恢复已过滤的背景。
+        if (replay) return;
         // 高度投影和二次定位可能让两份布局错位。少量偶然重合不能证明那里有地基。
         int count = matches.cardinality();
         if (outside != 0 || occupied * 2 < expected || count * 4 < expected) return;
