@@ -20,6 +20,28 @@ class StructurePartsTest {
     }
 
     @Test
+    void lateralTableKeepsBothCellsButDrawsOneCompleteModel() {
+        var data = new StructureData(new ResourceLocation("demo:desk"), 1, 1, 4);
+        data.cells[0] = 0;
+        data.cells[1] = data.cells[3] = 1;
+        for (String facing : new String[]{"east", "north"}) {
+            for (int span : new int[]{1, 2}) {
+                var states = new JsonArray();
+                for (String role : new String[]{"right", "left"}) {
+                    var state = model(role, 0, 1);
+                    state.addProperty("id", "Block{demo:desk}[facing=" + facing + ",type=" + role + ",waterlogged=false]");
+                    state.getAsJsonArray("q").set(12, new com.google.gson.JsonPrimitive(span));
+                    states.add(state);
+                }
+                var hidden = new java.util.HashSet<Integer>();
+                new StructureParts(states).hideCopies(data, hidden);
+                assertEquals(span == 2 && facing.equals("east") ? java.util.Set.of(1) : java.util.Set.of(), hidden);
+                assertEquals(1, data.cells[1]);
+            }
+        }
+    }
+
+    @Test
     void boardHidesOnlyCopiesOverlappingItsCenter() {
         var states = new JsonArray();
         states.add(model("center", -1, 2));

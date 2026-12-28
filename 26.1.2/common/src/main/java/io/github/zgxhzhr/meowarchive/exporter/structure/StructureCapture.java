@@ -1059,6 +1059,7 @@ public final class StructureCapture {
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities,
                            boolean includeEntities) {
+        boolean generated = level.dimension().equals(VOID_KEY);
         java.util.Map<BlockState, Integer> palette = new java.util.IdentityHashMap<>();
         for (int y = 0; y < sy; y++) {
             for (int z = 0; z < sz; z++) {
@@ -1069,6 +1070,9 @@ public final class StructureCapture {
                             || state.is(Blocks.BARRIER) || state.is(Blocks.LIGHT)
                             || state.is(Blocks.JIGSAW) || state.is(Blocks.STRUCTURE_BLOCK)) {
                         continue;
+                    }
+                    if (generated && state.getBlock() instanceof net.minecraft.world.level.block.IronBarsBlock bars) {
+                        state = connectBars(level, pos, state, bars);
                     }
                     int stateIndex = palette.computeIfAbsent(state, s -> {
                         data.states.add(s);
@@ -1192,6 +1196,19 @@ public final class StructureCapture {
                 // 丢弃失败不影响数据
             }
         }
+    }
+
+    // 临时维度的已加载区块不会执行世界生成末尾的邻居更新。只调整快照，不触发流体或方块刻。
+    static BlockState connectBars(net.minecraft.world.level.BlockGetter level, BlockPos pos, BlockState state,
+                                  net.minecraft.world.level.block.IronBarsBlock bars) {
+        for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            var next = pos.relative(direction);
+            var neighbor = level.getBlockState(next);
+            boolean solid = neighbor.isFaceSturdy(level, next, direction.getOpposite());
+            state = state.setValue(net.minecraft.world.level.block.PipeBlock.PROPERTY_BY_DIRECTION.get(direction),
+                    bars.attachsTo(neighbor, solid));
+        }
+        return state;
     }
 
     static void requireWorkspace(ServerLevel level) {

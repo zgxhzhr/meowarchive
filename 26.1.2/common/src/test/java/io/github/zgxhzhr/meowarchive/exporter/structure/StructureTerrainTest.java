@@ -32,6 +32,23 @@ class StructureTerrainTest {
 
     @BeforeAll static void bootstrap() { TemplateSnapshotTest.bootstrap(); }
 
+    @Test void generatedBarsUseFinalNeighboursAndPreserveWater() {
+        var data = new StructureData(ID, 3, 1, 3);
+        var bars = (net.minecraft.world.level.block.IronBarsBlock) Blocks.IRON_BARS;
+        var original = bars.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true)
+                .setValue(net.minecraft.world.level.block.PipeBlock.NORTH, true);
+        data.states.add(original);
+        data.states.add(Blocks.STONE.defaultBlockState());
+        data.cells[data.index(0, 0, 1)] = 0;
+        data.cells[data.index(2, 0, 1)] = 1;
+        var result = StructureCapture.connectBars(new StructureTintView(data), new BlockPos(1, 0, 1), original, bars);
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.WEST));
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.EAST));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.NORTH));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.SOUTH));
+        assertTrue(result.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED));
+    }
+
     @Test void surfaceAndNoiseCanRunWithoutWorldOrStoredChunks() {
         var access = TestRegistries.vanilla();
         var settings = access.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);

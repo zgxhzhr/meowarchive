@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -13,6 +14,9 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -38,12 +42,14 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator, Rando
         var candidates = new ArrayList<ServerLevel>();
         for (var level : server.getAllLevels()) {
             var key = level.dimension();
-            if (key.equals(Level.OVERWORLD) || key.location().getNamespace().equals("meowarchive")) continue;
-            var possible = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes();
+            if (key.location().getNamespace().equals("meowarchive")) continue;
+            var generator = level.getChunkSource().getGenerator();
+            if (key.equals(Level.OVERWORLD) && !StructureTerrain.usesRegion(generator)) continue;
+            var possible = generator.getBiomeSource().possibleBiomes();
             if (possible.stream().noneMatch(structure.biomes()::contains)) continue;
             // 不把同样包含平原等主世界群系的无关维度认作来源。
             if (key.location().getNamespace().equals(id.getNamespace())
-                    || key.equals(Level.NETHER) || key.equals(Level.END)
+                    || key.equals(Level.OVERWORLD) || key.equals(Level.NETHER) || key.equals(Level.END)
                     || possible.stream().anyMatch(b -> structure.biomes().contains(b)
                     && b.unwrapKey().map(k -> k.location().getNamespace().equals(key.location().getNamespace())).orElse(false))) {
                 candidates.add(level);
@@ -57,11 +63,56 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator, Rando
                 var environment = new Environment(server.registryAccess(), server.getStructureManager(),
                         level.dimension().location(), level.getSeed(),
                         LevelHeightAccessor.create(level.getMinBuildHeight(), level.getHeight()));
-                var result = findIn(environment, structure, level.getChunkSource().getGenerator(),
+                var generator = level.getChunkSource().getGenerator();
+                if (StructureTerrain.usesRegion(generator)) {
+                    try {
+                        var active = level.getChunkSource().getGeneratorState();
+                        var sets = environment.registries().registryOrThrow(Registries.STRUCTURE_SET).asLookup()
+                                .filterElements(set -> set.structures().stream().anyMatch(e -> e.structure().value() == structure)
+                                        && active.possibleStructureSets().stream().anyMatch(h -> h.value() == set));
+                        var state = generator.createState(sets, active.randomState(), active.getLevelSeed());
+                        var placed = findPlacement(environment, structure, generator, state, center);
+                        if (placed != null) return placed;
+                    } catch (RuntimeException | LinkageError failure) {
+                        ExporterLog.LOG.debug("结构 {} 的区块定位失败，继续按群系展开", id, failure);
+                    }
+                }
+                var result = findIn(environment, structure, generator,
                         level.getChunkSource().randomState(), center);
                 if (result != null) return result;
             } catch (RuntimeException | LinkageError failure) {
                 ExporterLog.LOG.warn("结构 {} 在 {} 展开失败，继续尝试其他环境", id, level.dimension().location(), failure);
+            }
+        }
+        return null;
+    }
+
+    // 由生成器自己决定候选是否有效，保留结构集的权重和自定义放置规则。只构造内存区块。
+    static StructureGeneration findPlacement(Environment env, Structure structure, ChunkGenerator generator,
+                                             ChunkGeneratorStructureState state, ChunkPos center) {
+        if (state.possibleStructureSets().isEmpty()) return null;
+        var manager = StructureTerrain.manager(env.registries(), null);
+        var registry = env.registries().registryOrThrow(Registries.BIOME);
+        var source = generator.getBiomeSource();
+        var sampler = state.randomState().sampler();
+        var allowed = structure.biomes();
+        int probes = 0;
+        for (int r = 0; r <= 192; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                // 每圈只看边界，避免固定步长跳过合法起点。
+                int step = Math.abs(dx) == r ? 1 : 2 * r;
+                for (int dz = -r; dz <= r; dz += step) {
+                    int x = center.x + dx, z = center.z + dz;
+                    var biome = source.getNoiseBiome((x << 2) + 2, generator.getSeaLevel() >> 2, (z << 2) + 2, sampler);
+                    if (!allowed.contains(biome)) continue;
+                    if (++probes > 4096) return null;
+                    var chunk = new ProtoChunk(new ChunkPos(x, z), UpgradeData.EMPTY, env.height(), registry, null);
+                    generator.createStructures(env.registries(), state, manager, chunk, env.templates());
+                    var start = chunk.getStartForStructure(structure);
+                    if (start != null && start.isValid() && !start.getPieces().isEmpty()) {
+                        return new StructureGeneration(start, generator, state.randomState(), env.dimension(), env.seed(), false);
+                    }
+                }
             }
         }
         return null;

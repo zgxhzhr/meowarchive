@@ -11,7 +11,8 @@ import java.util.regex.Pattern;
 /** 多格方块可能在每格返回同一份完整模型。仅合并几何、UV、着色及其余状态完全一致的部件。 */
 final class StructureParts {
     private static final Pattern PART = Pattern.compile("(?<=[\\[,])"
-            + "(part|half|segment|piece|section|position|side|master|controller|dummy|slave|proxy)=([a-z0-9_]+)(?=[,\\]])");
+            + "(part|half|segment|piece|section|position|side|master|controller|dummy|slave|proxy|type(?==(?:left|right)[,\\]]))"
+            + "=([a-z0-9_]+)(?=[,\\]])");
     private record Model(String family, JsonArray opaque, JsonArray alpha) {}
     private record Part(Model model, String role, Bounds bounds) {}
 
@@ -95,8 +96,21 @@ final class StructureParts {
             case "center", "main", "master", "origin", "controller", "core", "base", "head", "lower", "bottom" -> true;
             case "upper", "top" -> part.bounds.y0 < 0 && part.bounds.y1 == 0;
             case "foot" -> towardOtherEnd(part, 1);
+            case "left", "right" -> lateralPair(part);
             default -> false;
         };
+    }
+
+    // 左右两格共用同一完整模型时，只有模型横向单侧伸入的那一格是副本。
+    private static boolean lateralPair(Part part) {
+        var b = part.bounds;
+        if (b.y0 != 0 || b.y1 != 0 || b.x1 - b.x0 + b.z1 - b.z0 != 1) return false;
+        for (var face : Direction.Plane.HORIZONTAL) {
+            if (part.model.family.contains("facing=" + face.getName())) {
+                return face.getStepX() != 0 ? b.z1 != b.z0 : b.x1 != b.x0;
+            }
+        }
+        return false;
     }
 
     private static boolean towardOtherEnd(Part part, int sign) {
@@ -111,6 +125,8 @@ final class StructureParts {
 
     private static boolean belongs(Part owner, Part child, int x, int y, int z, boolean onlyOwnerHasEntity) {
         return switch (owner.role) {
+            case "left", "right" -> lateralPair(owner)
+                    && child.role.equals(owner.role.equals("left") ? "right" : "left");
             case "head", "foot" -> {
                 int sign = owner.role.equals("head") ? -1 : 1;
                 if (y != 0 || Math.abs(x) + Math.abs(z) != 1 || !child.role.equals(sign == -1 ? "foot" : "head")) yield false;

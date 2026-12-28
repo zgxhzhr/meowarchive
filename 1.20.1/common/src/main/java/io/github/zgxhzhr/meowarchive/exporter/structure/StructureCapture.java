@@ -429,10 +429,13 @@ public final class StructureCapture {
         int py = placeBox.getYSpan();
         int pz = placeBox.getZSpan();
         StructureTerrain terrain = null;
-        // 控制双份噪声的区块数和背景数组大小。超大城堡保留原维度布局和海平面。
-        if (context != null && (long) px * py * pz <= 5_000_000 && (long) px * pz <= 40_000) {
+        ServerLevel source = context != null && StructureTerrain.usesRegion(generator)
+                ? level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, context.dimension())) : null;
+        // 地下洞穴和高空建筑可能属于同一起点。自定义生成器按区块计算，限制水平面积与总快照大小。
+        long terrainLimit = source == null ? 5_000_000 : 12_000_000;
+        if (context != null && (long) px * py * pz <= terrainLimit && (long) px * pz <= 40_000) {
             try {
-                terrain = StructureTerrain.generate(level.registryAccess(), context, placeBox);
+                terrain = StructureTerrain.generate(level.registryAccess(), context, placeBox, level, source);
             } catch (RuntimeException | LinkageError failure) {
                 ExporterLog.LOG.warn("结构 {} 的地形无法重建，保留原维度布局", id, failure);
             }
@@ -460,7 +463,7 @@ public final class StructureCapture {
                 placedEntities.clear();
                 try {
                     placed = strategy == 0 && context != null
-                            ? placeChunks(context, level, placeBox)
+                            ? placeChunks(context, level, placeBox, source)
                             : placeAll(strategy, start, level, structureManager, generator, placeBox, chunkPos);
                 } catch (Throwable t) {
                     failed++;
@@ -533,7 +536,7 @@ public final class StructureCapture {
     }
 
     /** 和游戏装饰阶段一样，以每个区块的种子和裁剪区域调用结构。 */
-    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds) {
+    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds, ServerLevel source) {
         var start = context.start();
         var structure = start.getStructure();
         int index = 0;
@@ -552,7 +555,8 @@ public final class StructureCapture {
                         bounds.maxY(), Math.min(bounds.maxZ(), pos.getMaxBlockZ()));
                 long seed = random.setDecorationSeed(context.seed(), pos.getMinBlockX(), pos.getMinBlockZ());
                 random.setFeatureSeed(seed, index, structure.step().ordinal());
-                start.placeInChunk(level, level.structureManager(), context.generator(), random, clip, pos);
+                var region = source == null ? level : StructureRegion.features(level, source, context.biomes(), pos, bounds);
+                start.placeInChunk(region, level.structureManager(), context.generator(), random, clip, pos);
             }
         }
         return start.getPieces().size();
@@ -908,6 +912,7 @@ public final class StructureCapture {
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities,
                            boolean includeEntities) {
+        boolean generated = level.dimension().equals(VOID_KEY);
         java.util.Map<BlockState, Integer> palette = new java.util.IdentityHashMap<>();
         for (int y = 0; y < sy; y++) {
             for (int z = 0; z < sz; z++) {
@@ -918,6 +923,9 @@ public final class StructureCapture {
                             || state.is(Blocks.BARRIER) || state.is(Blocks.LIGHT)
                             || state.is(Blocks.JIGSAW) || state.is(Blocks.STRUCTURE_BLOCK)) {
                         continue;
+                    }
+                    if (generated && state.getBlock() instanceof net.minecraft.world.level.block.IronBarsBlock bars) {
+                        state = connectBars(level, pos, state, bars);
                     }
                     int stateIndex = palette.computeIfAbsent(state, s -> {
                         data.states.add(s);
@@ -1041,6 +1049,19 @@ public final class StructureCapture {
     }
 
     /** 只清理专用维度。覆盖 scanHeight 会读取的整个高度，跳过空区段。 */
+    // 临时维度的已加载区块不会执行世界生成末尾的邻居更新。只调整快照，不触发流体或方块刻。
+    static BlockState connectBars(net.minecraft.world.level.BlockGetter level, BlockPos pos, BlockState state,
+                                  net.minecraft.world.level.block.IronBarsBlock bars) {
+        for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            var next = pos.relative(direction);
+            var neighbor = level.getBlockState(next);
+            boolean solid = neighbor.isFaceSturdy(level, next, direction.getOpposite());
+            state = state.setValue(net.minecraft.world.level.block.PipeBlock.PROPERTY_BY_DIRECTION.get(direction),
+                    bars.attachsTo(neighbor, solid));
+        }
+        return state;
+    }
+
     static void requireWorkspace(ServerLevel level) {
         if (!level.dimension().equals(VOID_KEY)) throw new IllegalArgumentException("非结构临时维度");
     }
