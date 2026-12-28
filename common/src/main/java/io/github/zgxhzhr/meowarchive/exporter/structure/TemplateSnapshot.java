@@ -70,6 +70,11 @@ final class TemplateSnapshot {
     /** 只有整体生成失败时才使用部件布局。未知的代码生成件不能冒充已经合成。 */
     static StructureData pieces(ResourceLocation id, List<StructurePiece> pieces, StructureManager manager,
                                 Registry<Block> lookup) {
+        return pieces(id, pieces, manager, lookup, false);
+    }
+
+    static StructureData pieces(ResourceLocation id, List<StructurePiece> pieces, StructureManager manager,
+                                Registry<Block> lookup, boolean comparison) {
         List<Part> parts = new ArrayList<>();
         int missed = 0;
         for (var piece : pieces) {
@@ -80,6 +85,8 @@ final class TemplateSnapshot {
                         continue;
                     }
                     var settings = access.meowarchive$placeSettings().copy();
+                    // copy() 仍共享随机源，核对布局不能推进游戏处理器的随机序列。
+                    if (comparison) settings.setRandom(null);
                     boolean ignoreAir = settings.getProcessors().contains(BlockIgnoreProcessor.STRUCTURE_AND_AIR)
                             || settings.getProcessors().contains(BlockIgnoreProcessor.AIR);
                     parts.add(read(access.meowarchive$template(), access.meowarchive$templatePosition(), settings, ignoreAir));
@@ -94,7 +101,7 @@ final class TemplateSnapshot {
             }
         }
         if (parts.isEmpty()) return null;
-        StructureData data = compose(id, parts, lookup, "pieces");
+        StructureData data = compose(id, parts, lookup, "pieces", false, comparison);
         data.templateSource.addProperty("unresolvedPieces", missed);
         return data;
     }
@@ -134,7 +141,7 @@ final class TemplateSnapshot {
     }
 
     static StructureData compose(ResourceLocation id, List<Part> parts, Registry<Block> lookup, String source) {
-        return compose(id, parts, lookup, source, false);
+        return compose(id, parts, lookup, source, false, false);
     }
 
     /** 道路模板经常把整栋房屋的空间都留成空气。允许包围盒重叠，但不能覆盖已有实体方块。 */
@@ -142,15 +149,19 @@ final class TemplateSnapshot {
         List<Part> parts = new ArrayList<>();
         parts.add(street);
         parts.add(house);
-        return compose(id, parts, lookup, "linkedParts", true);
+        return compose(id, parts, lookup, "linkedParts", true, false);
     }
 
     private static StructureData compose(ResourceLocation id, List<Part> parts, Registry<Block> lookup,
-                                         String source, boolean rejectOverlap) {
+                                         String source, boolean rejectOverlap, boolean comparison) {
         BoundingBox box = BoundingBox.encapsulatingBoxes(parts.stream().map(Part::bounds).toList()).orElseThrow();
         checkSize((long) box.maxX() - box.minX() + 1, (long) box.maxY() - box.minY() + 1,
                 (long) box.maxZ() - box.minZ() + 1);
+        if (comparison && (long) box.getXSpan() * box.getYSpan() * box.getZSpan() > StructureComparison.MAX_CELLS) {
+            throw new IllegalArgumentException("比对模板超出预算");
+        }
         StructureData data = new StructureData(id, box.getXSpan(), box.getYSpan(), box.getZSpan());
+        if (comparison) data.tintOrigin = new BlockPos(box.minX(), box.minY(), box.minZ());
         data.templateSource = new JsonObject();
         data.templateSource.addProperty("mode", source);
         data.templateSource.addProperty("templates", parts.size());
@@ -205,7 +216,7 @@ final class TemplateSnapshot {
                 }
                 data.cells[cell] = index;
                 data.nonAirCount++;
-                if (nbt != null) {
+                if (!comparison && nbt != null) {
                     CompoundTag copy = nbt.copy();
                     copy.putInt("x", x);
                     copy.putInt("y", y);
@@ -213,7 +224,9 @@ final class TemplateSnapshot {
                     data.blockEntities.put(cell, copy);
                 }
             }
-            for (StructureEntityInfo entity : part.entities) addEntity(data, entity, settings, offset);
+            if (!comparison) {
+                for (StructureEntityInfo entity : part.entities) addEntity(data, entity, settings, offset);
+            }
         }
         if (data.nonAirCount == 0 && data.entities.isEmpty()) throw new IllegalStateException("模板没有可导出内容：" + id);
         return data;

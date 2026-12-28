@@ -1,0 +1,88 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkSource;
+import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+
+import java.util.List;
+
+/** 包装生成器可能从区域查询自己的生成器。方块读写仍只落在内存区块或临时维度。 */
+final class StructureRegion extends WorldGenRegion {
+    private final ServerLevel workspace;
+    private final ServerLevel source;
+    private final BiomeManager biomes;
+    private final BoundingBox bounds;
+    private final StructureTerrain terrain;
+
+    private StructureRegion(ServerLevel workspace, ServerLevel source, BiomeManager biomes,
+                            ChunkAccess chunk, BoundingBox bounds, StructureTerrain terrain) {
+        super(workspace, List.of(chunk), bounds == null ? ChunkStatus.SURFACE : ChunkStatus.FEATURES, 0);
+        StructureCapture.requireWorkspace(workspace);
+        this.workspace = workspace;
+        this.source = source;
+        this.biomes = biomes;
+        this.bounds = bounds;
+        this.terrain = terrain;
+    }
+
+    static StructureRegion surface(ServerLevel workspace, ServerLevel source, BiomeManager biomes, ProtoChunk chunk) {
+        return new StructureRegion(workspace, source, biomes, chunk, null, null);
+    }
+
+    static StructureRegion features(ServerLevel workspace, ServerLevel source, BiomeManager biomes,
+                                    ChunkPos center, BoundingBox bounds, StructureTerrain terrain) {
+        return new StructureRegion(workspace, source, biomes, workspace.getChunk(center.x, center.z), bounds, terrain);
+    }
+
+    @Override public BiomeManager getBiomeManager() { return biomes; }
+    @Override public ChunkSource getChunkSource() { return source.getChunkSource(); }
+    @Override public long getSeed() { return source.getSeed(); }
+    @Override public int getSeaLevel() { return source.getSeaLevel(); }
+    @Override public int getMinBuildHeight() { return source.getMinBuildHeight(); }
+    @Override public int getHeight() { return source.getHeight(); }
+
+    @Override public boolean hasChunk(int x, int z) {
+        return bounds == null ? super.hasChunk(x, z) : bounds.intersects(x << 4, z << 4, (x << 4) + 15, (z << 4) + 15);
+    }
+
+    @Override public ChunkAccess getChunk(int x, int z) {
+        if (bounds != null && hasChunk(x, z)) return workspace.getChunk(x, z);
+        return super.getChunk(x, z);
+    }
+
+    @Override public ChunkAccess getChunk(int x, int z, ChunkStatus status, boolean required) {
+        if (bounds != null && hasChunk(x, z)) return workspace.getChunk(x, z);
+        return super.getChunk(x, z, status, required);
+    }
+
+    @Override public boolean ensureCanWrite(BlockPos pos) {
+        return bounds == null ? super.ensureCanWrite(pos) : bounds.isInside(pos);
+    }
+
+    @Override public boolean setBlock(BlockPos pos, BlockState state, int flags, int depth) {
+        if (!ensureCanWrite(pos)) return false;
+        if (bounds != null) {
+            boolean changed = workspace.setBlock(pos, state, flags, depth);
+            // 原地写入同一状态时 setBlock 可返回 false，模板仍明确包含这一格。
+            if (terrain != null && (changed || workspace.getBlockState(pos) == state)) {
+                terrain.recordPlacement(pos, state);
+            }
+            return changed;
+        }
+        getChunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, state, false);
+        return true;
+    }
+
+    @Override public boolean addFreshEntity(Entity entity) {
+        return bounds != null && bounds.isInside(entity.blockPosition()) && workspace.addFreshEntity(entity);
+    }
+}
