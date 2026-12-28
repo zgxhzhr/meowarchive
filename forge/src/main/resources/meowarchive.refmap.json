@@ -3,6 +3,9 @@
     "io/github/zgxhzhr/meowarchive/exporter/mixin/AtlasAccess": {
       "texturesByName": "field_94252_e:Ljava/util/Map;"
     },
+    "io/github/zgxhzhr/meowarchive/exporter/mixin/NoiseBasedChunkGeneratorAccess": {
+      "settings": "field_236080_h_:Ljava/util/function/Supplier;"
+    },
     "io/github/zgxhzhr/meowarchive/exporter/mixin/SpriteAccess": {
       "mainImage": "field_195670_c:[Lnet/minecraft/client/renderer/texture/NativeImage;"
     },
@@ -20,6 +23,9 @@
     "searge": {
       "io/github/zgxhzhr/meowarchive/exporter/mixin/AtlasAccess": {
         "texturesByName": "field_94252_e:Ljava/util/Map;"
+      },
+      "io/github/zgxhzhr/meowarchive/exporter/mixin/NoiseBasedChunkGeneratorAccess": {
+        "settings": "field_236080_h_:Ljava/util/function/Supplier;"
       },
       "io/github/zgxhzhr/meowarchive/exporter/mixin/SpriteAccess": {
         "mainImage": "field_195670_c:[Lnet/minecraft/client/renderer/texture/NativeImage;"

@@ -8,6 +8,7 @@
     "TemplateAccess",
     "TemplatePieceAccess",
     "SpriteAccess",
-    "AtlasAccess"
+    "AtlasAccess",
+    "NoiseBasedChunkGeneratorAccess"
   ]
 }
