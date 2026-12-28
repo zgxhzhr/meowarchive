@@ -21,6 +21,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.StructureFeatureManager;
+import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -33,10 +34,12 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.ConfiguredStructureFeature;
+import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.feature.configurations.JigsawConfiguration;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.TemplateStructurePiece;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.pools.SinglePoolElement;
 import net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
@@ -446,10 +449,13 @@ public final class StructureCapture {
         int py = placeBox.getYSpan();
         int pz = placeBox.getZSpan();
         StructureTerrain terrain = null;
-        // 控制双份噪声的区块数和背景数组大小。超大城堡保留原维度布局和海平面。
-        if (context != null && (long) px * py * pz <= 5_000_000 && (long) px * pz <= 40_000) {
+        ServerLevel source = context != null && StructureTerrain.usesRegion(generator) ? context.level() : null;
+        // 控制双份噪声的区块数和背景数组大小。地下洞穴和高空建筑可能属于同一起点。
+        // 自定义生成器按区块计算，限制水平面积与总快照大小。
+        long terrainLimit = source == null ? 5_000_000 : 12_000_000;
+        if (context != null && (long) px * py * pz <= terrainLimit && (long) px * pz <= 40_000) {
             try {
-                terrain = StructureTerrain.generate(level.registryAccess(), context, placeBox);
+                terrain = StructureTerrain.generate(level.registryAccess(), context, placeBox, level, source);
             } catch (RuntimeException | LinkageError failure) {
                 ExporterLog.LOG.warn("结构 {} 的地形无法重建，保留原维度布局", id, failure);
             }
@@ -477,7 +483,7 @@ public final class StructureCapture {
                 placedEntities.clear();
                 try {
                     placed = strategy == 0 && context != null
-                            ? placeChunks(context, level, placeBox)
+                            ? placeChunks(context, level, placeBox, source, withTerrain ? terrain : null)
                             : placeAll(strategy, start, level, structureManager, generator, placeBox, chunkPos);
                 } catch (Throwable t) {
                     failed++;
@@ -489,7 +495,18 @@ public final class StructureCapture {
                 StructureData attempt = new StructureData(id, px, py, pz);
                 readRegion(level, origin, px, py, pz, attempt, placedEntities);
                 attempt.tintOrigin = origin;
-                if (withTerrain) terrain.retainStructure(attempt);
+                StructureComparison comparison = null;
+                boolean replayed = false;
+                if (withTerrain) {
+                    StructureData reference = comparisonSource(level, context, placeBox, attempt, floor, placedEntities);
+                    if (reference != null) comparison = new StructureComparison(attempt, reference);
+                    terrain.retainStructure(attempt, comparison);
+                    if (comparison != null && suspicious(box, attempt.nonAirCount) && comparison.preferReplay(attempt)) {
+                        attempt = reference;
+                        replayed = true;
+                        ExporterLog.LOG.warn("结构 {} 原地形放置近乎为空，改用同布局完整的逐件放置", id);
+                    }
+                }
                 if (attempt.nonAirCount == 0 && strategy == 0 && !withTerrain) {
                     // 沙漠神殿、女巫小屋这类部件会按「最低地表」把自己挪到很低（甚至世界底部），
                     // 读回范围兜不住。按放置区的水平范围扫整个高度，找出真实方块范围再读一次。
@@ -518,8 +535,9 @@ public final class StructureCapture {
                         data.generation.addProperty("dimension", context.dimension().toString());
                         data.generation.addProperty("fixedBiome", context.fixedBiome());
                     }
-                    data.generation.addProperty("terrain", withTerrain);
-                    data.generation.addProperty("strategy", strategy);
+                    data.generation.addProperty("terrain", withTerrain && !replayed);
+                    data.generation.addProperty("strategy", replayed ? 1 : strategy);
+                    if (comparison != null) data.generation.add("comparison", comparison.report());
                 } else {
                     ExporterLog.LOG.warn("结构 {} 用方式 {} 放置后没有任何方块，换下一种", id, strategy);
                 }
@@ -549,8 +567,58 @@ public final class StructureCapture {
         return volume >= 4096 && blocks <= 8;
     }
 
+    /** 只比较已展开的同一座结构。重新抽起始池可能生成另一套建筑，不能拿来补缺。 */
+    private static StructureData comparisonSource(ServerLevel level, StructureGeneration context, BoundingBox box,
+                                                  StructureData actual, int floor, List<Entity> entities) {
+        if (actual.cellCount() > StructureComparison.MAX_CELLS) return null;
+        StructureStart start = context.start();
+        try {
+            StructureData reference = TemplateSnapshot.pieces(actual.id, start.getPieces(),
+                    level.getStructureManager(), level.registryAccess().registryOrThrow(Registry.BLOCK_REGISTRY), true);
+            if (reference != null) return reference;
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 模板比对不可用，尝试逐件放置", actual.id, failure);
+        }
+        // 纯代码部件没有 NBT 模板。隔离会在 postProcess 中改位置或置位的部件，不能重用原起点。
+        try {
+            StructurePieceSerializationContext codec = StructurePieceSerializationContext.fromLevel(level);
+            ChunkPos pos = start.getChunkPos();
+            StructureStart copy = StructureFeature.loadStaticStart(codec, start.createTag(codec, pos), context.seed());
+            if (!sameLayout(start, copy)) return null;
+            discard(entities);
+            entities.clear();
+            resetWorkspace(level, actual.tintOrigin, actual.sizeX, actual.sizeZ);
+            List<BlockPos> footholds = layPlatform(level, box, copy, floor);
+            StructureRegion region = StructureRegion.features(level, level, context.biomes(), pos, box, null);
+            int placed = placeAll(1, copy, region, level.structureFeatureManager(), context.generator(), box, pos);
+            removeFootholds(level, footholds);
+            if (placed != copy.getPieces().size() || !sameLayout(start, copy)) return null;
+            StructureData replay = new StructureData(actual.id, actual.sizeX, actual.sizeY, actual.sizeZ);
+            replay.tintOrigin = actual.tintOrigin;
+            readRegion(level, replay.tintOrigin, replay.sizeX, replay.sizeY, replay.sizeZ, replay, entities);
+            return replay.nonAirCount == 0 ? null : replay;
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 无法重放同一布局，保留原地形放置", actual.id, failure);
+            return null;
+        }
+    }
+
+    static boolean sameLayout(StructureStart original, StructureStart copy) {
+        if (copy == null || !copy.isValid() || copy.getFeature() != original.getFeature()
+                || !copy.getChunkPos().equals(original.getChunkPos())
+                || copy.getPieces().size() != original.getPieces().size()) return false;
+        for (int i = 0; i < original.getPieces().size(); i++) {
+            StructurePiece a = original.getPieces().get(i);
+            StructurePiece b = copy.getPieces().get(i);
+            if (a.getClass() != b.getClass() || a.getOrientation() != b.getOrientation()
+                    || !a.getBoundingBox().equals(b.getBoundingBox())) return false;
+        }
+        return true;
+    }
+
     /** 和游戏装饰阶段一样，以每个区块的种子和裁剪区域调用结构。 */
-    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds) {
+    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds,
+                                   ServerLevel source, StructureTerrain terrain) {
         StructureStart start = context.start();
         ConfiguredStructureFeature<?, ?> feature = context.structure();
         var step = feature.feature.step();
@@ -573,14 +641,17 @@ public final class StructureCapture {
                         bounds.maxY(), Math.min(bounds.maxZ(), pos.getMaxBlockZ()));
                 long seed = random.setDecorationSeed(context.seed(), pos.getMinBlockX(), pos.getMinBlockZ());
                 random.setFeatureSeed(seed, index, stepOrdinal);
-                start.placeInChunk(level, level.structureFeatureManager(), context.generator(), random, clip, pos);
+                WorldGenLevel region = source == null && terrain == null ? level
+                        : StructureRegion.features(level, source == null ? level : source,
+                                context.biomes(), pos, bounds, terrain);
+                start.placeInChunk(region, level.structureFeatureManager(), context.generator(), random, clip, pos);
             }
         }
         return start.getPieces().size();
     }
 
     /** 按指定方式把结构部件写进世界，返回部件数量。 */
-    private static int placeAll(int strategy, StructureStart start, ServerLevel level,
+    private static int placeAll(int strategy, StructureStart start, WorldGenLevel level,
                                 StructureFeatureManager structureManager,
                                 ChunkGenerator generator,
                                 BoundingBox box, ChunkPos chunkPos) {
@@ -1095,6 +1166,7 @@ public final class StructureCapture {
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities,
                            boolean includeEntities) {
+        boolean generated = level.dimension().equals(VOID_KEY);
         java.util.Map<BlockState, Integer> palette = new java.util.IdentityHashMap<>();
         for (int y = 0; y < sy; y++) {
             for (int z = 0; z < sz; z++) {
@@ -1105,6 +1177,9 @@ public final class StructureCapture {
                             || state.is(Blocks.BARRIER) || state.is(Blocks.LIGHT)
                             || state.is(Blocks.JIGSAW) || state.is(Blocks.STRUCTURE_BLOCK)) {
                         continue;
+                    }
+                    if (generated && state.getBlock() instanceof net.minecraft.world.level.block.IronBarsBlock bars) {
+                        state = connectBars(level, pos, state, bars);
                     }
                     int stateIndex = palette.computeIfAbsent(state, s -> {
                         data.states.add(s);
@@ -1225,6 +1300,20 @@ public final class StructureCapture {
                 // 丢弃失败不影响数据
             }
         }
+    }
+
+    /** 只清理专用维度。覆盖 scanHeight 会读取的整个高度，跳过空区段。 */
+    // 临时维度的已加载区块不会执行世界生成末尾的邻居更新。只调整快照，不触发流体或方块刻。
+    static BlockState connectBars(net.minecraft.world.level.BlockGetter level, BlockPos pos, BlockState state,
+                                  net.minecraft.world.level.block.IronBarsBlock bars) {
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos next = pos.relative(direction);
+            BlockState neighbor = level.getBlockState(next);
+            boolean solid = neighbor.isFaceSturdy(level, next, direction.getOpposite());
+            state = state.setValue(net.minecraft.world.level.block.PipeBlock.PROPERTY_BY_DIRECTION.get(direction),
+                    bars.attachsTo(neighbor, solid));
+        }
+        return state;
     }
 
     static void requireWorkspace(ServerLevel level) {
