@@ -29,6 +29,8 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Random;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -50,6 +52,7 @@ final class StructureGeneration {
     private final ResourceLocation dimension;
     private final long seed;
     private final boolean fixedBiome;
+    private ChunkPos searchPosition;
     private final LevelAccessor level;
     /** 展开时通过群系校验的群系，供放置阶段按该群系的装饰步与特征索引取随机种子。 */
     private final Biome biome;
@@ -372,6 +375,67 @@ final class StructureGeneration {
                 }
             } catch (RuntimeException | LinkageError failure) {
                 ExporterLog.LOG.debug("固定群系展开失败 {}: {}", key, failure.toString());
+            }
+        }
+        return null;
+    }
+
+
+    String terrainSearch(ChunkPos center) {
+
+        ChunkPos pos = searchPosition;
+        if (pos == null) return null;
+        int radius = Math.max(Math.abs(pos.x - center.x), Math.abs(pos.z - center.z));
+        return radius == 0 ? "origin" : radius <= 64 ? "nearby" : "distant";
+    }
+
+    static StructureGeneration findTerrain(MinecraftServer server, StructureFeature<?> structure, ServerLevel level, ChunkPos center) {
+        ChunkGenerator<?> generator = level.getChunkSource().getGenerator();
+        Environment env = new Environment(level, level.getStructureManager(), dimensionName(level), level.getSeed());
+        net.minecraft.world.level.biome.BiomeSource source = generator.getBiomeSource();
+        Random random = new Random(level.getSeed());
+        HashSet<ChunkPos> visited = new HashSet<ChunkPos>();
+        long begin = System.nanoTime();
+        boolean filter = false;
+        for (int r = 0; r <= 64; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                int step = Math.abs(dx) == r ? 1 : 2 * r;
+                for (int dz = -r; dz <= r; dz += step) {
+                    long now = System.nanoTime();
+                    if (!filter && (r > 8 || now - begin >= 1_200_000_000L)) {
+                        filter = true;
+                        begin = now;
+                    }
+                    if (filter && now - begin >= 2_400_000_000L) break;
+                    ChunkPos pos = new ChunkPos(center.x + dx, center.z + dz);
+                    try {
+                        Biome biome = source.getNoiseBiome((pos.x << 2) + 2, (pos.z << 2) + 2);
+                        if (biome == null || (filter && !(canStart(generator, biome, structure)))) continue;
+                        StructureGeneration found = generate(env, structure, generator, pos, biome, false);
+                        if (found != null) { found.searchPosition = pos; return found; }
+                    } catch (RuntimeException | LinkageError failure) {
+                        ExporterLog.LOG.debug("辅助地形区块 {} 展开失败", pos, failure);
+                    }
+                }
+                if (filter && System.nanoTime() - begin >= 2_400_000_000L) break;
+            }
+            if (filter && System.nanoTime() - begin >= 2_400_000_000L) break;
+        }
+        begin = System.nanoTime();
+        int attempts = 0;
+        for (int i = 0; i < 4096 && attempts < 96 && System.nanoTime() - begin < 2_400_000_000L; i++) {
+            int dx = random.nextInt(1025) - 512, dz = random.nextInt(1025) - 512;
+            if (Math.max(Math.abs(dx), Math.abs(dz)) <= 64) continue;
+            ChunkPos pos = new ChunkPos(center.x + dx, center.z + dz);
+            if (!visited.add(pos)) continue;
+            try {
+                Biome biome = source.getNoiseBiome((pos.x << 2) + 2, (pos.z << 2) + 2);
+                if (biome == null || !(canStart(generator, biome, structure))) continue;
+                attempts++;
+                StructureGeneration found = generate(env, structure, generator, pos, biome, false);
+                if (found != null) { found.searchPosition = pos; return found; }
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.debug("远处地形区块 {} 展开失败", pos, failure);
             }
         }
         return null;

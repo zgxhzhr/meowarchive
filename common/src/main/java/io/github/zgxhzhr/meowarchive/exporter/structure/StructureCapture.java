@@ -104,7 +104,7 @@ public final class StructureCapture {
     static final int MAX_VOLUME = 32_000_000;
     private static final int MAX_HEIGHT = 384;
     /** 结构展开搜索上限：避免自定义结构不匹配时遍历数万次组合把服务端线程卡死。 */
-    private static final long MAX_SEARCH_NANOS = 1_200_000_000L;
+    static final long MAX_SEARCH_NANOS = 1_200_000_000L;
 
     private StructureCapture() {
     }
@@ -287,20 +287,13 @@ public final class StructureCapture {
             // 优先用平台提供的真实地形维度做群系判定；没有时退回工作维度。
             ServerLevel terrain = Services.PLATFORM.terrainLevel(server);
             ServerLevel sourceLevel = terrain == null ? level : terrain;
-            ChunkGenerator expansion = sourceLevel.getChunkSource().getGenerator();
-            BiomeSource biomeSource = expansion.getBiomeSource();
-            Biome originBiome = null;
-            try {
-                originBiome = biomeSource.getNoiseBiome(ORIGIN_X >> 2, ORIGIN_Z >> 2);
-            } catch (Throwable ignored) {
-                // 取不到群系时走重试列表
+            if (terrain != null) {
+                generation = StructureGeneration.findTerrain(server, structure, terrain, chunkPos);
+                if (generation != null) start = generation.start();
             }
-            start = originBiome == null ? null : tryGenerate(structure, manager,
-                    sourceLevel, chunkPos, originBiome);
-            if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
-                // 有些结构自己会查群系（海底神殿要深海环绕、林地府邸要黑森林），
-                // 专用维度的单一群系过不了这关，就换群系再生成一次
-                start = retryGeneration(structure, manager, sourceLevel, chunkPos, biomeSource);
+            if (start == null) {
+                net.minecraft.world.level.biome.BiomeSource source = sourceLevel.getChunkSource().getGenerator().getBiomeSource();
+                start = retryGeneration(structure, manager, sourceLevel, chunkPos, source);
             }
         }
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
@@ -461,6 +454,9 @@ public final class StructureCapture {
                         data.tintBiomes = generation.biomes();
                         data.generation.addProperty("dimension", generation.dimension().toString());
                         data.generation.addProperty("fixedBiome", generation.fixedBiome());
+                        if (generation.terrainSearch(new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4)) != null) {
+                            data.generation.addProperty("terrainSearch", generation.terrainSearch(new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4)));
+                        }
                     }
                     data.generation.addProperty("terrain", withTerrain && !replayed);
                     data.generation.addProperty("strategy", replayed ? 1 : strategy);
