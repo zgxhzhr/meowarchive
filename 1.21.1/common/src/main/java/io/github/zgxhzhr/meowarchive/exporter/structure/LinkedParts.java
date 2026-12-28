@@ -3,10 +3,12 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 import com.mojang.serialization.JsonOps;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.JigsawBlock;
 import net.minecraft.world.level.block.Rotation;
@@ -15,7 +17,9 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,8 +30,55 @@ import java.util.function.Function;
 final class LinkedParts {
     private LinkedParts() {}
 
-    static List<ResourceLocation> expand(MinecraftServer server, List<InjectedParts.Injection> injected) {
-        if (injected.isEmpty()) return List.of();
+    /** 只把位移和旋转带到抓取阶段，不把整份模板留在导出队列中。 */
+    record Join(ResourceLocation street, BlockPos offset, Rotation rotation) {
+        StructureData assemble(ResourceLocation house, Function<ResourceLocation, Optional<StructureTemplate>> load,
+                               HolderLookup<Block> lookup) {
+            var road = TemplateSnapshot.read(load.apply(street).orElseThrow(), BlockPos.ZERO,
+                    new StructurePlaceSettings(), true);
+            var building = TemplateSnapshot.read(load.apply(house).orElseThrow(), offset,
+                    new StructurePlaceSettings().setRotation(rotation), true);
+            var data = TemplateSnapshot.join(house, road, building, lookup);
+            data.templateSource.addProperty("street", street.toString());
+            return data;
+        }
+    }
+
+    record Plan(List<ResourceLocation> templates, Map<ResourceLocation, Join> joins) {
+        static final Plan EMPTY = new Plan(List.of(), Map.of());
+
+        private HashSet<ResourceLocation> pairedStreets() {
+            var streets = new HashSet<ResourceLocation>();
+            joins.values().forEach(join -> streets.add(join.street()));
+            return streets;
+        }
+
+        /** 裸模板回退也可能列出同一对模板，交给追加部件阶段统一处理。 */
+        List<ResourceLocation> standalone(List<ResourceLocation> raw) {
+            if (joins.isEmpty()) return raw;
+            var streets = pairedStreets();
+            return raw.stream().filter(id -> !joins.containsKey(id) && !streets.contains(id)).toList();
+        }
+
+        /** 房屋先输出。只有拼装页成功写入汇总，才从剩余队列移除对应街道。 */
+        List<ResourceLocation> queue() {
+            var streets = pairedStreets();
+            var result = new ArrayList<>(templates);
+            result.sort(java.util.Comparator.comparing(streets::contains));
+            return result;
+        }
+
+        void afterWrite(List<ResourceLocation> queue, StructureData data) {
+            var join = joins.get(data.id);
+            if (join != null && data.templateSource != null && data.templateSource.has("street")
+                    && join.street().toString().equals(data.templateSource.get("street").getAsString())) {
+                queue.remove(join.street());
+            }
+        }
+    }
+
+    static Plan expand(MinecraftServer server, List<InjectedParts.Injection> injected) {
+        if (injected.isEmpty()) return Plan.EMPTY;
         var registry = server.registryAccess().registryOrThrow(Registries.TEMPLATE_POOL);
         var ops = RegistryOps.create(JsonOps.INSTANCE, server.registryAccess());
         return expand(injected, server.getStructureManager()::get, id -> {
@@ -37,11 +88,21 @@ final class LinkedParts {
         });
     }
 
-    static List<ResourceLocation> expand(List<InjectedParts.Injection> injected,
-                                         Function<ResourceLocation, Optional<StructureTemplate>> load,
-                                         Function<ResourceLocation, List<ResourceLocation>> poolEntries) {
+    static Plan expand(List<InjectedParts.Injection> injected,
+                       Function<ResourceLocation, Optional<StructureTemplate>> load,
+                       Function<ResourceLocation, List<ResourceLocation>> poolEntries) {
         var found = new LinkedHashSet<ResourceLocation>();
-        for (var entry : injected) found.add(entry.template());
+        var streets = new HashSet<ResourceLocation>();
+        for (var entry : injected) {
+            found.add(entry.template());
+            var path = entry.pool().getPath();
+            if (path.startsWith("village/") && path.endsWith("/streets")) streets.add(entry.template());
+        }
+        var roots = new HashSet<>(found);
+        Map<ResourceLocation, Join> joins = new HashMap<>();
+        var ambiguous = new HashSet<ResourceLocation>();
+        Map<ResourceLocation, ResourceLocation> firstHouse = new HashMap<>();
+        var branching = new HashSet<ResourceLocation>();
         var pending = new ArrayDeque<>(found);
         Map<ResourceLocation, List<ResourceLocation>> pools = new HashMap<>();
         Map<ResourceLocation, List<StructureBlockInfo>> joints = new HashMap<>();
@@ -54,16 +115,28 @@ final class LinkedParts {
                 var pool = ResourceLocation.tryParse(source.nbt().getString("pool"));
                 if (pool == null || !owner.equals(pool.getNamespace())) continue;
                 for (var child : pools.computeIfAbsent(pool, poolEntries)) {
-                    if (!owner.equals(child.getNamespace()) || found.contains(child)) continue;
+                    if (!owner.equals(child.getNamespace()) || roots.contains(child)) continue;
+                    if (found.contains(child) && !streets.contains(parent)) continue;
                     var inputs = joints.computeIfAbsent(child, id -> connectors(load, id));
-                    if (!canAttach(source, inputs)) continue;
-                    found.add(child);
+                    var matches = matches(parent, source, inputs);
+                    if (matches.isEmpty()) continue;
+                    if (streets.contains(parent)) {
+                        var join = matches.getFirst();
+                        if (matches.size() > 1) ambiguous.add(child);
+                        var first = firstHouse.putIfAbsent(parent, child);
+                        if (first != null && !first.equals(child)) branching.add(parent);
+                        var previous = joins.putIfAbsent(child, join);
+                        if (previous != null && !previous.equals(join)) ambiguous.add(child);
+                    }
+                    if (!found.add(child)) continue;
                     pending.addLast(child);
                     ExporterLog.LOG.info("追加部件拼图连接：{} → {} → {}", parent, pool, child);
                 }
             }
         }
-        return List.copyOf(found);
+        // 同一条街道有多个候选房屋，或多条街道共用一个房屋时，保留独立预览。
+        joins.entrySet().removeIf(e -> ambiguous.contains(e.getKey()) || branching.contains(e.getValue().street()));
+        return new Plan(List.copyOf(found), Map.copyOf(joins));
     }
 
     private static List<StructureBlockInfo> connectors(Function<ResourceLocation, Optional<StructureTemplate>> load,
@@ -79,16 +152,22 @@ final class LinkedParts {
         }
     }
 
-    private static boolean canAttach(StructureBlockInfo source, List<StructureBlockInfo> inputs) {
+    private static List<Join> matches(ResourceLocation parent, StructureBlockInfo source, List<StructureBlockInfo> inputs) {
         String target = source.nbt().getString("target");
-        if (target.isEmpty()) return false;
+        if (target.isEmpty()) return List.of();
+        Join first = null;
         for (var input : inputs) {
             if (!target.equals(input.nbt().getString("name"))) continue;
             for (Rotation rotation : Rotation.values()) {
                 var rotated = new StructureBlockInfo(input.pos(), input.state().rotate(rotation), input.nbt());
-                if (JigsawBlock.canAttach(source, rotated)) return true;
+                if (JigsawBlock.canAttach(source, rotated)) {
+                    var door = source.pos().relative(JigsawBlock.getFrontFacing(source.state()));
+                    var join = new Join(parent, door.subtract(input.pos().rotate(rotation)), rotation);
+                    if (first != null && !first.equals(join)) return List.of(first, join);
+                    first = join;
+                }
             }
         }
-        return false;
+        return first == null ? List.of() : List.of(first);
     }
 }
