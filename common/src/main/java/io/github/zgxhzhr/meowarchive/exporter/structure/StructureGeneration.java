@@ -1,0 +1,114 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import net.minecraft.core.Holder;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+
+/** 只借用匹配维度的生成参数。展开不访问存档区块，放置仍在专用临时维度。 */
+record StructureGeneration(StructureStart start, ChunkGenerator generator, RandomState random,
+                           ResourceLocation dimension, long seed, boolean fixedBiome) {
+    record Environment(RegistryAccess registries, StructureTemplateManager templates, ResourceKey<Level> dimension,
+                       long seed, LevelHeightAccessor height) {}
+
+    BiomeManager biomes() {
+        var source = generator.getBiomeSource();
+        var sampler = random.sampler();
+        return new BiomeManager((x, y, z) -> source.getNoiseBiome(x, y, z, sampler), BiomeManager.obfuscateSeed(seed));
+    }
+
+    static StructureGeneration find(MinecraftServer server, Holder<Structure> structure, ResourceLocation id, ChunkPos center) {
+        var candidates = new ArrayList<ServerLevel>();
+        for (var level : server.getAllLevels()) {
+            var key = level.dimension();
+            if (key.equals(Level.OVERWORLD) || key.location().getNamespace().equals("meowarchive")) continue;
+            var possible = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes();
+            if (possible.stream().noneMatch(structure.value().biomes()::contains)) continue;
+            // 不把同样包含平原等主世界群系的无关维度认作来源。
+            if (key.location().getNamespace().equals(id.getNamespace())
+                    || key.equals(Level.NETHER) || key.equals(Level.END)
+                    || possible.stream().anyMatch(b -> structure.value().biomes().contains(b)
+                    && b.unwrapKey().map(k -> k.location().getNamespace().equals(key.location().getNamespace())).orElse(false))) {
+                candidates.add(level);
+            }
+        }
+        candidates.sort(Comparator.comparing((ServerLevel l) ->
+                !l.dimension().location().getNamespace().equals(id.getNamespace()))
+                .thenComparing(l -> l.dimension().location()));
+        for (var level : candidates) {
+            try {
+                var environment = new Environment(server.registryAccess(), server.getStructureManager(),
+                        level.dimension(), level.getSeed(),
+                        LevelHeightAccessor.create(level.getMinY(), level.getHeight()));
+                var result = findIn(environment, structure, level.getChunkSource().getGenerator(),
+                        level.getChunkSource().randomState(), center);
+                if (result != null) return result;
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.warn("结构 {} 在 {} 展开失败，继续尝试其他环境", id, level.dimension().location(), failure);
+            }
+        }
+        return null;
+    }
+
+    static StructureGeneration findIn(Environment environment, Holder<Structure> structure, ChunkGenerator generator,
+                                      RandomState random, ChunkPos center) {
+        var source = generator.getBiomeSource();
+        var biomes = structure.value().biomes();
+        int attempts = 0;
+        // 按群系预筛，避免对每个候选都运行完整的结构展开。
+        for (int r = 0; r <= 10 && attempts < 8; r++) {
+            for (int dx = -r; dx <= r && attempts < 8; dx++) {
+                for (int dz = -r; dz <= r && attempts < 8; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    var pos = new ChunkPos(center.x + dx * 8, center.z + dz * 8);
+                    var biome = source.getNoiseBiome(pos.getMiddleBlockX() >> 2, generator.getSeaLevel() >> 2,
+                            pos.getMiddleBlockZ() >> 2, random.sampler());
+                    if (!biomes.contains(biome)) continue;
+                    attempts++;
+                    var result = generate(environment, structure, generator, random, pos, false);
+                    if (result != null) return result;
+                }
+            }
+        }
+        // 有些结构直接从 generator 取群系。仅替换独立参数时它们仍会拒绝生成。
+        if (generator instanceof NoiseBasedChunkGenerator noise) {
+            int tries = 0;
+            for (Holder<Biome> biome : biomes) {
+                if (!source.possibleBiomes().contains(biome)) continue;
+                if (++tries > 8) break;
+                var fixed = new NoiseBasedChunkGenerator(new FixedBiomeSource(biome), noise.generatorSettings());
+                var result = generate(environment, structure, fixed, random, center, true);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
+    private static StructureGeneration generate(Environment environment, Holder<Structure> structure,
+                                                ChunkGenerator generator, RandomState random,
+                                                ChunkPos chunk, boolean fixed) {
+        var start = structure.value().generate(structure, environment.dimension(), environment.registries(),
+                generator, generator.getBiomeSource(), random, environment.templates(), environment.seed(),
+                chunk, 0, environment.height(), structure.value().biomes()::contains);
+        if (start == null || !start.isValid() || start.getPieces().isEmpty()) return null;
+        return new StructureGeneration(start, generator, random, environment.dimension().location(), environment.seed(), fixed);
+    }
+}
