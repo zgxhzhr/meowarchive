@@ -44,6 +44,26 @@ class StructureComparisonTest {
     }
 
     @Test
+    void replayFootingsCannotTurnUnchangedGroundIntoStructure() {
+        StructureData actual = stone(16);
+        StructureTerrain terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 15, 0, 0));
+        net.minecraft.world.level.block.state.BlockState stone = Blocks.STONE.defaultBlockState();
+        for (int i = 0; i < 16; i++) terrain.record(i, stone, stone);
+        terrain.recordPlacement(new BlockPos(4, 0, 0), stone);
+        actual.cells[7] = 1;
+        actual.states.add(Blocks.COBBLESTONE.defaultBlockState());
+        StructureComparison comparison = new StructureComparison(actual, stone(16));
+        terrain.retainStructure(actual, comparison);
+        assertEquals(2, actual.nonAirCount);
+        assertEquals(0, actual.cells[4]);
+        assertEquals(1, actual.cells[7]);
+        assertEquals(15, comparison.report().get("matched").getAsInt());
+        assertEquals(0, comparison.report().get("protected").getAsInt());
+    }
+
+
+
+    @Test
     void alignedTemplateProtectsExistingCellsOnly() {
         var terrain = new StructureTerrain(new BoundingBox(-7, 4, 11, 0, 4, 11));
         var actual = stone(8);
