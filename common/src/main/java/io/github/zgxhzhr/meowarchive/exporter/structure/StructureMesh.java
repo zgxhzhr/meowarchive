@@ -19,6 +19,10 @@ final class StructureMesh {
         float g;
         float b;
         int sprite;
+        int tintIndex = -1;
+        int whiteFallback = 0xffffff;
+        float shade;
+
     }
 
     /** 立方体六个面：顶点按「本面平面内的 U/V」排好，顺序与 {@link #CUBE_FACES} 一致。 */

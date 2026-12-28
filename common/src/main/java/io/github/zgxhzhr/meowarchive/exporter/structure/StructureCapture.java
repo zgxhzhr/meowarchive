@@ -28,6 +28,9 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorType;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.OverworldGeneratorSettings;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
@@ -278,7 +281,7 @@ public final class StructureCapture {
         StructureFeature<?> structure = Registry.STRUCTURE_FEATURE.get(id);
         if (structure == null) {
             // 未注册结构：先同名模板，再按同 ID 的模板池或原版起始池沿拼图连接块合成预览。
-            StructureData preview = StructureResources.previewUnregistered(id, manager::get);
+            StructureData preview = StructureResources.previewUnregistered(id, manager::get, server.getResources());
             if (preview != null) {
                 ExporterLog.LOG.info("结构 {} 未注册，按模板/拼图连接块输出预览：{}", id, preview.templateSource);
                 return preview;
@@ -288,23 +291,36 @@ public final class StructureCapture {
 
         ChunkPos chunkPos = new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4);
         ChunkGenerator generator = level.getChunkSource().getGenerator();
-        // 优先用平台提供的真实地形维度做群系判定；没有时退回工作维度。
-        ServerLevel terrain = Services.PLATFORM.terrainLevel(server);
-        ServerLevel sourceLevel = terrain == null ? level : terrain;
-        ChunkGenerator expansion = sourceLevel.getChunkSource().getGenerator();
-        BiomeSource biomeSource = expansion.getBiomeSource();
-        Biome originBiome = null;
+        StructureGeneration generation = null;
+        StructureStart start = null;
+        // 先按真实已加载维度的群系源匹配原生展开环境；匹配不到或失败时保留既有固定群系重试。
         try {
-            originBiome = biomeSource.getNoiseBiome(ORIGIN_X >> 2, GENERATE_Y >> 2, ORIGIN_Z >> 2);
-        } catch (Throwable ignored) {
-            // 取不到群系时走重试列表
+            generation = StructureGeneration.find(server, structure, id, chunkPos);
+            if (generation != null) {
+                start = generation.start();
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.warn("结构 {} 在匹配维度展开失败，改走固定群系展开：{}", id, failure.toString());
         }
-        StructureStart start = originBiome == null ? null : tryGenerate(server, structure, expansion, manager,
-                sourceLevel, chunkPos, originBiome);
-        if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
-            // 有些结构自己会查群系（海底神殿要深海环绕、林地府邸要黑森林），
-            // 专用维度的单一群系过不了这关，就换群系再生成一次
-            start = retryGeneration(server, structure, expansion, manager, sourceLevel, chunkPos, biomeSource);
+        if (start == null) {
+            // 优先用平台提供的真实地形维度做群系判定；没有时退回工作维度。
+            ServerLevel terrain = Services.PLATFORM.terrainLevel(server);
+            ServerLevel sourceLevel = terrain == null ? level : terrain;
+            ChunkGenerator expansion = sourceLevel.getChunkSource().getGenerator();
+            BiomeSource biomeSource = expansion.getBiomeSource();
+            Biome originBiome = null;
+            try {
+                originBiome = biomeSource.getNoiseBiome(ORIGIN_X >> 2, GENERATE_Y >> 2, ORIGIN_Z >> 2);
+            } catch (Throwable ignored) {
+                // 取不到群系时走重试列表
+            }
+            start = originBiome == null ? null : tryGenerate(server, structure, expansion, manager,
+                    sourceLevel, chunkPos, originBiome);
+            if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
+                // 有些结构自己会查群系（海底神殿要深海环绕、林地府邸要黑森林），
+                // 专用维度的单一群系过不了这关，就换群系再生成一次
+                start = retryGeneration(server, structure, expansion, manager, sourceLevel, chunkPos, biomeSource);
+            }
         }
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
             StructureData fallback = null;
@@ -378,6 +394,17 @@ public final class StructureCapture {
         int px = placeBox.getXSpan();
         int py = placeBox.getYSpan();
         int pz = placeBox.getZSpan();
+        StructureTerrain terrain = null;
+        // 控制双份噪声的区块数和背景数组大小。超大结构保留原维度布局和平台回退。
+        if (generation != null && (long) px * py * pz <= 5_000_000L && (long) px * pz <= 40_000L) {
+            try {
+                terrain = StructureTerrain.generate(generation, placeBox);
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.warn("结构 {} 的地形无法重建，保留平台回退", id, failure);
+            }
+        }
+        int floor = generation == null ? PLATFORM_Y
+                : Math.max(1, Math.min(252, generation.generator().getSeaLevel() - 3));
         List<Entity> placedEntities = new ArrayList<>();
         int placed = 0;
         int failed = 0;
@@ -389,11 +416,18 @@ public final class StructureCapture {
             // 2 = 模板件兜底：直接贴它自己的模板
             for (int strategy = 0; strategy < 3 && data == null; strategy++) {
                 resetWorkspace(level, origin, px, pz);
-                List<BlockPos> footholds = layPlatform(level, placeBox, pieces);
+                boolean withTerrain = terrain != null && strategy == 0;
+                List<BlockPos> footholds = withTerrain
+                        ? java.util.Collections.<BlockPos>emptyList() : layPlatform(level, placeBox, pieces, floor);
+                if (withTerrain) {
+                    terrain.install(level);
+                }
                 discard(placedEntities);
                 placedEntities.clear();
                 try {
-                    placed = placeAll(strategy, start, pieces, level, generator, placeBox, chunkPos);
+                    placed = strategy == 0 && generation != null
+                            ? placeChunks(generation, level, placeBox)
+                            : placeAll(strategy, start, pieces, level, generator, placeBox, chunkPos);
                 } catch (Throwable t) {
                     failed++;
                     placed = 0;
@@ -402,7 +436,11 @@ public final class StructureCapture {
                 removeFootholds(level, footholds);
                 StructureData attempt = new StructureData(id, px, py, pz);
                 readRegion(level, origin, px, py, pz, attempt, placedEntities);
-                if (attempt.nonAirCount == 0 && strategy == 0) {
+                attempt.tintOrigin = origin;
+                if (withTerrain) {
+                    terrain.retainStructure(attempt);
+                }
+                if (attempt.nonAirCount == 0 && strategy == 0 && !withTerrain) {
                     // 沙漠神殿、女巫小屋这类部件会按「最低地表」把自己挪到很低（甚至世界底部），
                     // 读回范围兜不住。按放置区的水平范围扫整个高度，找出真实方块范围再读一次。
                     BoundingBox actual = scanHeight(level, placeBox);
@@ -412,6 +450,7 @@ public final class StructureCapture {
                         int az = actual.getZSpan();
                         if ((long) ax * ay <= MAX_VOLUME / az) {
                             StructureData deep = new StructureData(id, ax, ay, az);
+                            deep.tintOrigin = new BlockPos(actual.x0, actual.y0, actual.z0);
                             readRegion(level, new BlockPos(actual.x0, actual.y0, actual.z0),
                                     ax, ay, az, deep, placedEntities);
                             if (deep.nonAirCount > 0) {
@@ -423,6 +462,14 @@ public final class StructureCapture {
                 if (attempt.nonAirCount > 0) {
                     // 读回区域带着放置余量，裁到真正有方块的范围
                     data = StructureVolume.compact(attempt);
+                    data.generation = new com.google.gson.JsonObject();
+                    if (generation != null) {
+                        data.tintBiomes = generation.biomes();
+                        data.generation.addProperty("dimension", generation.dimension().toString());
+                        data.generation.addProperty("fixedBiome", generation.fixedBiome());
+                    }
+                    data.generation.addProperty("terrain", withTerrain);
+                    data.generation.addProperty("strategy", strategy);
                 } else {
                     ExporterLog.LOG.warn("结构 {} 用方式 {} 放置后没有任何方块，换下一种", id, strategy);
                 }
@@ -441,7 +488,8 @@ public final class StructureCapture {
             }
             if (data == null) {
                 try {
-                    StructureData fallback = StructureResources.fallbackTemplate(id, manager::get);
+                    StructureData fallback = StructureResources.fallbackTemplate(id, manager::get,
+                            server.getResources());
                     if (fallback != null) {
                         ExporterLog.LOG.warn("结构 {} 放置失败，已按模板/拼图连接块合成：{}", id,
                                 fallback.templateSource);
@@ -456,13 +504,100 @@ public final class StructureCapture {
             }
             // 海底神殿会把周围海水一起写进来，那属于环境不是结构，去掉
             StructureVolume.trimOpenFluid(data);
+            // 模板兜底路径没有放置阶段的 generation 记录；没有该记录时不写入风险提示。
+            if (data.generation != null && (suspicious(box, data.nonAirCount)
+                    || placed < start.getPieces().size() || raw.y0 < minY || raw.y1 > maxY)) {
+                data.generation.addProperty("possiblyIncomplete", true);
+                ExporterLog.LOG.warn("结构 {} 可能不完整，范围 {}x{}x{}，实际 {} 格，部件调用 {}/{}",
+                        id, sx, sy, sz, data.nonAirCount, placed, start.getPieces().size());
+            }
         } finally {
             discard(placedEntities);
             resetWorkspace(level, origin, px, pz);
         }
-        ExporterLog.LOG.info("结构 {} 展开完成：{} / {} 个部件（失败 {}），尺寸 {}x{}x{}", id,
-                placed, totalPieces, failed, sx, sy, sz);
+        ExporterLog.LOG.info("结构 {} 放置调用 {}/{}，失败尝试 {}，读回 {} 格，范围 {}x{}x{}，生成环境 {}",
+                id, placed, totalPieces, failed, data.nonAirCount, sx, sy, sz, data.generation);
         return data;
+    }
+
+    static boolean suspicious(BoundingBox bounds, int blocks) {
+        long volume = (long) bounds.getXSpan() * bounds.getYSpan() * bounds.getZSpan();
+        return volume >= 4096 && blocks <= 8;
+    }
+
+    /**
+     * 和游戏装饰阶段一样按区块裁剪范围与装饰种子调用结构放置。1.15.2 把结构作为群系特征注册在
+     * 对应装饰步里，特征随机种子由「该步特征列表中的索引」和装饰步序号共同决定；优先从本次展开
+     * 通过校验的群系里找出该结构所在装饰步与索引，找不到时退回结构注册顺序近似。种子与区块坐标绑定。
+     */
+    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds) {
+        StructureStart start = context.start();
+        StructureFeature<?> feature = start.getFeature();
+        int[] placement = featurePlacement(context, feature);
+        WorldgenRandom random = new WorldgenRandom();
+        BoundingBox box = start.getBoundingBox();
+        for (int cx = box.x0 >> 4; cx <= box.x1 >> 4; cx++) {
+            for (int cz = box.z0 >> 4; cz <= box.z1 >> 4; cz++) {
+                ChunkPos pos = new ChunkPos(cx, cz);
+                long decoration = random.setDecorationSeed(context.seed(), pos.getMinBlockX(), pos.getMinBlockZ());
+                random.setFeatureSeed(decoration, placement[0], placement[1]);
+                BoundingBox clip = new BoundingBox(
+                        Math.max(bounds.x0, pos.getMinBlockX()), bounds.y0,
+                        Math.max(bounds.z0, pos.getMinBlockZ()),
+                        Math.min(bounds.x1, pos.getMaxBlockX()), bounds.y1,
+                        Math.min(bounds.z1, pos.getMaxBlockZ()));
+                start.postProcess(level, context.generator(), random, clip, pos);
+            }
+        }
+        return start.getPieces().size();
+    }
+
+    /** 返回 {群系装饰步特征列表中的索引, 装饰步序号}，对应 1.15.2 的 setFeatureSeed。 */
+    static int[] featurePlacement(StructureGeneration context, StructureFeature<?> feature) {
+        Biome biome = context.biome();
+        if (biome != null) {
+            for (GenerationStep.Decoration step : GenerationStep.Decoration.values()) {
+                java.util.List<net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?>> features =
+                        biome.getFeaturesForStep(step);
+                if (features == null) {
+                    continue;
+                }
+                for (int i = 0; i < features.size(); i++) {
+                    net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?> configured = features.get(i);
+                    if (matchesFeature(configured, feature)) {
+                        return new int[]{i, step.ordinal()};
+                    }
+                }
+            }
+        }
+        // 退路：按结构注册顺序与地表装饰步近似。
+        int index = 0;
+        for (StructureFeature<?> candidate : Feature.STRUCTURES_REGISTRY.values()) {
+            if (candidate == feature) {
+                break;
+            }
+            index++;
+        }
+        return new int[]{index, GenerationStep.Decoration.SURFACE_STRUCTURES.ordinal()};
+    }
+
+
+    /**
+     * 群系特征列表里结构通常被 {@code Feature.DECORATED} 包装一层（{@code makeComposite} /
+     * {@code decorated(NOPE)}），真实结构特征在 {@code DecoratedFeatureConfiguration.feature} 里。
+     */
+    private static boolean matchesFeature(net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?> configured, StructureFeature<?> feature) {
+        if (configured == null) {
+            return false;
+        }
+        if (configured.feature == feature) {
+            return true;
+        }
+        if (configured.config instanceof net.minecraft.world.level.levelgen.feature.configurations.DecoratedFeatureConfiguration) {
+            net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?> inner = ((net.minecraft.world.level.levelgen.feature.configurations.DecoratedFeatureConfiguration) configured.config).feature;
+            return inner != null && inner.feature == feature;
+        }
+        return false;
     }
 
     /** 按指定方式把结构部件写进世界，返回部件数量。 */
@@ -536,13 +671,14 @@ public final class StructureCapture {
      * 往下挪，脚下是空气时它们会一路挪到世界底部（甚至直接不写）。
      * 用屏障当地面：它算实体方块、能撑住高度图，而读回时会被过滤掉，不会混进导出结果。
      */
-    private static List<BlockPos> layPlatform(ServerLevel level, BoundingBox area, List<StructurePiece> pieces) {
+    private static List<BlockPos> layPlatform(ServerLevel level, BoundingBox area, List<StructurePiece> pieces,
+                                              int floor) {
         List<BlockPos> footholds = new ArrayList<>();
         BlockState barrier = Blocks.BARRIER.defaultBlockState();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int x = area.x0; x <= area.x1; x++) {
             for (int z = area.z0; z <= area.z1; z++) {
-                for (int y = PLATFORM_Y; y < PLATFORM_Y + 4; y++) {
+                for (int y = floor; y < floor + 4; y++) {
                     level.setBlock(cursor.set(x, y, z), barrier, 2);
                 }
             }
@@ -557,7 +693,7 @@ public final class StructureCapture {
             }
             for (int x = bb.x0; x <= bb.x1; x++) {
                 for (int z = bb.z0; z <= bb.z1; z++) {
-                    level.setBlock(cursor.set(x, PLATFORM_Y + 3, z), stone, 2);
+                    level.setBlock(cursor.set(x, floor + 3, z), stone, 2);
                     footholds.add(cursor.immutable());
                 }
             }
@@ -624,7 +760,8 @@ public final class StructureCapture {
             throw new IllegalStateException("结构模板不存在：" + id);
         }
         try {
-            return directTemplate(id, template, "template");
+            StructureData direct = directTemplate(id, template, "template");
+            return MissingTemplateBlocks.annotate(server.getResources(), id, direct);
         } catch (RuntimeException | LinkageError failure) {
             ExporterLog.LOG.warn("模板 {} 直读失败，尝试游戏放置：{}", id, failure.toString());
         }
@@ -920,7 +1057,7 @@ public final class StructureCapture {
      */
     private static StructureData fallbackTemplate(MinecraftServer server, ResourceLocation id) {
         StructureManager manager = workLevel(server).getStructureManager();
-        return StructureResources.fallbackTemplate(id, manager::get);
+        return StructureResources.fallbackTemplate(id, manager::get, server.getResources());
     }
 
     private static StructureData directTemplate(ResourceLocation id, StructureTemplate template, String mode) {

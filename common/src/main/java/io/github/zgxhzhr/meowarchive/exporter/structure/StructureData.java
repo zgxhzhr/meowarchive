@@ -29,6 +29,10 @@ public final class StructureData {
     /** 结构自带的实体。 */
     public final List<EntitySnap> entities = new ArrayList<>();
     public int nonAirCount;
+    /** 仅用于按位置采样颜色，不可用作客户端世界的方块实体读取坐标。 */
+    net.minecraft.core.BlockPos tintOrigin = net.minecraft.core.BlockPos.ZERO;
+    net.minecraft.world.level.biome.BiomeSource tintBiomes;
+    com.google.gson.JsonObject generation;
     /** 群系/维度的定义 JSON，普通结构为 null。 */
     public com.google.gson.JsonObject meta;
     /** 群系色卡（名称 → #RRGGBB），普通结构为 null。 */
