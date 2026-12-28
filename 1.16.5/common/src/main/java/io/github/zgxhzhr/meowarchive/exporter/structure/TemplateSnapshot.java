@@ -145,6 +145,11 @@ final class TemplateSnapshot {
     /** 只有整体生成失败时才使用部件布局。未知的代码生成件不能冒充已经合成。 */
     static StructureData pieces(ResourceLocation id, List<? extends StructurePiece> pieces,
                                 StructureManager manager) {
+        return pieces(id, pieces, manager, false);
+    }
+
+    static StructureData pieces(ResourceLocation id, List<? extends StructurePiece> pieces,
+                                StructureManager manager, boolean comparison) {
         List<Part> parts = new ArrayList<>();
         int missed = 0;
         for (StructurePiece piece : pieces) {
@@ -158,6 +163,10 @@ final class TemplateSnapshot {
                         continue;
                     }
                     settings = settings.copy();
+                    // copy() 仍共享随机源，核对布局不能推进游戏处理器的随机序列。
+                    if (comparison) {
+                        settings.setRandom(null);
+                    }
                     boolean ignoreAir = settings.getProcessors().contains(BlockIgnoreProcessor.STRUCTURE_AND_AIR)
                             || settings.getProcessors().contains(BlockIgnoreProcessor.AIR);
                     parts.add(read(id, template, position, settings, ignoreAir));
@@ -175,7 +184,7 @@ final class TemplateSnapshot {
         if (parts.isEmpty()) {
             return null;
         }
-        StructureData data = compose(id, parts, "pieces");
+        StructureData data = compose(id, parts, "pieces", false, comparison);
         data.templateSource.addProperty("unresolvedPieces", missed);
         return data;
     }
@@ -231,7 +240,7 @@ final class TemplateSnapshot {
     }
 
     static StructureData compose(ResourceLocation id, List<Part> parts, String source) {
-        return compose(id, parts, source, false);
+        return compose(id, parts, source, false, false);
     }
 
     /** 道路模板经常把整栋房屋的空间都留成空气。允许包围盒重叠，但不能覆盖已有实体方块。 */
@@ -239,10 +248,11 @@ final class TemplateSnapshot {
         List<Part> parts = new ArrayList<>();
         parts.add(street);
         parts.add(house);
-        return compose(id, parts, "linkedParts", true);
+        return compose(id, parts, "linkedParts", true, false);
     }
 
-    private static StructureData compose(ResourceLocation id, List<Part> parts, String source, boolean rejectOverlap) {
+    private static StructureData compose(ResourceLocation id, List<Part> parts, String source,
+                                         boolean rejectOverlap, boolean comparison) {
         int minX = Integer.MAX_VALUE;
         int minY = Integer.MAX_VALUE;
         int minZ = Integer.MAX_VALUE;
@@ -258,7 +268,14 @@ final class TemplateSnapshot {
             maxZ = Math.max(maxZ, part.bounds.z1);
         }
         checkSize((long) maxX - minX + 1, (long) maxY - minY + 1, (long) maxZ - minZ + 1);
+        if (comparison && (long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1)
+                > StructureComparison.MAX_CELLS) {
+            throw new IllegalArgumentException("比对模板超出预算");
+        }
         StructureData data = new StructureData(id, maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1);
+        if (comparison) {
+            data.tintOrigin = new BlockPos(minX, minY, minZ);
+        }
         data.templateSource = new JsonObject();
         data.templateSource.addProperty("mode", source);
         data.templateSource.addProperty("templates", parts.size());
@@ -326,7 +343,7 @@ final class TemplateSnapshot {
                 }
                 data.cells[cell] = index;
                 data.nonAirCount++;
-                if (nbt != null) {
+                if (!comparison && nbt != null) {
                     CompoundTag copy = nbt.copy();
                     copy.putInt("x", x);
                     copy.putInt("y", y);
@@ -334,8 +351,10 @@ final class TemplateSnapshot {
                     data.blockEntities.put(cell, copy);
                 }
             }
-            for (StructureEntityInfo entity : part.entities) {
-                addEntity(data, entity, settings, offset);
+            if (!comparison) {
+                for (StructureEntityInfo entity : part.entities) {
+                    addEntity(data, entity, settings, offset);
+                }
             }
         }
         if (data.nonAirCount == 0 && data.entities.isEmpty()) {

@@ -13,16 +13,21 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.StructureFeatureManager;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.feature.ConfiguredStructureFeature;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager;
 
 import java.util.ArrayList;
@@ -57,8 +62,10 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator,
         List<ServerLevel> candidates = new ArrayList<>();
         for (ServerLevel level : server.getAllLevels()) {
             ResourceKey<Level> key = level.dimension();
-            if (key.equals(Level.OVERWORLD) || key.location().getNamespace().equals("meowarchive")) continue;
-            Set<Holder<Biome>> possible = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes();
+            if (key.location().getNamespace().equals("meowarchive")) continue;
+            ChunkGenerator generator = level.getChunkSource().getGenerator();
+            if (key.equals(Level.OVERWORLD) && !StructureTerrain.usesRegion(generator)) continue;
+            Set<Holder<Biome>> possible = generator.getBiomeSource().possibleBiomes();
             if (possible.stream().noneMatch(structure.biomes()::contains)) continue;
             // 不把同样包含平原等主世界群系的无关维度认作来源。
             if (key.location().getNamespace().equals(id.getNamespace())
@@ -77,12 +84,74 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator,
                 Environment environment = new Environment(server.registryAccess(), server.getStructureManager(),
                         level.dimension().location(), level.getSeed(), level,
                         LevelHeightAccessor.create(level.getMinBuildHeight(), level.getHeight()));
-                StructureGeneration result = findIn(environment, structure,
-                        level.getChunkSource().getGenerator(), center);
+                ChunkGenerator generator = level.getChunkSource().getGenerator();
+                if (StructureTerrain.usesRegion(generator)) {
+                    try {
+                        StructureGeneration placed = findPlacement(environment, structure, generator, center);
+                        if (placed != null) return placed;
+                    } catch (RuntimeException | LinkageError failure) {
+                        ExporterLog.LOG.debug("结构 {} 的区块定位失败，继续按群系展开", id, failure);
+                    }
+                }
+                StructureGeneration result = findIn(environment, structure, generator, center);
                 if (result != null) return result;
             } catch (RuntimeException | LinkageError failure) {
                 ExporterLog.LOG.warn("结构 {} 在 {} 展开失败，继续尝试其他环境", id,
                         level.dimension().location(), failure);
+            }
+        }
+        return null;
+    }
+
+    // 由生成器自己决定候选是否有效，保留结构集的权重和自定义放置规则。只构造内存区块。
+    static StructureGeneration findPlacement(Environment environment, ConfiguredStructureFeature<?, ?> structure,
+                                             ChunkGenerator generator, ChunkPos center) {
+        RegistryAccess access = environment.registries();
+        StructureFeatureManager manager = StructureTerrain.manager(access, null);
+        Registry<Biome> registry = access.registryOrThrow(Registry.BIOME_REGISTRY);
+        BiomeSource source = generator.getBiomeSource();
+        Climate.Sampler sampler = generator.climateSampler();
+        HolderSet<Biome> allowed = structure.biomes();
+        List<StructurePlacement> placements = new ArrayList<>();
+        for (Holder<StructureSet> holder : generator.possibleStructureSets().toList()) {
+            StructureSet set = holder.value();
+            if (set.structures().stream().anyMatch(entry -> entry.structure().value() == structure)) {
+                placements.add(set.placement());
+            }
+        }
+        int probes = 0, placementProbes = 0;
+        for (int r = 0; r <= 192; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                // 每圈只看边界，避免固定步长跳过合法起点。
+                int step = Math.abs(dx) == r ? 1 : 2 * r;
+                for (int dz = -r; dz <= r; dz += step) {
+                    int x = center.x + dx, z = center.z + dz;
+                    // 常见群系会很快耗尽盲探预算。为放置规则明确命中的稀有起点预留独立预算。
+                    boolean candidate = false;
+                    for (StructurePlacement placement : placements) {
+                        if (placement.isFeatureChunk(generator, environment.seed(), x, z)) {
+                            candidate = true;
+                            break;
+                        }
+                    }
+                    if (candidate ? placementProbes >= 512 : probes >= 4096) continue;
+                    if (!candidate) {
+                        Holder<Biome> biome = source.getNoiseBiome((x << 2) + 2, generator.getSeaLevel() >> 2,
+                                (z << 2) + 2, sampler);
+                        if (!allowed.contains(biome)) continue;
+                    }
+                    if (candidate) placementProbes++;
+                    else probes++;
+                    ProtoChunk chunk = new ProtoChunk(new ChunkPos(x, z), UpgradeData.EMPTY,
+                            environment.height(), registry, null);
+                    generator.createStructures(access, manager, chunk, environment.templates(), environment.seed());
+                    StructureStart start = chunk.getStartForFeature(structure);
+                    if (start != null && start.isValid() && !start.getPieces().isEmpty()) {
+                        return new StructureGeneration(start, generator, structure, environment.dimension(),
+                                environment.seed(), false, environment.level(), environment.height());
+                    }
+                    if (probes >= 4096 && placementProbes >= 512) return null;
+                }
             }
         }
         return null;

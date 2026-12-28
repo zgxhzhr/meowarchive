@@ -20,9 +20,16 @@ import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.feature.ConfiguredStructureFeature;
 import net.minecraft.world.level.levelgen.feature.StructureFeature;
+import net.minecraft.world.level.StructureFeatureManager;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.levelgen.DebugLevelSource;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 import net.minecraft.world.level.levelgen.feature.configurations.StructureFeatureConfiguration;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -106,6 +113,159 @@ class StructureTerrainTest {
         assertTrue(view.getBlockState(snapshot.tintOrigin.above()).isAir());
         // 1.16.5 的地表规则需要 WorldGenRegion 载体；没有原维度 ServerLevel 时不得伪造地形。
         assertNull(StructureTerrain.generate(access, context, new BoundingBox(0, 40, 0, 15, 90, 15)));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void placementRulesAndCustomGeneratorsCanLocateStarts() {
+        final NoiseGeneratorSettings settings = access.registryOrThrow(Registry.NOISE_GENERATOR_SETTINGS_REGISTRY)
+                .get(NoiseGeneratorSettings.NETHER);
+        final Registry<Biome> biomes = access.registryOrThrow(Registry.BIOME_REGISTRY);
+        FixedBiomeSource source = new FixedBiomeSource(biomes.get(Biomes.NETHER_WASTES));
+        final ConfiguredStructureFeature<NoneFeatureConfiguration, StructureFeature<NoneFeatureConfiguration>>
+                fortress = fortress();
+        StructureGeneration.Environment environment = new StructureGeneration.Environment(access, null,
+                Level.NETHER.location(), 9876L, null, () -> settings, null);
+        ChunkPos center = new ChunkPos(-17, 22);
+        NoiseBasedChunkGenerator noise = new NoiseBasedChunkGenerator(source, 9876L, () -> settings);
+        final StructureGeneration result = StructureGeneration.findIn(environment, fortress, noise, center);
+        assertNotNull(result);
+        final StructureFeatureConfiguration config = noise.getSettings().getConfig(StructureFeature.NETHER_BRIDGE);
+        assertNotNull(config);
+        final ChunkPos far = StructureFeature.NETHER_BRIDGE.getPotentialFeatureChunk(config, 9876L,
+                new WorldgenRandom(), 100, 100);
+        // 目标区块选为放置规则候选，避免离线群系表缺少结构绑定导致预筛跳过。
+        final ChunkPos target = StructureFeature.NETHER_BRIDGE.getPotentialFeatureChunk(config, 9876L,
+                new WorldgenRandom(), center.x, center.z);
+        DebugLevelSource rare = new DebugLevelSource(biomes) {
+            @Override
+            public void createStructures(RegistryAccess registries, StructureFeatureManager manager,
+                                         ChunkAccess chunk, StructureManager templates, long seed) {
+                if (far.equals(chunk.getPos())) {
+                    ((ProtoChunk) chunk).setStartForFeature(fortress.feature,
+                            new StructureStart<NoneFeatureConfiguration>(fortress.feature, far.x, far.z,
+                                    new BoundingBox(0, 0, 0, 0, 0, 0), 0, 9876L) {
+                                @Override
+                                public void generatePieces(RegistryAccess registries, ChunkGenerator generator,
+                                                           StructureManager manager, int chunkX, int chunkZ,
+                                                           Biome biome, NoneFeatureConfiguration configuration) {
+                                }
+
+                                {
+                                    pieces.addAll(result.start().getPieces());
+                                }
+                            });
+                }
+            }
+        };
+        StructureGeneration locatedFar = StructureGeneration.findPlacement(environment, fortress, rare, center);
+        assertNotNull(locatedFar);
+        assertEquals(far, new ChunkPos(locatedFar.start().getChunkX(), locatedFar.start().getChunkZ()));
+        // 自定义生成器可完全接管起点判定，不依赖放置规则。
+        DebugLevelSource custom = new DebugLevelSource(biomes) {
+            @Override
+            public void createStructures(RegistryAccess registries, StructureFeatureManager manager,
+                                         ChunkAccess chunk, StructureManager templates, long seed) {
+                if (target.equals(chunk.getPos())) {
+                    ((ProtoChunk) chunk).setStartForFeature(fortress.feature,
+                            new StructureStart<NoneFeatureConfiguration>(fortress.feature, target.x, target.z,
+                                    new BoundingBox(0, 0, 0, 0, 0, 0), 0, 9876L) {
+                                @Override
+                                public void generatePieces(RegistryAccess registries, ChunkGenerator generator,
+                                                           StructureManager manager, int chunkX, int chunkZ,
+                                                           Biome biome, NoneFeatureConfiguration configuration) {
+                                }
+
+                                {
+                                    pieces.addAll(result.start().getPieces());
+                                }
+                            });
+                }
+            }
+        };
+        assertTrue(StructureTerrain.usesRegion(custom));
+        StructureGeneration customResult = StructureGeneration.findPlacement(environment, fortress, custom, center);
+        assertNotNull(customResult);
+        assertEquals(target, new ChunkPos(customResult.start().getChunkX(), customResult.start().getChunkZ()));
+    }
+
+    @Test
+    void surfaceOnlyChangesKeepCavitiesAndHillsButIgnoreSoilReplacements() {
+        StructureData data = new StructureData(ID, 5, 3, 5);
+        StructureTerrain terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 4, 2, 4));
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        data.states.add(stone);
+        int hole = data.index(2, 0, 2);
+        for (int i = 0; i < 25; i++) {
+            BlockState state = i == hole ? Blocks.CAVE_AIR.defaultBlockState() : stone;
+            terrain.record(i, state, state);
+            terrain.recordSurface(i, true);
+            if (i != hole) {
+                data.cells[i] = 0;
+            }
+        }
+        int hill = data.index(2, 2, 2);
+        terrain.record(hill, stone, stone);
+        terrain.recordSurface(hill, false);
+        data.cells[hill] = 0;
+        data.nonAirCount = 25;
+        terrain.excludeBackground();
+        terrain.retainStructure(data);
+        assertEquals(5, data.nonAirCount);
+        assertEquals(0, data.cells[hill]);
+        assertEquals(0, data.cells[hole + 1]);
+        assertEquals(-1, data.cells[0]);
+    }
+
+    @Test
+    void spanningSurfaceIsExcludedButPlacementAndStartSpecificChangesSurvive() {
+        StructureData data = new StructureData(ID, 7, 3, 5);
+        StructureTerrain terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 6, 2, 4));
+        BlockState fill = Blocks.STONE.defaultBlockState();
+        data.states.add(fill);
+        data.states.add(Blocks.OAK_PLANKS.defaultBlockState());
+        for (int x = 0; x < 7; x++) {
+            int i = data.index(x, 1, 2);
+            terrain.record(i, fill, fill);
+            terrain.recordSurface(i, false);
+            data.cells[i] = 0;
+            int j = data.index(x, 1, 4);
+            terrain.record(j, Blocks.AIR.defaultBlockState(), fill);
+            terrain.recordSurface(j, false);
+            data.cells[j] = 0;
+        }
+        terrain.excludeBackground();
+        data.cells[data.index(3, 1, 2)] = 1;
+        data.cells[data.index(5, 1, 2)] = -1;
+        data.nonAirCount = 13;
+        terrain.retainStructure(data);
+        assertEquals(8, data.nonAirCount);
+        assertEquals(1, data.cells[data.index(3, 1, 2)]);
+        assertEquals(-1, data.cells[data.index(4, 1, 2)]);
+        assertEquals(0, data.cells[data.index(4, 1, 4)]);
+    }
+
+    @Test
+    void generatedBarsUseFinalNeighboursAndPreserveWater() {
+        net.minecraft.tags.StaticTags.resetAllToEmpty();
+        StructureData data = new StructureData(ID, 3, 1, 3);
+        net.minecraft.world.level.block.IronBarsBlock bars =
+                (net.minecraft.world.level.block.IronBarsBlock) Blocks.IRON_BARS;
+        BlockState original = bars.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true)
+                .setValue(net.minecraft.world.level.block.PipeBlock.NORTH, true);
+        data.states.add(original);
+        data.states.add(Blocks.STONE.defaultBlockState());
+        data.cells[data.index(0, 0, 1)] = 0;
+        data.cells[data.index(2, 0, 1)] = 1;
+        BlockState result = StructureCapture.connectBars(new StructureTintView(data), new BlockPos(1, 0, 1),
+                original, bars);
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.WEST));
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.EAST));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.NORTH));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.SOUTH));
+        assertTrue(result.getValue(
+                net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED));
     }
 
     @Test

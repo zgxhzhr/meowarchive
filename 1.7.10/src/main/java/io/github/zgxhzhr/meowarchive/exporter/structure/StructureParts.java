@@ -3,7 +3,11 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -19,7 +23,8 @@ import java.util.regex.Pattern;
  */
 final class StructureParts {
     private static final Pattern PART = Pattern.compile("(?<=[\\[,])"
-            + "(part|half|segment|piece|section|position|side|master|controller|dummy|slave|proxy)=([a-z0-9_]+)(?=[,\\]])");
+            + "(part|half|segment|piece|section|position|side|master|controller|dummy|slave|proxy|type(?==(?:left|right)[,\\]]))"
+            + "=([a-z0-9_]+)(?=[,\\]])");
     /** 水平朝向名与对应步进，顺序与 Direction.Plane.HORIZONTAL 一致。 */
     private static final String[] HORIZONTAL = {"north", "south", "west", "east"};
     private static final int[][] STEPS = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
@@ -127,26 +132,55 @@ final class StructureParts {
 
     void hideCopies(StructureData data, Set<Integer> hidden) {
         if (!hasParts) return;
+        List<Integer> lateral = new ArrayList<Integer>();
         for (int cell = 0; cell < data.cells.length; cell++) {
             int index = data.cells[cell];
             if (index < 0 || index >= parts.length || parts[index] == null) continue;
             Part owner = parts[index];
-            boolean hasEntity = data.blockEntities.containsKey(cell);
-            if (!hasEntity && !isOwner(owner)) continue;
-            int x = cell % data.sizeX, z = cell / data.sizeX % data.sizeZ, y = cell / (data.sizeX * data.sizeZ);
-            Bounds b = owner.bounds;
-            for (int dy = Math.max(b.y0, -y); dy <= Math.min(b.y1, data.sizeY - y - 1); dy++) {
-                for (int dz = Math.max(b.z0, -z); dz <= Math.min(b.z1, data.sizeZ - z - 1); dz++) {
-                    for (int dx = Math.max(b.x0, -x); dx <= Math.min(b.x1, data.sizeX - x - 1); dx++) {
-                        int other = data.index(x + dx, y + dy, z + dz);
-                        int state = data.cells[other];
-                        if (state < 0 || state >= parts.length || state == index || parts[state] == null) continue;
-                        Part child = parts[state];
-                        // 共享模型已按完整面片内容归并，这里只比较引用。
-                        if (child.model != owner.model || owner.role.equals(child.role)) continue;
-                        if (belongs(owner, child, dx, dy, dz, hasEntity && !data.blockEntities.containsKey(other))) {
-                            hidden.add(other);
-                        }
+            if ("left".equals(owner.role) || "right".equals(owner.role)) {
+                // 左右双格稍后按模型延伸方向排序处理，确保主格先于副本。
+                if (isOwner(owner)) lateral.add(cell);
+            } else {
+                hideFrom(data, cell, hidden);
+            }
+        }
+        if (lateral.isEmpty()) return;
+        Collections.sort(lateral, new Comparator<Integer>() {
+            @Override
+            public int compare(Integer a, Integer b) {
+                Part pa = parts[data.cells[a]];
+                Part pb = parts[data.cells[b]];
+                int da = extensionDirection(pa), db = extensionDirection(pb);
+                if (da != db) return da - db;
+                int ka = extensionKey(data, a, da), kb = extensionKey(data, b, db);
+                return ka < kb ? -1 : (ka > kb ? 1 : 0);
+            }
+        });
+        for (Integer cell : lateral) {
+            // 已被前一主格覆盖的副本不能再向外延伸，否则相邻独立桌子会串联合并。
+            if (!hidden.contains(cell)) hideFrom(data, cell, hidden);
+        }
+    }
+
+    private void hideFrom(StructureData data, int cell, Set<Integer> hidden) {
+        int index = data.cells[cell];
+        if (index < 0 || index >= parts.length || parts[index] == null) return;
+        Part owner = parts[index];
+        boolean hasEntity = data.blockEntities.containsKey(cell);
+        if (!hasEntity && !isOwner(owner)) return;
+        int x = cell % data.sizeX, z = cell / data.sizeX % data.sizeZ, y = cell / (data.sizeX * data.sizeZ);
+        Bounds b = owner.bounds;
+        for (int dy = Math.max(b.y0, -y); dy <= Math.min(b.y1, data.sizeY - y - 1); dy++) {
+            for (int dz = Math.max(b.z0, -z); dz <= Math.min(b.z1, data.sizeZ - z - 1); dz++) {
+                for (int dx = Math.max(b.x0, -x); dx <= Math.min(b.x1, data.sizeX - x - 1); dx++) {
+                    int other = data.index(x + dx, y + dy, z + dz);
+                    int state = data.cells[other];
+                    if (state < 0 || state >= parts.length || state == index || parts[state] == null) continue;
+                    Part child = parts[state];
+                    // 共享模型已按完整面片内容归并，这里只比较引用。
+                    if (child.model != owner.model || owner.role.equals(child.role)) continue;
+                    if (belongs(owner, child, dx, dy, dz, hasEntity && !data.blockEntities.containsKey(other))) {
+                        hidden.add(other);
                     }
                 }
             }
@@ -166,7 +200,48 @@ final class StructureParts {
         if ("foot".equals(role)) {
             return towardOtherEnd(part, 1);
         }
+        if ("left".equals(role) || "right".equals(role)) {
+            return lateralPair(part);
+        }
         return false;
+    }
+
+    // 左右两格共用同一完整模型时，只有模型横向单侧伸入的那一格是副本。
+    private static boolean lateralPair(Part part) {
+        Bounds b = part.bounds;
+        if (b.y0 != 0 || b.y1 != 0 || b.x1 - b.x0 + b.z1 - b.z0 != 1) {
+            return false;
+        }
+        for (int i = 0; i < HORIZONTAL.length; i++) {
+            if (!part.model.family.contains("facing=" + HORIZONTAL[i])) continue;
+            return STEPS[i][0] != 0 ? b.z1 != b.z0 : b.x1 != b.x0;
+        }
+        return false;
+    }
+
+    /** 左右双格模型的延伸方向：0=+X，1=-X，2=+Z，3=-Z。 */
+    private static int extensionDirection(Part part) {
+        Bounds b = part.bounds;
+        if (b.x1 != b.x0) {
+            return b.x1 > 0 ? 0 : 1;
+        }
+        return b.z1 > 0 ? 2 : 3;
+    }
+
+    /** 沿延伸方向的坐标；按升序处理可保证每个主格先于它覆盖的副本。 */
+    private static int extensionKey(StructureData data, int cell, int direction) {
+        int x = cell % data.sizeX;
+        int z = cell / data.sizeX % data.sizeZ;
+        switch (direction) {
+            case 0:
+                return x;
+            case 1:
+                return -x;
+            case 2:
+                return z;
+            default:
+                return -z;
+        }
     }
 
     private static boolean towardOtherEnd(Part part, int sign) {
@@ -188,6 +263,9 @@ final class StructureParts {
 
     private static boolean belongs(Part owner, Part child, int x, int y, int z, boolean onlyOwnerHasEntity) {
         String role = owner.role;
+        if ("left".equals(role) || "right".equals(role)) {
+            return lateralPair(owner) && child.role.equals("left".equals(role) ? "right" : "left");
+        }
         if ("head".equals(role) || "foot".equals(role)) {
             int sign = "head".equals(role) ? -1 : 1;
             if (y != 0 || Math.abs(x) + Math.abs(z) != 1 || !child.role.equals(sign == -1 ? "foot" : "head")) {

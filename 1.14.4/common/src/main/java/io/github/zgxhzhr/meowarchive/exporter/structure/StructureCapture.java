@@ -16,12 +16,16 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.biome.FixedBiomeSourceSettings;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.IronBarsBlock;
+import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -403,7 +407,7 @@ public final class StructureCapture {
                 placedEntities.clear();
                 try {
                     placed = strategy == 0 && generation != null
-                            ? placeChunks(generation, level, placeBox)
+                            ? placeChunks(generation, level, placeBox, withTerrain ? terrain : null)
                             : placeAll(strategy, start, pieces, level, generator, placeBox, chunkPos);
                 } catch (Throwable t) {
                     failed++;
@@ -412,10 +416,23 @@ public final class StructureCapture {
                 }
                 removeFootholds(level, footholds);
                 StructureData attempt = new StructureData(id, px, py, pz);
-                readRegion(level, origin, px, py, pz, attempt, placedEntities);
+                readRegion(level, origin, px, py, pz, attempt, placedEntities, true, true);
                 attempt.tintOrigin = origin;
+                StructureComparison comparison = null;
+                boolean replayed = false;
                 if (withTerrain) {
-                    terrain.retainStructure(attempt);
+                    StructureData reference = comparisonSource(level, generation, placeBox, attempt, floor,
+                            placedEntities);
+                    if (reference != null) {
+                        comparison = new StructureComparison(attempt, reference);
+                    }
+                    terrain.retainStructure(attempt, comparison);
+                    if (comparison != null && suspicious(box, attempt.nonAirCount)
+                            && comparison.preferReplay(attempt)) {
+                        attempt = reference;
+                        replayed = true;
+                        ExporterLog.LOG.warn("结构 {} 原地形放置近乎为空，改用同布局完整的逐件放置", id);
+                    }
                 }
                 if (attempt.nonAirCount == 0 && strategy == 0 && !withTerrain) {
                     // 沙漠神殿、女巫小屋这类部件会按「最低地表」把自己挪到很低（甚至世界底部），
@@ -429,7 +446,7 @@ public final class StructureCapture {
                             StructureData deep = new StructureData(id, ax, ay, az);
                             deep.tintOrigin = new BlockPos(actual.x0, actual.y0, actual.z0);
                             readRegion(level, new BlockPos(actual.x0, actual.y0, actual.z0),
-                                    ax, ay, az, deep, placedEntities);
+                                    ax, ay, az, deep, placedEntities, true, true);
                             if (deep.nonAirCount > 0) {
                                 attempt = deep;
                             }
@@ -445,8 +462,11 @@ public final class StructureCapture {
                         data.generation.addProperty("dimension", generation.dimension().toString());
                         data.generation.addProperty("fixedBiome", generation.fixedBiome());
                     }
-                    data.generation.addProperty("terrain", withTerrain);
-                    data.generation.addProperty("strategy", strategy);
+                    data.generation.addProperty("terrain", withTerrain && !replayed);
+                    data.generation.addProperty("strategy", replayed ? 1 : strategy);
+                    if (comparison != null) {
+                        data.generation.add("comparison", comparison.report());
+                    }
                 } else {
                     ExporterLog.LOG.warn("结构 {} 用方式 {} 放置后没有任何方块，换下一种", id, strategy);
                 }
@@ -502,18 +522,107 @@ public final class StructureCapture {
         return volume >= 4096 && blocks <= 8;
     }
 
+    /** 只比较已展开的同一座结构。重新抽起始池可能生成另一套建筑，不能拿来补缺。 */
+    private static StructureData comparisonSource(ServerLevel level, StructureGeneration context,
+                                                  BoundingBox box, StructureData actual, int floor,
+                                                  List<Entity> entities) {
+        if (context == null || context.start() == null
+                || actual.cellCount() > StructureComparison.MAX_CELLS) {
+            return null;
+        }
+        StructureStart start = context.start();
+        StructureManager manager = level.getStructureManager();
+        try {
+            StructureData reference = TemplateSnapshot.pieces(actual.id, start.getPieces(), manager, true);
+            if (reference != null) {
+                return reference;
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 模板比对不可用，尝试逐件放置", actual.id, failure);
+        }
+        // 纯代码部件没有 NBT 模板。1.14.4 没有 StructureStart 静态反序列化入口，
+        // 按部件自己的序列化数据克隆同一布局，不重抽起始池。
+        try {
+            List<StructurePiece> copy = clonePieces(start.getPieces(), manager);
+            if (!sameLayout(start.getPieces(), copy)) {
+                return null;
+            }
+            discard(entities);
+            entities.clear();
+            resetWorkspace(level, actual.tintOrigin, actual.sizeX, actual.sizeZ);
+            List<BlockPos> footholds = layPlatform(level, box, copy, floor);
+            ChunkPos pos = new ChunkPos(start.getChunkX(), start.getChunkZ());
+            int placed = placeAll(1, start, copy, level, context.generator(), box, pos);
+            removeFootholds(level, footholds);
+            if (placed != copy.size() || !sameLayout(start.getPieces(), copy)) {
+                return null;
+            }
+            StructureData replay = new StructureData(actual.id, actual.sizeX, actual.sizeY, actual.sizeZ);
+            replay.tintOrigin = actual.tintOrigin;
+            readRegion(level, replay.tintOrigin, replay.sizeX, replay.sizeY, replay.sizeZ, replay, entities,
+                    true, true);
+            return replay.nonAirCount == 0 ? null : replay;
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 无法重放同一布局，保留原地形放置", actual.id, failure);
+            return null;
+        }
+    }
+
+    static boolean sameLayout(List<StructurePiece> original, List<StructurePiece> copy) {
+        if (copy == null || copy.size() != original.size()) {
+            return false;
+        }
+        for (int i = 0; i < original.size(); i++) {
+            StructurePiece a = original.get(i);
+            StructurePiece b = copy.get(i);
+            if (a.getClass() != b.getClass() || a.getType() != b.getType()
+                    || a.getOrientation() != b.getOrientation() || a.getRotation() != b.getRotation()
+                    || a.getGenDepth() != b.getGenDepth() || !sameBounds(a.getBoundingBox(), b.getBoundingBox())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 1.14.4 的 BoundingBox 没有重写 equals，必须逐字段比较坐标范围。 */
+    private static boolean sameBounds(BoundingBox a, BoundingBox b) {
+        return a.x0 == b.x0 && a.y0 == b.y0 && a.z0 == b.z0
+                && a.x1 == b.x1 && a.y1 == b.y1 && a.z1 == b.z1;
+    }
+
+    static List<StructurePiece> clonePieces(List<StructurePiece> pieces, StructureManager manager) {
+        List<StructurePiece> copy = new ArrayList<StructurePiece>();
+        for (StructurePiece piece : pieces) {
+            CompoundTag tag = piece.createTag();
+            StructurePiece cloned = piece.getType().load(manager, tag.copy());
+            if (cloned == null || cloned.getClass() != piece.getClass()
+                    || cloned.getType() != piece.getType() || !tag.equals(cloned.createTag())
+                    || !TemplateSnapshot.usable(cloned)) {
+                // 1.14.4 没有 StructureStart 静态反序列化入口，个别特殊子类（如下界要塞 StartPiece）
+                // 逐件 load 会还原成另一个类。此时不能假装布局一致，拒绝克隆并回退到原地形放置。
+                ExporterLog.LOG.debug("结构部件无法按序列化数据往返克隆：{} -> {}",
+                        piece.getClass().getName(), cloned == null ? "null" : cloned.getClass().getName());
+                return null;
+            }
+            copy.add(cloned);
+        }
+        return copy;
+    }
+
     /**
      * 和游戏装饰阶段一样按区块裁剪范围与装饰种子调用结构放置。1.14.4 同样把结构作为群系特征
      * 注册在对应装饰步里，特征随机种子由「该步特征列表中的索引」和装饰步序号共同决定；优先从
      * 本次展开通过校验的群系里找出该结构所在装饰步与索引，找不到时退回结构注册顺序近似。
      * 种子与区块坐标绑定。
      */
-    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds) {
+    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds,
+                                   StructureTerrain terrain) {
         StructureStart start = context.start();
         StructureFeature<?> feature = start.getFeature();
         int[] placement = featurePlacement(context, feature);
         WorldgenRandom random = new WorldgenRandom();
         BoundingBox box = start.getBoundingBox();
+        LevelAccessor target = terrain == null ? level : terrain.recordingView(level);
         for (int cx = box.x0 >> 4; cx <= box.x1 >> 4; cx++) {
             for (int cz = box.z0 >> 4; cz <= box.z1 >> 4; cz++) {
                 ChunkPos pos = new ChunkPos(cx, cz);
@@ -524,7 +633,7 @@ public final class StructureCapture {
                         Math.max(bounds.z0, pos.getMinBlockZ()),
                         Math.min(bounds.x1, pos.getMaxBlockX()), bounds.y1,
                         Math.min(bounds.z1, pos.getMaxBlockZ()));
-                start.postProcess(level, random, clip, pos);
+                start.postProcess(target, random, clip, pos);
             }
         }
         return start.getPieces().size();
@@ -764,7 +873,7 @@ public final class StructureCapture {
         try {
             StructurePlaceSettings settings = new StructurePlaceSettings().setIgnoreEntities(false);
             template.placeInWorld(level, origin, settings, 2);
-            readRegion(level, origin, sx, sy, sz, data, placedEntities);
+            readRegion(level, origin, sx, sy, sz, data, placedEntities, true, true);
         } finally {
             discard(placedEntities);
             clear(level, origin, sx, sy, sz);
@@ -886,12 +995,18 @@ public final class StructureCapture {
     /** 读回放置区域：方块、方块实体、实体。 */
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities) {
-        readRegion(level, origin, sx, sy, sz, data, placedEntities, true);
+        readRegion(level, origin, sx, sy, sz, data, placedEntities, true, false);
     }
 
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities,
                            boolean includeEntities) {
+        readRegion(level, origin, sx, sy, sz, data, placedEntities, includeEntities, false);
+    }
+
+    static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                           StructureData data, List<Entity> placedEntities,
+                           boolean includeEntities, boolean connectBars) {
         java.util.Map<BlockState, Integer> palette = new java.util.IdentityHashMap<>();
         for (int y = 0; y < sy; y++) {
             for (int z = 0; z < sz; z++) {
@@ -905,6 +1020,10 @@ public final class StructureCapture {
                     if (block == Blocks.STRUCTURE_VOID || block == Blocks.BARRIER
                             || block == JIGSAW_BLOCK || block == Blocks.STRUCTURE_BLOCK) {
                         continue;
+                    }
+                    if (connectBars && state.getBlock() instanceof IronBarsBlock) {
+                        // 仅修正快照里的连接状态，不触发世界邻居更新，并保留含水等其它属性。
+                        state = connectBars(level, pos, state, (IronBarsBlock) state.getBlock());
                     }
                     int stateIndex = palette.computeIfAbsent(state, s -> {
                         data.states.add(s);
@@ -962,6 +1081,18 @@ public final class StructureCapture {
                     entity.z - origin.getZ(),
                     tag.toString()));
         }
+    }
+
+    /** 按最终放置后的邻居状态重算铁栏杆/玻璃板的四向连接，只改快照状态本身。 */
+    static BlockState connectBars(BlockGetter level, BlockPos pos, BlockState state, IronBarsBlock bars) {
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos next = pos.relative(direction);
+            BlockState neighbor = level.getBlockState(next);
+            boolean solid = neighbor.isFaceSturdy(level, next, direction.getOpposite());
+            state = state.setValue(PipeBlock.PROPERTY_BY_DIRECTION.get(direction),
+                    bars.attachsTo(neighbor, solid));
+        }
+        return state;
     }
 
     /** 会飞/水生生物不按地面吸附，其余有重力的活体按脚下碰撞箱顶面落地。 */

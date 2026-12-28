@@ -4,24 +4,35 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.levelgen.DebugLevelSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType;
 import net.minecraft.world.level.levelgen.structure.structures.BuriedTreasurePieces;
 import net.minecraft.world.level.levelgen.structure.structures.NetherFortressStructure;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -56,8 +67,176 @@ class StructureTerrainTest {
         assertFalse(result.fixedBiome());
         assertEquals(center, result.start().getChunkPos());
         assertTrue(result.start().getPieces().size() > 1);
+        var placement = new RandomSpreadStructurePlacement(7, 2, RandomSpreadType.LINEAR, 99);
+        var set = new StructureSet(Holder.direct(fortress), placement);
+        var state = ChunkGeneratorStructureState.createForFlat(random, environment.seed(), source,
+                java.util.stream.Stream.of(Holder.direct(set)));
+        var located = StructureGeneration.findPlacement(environment, fortress, noise, state, center);
+        assertNotNull(located);
+        var actual = located.start().getChunkPos();
+        assertTrue(placement.isStructureChunk(state, actual.x, actual.z));
+        assertSame(fortress, located.start().getStructure());
+        // 自定义生成器可完全接管起点判定。这个区块不符合固定步长，且无需任何额外字段或模组方法。
+        var target = new ChunkPos(center.x + 3, center.z - 1);
+        var custom = new DebugLevelSource(wastes) {
+            @Override public void createStructures(RegistryAccess registries, ChunkGeneratorStructureState world,
+                                                   StructureManager manager, ChunkAccess chunk, StructureTemplateManager templates) {
+                if (target.equals(chunk.getPos())) {
+                    chunk.setStartForStructure(fortress, new StructureStart(fortress, target, 0,
+                            new PiecesContainer(result.start().getPieces())));
+                }
+            }
+        };
+        assertTrue(StructureTerrain.usesRegion(custom));
+        var customResult = StructureGeneration.findPlacement(environment, fortress, custom, state, center);
+        assertNotNull(customResult);
+        assertEquals(target, customResult.start().getChunkPos());
+        // 近处 4096 次盲探都落空，远处符合结构集放置规则的起点仍应被检查。
+        var far = placement.getPotentialStructureChunk(environment.seed(), 35, 35);
+        var rare = new DebugLevelSource(wastes) {
+            @Override public void createStructures(RegistryAccess registries, ChunkGeneratorStructureState world,
+                                                   StructureManager manager, ChunkAccess chunk, StructureTemplateManager templates) {
+                if (far.equals(chunk.getPos())) {
+                    chunk.setStartForStructure(fortress, new StructureStart(fortress, far, 0,
+                            new PiecesContainer(result.start().getPieces())));
+                }
+            }
+        };
+        var locatedFar = StructureGeneration.findPlacement(environment, fortress, rare, state, center);
+        assertNotNull(locatedFar);
+        assertEquals(far, locatedFar.start().getChunkPos());
         var unrelated = new NoiseBasedChunkGenerator(new FixedBiomeSource(biomes.getHolderOrThrow(Biomes.PLAINS)), settings);
         assertNull(StructureGeneration.findIn(environment, fortress, unrelated, random, center));
+    }
+
+    @Test void surfaceOnlyChangesKeepCavitiesAndHillsButIgnoreSoilReplacements() {
+        var data = new StructureData(ID, 5, 3, 5);
+        var terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 4, 2, 4));
+        var stone = Blocks.STONE.defaultBlockState();
+        data.states.add(stone);
+        int hole = data.index(2, 0, 2);
+        for (int i = 0; i < 25; i++) {
+            var state = i == hole ? Blocks.CAVE_AIR.defaultBlockState() : stone;
+            terrain.record(i, state, state);
+            terrain.recordSurface(i, true);
+            if (i != hole) data.cells[i] = 0;
+        }
+        int hill = data.index(2, 2, 2);
+        terrain.record(hill, stone, stone);
+        terrain.recordSurface(hill, false);
+        data.cells[hill] = 0;
+        data.nonAirCount = 25;
+        terrain.excludeBackground();
+        terrain.retainStructure(data);
+        assertEquals(5, data.nonAirCount);
+        assertEquals(0, data.cells[hill]);
+        assertEquals(0, data.cells[hole + 1]);
+        assertEquals(-1, data.cells[0]);
+    }
+
+    @Test void spanningSurfaceIsExcludedButPlacementAndStartSpecificChangesSurvive() {
+        var data = new StructureData(ID, 7, 3, 5);
+        var terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 6, 2, 4));
+        var fill = Blocks.STONE.defaultBlockState();
+        data.states.add(fill);
+        data.states.add(Blocks.OAK_PLANKS.defaultBlockState());
+        for (int x = 0; x < 7; x++) {
+            int i = data.index(x, 1, 2);
+            terrain.record(i, fill, fill);
+            terrain.recordSurface(i, false);
+            data.cells[i] = 0;
+            int j = data.index(x, 1, 4);
+            terrain.record(j, Blocks.AIR.defaultBlockState(), fill);
+            terrain.recordSurface(j, false);
+            data.cells[j] = 0;
+        }
+        terrain.excludeBackground();
+        data.cells[data.index(3, 1, 2)] = 1;
+        data.cells[data.index(5, 1, 2)] = -1;
+        data.nonAirCount = 13;
+        terrain.retainStructure(data);
+        assertEquals(8, data.nonAirCount);
+        assertEquals(1, data.cells[data.index(3, 1, 2)]);
+        assertEquals(-1, data.cells[data.index(4, 1, 2)]);
+        assertEquals(0, data.cells[data.index(4, 1, 4)]);
+    }
+
+    @Test void foundationDropsDetachedStoneButKeepsExplicitSameStateAndIndependentPieces() {
+        var data = new StructureData(ID, 5, 6, 3);
+        var terrain = new StructureTerrain(new BoundingBox(-18, -4, 9, -14, 1, 11));
+        var stone = Blocks.STONE.defaultBlockState();
+        data.states.add(stone);
+        for (int y : new int[]{0, 3}) {
+            for (int x = 0; x < 5; x++) {
+                int i = data.index(x, y, 1);
+                terrain.record(i, Blocks.AIR.defaultBlockState(), stone);
+                data.cells[i] = 0;
+            }
+        }
+        int top = data.index(2, 4, 1);
+        terrain.record(top, stone, stone);
+        data.cells[top] = 0;
+        terrain.recordPlacement(new BlockPos(-16, 0, 10), stone);
+        data.cells[data.index(0, 5, 0)] = 0;
+        data.nonAirCount = 12;
+        terrain.retainStructure(data, TerrainAdjustment.BEARD_BOX);
+        assertEquals(7, data.nonAirCount);
+        assertEquals(0, data.cells[top]);
+        assertEquals(-1, data.cells[data.index(2, 0, 1)]);
+        assertEquals(0, data.cells[data.index(0, 5, 0)]);
+    }
+
+    @Test void levelGroundRestoresOnlyExistingSurfaceInsideTheRim() {
+        var data = new StructureData(ID, 7, 3, 7);
+        var terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 6, 2, 6));
+        var grass = Blocks.GRASS_BLOCK.defaultBlockState();
+        data.states.add(grass);
+        for (int x = 0; x < 7; x++) for (int z = 0; z < 7; z++) {
+            if (x == 2 && z == 2) continue;
+            int i = data.index(x, 1, z);
+            boolean rim = Math.max(Math.abs(3 - x), Math.abs(3 - z)) == 2;
+            terrain.record(i, rim ? Blocks.AIR.defaultBlockState() : grass, grass);
+            data.cells[i] = 0;
+            data.nonAirCount++;
+        }
+        terrain.recordPlacement(new BlockPos(1, 1, 3), grass);
+        terrain.retainStructure(data, TerrainAdjustment.BEARD_THIN);
+        assertEquals(0, data.cells[data.index(3, 1, 3)]);
+        assertEquals(-1, data.cells[data.index(2, 1, 2)]);
+        assertEquals(-1, data.cells[data.index(0, 1, 0)]);
+    }
+
+    @Test void burialNeedsCompatibleTerrainButOtherAdaptationsStillRun() {
+        var access = TestRegistries.vanilla();
+        var biomes = access.registryOrThrow(Registries.BIOME);
+        var settings = access.registryOrThrow(Registries.NOISE_SETTINGS).getHolderOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        var plains = biomes.getHolderOrThrow(Biomes.PLAINS);
+        var swamp = biomes.getHolderOrThrow(Biomes.SWAMP);
+        var buried = new NetherFortressStructure(new Structure.StructureSettings.Builder(HolderSet.direct(swamp))
+                .terrainAdapation(TerrainAdjustment.BURY).build());
+        var supported = new NetherFortressStructure(new Structure.StructureSettings.Builder(HolderSet.direct(swamp))
+                .terrainAdapation(TerrainAdjustment.BEARD_BOX).build());
+        var fallback = new NoiseBasedChunkGenerator(new FixedBiomeSource(plains), settings);
+        assertFalse(StructureTerrain.useBurial(buried, fallback));
+        assertTrue(StructureTerrain.useBurial(buried, new NoiseBasedChunkGenerator(new FixedBiomeSource(swamp), settings)));
+        assertTrue(StructureTerrain.useBurial(supported, fallback));
+    }
+
+    @Test void generatedBarsUseFinalNeighboursAndPreserveWater() {
+        var data = new StructureData(ID, 3, 1, 3);
+        var bars = (net.minecraft.world.level.block.IronBarsBlock) Blocks.IRON_BARS;
+        var original = bars.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true)
+                .setValue(net.minecraft.world.level.block.PipeBlock.NORTH, true);
+        data.states.add(original);
+        data.states.add(Blocks.STONE.defaultBlockState());
+        data.cells[data.index(0, 0, 1)] = 0;
+        data.cells[data.index(2, 0, 1)] = 1;
+        var result = StructureCapture.connectBars(new StructureTintView(data), new BlockPos(1, 0, 1), original, bars);
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.WEST));
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.EAST));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.NORTH));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.SOUTH));
+        assertTrue(result.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED));
     }
 
     @Test void surfaceAndNoiseCanRunWithoutWorldOrStoredChunks() {
@@ -70,6 +249,12 @@ class StructureTerrainTest {
                 .get(ResourceLocation.parse("minecraft:buried_treasure")), new ChunkPos(0, 0), 0,
                 new PiecesContainer(List.of(new BuriedTreasurePieces.BuriedTreasurePiece(new BlockPos(5, 50, 5)))));
         var context = new StructureGeneration(start, generator, random, ID, 1234L, true);
+        var empty = StructureTerrain.manager(access, null);
+        var placed = StructureTerrain.manager(access, start);
+        assertSame(access, empty.registryAccess());
+        assertTrue(empty.startsForStructure(start.getChunkPos(), s -> true).isEmpty());
+        assertEquals(List.of(start), placed.startsForStructure(start.getChunkPos(), s ->
+                placed.registryAccess().registryOrThrow(Registries.STRUCTURE).getKey(s) != null));
         var terrain = StructureTerrain.generate(access, context, new BoundingBox(0, 40, 0, 15, 90, 15));
         assertNotNull(terrain);
         var snapshot = new StructureData(ID, 1, 1, 1);

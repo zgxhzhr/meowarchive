@@ -78,6 +78,25 @@ class StructurePartsTest {
         return new HashSet<>(Arrays.asList(values));
     }
 
+    /** 23 数/面的完整双格模型：沿 X 或 Z 单侧伸出 span 格，包围盒从锚点覆盖到相邻格中心。 */
+    private static JsonArray lateralFace(boolean alongX, int span) {
+        JsonArray face = new JsonArray();
+        for (int i = 0; i < 23; i++) {
+            float value = 0f;
+            if (i == 10) {
+                value = alongX ? span : 1f;
+            } else if (i == 12) {
+                value = alongX ? 1f : span;
+            }
+            face.add(new JsonPrimitive(value));
+        }
+        return face;
+    }
+
+    private static JsonObject lateralModel(String id, boolean alongX, int span) {
+        return model(id, lateralFace(alongX, span));
+    }
+
     /**
      * 1.7.10 的结构状态 id 只有 {@code mod:block@meta}，不含 part/half 等属性，
      * 因此每格都会保留原模型（不会误藏任何格子）。
@@ -208,5 +227,76 @@ class StructurePartsTest {
         put(bedData, 0, 0, 0, 0);
         put(bedData, 0, 0, 1, 1);
         assertEquals(set(), hide(vanillaBed, bedData));
+    }
+
+    @Test
+    void lateralTableKeepsBothCellsButDrawsOneCompleteModel() {
+        for (String facing : new String[]{"east", "north"}) {
+            for (int span = 1; span <= 2; span++) {
+                JsonArray states = states(
+                        lateralModel("Block{demo:desk}[facing=" + facing + ",type=right,waterlogged=false]", false, span),
+                        lateralModel("Block{demo:desk}[facing=" + facing + ",type=left,waterlogged=false]", false, span));
+                StructureData data = data(1, 1, 4);
+                put(data, 0, 0, 0, 0);
+                put(data, 0, 0, 1, 1);
+                put(data, 0, 0, 3, 1);
+                Set<Integer> expected = span == 2 && "east".equals(facing) ? set(1) : set();
+                assertEquals(expected, hide(states, data));
+                // 只隐藏绘制副本，格子、状态和孤立半格都保留
+                assertEquals(1, data.cells[data.index(0, 0, 1)]);
+                assertEquals(1, data.cells[data.index(0, 0, 3)]);
+            }
+        }
+    }
+
+    @Test
+    void lateralTableDoesNotMisMergeAcrossFacingTablesAndTextures() {
+        // 正反朝向：模型沿 X 延伸时 north/south 隐藏 +x 副本，east/west 不合并
+        for (String facing : new String[]{"north", "south", "east", "west"}) {
+            JsonArray states = states(
+                    lateralModel("Block{demo:desk}[facing=" + facing + ",type=right,waterlogged=false]", true, 2),
+                    lateralModel("Block{demo:desk}[facing=" + facing + ",type=left,waterlogged=false]", true, 2));
+            StructureData data = data(4, 1, 1);
+            put(data, 0, 0, 0, 0);
+            put(data, 1, 0, 0, 1);
+            put(data, 3, 0, 0, 1);
+            Set<Integer> expected = "north".equals(facing) || "south".equals(facing) ? set(1) : set();
+            assertEquals(expected, hide(states, data));
+        }
+
+        // 并排的独立桌子（垂直于模型延伸方向相邻）各自只隐藏自己的副本
+        JsonArray sideBySide = states(
+                lateralModel("Block{demo:desk}[facing=east,type=right,waterlogged=false]", false, 2),
+                lateralModel("Block{demo:desk}[facing=east,type=left,waterlogged=false]", false, 2));
+        StructureData row = data(2, 1, 2);
+        put(row, 0, 0, 0, 0);
+        put(row, 1, 0, 0, 0);
+        put(row, 0, 0, 1, 1);
+        put(row, 1, 0, 1, 1);
+        assertEquals(set(2, 3), hide(sideBySide, row));
+
+        // 首尾相接的独立桌子不能被前一桌的副本串联合并
+        StructureData chain = data(1, 1, 4);
+        put(chain, 0, 0, 0, 0);
+        put(chain, 0, 0, 1, 1);
+        put(chain, 0, 0, 2, 0);
+        put(chain, 0, 0, 3, 1);
+        assertEquals(set(1, 3), hide(sideBySide, chain));
+        assertEquals(0, chain.cells[chain.index(0, 0, 0)]);
+        assertEquals(0, chain.cells[chain.index(0, 0, 2)]);
+
+        // 其余状态（如含水）不同、贴图/颜色不同都不合并
+        JsonArray differentState = states(
+                lateralModel("Block{demo:desk}[facing=east,type=right,waterlogged=false]", false, 2),
+                lateralModel("Block{demo:desk}[facing=east,type=left,waterlogged=true]", false, 2));
+        StructureData pair = data(1, 1, 2);
+        put(pair, 0, 0, 0, 0);
+        put(pair, 0, 0, 1, 1);
+        assertEquals(set(), hide(differentState, pair));
+        JsonArray differentTexture = states(
+                lateralModel("Block{demo:desk}[facing=east,type=right,waterlogged=false]", false, 2),
+                model("Block{demo:desk}[facing=east,type=left,waterlogged=false]",
+                        replace(lateralFace(false, 2), 3, new JsonPrimitive(0.5f))));
+        assertEquals(set(), hide(differentTexture, pair));
     }
 }

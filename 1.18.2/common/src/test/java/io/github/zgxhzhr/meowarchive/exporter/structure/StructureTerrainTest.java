@@ -8,6 +8,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.SectionPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -84,6 +85,73 @@ class StructureTerrainTest {
     }
 
     @Test
+    void placementRulesAndCustomGeneratorsCanLocateStarts() {
+        RegistryAccess access = TestRegistries.vanilla();
+        var settings = access.registryOrThrow(Registry.NOISE_GENERATOR_SETTINGS_REGISTRY)
+                .getHolder(NoiseGeneratorSettings.NETHER).orElseThrow();
+        var biomes = access.registryOrThrow(Registry.BIOME_REGISTRY);
+        var noises = access.registryOrThrow(Registry.NOISE_REGISTRY);
+        var wastes = biomes.getHolder(Biomes.NETHER_WASTES).orElseThrow();
+        var plains = biomes.getHolder(Biomes.PLAINS).orElseThrow();
+        var source = new FixedBiomeSource(wastes);
+        var fortress = fortress(wastes);
+        var environment = new StructureGeneration.Environment(access, null, Level.NETHER.location(), 9876L, null,
+                LevelHeightAccessor.create(0, 256));
+        var center = new ChunkPos(-17, 22);
+        var noise = new NoiseBasedChunkGenerator(access.registryOrThrow(Registry.STRUCTURE_SET_REGISTRY), noises,
+                source, 9876L, settings);
+        var result = StructureGeneration.findIn(environment, fortress, noise, center);
+        assertNotNull(result);
+        var plainsFortress = new ConfiguredStructureFeature<>(StructureFeature.FORTRESS,
+                NoneFeatureConfiguration.INSTANCE, HolderSet.direct(plains), false, Map.of());
+        // 结构集放置规则命中的远处起点应使用独立预算被定位，不被近处盲探耗尽。
+        var sets = new net.minecraft.core.MappedRegistry<net.minecraft.world.level.levelgen.structure.StructureSet>(
+                Registry.STRUCTURE_SET_REGISTRY, com.mojang.serialization.Lifecycle.stable(), null);
+        var placement = new net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement(
+                7, 2, net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType.LINEAR, 99);
+        sets.register(net.minecraft.resources.ResourceKey.create(Registry.STRUCTURE_SET_REGISTRY,
+                        new ResourceLocation("test", "fortress")),
+                new net.minecraft.world.level.levelgen.structure.StructureSet(Holder.direct(plainsFortress), placement),
+                com.mojang.serialization.Lifecycle.stable());
+        sets.freeze();
+        var far = placement.getPotentialFeatureChunk(9876L, 35, 35);
+        var rare = new net.minecraft.world.level.levelgen.DebugLevelSource(sets, biomes) {
+            @Override
+            public void createStructures(RegistryAccess registries, net.minecraft.world.level.StructureFeatureManager manager,
+                                         net.minecraft.world.level.chunk.ChunkAccess chunk,
+                                         net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager templates,
+                                         long seed) {
+                if (far.equals(chunk.getPos())) {
+                    chunk.setStartForFeature(plainsFortress, new StructureStart(plainsFortress, far, 0,
+                            new PiecesContainer(result.start().getPieces())));
+                }
+            }
+        };
+        var locatedFar = StructureGeneration.findPlacement(environment, plainsFortress, rare, center);
+        assertNotNull(locatedFar);
+        assertEquals(far, locatedFar.start().getChunkPos());
+        // 自定义生成器可完全接管起点判定，不依赖放置规则。
+        var target = new ChunkPos(center.x + 3, center.z - 1);
+        var custom = new net.minecraft.world.level.levelgen.DebugLevelSource(
+                access.registryOrThrow(Registry.STRUCTURE_SET_REGISTRY), biomes) {
+            @Override
+            public void createStructures(RegistryAccess registries, net.minecraft.world.level.StructureFeatureManager manager,
+                                         net.minecraft.world.level.chunk.ChunkAccess chunk,
+                                         net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager templates,
+                                         long seed) {
+                if (target.equals(chunk.getPos())) {
+                    chunk.setStartForFeature(plainsFortress, new StructureStart(plainsFortress, target, 0,
+                            new PiecesContainer(result.start().getPieces())));
+                }
+            }
+        };
+        assertTrue(StructureTerrain.usesRegion(custom));
+        var customResult = StructureGeneration.findPlacement(environment, plainsFortress, custom, center);
+        assertNotNull(customResult);
+        assertEquals(target, customResult.start().getChunkPos());
+    }
+
+    @Test
     void surfaceAndNoiseCanRunWithoutWorldOrStoredChunks() {
         RegistryAccess access = TestRegistries.vanilla();
         var settings = access.registryOrThrow(Registry.NOISE_GENERATOR_SETTINGS_REGISTRY)
@@ -99,7 +167,7 @@ class StructureTerrainTest {
         ProtoChunk chunk = new ProtoChunk(new ChunkPos(0, 0), UpgradeData.EMPTY, height, biomes, null);
         chunk.fillBiomesFromNoise(generator.getBiomeSource(), generator.climateSampler());
         chunk.setStatus(ChunkStatus.BIOMES);
-        generator.fillFromNoise(Runnable::run, Blender.empty(), StructureTerrain.manager(null), chunk).join();
+        generator.fillFromNoise(Runnable::run, Blender.empty(), StructureTerrain.manager(access, null), chunk).join();
         assertFalse(chunk.getBlockState(new BlockPos(0, 0, 0)).isAir());
         assertTrue(chunk.getBlockState(new BlockPos(0, 250, 0)).isAir());
         // 1.18.2 的 buildSurface 必须通过 WorldGenRegion 借用已加载的 ServerLevel 作为群系/种子载体；
@@ -109,6 +177,13 @@ class StructureTerrainTest {
         var start = new StructureStart(feature, new ChunkPos(0, 0), 0,
                 new PiecesContainer(List.of(new BuriedTreasurePieces.BuriedTreasurePiece(new BlockPos(5, 50, 5)))));
         var context = new StructureGeneration(start, generator, feature, ID, 1234L, true, null, height);
+        // 1.18.2 的管理器有 registryAccess() 入口，必须返回本次生成注册表而不解引用空世界。
+        var empty = StructureTerrain.manager(access, null);
+        var placed = StructureTerrain.manager(access, start);
+        assertSame(access, empty.registryAccess());
+        assertTrue(empty.startsForFeature(SectionPos.of(start.getChunkPos(), 0), s -> true).isEmpty());
+        assertEquals(List.of(start), placed.startsForFeature(SectionPos.of(start.getChunkPos(), 0),
+                s -> s == start.getFeature()));
         assertNull(StructureTerrain.generate(access, context, new BoundingBox(0, 40, 0, 15, 90, 15)));
         // 快照视图按传入坐标/群系取色，不需要世界。
         var snapshot = new StructureData(ID, 1, 1, 1);
@@ -121,6 +196,79 @@ class StructureTerrainTest {
                 b == biome.value() && x == -6 && z == 321 ? 123 : 0));
         assertFalse(view.getFluidState(snapshot.tintOrigin).isEmpty());
         assertTrue(view.getBlockState(snapshot.tintOrigin.above()).isAir());
+    }
+
+    @Test
+    void surfaceOnlyChangesKeepCavitiesAndHillsButIgnoreSoilReplacements() {
+        var data = new StructureData(ID, 5, 3, 5);
+        var terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 4, 2, 4));
+        var stone = Blocks.STONE.defaultBlockState();
+        data.states.add(stone);
+        int hole = data.index(2, 0, 2);
+        for (int i = 0; i < 25; i++) {
+            var state = i == hole ? Blocks.CAVE_AIR.defaultBlockState() : stone;
+            terrain.record(i, state, state);
+            terrain.recordSurface(i, true);
+            if (i != hole) data.cells[i] = 0;
+        }
+        int hill = data.index(2, 2, 2);
+        terrain.record(hill, stone, stone);
+        terrain.recordSurface(hill, false);
+        data.cells[hill] = 0;
+        data.nonAirCount = 25;
+        terrain.excludeBackground();
+        terrain.retainStructure(data);
+        assertEquals(5, data.nonAirCount);
+        assertEquals(0, data.cells[hill]);
+        assertEquals(0, data.cells[hole + 1]);
+        assertEquals(-1, data.cells[0]);
+    }
+
+    @Test
+    void spanningSurfaceIsExcludedButPlacementAndStartSpecificChangesSurvive() {
+        var data = new StructureData(ID, 7, 3, 5);
+        var terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 6, 2, 4));
+        var fill = Blocks.STONE.defaultBlockState();
+        data.states.add(fill);
+        data.states.add(Blocks.OAK_PLANKS.defaultBlockState());
+        for (int x = 0; x < 7; x++) {
+            int i = data.index(x, 1, 2);
+            terrain.record(i, fill, fill);
+            terrain.recordSurface(i, false);
+            data.cells[i] = 0;
+            int j = data.index(x, 1, 4);
+            terrain.record(j, Blocks.AIR.defaultBlockState(), fill);
+            terrain.recordSurface(j, false);
+            data.cells[j] = 0;
+        }
+        terrain.excludeBackground();
+        data.cells[data.index(3, 1, 2)] = 1;
+        data.cells[data.index(5, 1, 2)] = -1;
+        data.nonAirCount = 13;
+        terrain.retainStructure(data);
+        assertEquals(8, data.nonAirCount);
+        assertEquals(1, data.cells[data.index(3, 1, 2)]);
+        assertEquals(-1, data.cells[data.index(4, 1, 2)]);
+        assertEquals(0, data.cells[data.index(4, 1, 4)]);
+    }
+
+    @Test
+    void generatedBarsUseFinalNeighboursAndPreserveWater() {
+        var data = new StructureData(ID, 3, 1, 3);
+        var bars = (net.minecraft.world.level.block.IronBarsBlock) Blocks.IRON_BARS;
+        var original = bars.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true)
+                .setValue(net.minecraft.world.level.block.PipeBlock.NORTH, true);
+        data.states.add(original);
+        data.states.add(Blocks.STONE.defaultBlockState());
+        data.cells[data.index(0, 0, 1)] = 0;
+        data.cells[data.index(2, 0, 1)] = 1;
+        var result = StructureCapture.connectBars(new StructureTintView(data), new BlockPos(1, 0, 1), original, bars);
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.WEST));
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.EAST));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.NORTH));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.SOUTH));
+        assertTrue(result.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED));
     }
 
     @Test

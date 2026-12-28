@@ -1,0 +1,117 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import com.google.gson.JsonObject;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Registry;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.BuriedTreasurePieces;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class StructureComparisonTest {
+    private static final ResourceLocation ID = new ResourceLocation("test", "compare");
+
+    @BeforeAll
+    static void bootstrap() {
+        TestRegistries.vanilla();
+    }
+
+    private static StructureData stone(int width) {
+        var data = new StructureData(ID, width, 1, 1);
+        data.states.add(Blocks.STONE.defaultBlockState());
+        Arrays.fill(data.cells, 0);
+        data.nonAirCount = width;
+        return data;
+    }
+
+    @Test
+    void alignedTemplateProtectsExistingCellsOnly() {
+        var terrain = new StructureTerrain(new BoundingBox(-7, 4, 11, 0, 4, 11));
+        var actual = stone(8);
+        actual.tintOrigin = new BlockPos(-7, 4, 11);
+        var reference = stone(5);
+        reference.templateSource = new JsonObject();
+        reference.tintOrigin = actual.tintOrigin.east(2);
+        var stone = Blocks.STONE.defaultBlockState();
+        for (int i = 0; i < 8; i++) terrain.record(i, stone, stone);
+        actual.cells[3] = -1;
+        actual.nonAirCount--;
+        actual.states.add(Blocks.MOSSY_COBBLESTONE.defaultBlockState());
+        actual.cells[4] = 1;
+        var comparison = new StructureComparison(actual, reference);
+        terrain.retainStructure(actual, comparison);
+        assertArrayEquals(new int[]{-1, -1, 0, -1, 1, 0, 0, -1}, actual.cells);
+        assertEquals(4, actual.nonAirCount);
+        assertEquals(4, comparison.report().get("occupied").getAsInt());
+        assertEquals(3, comparison.report().get("matched").getAsInt());
+        // 1.16.5~1.18.2 没有 TerrainAdjustment，不会执行 BEARD 地基筛选，受保护格只新增 2 格。
+        assertEquals(2, comparison.report().get("protected").getAsInt());
+    }
+
+    @Test
+    void outOfBoundsOrIncidentalMatchesDoNotRestoreTerrain() {
+        var actual = stone(8);
+        var ref = stone(8);
+        ref.tintOrigin = BlockPos.ZERO.east();
+        var mask = new java.util.BitSet();
+        var comparison = new StructureComparison(actual, ref);
+        comparison.protect(mask);
+        assertTrue(mask.isEmpty());
+        assertEquals(1, comparison.report().get("outside").getAsInt());
+        ref.tintOrigin = BlockPos.ZERO;
+        actual.states.add(Blocks.GRASS_BLOCK.defaultBlockState());
+        Arrays.fill(actual.cells, 1, 8, 1);
+        new StructureComparison(actual, ref).protect(mask);
+        assertTrue(mask.isEmpty());
+    }
+
+    @Test
+    void onlyProcessedReplayCoveringTheRemnantCanTakeOver() {
+        var actual = stone(80);
+        Arrays.fill(actual.cells, 2, 80, -1);
+        actual.nonAirCount = 2;
+        var ref = stone(80);
+        assertTrue(new StructureComparison(actual, ref).preferReplay(actual));
+        actual.blockEntities.put(0, new CompoundTag());
+        assertFalse(new StructureComparison(actual, ref).preferReplay(actual));
+        actual.blockEntities.clear();
+        ref.templateSource = new JsonObject();
+        assertFalse(new StructureComparison(actual, ref).preferReplay(actual));
+        ref.templateSource = null;
+        ref.cells[1] = -1;
+        ref.nonAirCount--;
+        assertFalse(new StructureComparison(actual, ref).preferReplay(actual));
+        assertFalse(new StructureComparison(ref, stone(80)).preferReplay(ref));
+    }
+
+    @Test
+    void replayUsesIndependentPiecesAndRejectsRelocation() {
+        var access = TestRegistries.vanilla();
+        var feature = access.registryOrThrow(Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY)
+                .get(new ResourceLocation("minecraft", "buried_treasure"));
+        assertNotNull(feature);
+        var pos = new ChunkPos(-3, 4);
+        var piece = new BuriedTreasurePieces.BuriedTreasurePiece(pos.getBlockAt(4, 8, 3));
+        var original = new StructureStart(feature, pos, 0, new PiecesContainer(List.of(piece)));
+        var context = new StructurePieceSerializationContext(null, access, null);
+        var copy = net.minecraft.world.level.levelgen.feature.StructureFeature.loadStaticStart(
+                context, original.createTag(context, pos), 123L);
+        assertTrue(StructureCapture.sameLayout(original, copy));
+        assertNotSame(piece, copy.getPieces().get(0));
+        copy.getPieces().get(0).move(0, 2, 0);
+        assertFalse(StructureCapture.sameLayout(original, copy));
+        assertFalse(StructureCapture.sameLayout(original, null));
+    }
+}

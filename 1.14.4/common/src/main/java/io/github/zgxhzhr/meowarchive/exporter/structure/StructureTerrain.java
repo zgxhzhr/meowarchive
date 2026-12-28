@@ -5,9 +5,12 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
+import net.minecraft.world.level.levelgen.DebugLevelSource;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -29,13 +32,18 @@ import java.util.Map;
  * <p>1.14.4 的 {@link NoiseBasedChunkGenerator#fillFromNoise} 会按区块的
  * {@code getReferencesForFeature} 查询结构起点，并按拼图件的 RIGID 投影与连接点做地形贴合；
  * 因此替身 {@link LevelAccessor} 只在内存区块缓存里返回带本次起点的区块，绝不触碰真实维度。
+ * 其它自定义生成器走同一套 createBiomes/fillFromNoise/buildSurfaceAndBedrock 接口；
+ * 平坦与调试生成器没有可对比的地形塑造，直接跳过。
  */
 final class StructureTerrain {
     private final BlockState[] ground;
     private final BitSet changed = new BitSet();
+    private final BitSet surfaceFill = new BitSet();
+    private final BitSet placed = new BitSet();
     private final int width;
     private final int depth;
     private final BlockPos origin;
+    private boolean recorded;
 
     StructureTerrain(BoundingBox box) {
         width = box.getXSpan();
@@ -44,35 +52,51 @@ final class StructureTerrain {
         ground = new BlockState[width * depth * box.getYSpan()];
     }
 
+    /** 非噪声生成器在地表阶段按坐标塑形；平坦与调试生成器不参与对比。 */
+    static boolean usesRegion(ChunkGenerator<?> generator) {
+        return !(generator instanceof NoiseBasedChunkGenerator)
+                && generator.getClass() != FlatLevelSource.class
+                && generator.getClass() != DebugLevelSource.class;
+    }
+
     /** 只按包围盒建空表，供单元测试直接注入 base/shaped 对比结果。 */
     static StructureTerrain generate(StructureGeneration context, BoundingBox box) {
-        if (!(context.generator() instanceof NoiseBasedChunkGenerator)) {
-            return null;
-        }
+        ChunkGenerator<?> generator = context.generator();
         LevelAccessor delegate = context.level();
-        if (delegate == null) {
+        if (generator == null || delegate == null) {
             return null;
         }
-        @SuppressWarnings("unchecked")
-        NoiseBasedChunkGenerator<net.minecraft.world.level.levelgen.ChunkGeneratorSettings> noise =
-                (NoiseBasedChunkGenerator<net.minecraft.world.level.levelgen.ChunkGeneratorSettings>) context.generator();
+        boolean region = usesRegion(generator);
+        if (!(generator instanceof NoiseBasedChunkGenerator) && !region) {
+            return null;
+        }
         StructureTerrain result = new StructureTerrain(box);
         int minCX = box.x0 >> 4;
         int maxCX = box.x1 >> 4;
         int minCZ = box.z0 >> 4;
         int maxCZ = box.z1 >> 4;
-        List<ProtoChunk> base = createChunks(noise, minCX, maxCX, minCZ, maxCZ);
+        List<ProtoChunk> base = createChunks(generator, minCX, maxCX, minCZ, maxCZ);
         LevelAccessor baseView = view(delegate, base, null, null);
         for (ProtoChunk chunk : base) {
-            noise.fillFromNoise(baseView, chunk);
+            generator.fillFromNoise(baseView, chunk);
             chunk.setStatus(ChunkStatus.NOISE);
         }
+        // 部分生成器在地表阶段按坐标塑形，即使没有结构起点也会生成同一洞穴。
+        // 另记地表前的实心位置，后续只比较空实变化，避免将普通草皮换色误认成建筑。
+        Map<Long, BitSet> solidByChunk = null;
+        if (region) {
+            solidByChunk = new LinkedHashMap<Long, BitSet>();
+            for (ProtoChunk chunk : base) {
+                ChunkPos pos = chunk.getPos();
+                solidByChunk.put(ChunkPos.asLong(pos.x, pos.z), occupancy(chunk, box));
+            }
+        }
         for (ProtoChunk chunk : base) {
-            noise.buildSurfaceAndBedrock(chunk);
+            generator.buildSurfaceAndBedrock(chunk);
             chunk.setStatus(ChunkStatus.SURFACE);
         }
 
-        List<ProtoChunk> shaped = createChunks(noise, minCX, maxCX, minCZ, maxCZ);
+        List<ProtoChunk> shaped = createChunks(generator, minCX, maxCX, minCZ, maxCZ);
         Map<Long, ProtoChunk> shapedByKey = index(shaped);
         StructureStart start = context.start();
         String featureName = null;
@@ -94,11 +118,11 @@ final class StructureTerrain {
         }
         LevelAccessor shapedView = view(delegate, shaped, featureName, start);
         for (ProtoChunk chunk : shaped) {
-            noise.fillFromNoise(shapedView, chunk);
+            generator.fillFromNoise(shapedView, chunk);
             chunk.setStatus(ChunkStatus.NOISE);
         }
         for (ProtoChunk chunk : shaped) {
-            noise.buildSurfaceAndBedrock(chunk);
+            generator.buildSurfaceAndBedrock(chunk);
             chunk.setStatus(ChunkStatus.SURFACE);
         }
 
@@ -109,6 +133,8 @@ final class StructureTerrain {
             ProtoChunk baseChunk = base.get(i);
             ProtoChunk shapedChunk = shaped.get(i);
             ChunkPos pos = shapedChunk.getPos();
+            BitSet solid = solidByChunk == null ? null
+                    : solidByChunk.get(ChunkPos.asLong(pos.x, pos.z));
             int xMin = Math.max(box.x0, pos.getMinBlockX());
             int xMax = Math.min(box.x1, pos.getMinBlockX() + 15);
             int zMin = Math.max(box.z0, pos.getMinBlockZ());
@@ -122,20 +148,29 @@ final class StructureTerrain {
                         cursor.set(x, y, z);
                         int cell = ((y - box.y0) * result.depth + z - box.z0) * result.width + x - box.x0;
                         result.record(cell, baseChunk.getBlockState(cursor), shapedChunk.getBlockState(cursor));
+                        if (solid != null) {
+                            result.recordSurface(cell, solid.get(localIndex(x, y, z)));
+                        }
                     }
                 }
+            }
+        }
+        if (start != null && start.getBoundingBox() != null) {
+            BoundingBox bounds = start.getBoundingBox();
+            if (box.x0 < bounds.x0 && box.x1 > bounds.x1 && box.z0 < bounds.z0 && box.z1 > bounds.z1) {
+                result.excludeBackground();
             }
         }
         return result;
     }
 
-    private static List<ProtoChunk> createChunks(NoiseBasedChunkGenerator<?> noise,
+    private static List<ProtoChunk> createChunks(ChunkGenerator<?> generator,
                                                  int minCX, int maxCX, int minCZ, int maxCZ) {
         List<ProtoChunk> out = new ArrayList<ProtoChunk>();
         for (int cx = minCX; cx <= maxCX; cx++) {
             for (int cz = minCZ; cz <= maxCZ; cz++) {
                 ProtoChunk chunk = new ProtoChunk(new ChunkPos(cx, cz), UpgradeData.EMPTY);
-                noise.createBiomes(chunk);
+                generator.createBiomes(chunk);
                 chunk.setStatus(ChunkStatus.BIOMES);
                 out.add(chunk);
             }
@@ -194,6 +229,47 @@ final class StructureTerrain {
                 });
     }
 
+    /** 记录结构放置期间主动写入的格子；只调整记录，不触发任何世界更新。 */
+    LevelAccessor recordingView(final LevelAccessor delegate) {
+        return (LevelAccessor) Proxy.newProxyInstance(LevelAccessor.class.getClassLoader(),
+                new Class<?>[]{LevelAccessor.class}, new InvocationHandler() {
+                    @Override
+                    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                        Object result;
+                        try {
+                            result = method.invoke(delegate, args);
+                        } catch (InvocationTargetException failure) {
+                            throw failure.getCause();
+                        }
+                        if ("setBlock".equals(method.getName()) && args != null && args.length >= 2
+                                && args[0] instanceof BlockPos && args[1] instanceof BlockState) {
+                            recordPlacement((BlockPos) args[0], (BlockState) args[1]);
+                        }
+                        return result;
+                    }
+                });
+    }
+
+    private static int localIndex(int x, int y, int z) {
+        return (y << 8) | ((z & 15) << 4) | (x & 15);
+    }
+
+    private static BitSet occupancy(ProtoChunk chunk, BoundingBox box) {
+        BitSet solid = new BitSet();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        ChunkPos pos = chunk.getPos();
+        for (int y = Math.max(box.y0, 0); y <= Math.min(box.y1, 255); y++) {
+            for (int z = pos.getMinBlockZ(); z <= pos.getMaxBlockZ(); z++) {
+                for (int x = pos.getMinBlockX(); x <= pos.getMaxBlockX(); x++) {
+                    if (!chunk.getBlockState(cursor.set(x, y, z)).isAir()) {
+                        solid.set(localIndex(x, y, z));
+                    }
+                }
+            }
+        }
+        return solid;
+    }
+
     void record(int cell, BlockState base, BlockState shaped) {
         if (!shaped.isAir()) {
             ground[cell] = shaped;
@@ -201,6 +277,93 @@ final class StructureTerrain {
         if (base != shaped && !(base.isAir() && shaped.isAir())) {
             changed.set(cell);
         }
+    }
+
+    void recordSurface(int cell, boolean wasSolid) {
+        if (changed.get(cell)) {
+            return; // 有无起点确实改变了这一格，不能作为环境层剔除。
+        }
+        if (ground[cell] == null) {
+            if (wasSolid) {
+                changed.set(cell);
+            }
+        } else if (!wasSolid) {
+            surfaceFill.set(cell);
+            changed.set(cell);
+        }
+    }
+
+    void recordPlacement(BlockPos pos, BlockState state) {
+        int x = pos.getX() - origin.getX();
+        int y = pos.getY() - origin.getY();
+        int z = pos.getZ() - origin.getZ();
+        int height = width > 0 && depth > 0 ? ground.length / (width * depth) : 0;
+        if (x < 0 || y < 0 || z < 0 || x >= width || y >= height || z >= depth) {
+            return;
+        }
+        // 保留模板主动写入但和原地形相同的地板。
+        recorded = true;
+        placed.set(((y * depth + z) * width + x), !state.isAir());
+    }
+
+    // 两次地表生成都出现的新增实体若连通到工作区相对两端，通常是跨区块的环境层。
+    // 仍安装它供部件定位，读回时才排除。仅沿六面相邻格遍历，洞壁和局部隆起保留。
+    void excludeBackground() {
+        filterComponents(surfaceFill, changed, null);
+    }
+
+    // 背景筛选只检查跨区连通层。地基筛选只去掉与任何实际部件都不连通的地形。
+    private void filterComponents(BitSet candidates, BitSet keep, BitSet anchors) {
+        int plane = width * depth;
+        BitSet pending = (BitSet) candidates.clone();
+        int[] queue = new int[Math.min(1024, pending.cardinality())];
+        for (int first = pending.nextSetBit(0); first >= 0; first = pending.nextSetBit(first + 1)) {
+            int x0 = first % width;
+            int z0 = first / width % depth;
+            if (anchors == null && x0 != 0 && z0 != 0) {
+                continue;
+            }
+            int end = 1;
+            int edges = 0;
+            boolean attached = false;
+            queue[0] = first;
+            pending.clear(first);
+            for (int head = 0; head < end; head++) {
+                int i = queue[head];
+                int x = i % width;
+                int z = i / width % depth;
+                if (anchors != null && anchors.get(i)) {
+                    attached = true;
+                }
+                if (x == 0) edges |= 1;
+                if (x == width - 1) edges |= 2;
+                if (z == 0) edges |= 4;
+                if (z == depth - 1) edges |= 8;
+                if (end + 6 > queue.length) {
+                    queue = java.util.Arrays.copyOf(queue, Math.max(16, queue.length * 2));
+                }
+                if (x > 0) end = enqueue(pending, queue, end, i - 1);
+                if (x + 1 < width) end = enqueue(pending, queue, end, i + 1);
+                if (z > 0) end = enqueue(pending, queue, end, i - width);
+                if (z + 1 < depth) end = enqueue(pending, queue, end, i + width);
+                if (i >= plane) end = enqueue(pending, queue, end, i - plane);
+                if (i + plane < ground.length) end = enqueue(pending, queue, end, i + plane);
+            }
+            boolean spans = (edges & 3) == 3 || (edges & 12) == 12;
+            if (anchors == null ? spans : !attached) {
+                for (int k = 0; k < end; k++) {
+                    keep.clear(queue[k]);
+                }
+            }
+        }
+    }
+
+    private static int enqueue(BitSet pending, int[] queue, int end, int index) {
+        if (pending.get(index)) {
+            pending.clear(index);
+            queue[end++] = index;
+        }
+        return end;
     }
 
     /** 重建后的原地表（仅 shaped 阶段非空气格），供回归测试核对实际重建结果。 */
@@ -238,15 +401,19 @@ final class StructureTerrain {
 
     /** 只保留结构改动与紧贴新空腔的表面，不能把整块背景山石当成建筑。 */
     void retainStructure(StructureData data) {
+        retainStructure(data, null);
+    }
+
+    void retainStructure(StructureData data, StructureComparison comparison) {
         int plane = width * depth;
         BitSet keep = (BitSet) changed.clone();
         for (int i = 0; i < ground.length; i++) {
             int state = data.cells[i];
             if (state >= 0) {
-                if (data.states.get(state) != ground[i]) {
-                    keep.set(i);
+                if (data.states.get(state) != ground[i] || data.blockEntities.containsKey(i)) {
+                    placed.set(i);
                 }
-            } else if (ground[i] != null || changed.get(i)) {
+            } else if (changed.get(i) || (ground[i] != null && !surfaceFill.get(i))) {
                 if (i % width > 0) {
                     keep.set(i - 1);
                 }
@@ -266,6 +433,21 @@ final class StructureTerrain {
                     keep.set(i + plane);
                 }
             }
+        }
+        keep.or(placed);
+        for (int i = keep.nextSetBit(0); i >= 0; i = keep.nextSetBit(i + 1)) {
+            if (data.cells[i] < 0 || (surfaceFill.get(i) && !changed.get(i) && !placed.get(i))) {
+                keep.clear(i);
+            }
+        }
+        // 1.14.4 没有 TerrainAdjustment，无法按结构标记只对覆土型结构做地基筛选；
+        // 本版噪声地形塑形只来自部件投影，因此把与所有实际部件都不连通的地形层统一剔除。
+        if (recorded && placed.intersects(keep)) {
+            filterComponents(keep, keep, placed);
+        }
+        // 最后再保护重合格，不能让一格同材质地板把整片相邻环境层也带回来。
+        if (comparison != null) {
+            comparison.protect(keep);
         }
         for (int i = 0; i < ground.length; i++) {
             if (data.cells[i] >= 0 && !keep.get(i)) {

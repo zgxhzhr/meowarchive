@@ -1,0 +1,91 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.util.StaticCache2D;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkSource;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+
+/** 包装生成器可能从区域查询自己的生成器。方块读写仍只落在内存区块或临时维度。 */
+final class StructureRegion extends WorldGenRegion {
+    private final ServerLevel workspace;
+    private final ServerLevel source;
+    private final BiomeManager biomes;
+    private final BoundingBox bounds;
+    private final StructureTerrain terrain;
+    private final ChunkAccess centerChunk;
+
+    private StructureRegion(ServerLevel workspace, ServerLevel source, BiomeManager biomes,
+                            ChunkAccess chunk, BoundingBox bounds, StructureTerrain terrain) {
+        // 父类生成缓存只在未覆写的区块查询里使用；本类所有读写都走下方覆写。
+        super(workspace, StaticCache2D.create(chunk.getPos().x, chunk.getPos().z, 0, (x, z) -> null),
+                null, chunk);
+        StructureCapture.requireWorkspace(workspace);
+        this.workspace = workspace;
+        this.source = source;
+        this.biomes = biomes;
+        this.bounds = bounds;
+        this.terrain = terrain;
+        this.centerChunk = chunk;
+    }
+
+    static StructureRegion surface(ServerLevel workspace, ServerLevel source, BiomeManager biomes, ProtoChunk chunk) {
+        return new StructureRegion(workspace, source, biomes, chunk, null, null);
+    }
+
+    static StructureRegion features(ServerLevel workspace, ServerLevel source, BiomeManager biomes,
+                                    ChunkPos center, BoundingBox bounds, StructureTerrain terrain) {
+        return new StructureRegion(workspace, source, biomes, workspace.getChunk(center.x, center.z), bounds, terrain);
+    }
+
+    @Override public boolean isOldChunkAround(ChunkPos pos, int radius) { return false; }
+    @Override public BiomeManager getBiomeManager() { return biomes; }
+    @Override public ChunkSource getChunkSource() { return source.getChunkSource(); }
+    @Override public long getSeed() { return source.getSeed(); }
+    @Override public int getSeaLevel() { return source.getSeaLevel(); }
+    @Override public int getMinBuildHeight() { return source.getMinBuildHeight(); }
+    @Override public int getHeight() { return source.getHeight(); }
+
+    @Override public boolean hasChunk(int x, int z) {
+        if (bounds == null) return x == centerChunk.getPos().x && z == centerChunk.getPos().z;
+        return bounds.intersects(x << 4, z << 4, (x << 4) + 15, (z << 4) + 15);
+    }
+
+    @Override public ChunkAccess getChunk(int x, int z, ChunkStatus status, boolean required) {
+        if (bounds != null && hasChunk(x, z)) return workspace.getChunk(x, z);
+        if (bounds == null && hasChunk(x, z)) return centerChunk;
+        throw new IllegalStateException("Requested chunk unavailable during world generation");
+    }
+
+    @Override public boolean ensureCanWrite(BlockPos pos) {
+        if (bounds != null) return bounds.isInside(pos);
+        return Math.floorDiv(pos.getX(), 16) == centerChunk.getPos().x
+                && Math.floorDiv(pos.getZ(), 16) == centerChunk.getPos().z;
+    }
+
+    @Override public boolean setBlock(BlockPos pos, BlockState state, int flags, int depth) {
+        if (!ensureCanWrite(pos)) return false;
+        if (bounds != null) {
+            boolean changed = workspace.setBlock(pos, state, flags, depth);
+            // 原地写入同一状态时 setBlock 可返回 false，模板仍明确包含这一格。
+            if (terrain != null && (changed || workspace.getBlockState(pos) == state)) {
+                terrain.recordPlacement(pos, state);
+            }
+            return changed;
+        }
+        centerChunk.setBlockState(pos, state, false);
+        return true;
+    }
+
+    @Override public boolean addFreshEntity(Entity entity) {
+        return bounds != null && bounds.isInside(entity.blockPosition()) && workspace.addFreshEntity(entity);
+    }
+}

@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockPane;
 import net.minecraft.block.properties.IProperty;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
@@ -16,8 +17,12 @@ import net.minecraft.nbt.NBTTagList;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.util.BlockPos;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldType;
+import net.minecraft.world.biome.BiomeGenBase;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -249,7 +254,7 @@ public final class StructureCapture {
         return out.toByteArray();
     }
 
-    private static StructureData readTemplate(ResourceLocation id, NBTTagCompound root) {
+    static StructureData readTemplate(ResourceLocation id, NBTTagCompound root) {
         NBTTagList paletteList = root.getTagList("palette", 10);
         if (paletteList.tagCount() > 0 && root.hasKey("blocks", 9)) {
             return readPaletteTemplate(id, root, paletteList);
@@ -312,6 +317,7 @@ public final class StructureCapture {
             sz = Math.max(1, Math.min(maxZ, MAX_TEMPLATE_SIZE));
         }
         StructureData data = new StructureData(id, sx, sy, sz);
+        IBlockState[] placed = resolveTemplateStates(palette, posList, stateList, sx, sy, sz);
         for (int i = 0; i < stateList.size(); i++) {
             int x = posList.get(i * 3);
             int y = posList.get(i * 3 + 1);
@@ -319,11 +325,7 @@ public final class StructureCapture {
             if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) {
                 continue;
             }
-            int stateIndex = stateList.get(i);
-            if (stateIndex < 0 || stateIndex >= palette.size()) {
-                continue;
-            }
-            IBlockState state = palette.get(stateIndex);
+            IBlockState state = placed[i];
             if (state == null) {
                 continue;
             }
@@ -339,6 +341,165 @@ public final class StructureCapture {
         data.templateSource = templateSource(id);
         MissingTemplateBlocks.collect(data, blocks, paletteMissing, rawSize);
         return data;
+    }
+
+    /**
+     * 解析模板里每个格子的状态；纯模板没有经过世界放置和邻居更新，
+     * 铁栏杆/玻璃板的连接属性可能和模板内最终四邻不一致，这里在写入状态表前按游戏规则校正一次。
+     * 只改连接属性，不触发邻居更新或流体刻，也不改世界；真实选区仍保留世界里的原始状态。
+     */
+    static IBlockState[] resolveTemplateStates(List<IBlockState> palette, List<Integer> posList,
+                                               List<Integer> stateList, int sx, int sy, int sz) {
+        int count = stateList.size();
+        IBlockState[] placed = new IBlockState[count];
+        boolean hasPane = false;
+        for (int i = 0; i < count; i++) {
+            int stateIndex = stateList.get(i);
+            if (stateIndex < 0 || stateIndex >= palette.size()) {
+                continue;
+            }
+            IBlockState state = palette.get(stateIndex);
+            if (state != null && state.getBlock() instanceof BlockPane) {
+                hasPane = true;
+                break;
+            }
+        }
+        // 只用调色板下标记录格子，避免为大模板额外分配 IBlockState 引用数组。
+        int[] grid = hasPane ? new int[sx * sy * sz] : null;
+        for (int i = 0; i < count; i++) {
+            int stateIndex = stateList.get(i);
+            if (stateIndex < 0 || stateIndex >= palette.size()) {
+                continue;
+            }
+            IBlockState state = palette.get(stateIndex);
+            if (state == null) {
+                continue;
+            }
+            int x = posList.get(i * 3);
+            int y = posList.get(i * 3 + 1);
+            int z = posList.get(i * 3 + 2);
+            if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) {
+                continue;
+            }
+            placed[i] = state;
+            if (grid != null) {
+                grid[(y * sz + z) * sx + x] = stateIndex + 1;
+            }
+        }
+        if (!hasPane) {
+            return placed;
+        }
+        TemplateNeighbours neighbours = new TemplateNeighbours(palette, grid, sx, sy, sz);
+        for (int i = 0; i < count; i++) {
+            IBlockState state = placed[i];
+            if (state == null || !(state.getBlock() instanceof BlockPane)) {
+                continue;
+            }
+            int x = posList.get(i * 3);
+            int y = posList.get(i * 3 + 1);
+            int z = posList.get(i * 3 + 2);
+            BlockPos pos = new BlockPos(x, y, z);
+            placed[i] = connectPane(neighbours, pos, state, (BlockPane) state.getBlock());
+        }
+        return placed;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static IBlockState connectPane(IBlockAccess level, BlockPos pos, IBlockState state, BlockPane pane) {
+        IBlockState result = state;
+        for (EnumFacing face : EnumFacing.Plane.HORIZONTAL) {
+            IProperty property;
+            switch (face) {
+                case NORTH:
+                    property = BlockPane.NORTH;
+                    break;
+                case EAST:
+                    property = BlockPane.EAST;
+                    break;
+                case SOUTH:
+                    property = BlockPane.SOUTH;
+                    break;
+                default:
+                    property = BlockPane.WEST;
+                    break;
+            }
+            boolean connect = !level.isAirBlock(pos.offset(face)) && pane.canPaneConnectTo(level, pos, face);
+            result = result.withProperty(property, Boolean.valueOf(connect));
+        }
+        return result;
+    }
+
+    /** 只读模板快照的邻居视图：越界按空气处理，供 BlockPane 判断连接。 */
+    private static final class TemplateNeighbours implements IBlockAccess {
+        private final List<IBlockState> palette;
+        private final int[] grid;
+        private final int sx;
+        private final int sy;
+        private final int sz;
+
+        TemplateNeighbours(List<IBlockState> palette, int[] grid, int sx, int sy, int sz) {
+            this.palette = palette;
+            this.grid = grid;
+            this.sx = sx;
+            this.sy = sy;
+            this.sz = sz;
+        }
+
+        private IBlockState at(int x, int y, int z) {
+            if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) {
+                return null;
+            }
+            int index = grid[(y * sz + z) * sx + x];
+            return index == 0 ? null : palette.get(index - 1);
+        }
+
+        @Override
+        public TileEntity getTileEntity(BlockPos pos) {
+            return null;
+        }
+
+        @Override
+        public int getCombinedLight(BlockPos pos, int lightValue) {
+            return 0;
+        }
+
+        @Override
+        public IBlockState getBlockState(BlockPos pos) {
+            IBlockState state = at(pos.getX(), pos.getY(), pos.getZ());
+            return state == null ? Blocks.air.getDefaultState() : state;
+        }
+
+        @Override
+        public boolean isAirBlock(BlockPos pos) {
+            // 模板未写入的格子就是空气；显式写入空气状态时交给 canPaneConnectTo 判定。
+            return at(pos.getX(), pos.getY(), pos.getZ()) == null;
+        }
+
+        @Override
+        public BiomeGenBase getBiomeGenForCoords(BlockPos pos) {
+            return null;
+        }
+
+        @Override
+        public boolean extendedLevelsInChunkCache() {
+            return false;
+        }
+
+        @Override
+        public int getStrongPower(BlockPos pos, EnumFacing direction) {
+            return 0;
+        }
+
+        @Override
+        public WorldType getWorldType() {
+            return null;
+        }
+
+        @Override
+        public boolean isSideSolid(BlockPos pos, EnumFacing base, boolean defaultVal) {
+            IBlockState state = at(pos.getX(), pos.getY(), pos.getZ());
+            return state != null && state.getBlock().isSideSolid(this, pos, base);
+        }
     }
 
     /** 旧版「Blocks / Data / AddBlocks」字节数组格式。 */
