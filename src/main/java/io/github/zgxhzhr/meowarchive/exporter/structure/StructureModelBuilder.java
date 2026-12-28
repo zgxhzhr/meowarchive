@@ -57,6 +57,8 @@ public final class StructureModelBuilder {
         float g = 1.0F;
         float b = 1.0F;
         int sprite;
+        /** 模型面片的染色槽；-1 表示不染色。 */
+        int tintIndex = -1;
     }
 
     static final class Sprite {
@@ -190,12 +192,27 @@ public final class StructureModelBuilder {
         Atlas atlas = new Atlas();
         List<List<Quad>> stateQuads = new ArrayList<>();
         JsonArray statesJson = new JsonArray();
+        // 按格子真实坐标取方块颜色；没有世界原点（模板）时退回方块默认渲染色。
+        final boolean worldTint = hasWorldOrigin && mc != null && mc.theWorld != null;
+        final StructureTints.TintProvider tintProvider = new StructureTints.TintProvider() {
+            @Override
+            public int color(IBlockState state, int x, int y, int z, int tintIndex) {
+                Block block = state == null ? null : state.getBlock();
+                if (block == null) {
+                    return -1;
+                }
+                if (worldTint) {
+                    return block.colorMultiplier(mc.theWorld, new BlockPos(x, y, z),
+                            Math.max(0, tintIndex));
+                }
+                return block.getRenderColor(state);
+            }
+        };
         for (int si = 0; si < data.states.size(); si++) {
             IBlockState state = data.states.get(si);
             List<Quad> quads = new ArrayList<>();
             try {
-                appendBlockQuads(quads, state, atlas, mc, shapes, textureMap, uploaded,
-                        originX, originY, originZ, hasWorldOrigin);
+                appendBlockQuads(quads, state, atlas, mc, shapes, textureMap, uploaded);
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("结构方块模型烘焙失败 {}：{}", state, t.toString());
             }
@@ -239,12 +256,20 @@ public final class StructureModelBuilder {
                 data.states.size(), atlas.sprites.size(), atlasImage.getWidth(),
                 atlasImage.getHeight(),
                 atlas.failed > 0 ? "，读取失败 " + atlas.failed + " 张" : "");
+        StructureTints[] tints = new StructureTints[statesJson.size()];
         for (int i = 0; i < stateQuads.size(); i++) {
             JsonArray quadsJson = new JsonArray();
             for (Quad quad : stateQuads.get(i)) {
                 Sprite sprite = atlas.sprites.get(quad.sprite);
                 if (sprite == null) {
                     continue;
+                }
+                if (quad.tintIndex >= 0 && i < data.states.size()) {
+                    if (tints[i] == null) {
+                        tints[i] = new StructureTints(data.states.get(i), i, statesJson, tintProvider);
+                    }
+                    // 四边形布局：4 顶点 × (x,y,z,u,v) 后紧跟 r,g,b；只替换 RGB。
+                    tints[i].add(quad.tintIndex, quadsJson.size() + 20, quad.r);
                 }
                 for (int v = 0; v < 4; v++) {
                     quadsJson.add(new JsonPrimitive(round(quad.xyz[v * 3])));
@@ -272,6 +297,12 @@ public final class StructureModelBuilder {
                     int state = data.cells[cell];
                     if (state < 0) {
                         continue;
+                    }
+                    if (state < tints.length && tints[state] != null) {
+                        int px = hasWorldOrigin ? originX + x : 0;
+                        int py = hasWorldOrigin ? originY + y : 0;
+                        int pz = hasWorldOrigin ? originZ + z : 0;
+                        state = tints[state].at(px, py, pz);
                     }
                     JsonArray block = new JsonArray();
                     block.add(new JsonPrimitive(x));
@@ -332,6 +363,9 @@ public final class StructureModelBuilder {
         if (data.meta != null) {
             root.add("meta", data.meta);
         }
+        if (data.templateSource != null) {
+            root.add("templateSource", data.templateSource);
+        }
         if (data.colors != null) {
             root.add("colors", data.colors);
         }
@@ -345,9 +379,7 @@ public final class StructureModelBuilder {
     private static void appendBlockQuads(List<Quad> out, IBlockState state, Atlas atlas,
                                          Minecraft mc, BlockModelShapes shapes,
                                          TextureMap textureMap,
-                                         Map<String, TextureAtlasSprite> uploaded,
-                                         int originX, int originY, int originZ,
-                                         boolean hasWorldOrigin) {
+                                         Map<String, TextureAtlasSprite> uploaded) {
         if (state == null) {
             return;
         }
@@ -378,15 +410,13 @@ public final class StructureModelBuilder {
             }
         }
         try {
-            appendBaked(out, model.getGeneralQuads(), state, atlas, mc, fallback, uploaded,
-                    originX, originY, originZ, hasWorldOrigin);
+            appendBaked(out, model.getGeneralQuads(), atlas, mc, fallback, uploaded);
         } catch (Throwable ignored) {
             // 单个模型失败不影响其余面
         }
         for (EnumFacing face : EnumFacing.values()) {
             try {
-                appendBaked(out, model.getFaceQuads(face), state, atlas, mc, fallback, uploaded,
-                        originX, originY, originZ, hasWorldOrigin);
+                appendBaked(out, model.getFaceQuads(face), atlas, mc, fallback, uploaded);
             } catch (Throwable ignored) {
                 // 忽略单个面的失败
             }
@@ -406,31 +436,23 @@ public final class StructureModelBuilder {
         if (sprite < 0) {
             return;
         }
-        int color = blockColor(state, mc, originX, originY, originZ, hasWorldOrigin, 0);
-        float tr = 1.0F;
-        float tg = 1.0F;
-        float tb = 1.0F;
-        if (color != -1 && color != 0xFFFFFF && color != 0xFFFFFFFF) {
-            tr = ((color >> 16) & 0xFF) / 255.0F;
-            tg = ((color >> 8) & 0xFF) / 255.0F;
-            tb = (color & 0xFF) / 255.0F;
-        }
         for (int side = 0; side < 6; side++) {
             Quad quad = new Quad();
             quad.sprite = sprite;
             float shade = SHADE[side];
-            quad.r = tr * shade;
-            quad.g = tg * shade;
-            quad.b = tb * shade;
+            quad.r = shade;
+            quad.g = shade;
+            quad.b = shade;
+            // 无烘焙四边形（流体等）退化为贴图立方体，沿用 tintIndex 0 取色。
+            quad.tintIndex = 0;
             appendCubeFace(quad, side);
             out.add(quad);
         }
     }
 
-    private static void appendBaked(List<Quad> out, List<BakedQuad> bakedQuads, IBlockState state,
+    private static void appendBaked(List<Quad> out, List<BakedQuad> bakedQuads,
                                     Atlas atlas, Minecraft mc, TextureAtlasSprite fallback,
-                                    Map<String, TextureAtlasSprite> uploaded,
-                                    int originX, int originY, int originZ, boolean hasWorldOrigin) {
+                                    Map<String, TextureAtlasSprite> uploaded) {
         if (bakedQuads == null || bakedQuads.isEmpty()) {
             return;
         }
@@ -484,18 +506,6 @@ public final class StructureModelBuilder {
             } catch (Throwable ignored) {
                 // 无面向信息时不做方向明暗
             }
-            int color = -1;
-            if (tint >= 0) {
-                color = blockColor(state, mc, originX, originY, originZ, hasWorldOrigin, tint);
-            }
-            float tr = 1.0F;
-            float tg = 1.0F;
-            float tb = 1.0F;
-            if (color != -1 && color != 0xFFFFFF && color != 0xFFFFFFFF) {
-                tr = ((color >> 16) & 0xFF) / 255.0F;
-                tg = ((color >> 8) & 0xFF) / 255.0F;
-                tb = (color & 0xFF) / 255.0F;
-            }
             String spriteName = spriteName(sprite);
             BufferedImage spritePixels = readSpriteResource(mc, spriteName);
             if (spritePixels == null) {
@@ -517,9 +527,10 @@ public final class StructureModelBuilder {
                 quad.uv[v * 2] = du > 0.0F ? clamp01((u - minU) / du) : 0.0F;
                 quad.uv[v * 2 + 1] = dv > 0.0F ? clamp01((vv - minV) / dv) : 0.0F;
             }
-            quad.r = tr * shade;
-            quad.g = tg * shade;
-            quad.b = tb * shade;
+            quad.r = shade;
+            quad.g = shade;
+            quad.b = shade;
+            quad.tintIndex = tint >= 0 ? tint : -1;
             out.add(quad);
         }
     }
@@ -532,23 +543,6 @@ public final class StructureModelBuilder {
             return 1.0F;
         }
         return v;
-    }
-
-    private static int blockColor(IBlockState state, Minecraft mc, int x, int y, int z,
-                                  boolean hasWorldOrigin, int tintIndex) {
-        Block block = state.getBlock();
-        if (block == null) {
-            return -1;
-        }
-        try {
-            if (hasWorldOrigin && mc != null && mc.theWorld != null) {
-                return block.colorMultiplier(mc.theWorld, new BlockPos(x, y, z),
-                        Math.max(0, tintIndex));
-            }
-            return block.getRenderColor(state);
-        } catch (Throwable ignored) {
-            return -1;
-        }
     }
 
     private static TextureAtlasSprite fluidSprite(Block block, TextureMap textureMap) {

@@ -44,6 +44,8 @@ public final class StructureData {
     public final Map<Integer, NBTTagCompound> blockEntities = new LinkedHashMap<>();
     public final List<EntitySnap> entities = new ArrayList<>();
     public JsonObject meta;
+    /** 模板来源信息；单模板缺失方块记录在 {@code missingBlocks} 中。 */
+    public JsonObject templateSource;
     public JsonObject colors;
     public boolean terrainMissing;
     public int nonAirCount;

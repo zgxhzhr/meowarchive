@@ -38,6 +38,8 @@ configurations {
 }
 
 dependencies {
+    testCompile 'junit:junit:4.13.2'
+    testCompile 'org.hamcrest:hamcrest-core:1.3'
     webpEmbed 'io.github.darkxanter:webp-imageio:0.3.3'
 }
 
