@@ -606,7 +606,8 @@ public final class StructureCapture {
         var sameName = manager.get(id);
         if (sameName.isPresent()) {
             try {
-                return directTemplate(id, sameName.get(), lookup, "sameName");
+                return MissingTemplateBlocks.annotate(server.getResourceManager(), id,
+                        directTemplate(id, sameName.get(), lookup, "sameName"));
             } catch (RuntimeException e) {
                 ExporterLog.LOG.debug("同名模板不可用 {}", id, e);
             }
@@ -668,7 +669,8 @@ public final class StructureCapture {
         }
         StructureTemplate template = optional.get();
         try {
-            return directTemplate(id, template, server.registryAccess().lookupOrThrow(Registries.BLOCK), "template");
+            return MissingTemplateBlocks.annotate(server.getResourceManager(), id,
+                    directTemplate(id, template, server.registryAccess().lookupOrThrow(Registries.BLOCK), "template"));
         } catch (RuntimeException | LinkageError failure) {
             ExporterLog.LOG.warn("模板 {} 直读失败，尝试游戏放置：{}", id, failure.toString());
         }

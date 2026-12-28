@@ -102,18 +102,27 @@ function readBlobFixture() {
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
 
-test('assets 与 1.21.1 参考实现逐字节一致（1.15.2–26.4 同一套渲染器）', () => {
+test('统一预览器与支持缺失方块的 1.21.1、26.1.2 资源逐字节一致', () => {
   for (const name of ASSET_NAMES) {
     const bundled = fs.readFileSync(path.join(ASSETS, name));
-    const reference = fs.readFileSync(path.join(REPO, '1.21.1', 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', name));
-    assert.ok(bundled.equals(reference), `assets/${name} 与 1.21.1 不一致，请重新从 1.21.1 复制`);
+    const read = version => fs.readFileSync(path.join(REPO, version, 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', name));
+    for (const version of ['1.21.1', '26.1.2']) {
+      assert.ok(bundled.equals(read(version)), `assets/${name} 与 ${version} 不一致`);
+    }
+    // 尚未移植拾取增强的版本仍然共用旧 viewer，其余资源继续核对统一版。
+    const reference = name === 'viewer.js' ? read('26.3') : bundled;
+    assert.ok(reference.equals(read('26.4')), `26.4 的 ${name} 与参考版本不一致`);
   }
-  // 26.4 与 1.21.1 的五个资源也一致（1.14.4 仅 viewer.js 不同）
-  for (const name of ASSET_NAMES) {
-    const bundled = fs.readFileSync(path.join(ASSETS, name));
-    const latest = fs.readFileSync(path.join(REPO, '26.4', 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', name));
-    assert.ok(bundled.equals(latest), `assets/${name} 与 26.4 不一致`);
-  }
+});
+
+test('缺失方块只保留拾取信息，不能生成实体网格或遮挡', () => {
+  const { structure } = helpers.makeModernSynthetic();
+  const before = adapter.modelFromStructure(structure);
+  structure.templateSource = { missingBlocks: { 0: 'demo:cabinet[facing=south]' } };
+  const model = adapter.modelFromStructure(structure);
+  assert.equal(model.templateSource.missingBlocks[0], 'demo:cabinet[facing=south]');
+  assert.deepEqual(model.grid, before.grid);
+  assert.deepEqual(model.instances, before.instances);
 });
 
 test('真实 #blob 样本：decodeStructure 与 modelFromStructure(反推 JSON) 等价，PNG 贴图还原一致', async () => {

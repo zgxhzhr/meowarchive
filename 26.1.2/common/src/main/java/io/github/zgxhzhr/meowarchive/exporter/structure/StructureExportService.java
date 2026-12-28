@@ -422,6 +422,12 @@ public final class StructureExportService {
                     ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
             boolean inactive = snapshot.templateSource != null && snapshot.templateSource.has("registered")
                     && !snapshot.templateSource.get("registered").getAsBoolean();
+            if (snapshot.generation != null && snapshot.generation.has("possiblyIncomplete")) {
+                source += " · 可能不完整";
+            }
+            if (snapshot.templateSource != null && snapshot.templateSource.has("missingBlocks")) {
+                source += " · 缺失方块 " + snapshot.templateSource.getAsJsonObject("missingBlocks").size() + " 格";
+            }
             written.add(new String[]{rel, snapshot.id.toString(),
                     snapshot.terrainMissing
                             ? job.label + "定义（无地形样本）"
