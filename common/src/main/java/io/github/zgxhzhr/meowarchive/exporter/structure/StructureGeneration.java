@@ -29,6 +29,8 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Random;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Supplier;
@@ -281,6 +283,66 @@ final class StructureGeneration {
                 if (result != null) {
                     return result;
                 }
+            }
+        }
+        return null;
+    }
+
+
+    String terrainSearch(ChunkPos center) {
+
+        ChunkPos pos = new ChunkPos(start.getChunkX(), start.getChunkZ());
+        int radius = Math.max(Math.abs(pos.x - center.x), Math.abs(pos.z - center.z));
+        return radius == 0 ? "origin" : radius <= 64 ? "nearby" : "distant";
+    }
+
+    static StructureGeneration findTerrain(MinecraftServer server, ConfiguredStructureFeature<?, ?> structure, ServerLevel level, ChunkPos center) {
+        ChunkGenerator generator = level.getChunkSource().getGenerator();
+        Environment env = new Environment(server.registryAccess(), server.getStructureManager(), level.dimension().location(), level.getSeed(), level, settingsOf(generator), level.dimensionType().getBiomeZoomer());
+        net.minecraft.world.level.biome.BiomeSource source = generator.getBiomeSource();
+        Random random = new Random(level.getSeed());
+        HashSet<ChunkPos> visited = new HashSet<ChunkPos>();
+        long begin = System.nanoTime();
+        boolean filter = false;
+        for (int r = 0; r <= 64; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                int step = Math.abs(dx) == r ? 1 : 2 * r;
+                for (int dz = -r; dz <= r; dz += step) {
+                    long now = System.nanoTime();
+                    if (!filter && (r > 8 || now - begin >= 1_200_000_000L)) {
+                        filter = true;
+                        begin = now;
+                    }
+                    if (filter && now - begin >= 2_400_000_000L) break;
+                    ChunkPos pos = new ChunkPos(center.x + dx, center.z + dz);
+                    try {
+                        Biome biome = source.getNoiseBiome((pos.x << 2) + 2, generator.getSeaLevel() >> 2, (pos.z << 2) + 2);
+                        if (biome == null || (filter && !(valid(structure, biome)))) continue;
+                        StructureGeneration found = generate(env, structure, generator, pos, biome, false);
+                        if (found != null) return found;
+                    } catch (RuntimeException | LinkageError failure) {
+                        ExporterLog.LOG.debug("辅助地形区块 {} 展开失败", pos, failure);
+                    }
+                }
+                if (filter && System.nanoTime() - begin >= 2_400_000_000L) break;
+            }
+            if (filter && System.nanoTime() - begin >= 2_400_000_000L) break;
+        }
+        begin = System.nanoTime();
+        int attempts = 0;
+        for (int i = 0; i < 4096 && attempts < 96 && System.nanoTime() - begin < 2_400_000_000L; i++) {
+            int dx = random.nextInt(1025) - 512, dz = random.nextInt(1025) - 512;
+            if (Math.max(Math.abs(dx), Math.abs(dz)) <= 64) continue;
+            ChunkPos pos = new ChunkPos(center.x + dx, center.z + dz);
+            if (!visited.add(pos)) continue;
+            try {
+                Biome biome = source.getNoiseBiome((pos.x << 2) + 2, generator.getSeaLevel() >> 2, (pos.z << 2) + 2);
+                if (biome == null || !(valid(structure, biome))) continue;
+                attempts++;
+                StructureGeneration found = generate(env, structure, generator, pos, biome, false);
+                if (found != null) return found;
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.debug("远处地形区块 {} 展开失败", pos, failure);
             }
         }
         return null;
