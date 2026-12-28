@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.feature.structures.JigsawPlacement;
 import net.minecraft.world.level.levelgen.feature.structures.ListPoolElement;
@@ -209,7 +210,8 @@ final class StructureResources {
      * 都找不到时返回 null，由调用方按失败记录。
      */
     static StructureData previewUnregistered(ResourceLocation id,
-                                             Function<ResourceLocation, StructureTemplate> loader) {
+                                             Function<ResourceLocation, StructureTemplate> loader,
+                                             ResourceManager resources) {
         StructureTemplate sameName = null;
         try {
             sameName = loader.apply(id);
@@ -221,6 +223,7 @@ final class StructureResources {
                 StructureData data = directTemplate(id, sameName, "unregistered");
                 data.templateSource.addProperty("registered", false);
                 data.templateSource.addProperty("template", id.toString());
+                MissingTemplateBlocks.annotate(resources, id, data);
                 return data;
             } catch (RuntimeException failure) {
                 ExporterLog.LOG.debug("同名模板 {} 无法合成：{}", id, failure.toString());
@@ -237,11 +240,17 @@ final class StructureResources {
         return null;
     }
 
+    static StructureData previewUnregistered(ResourceLocation id,
+                                             Function<ResourceLocation, StructureTemplate> loader) {
+        return previewUnregistered(id, loader, null);
+    }
+
     /**
      * 已注册结构整体生成失败时的兜底：先同名模板，再按原结构的起始池合成。
      */
     static StructureData fallbackTemplate(ResourceLocation id,
-                                          Function<ResourceLocation, StructureTemplate> loader) {
+                                          Function<ResourceLocation, StructureTemplate> loader,
+                                          ResourceManager resources) {
         StructureTemplate sameName = null;
         try {
             sameName = loader.apply(id);
@@ -252,12 +261,18 @@ final class StructureResources {
             try {
                 StructureData data = directTemplate(id, sameName, "sameName");
                 data.templateSource.addProperty("template", id.toString());
+                MissingTemplateBlocks.annotate(resources, id, data);
                 return data;
             } catch (RuntimeException failure) {
                 ExporterLog.LOG.debug("同名模板 {} 无法合成：{}", id, failure.toString());
             }
         }
         return previewStartPool(id, startPools(id), loader, "startPool", depthFor(id));
+    }
+
+    static StructureData fallbackTemplate(ResourceLocation id,
+                                          Function<ResourceLocation, StructureTemplate> loader) {
+        return fallbackTemplate(id, loader, null);
     }
 
     /** 单个模板直接合成快照。 */

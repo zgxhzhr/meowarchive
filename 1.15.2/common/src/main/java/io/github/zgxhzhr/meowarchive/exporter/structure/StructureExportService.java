@@ -430,6 +430,13 @@ public final class StructureExportService {
         String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
                 && snapshot.meta.getAsJsonObject("terrainSource").has("label")
                 ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
+        if (snapshot.generation != null && snapshot.generation.has("possiblyIncomplete")) {
+            source += " · 可能不完整";
+        }
+        if (snapshot.templateSource != null && snapshot.templateSource.has("missingBlocks")) {
+            source += " · 缺失方块 "
+                    + snapshot.templateSource.getAsJsonObject("missingBlocks").size() + " 格";
+        }
         boolean inactive = snapshot.templateSource != null && snapshot.templateSource.has("registered")
                 && !snapshot.templateSource.get("registered").getAsBoolean();
         written.add(new String[]{rel + ".html", snapshot.id.toString(),

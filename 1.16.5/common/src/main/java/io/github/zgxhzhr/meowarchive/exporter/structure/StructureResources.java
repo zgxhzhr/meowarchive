@@ -83,6 +83,9 @@ final class StructureResources {
                         id, root, definition, 0, "unregistered");
                 snapshot.templateSource.addProperty("registered", false);
                 snapshot.templateSource.addProperty("template", templateId.toString());
+                if (snapshot.templateSource.get("templates").getAsInt() == 1) {
+                    MissingTemplateBlocks.annotate(resources, templateId, snapshot);
+                }
                 JsonElement conditions = conditions(definition);
                 if (conditions != null) {
                     snapshot.templateSource.add("conditions", conditions);

@@ -6,7 +6,6 @@ import com.google.gson.JsonParser;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.world.level.block.Block;
@@ -55,6 +54,9 @@ final class StructureResources {
                         id, root, definition, lookup, "unregistered");
                 snapshot.templateSource.addProperty("registered", false);
                 snapshot.templateSource.addProperty("template", templateId.toString());
+                if (snapshot.templateSource.get("templates").getAsInt() == 1) {
+                    MissingTemplateBlocks.annotate(resources, templateId, snapshot);
+                }
                 if (definition.has("neoforge:conditions")) {
                     snapshot.templateSource.add("conditions", definition.get("neoforge:conditions"));
                 }

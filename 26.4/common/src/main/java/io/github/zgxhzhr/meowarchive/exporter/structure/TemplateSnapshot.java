@@ -47,6 +47,12 @@ final class TemplateSnapshot {
     record Part(BlockPos position, StructurePlaceSettings settings, BoundingBox bounds,
                 List<StructureBlockInfo> blocks, List<StructureEntityInfo> entities, boolean ignoreAir) {}
 
+    /** 读取模板的 Part；游戏内固定使用 {@link #read}，测试可在无 Mixin 时替换实现。 */
+    @FunctionalInterface
+    interface Reader {
+        Part read(StructureTemplate template, BlockPos position, StructurePlaceSettings settings, boolean ignoreAir);
+    }
+
     static Part read(StructureTemplate template, BlockPos position, StructurePlaceSettings settings, boolean ignoreAir) {
         if (!(template instanceof TemplateAccess access)) {
             throw new IllegalStateException("客户端未加载模板读取接口");
@@ -112,6 +118,16 @@ final class TemplateSnapshot {
     }
 
     static StructureData compose(Identifier id, List<Part> parts, HolderLookup<Block> lookup, String source) {
+        return compose(id, parts, lookup, source, false);
+    }
+
+    /** 道路模板经常把整栋房屋的空间都留成空气。允许包围盒重叠，但不能覆盖已有实体方块。 */
+    static StructureData join(Identifier id, Part street, Part house, HolderLookup<Block> lookup) {
+        return compose(id, List.of(street, house), lookup, "linkedParts", true);
+    }
+
+    private static StructureData compose(Identifier id, List<Part> parts, HolderLookup<Block> lookup,
+                                         String source, boolean rejectOverlap) {
         BoundingBox box = BoundingBox.encapsulatingBoxes(parts.stream().map(Part::bounds).toList()).orElseThrow();
         checkSize((long) box.maxX() - box.minX() + 1, (long) box.maxY() - box.minY() + 1,
                 (long) box.maxZ() - box.minZ() + 1);
@@ -128,7 +144,10 @@ final class TemplateSnapshot {
                 BlockState state = block.state();
                 CompoundTag nbt = block.nbt();
                 if (state.is(Blocks.JIGSAW)) {
-                    String replacement = nbt == null ? "minecraft:air" : nbt.getStringOr("final_state", "minecraft:air");
+                    String replacement = nbt == null ? "minecraft:air" : nbt.getStringOr("final_state", "");
+                    if (replacement == null || replacement.isEmpty()) {
+                        replacement = "minecraft:air";
+                    }
                     try {
                         state = BlockStateParser.parseForBlock(lookup, replacement, true).blockState();
                     } catch (CommandSyntaxException invalid) {
@@ -146,6 +165,7 @@ final class TemplateSnapshot {
                 int cell = data.index(x, y, z);
                 int previous = data.cells[cell];
                 if (previous >= 0) {
+                    if (rejectOverlap) throw new IllegalArgumentException("拼图部件方块重叠：" + id);
                     data.nonAirCount--;
                     if (!data.blockEntities.isEmpty()) data.blockEntities.remove(cell);
                 }

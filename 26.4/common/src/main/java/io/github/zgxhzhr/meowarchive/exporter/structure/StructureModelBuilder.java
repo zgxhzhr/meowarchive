@@ -87,6 +87,8 @@ public final class StructureModelBuilder {
         float g;
         float b;
         int sprite;
+        BlockTintSource tintSource;
+        float shade;
     }
 
     static final class Sprite {
@@ -931,6 +933,8 @@ public final class StructureModelBuilder {
                     atlasImage.getHeight(),
                     atlas.failed > 0 ? "，读取失败 " + atlas.failed + " 张" : "");
             // 图集排好之后才知道每张 sprite 的格子位置，这时再把 UV 换算成图集坐标
+            var tints = new StructureTints[stateQuads.size()];
+            var tintView = mc == null ? null : data.tintBiomes == null ? mc.level : new StructureTintView(data);
             for (int i = 0; i < stateQuads.size(); i++) {
                 JsonArray quadsJson = new JsonArray();
                 JsonArray alphaJson = new JsonArray();
@@ -938,6 +942,11 @@ public final class StructureModelBuilder {
                     Sprite sprite = atlas.sprites.get(quad.sprite);
                     if (sprite == null) {
                         continue;
+                    }
+                    if (quad.tintSource != null && tintView != null) {
+                        if (tints[i] == null) tints[i] = new StructureTints(data.states.get(i), i, statesJson);
+                        int offset = (sprite.semiTransparent ? alphaJson : quadsJson).size() + 20;
+                        tints[i].add(quad.tintSource, sprite.semiTransparent, offset, quad.shade);
                     }
                     if (sprite.semiTransparent) {
                         appendQuadJson(alphaJson, quad, sprite, atlasImage);
@@ -960,6 +969,8 @@ public final class StructureModelBuilder {
             appendQuadList(entityQuads, entityJson, entityAlphaJson, atlasImage, atlas);
 
             new StructureParts(statesJson).hideCopies(data, hiddenCells);
+            var tintOrigin = worldOrigin != null ? worldOrigin : data.tintOrigin;
+            var tintPos = new BlockPos.MutableBlockPos();
             JsonArray blocksJson = new JsonArray();
             for (int y = 0; y < data.sizeY; y++) {
                 for (int z = 0; z < data.sizeZ; z++) {
@@ -973,6 +984,10 @@ public final class StructureModelBuilder {
                         block.add(x);
                         block.add(y);
                         block.add(z);
+                        if (tints[state] != null) {
+                            tintPos.setWithOffset(tintOrigin, x, y, z);
+                            state = tints[state].at(tintView, tintPos);
+                        }
                         block.add(state);
                         if (hiddenCells.contains(cell)) {
                             // 真实方块实体或相邻主格已经绘制完整模型。保留本格的状态、拾取和碰撞。
@@ -989,6 +1004,7 @@ public final class StructureModelBuilder {
             if (!missingModels.isEmpty()) root.add("missingModels", missingModels);
             if (resourceModels > 0) root.addProperty("resourceModels", resourceModels);
             if (data.templateSource != null) root.add("templateSource", data.templateSource);
+            if (data.generation != null) root.add("generation", data.generation);
             JsonArray size = new JsonArray();
             size.add(data.sizeX);
             size.add(data.sizeY);
@@ -1541,10 +1557,12 @@ public final class StructureModelBuilder {
             return;
         }
         int tint = 0xFFFFFF;
+        BlockTintSource tintSource = null;
         if (info.tintIndex() >= 0) {
             try {
                 BlockTintSource source = mc.getBlockColors().getTintSource(state, info.tintIndex());
                 if (source != null) {
+                    tintSource = source;
                     int color = mc.level != null ? source.colorInWorld(state, mc.level, tintPos)
                             : source.color(state);
                     if (color != -1) {
@@ -1557,6 +1575,8 @@ public final class StructureModelBuilder {
         }
         float shade = shadeOf(quad.direction());
         Quad target = new Quad();
+        target.tintSource = tintSource;
+        target.shade = shade;
         target.r = ((tint >> 16) & 0xFF) / 255.0F * shade;
         target.g = ((tint >> 8) & 0xFF) / 255.0F * shade;
         target.b = (tint & 0xFF) / 255.0F * shade;

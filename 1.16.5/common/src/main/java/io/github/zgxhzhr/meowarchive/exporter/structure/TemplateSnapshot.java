@@ -231,6 +231,18 @@ final class TemplateSnapshot {
     }
 
     static StructureData compose(ResourceLocation id, List<Part> parts, String source) {
+        return compose(id, parts, source, false);
+    }
+
+    /** 道路模板经常把整栋房屋的空间都留成空气。允许包围盒重叠，但不能覆盖已有实体方块。 */
+    static StructureData join(ResourceLocation id, Part street, Part house) {
+        List<Part> parts = new ArrayList<>();
+        parts.add(street);
+        parts.add(house);
+        return compose(id, parts, "linkedParts", true);
+    }
+
+    private static StructureData compose(ResourceLocation id, List<Part> parts, String source, boolean rejectOverlap) {
         int minX = Integer.MAX_VALUE;
         int minY = Integer.MAX_VALUE;
         int minZ = Integer.MAX_VALUE;
@@ -289,6 +301,9 @@ final class TemplateSnapshot {
                 int cell = data.index(x, y, z);
                 int previous = data.cells[cell];
                 if (previous >= 0) {
+                    if (rejectOverlap) {
+                        throw new IllegalArgumentException("拼图部件方块重叠：" + id);
+                    }
                     data.nonAirCount--;
                     if (!data.blockEntities.isEmpty()) {
                         data.blockEntities.remove(cell);

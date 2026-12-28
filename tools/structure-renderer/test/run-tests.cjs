@@ -102,16 +102,37 @@ function readBlobFixture() {
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
 
-test('统一预览器与支持缺失方块的 1.21.1、26.1.2 资源逐字节一致', () => {
+test('统一预览器与全部现代版本资源逐字节一致，1.14.4 保留自身兼容变体', () => {
+  const unifiedVersions = [
+    '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19.2', '1.19.3', '1.19.4',
+    '1.20.1', '1.20.2', '1.20.4', '1.20.6', '1.21.1', '1.21.2', '1.21.4',
+    '1.21.5', '1.21.8', '1.21.10', '1.21.11', '26.1.2', '26.2', '26.3', '26.4'
+  ];
+  const read = (version, name) => fs.readFileSync(path.join(REPO, version, 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', name));
   for (const name of ASSET_NAMES) {
     const bundled = fs.readFileSync(path.join(ASSETS, name));
-    const read = version => fs.readFileSync(path.join(REPO, version, 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', name));
-    for (const version of ['1.21.1', '26.1.2']) {
-      assert.ok(bundled.equals(read(version)), `assets/${name} 与 ${version} 不一致`);
+    for (const version of unifiedVersions) {
+      assert.ok(bundled.equals(read(version, name)), `assets/${name} 与 ${version} 不一致`);
     }
-    // 尚未移植拾取增强的版本仍然共用旧 viewer，其余资源继续核对统一版。
-    const reference = name === 'viewer.js' ? read('26.3') : bundled;
-    assert.ok(reference.equals(read('26.4')), `26.4 的 ${name} 与参考版本不一致`);
+  }
+  // 1.14.4 使用固定管线实体贴片的兼容版 viewer.js，其余四个资源仍与统一版一致。
+  for (const name of ASSET_NAMES) {
+    if (name === 'viewer.js') continue;
+    const bundled = fs.readFileSync(path.join(ASSETS, name));
+    assert.ok(bundled.equals(read('1.14.4', name)), `assets/${name} 与 1.14.4 不一致`);
+  }
+  const legacyViewer = read('1.14.4', 'viewer.js').toString('utf8');
+  const bundledViewer = fs.readFileSync(path.join(ASSETS, 'viewer.js'), 'utf8');
+  assert.ok(!fs.readFileSync(path.join(REPO, '1.14.4', 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', 'viewer.js')).equals(fs.readFileSync(path.join(ASSETS, 'viewer.js'))),
+    '1.14.4 应保留自身兼容变体而不是覆盖为统一版');
+  for (const marker of [
+    "model.templateSource?.missingBlocks?.[index]",
+    "const height=/(?:^|[:_])(?:rug|carpet|mat)$/.test(id) ? 1/16 : 1;",
+    "缺失方块 · 模板记录",
+    "导出时未注册此方块，选框仅示意模板位置。"
+  ]) {
+    assert.ok(legacyViewer.includes(marker), `1.14.4 兼容 viewer 缺少缺失方块拾取片段：${marker}`);
+    assert.ok(bundledViewer.includes(marker), `统一 viewer 缺少缺失方块拾取片段：${marker}`);
   }
 });
 

@@ -1,0 +1,205 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.mixin.NoiseBasedChunkGeneratorAccess;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.BiomeZoomer;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.feature.ConfiguredStructureFeature;
+import net.minecraft.world.level.levelgen.feature.StructureFeature;
+import net.minecraft.world.level.levelgen.feature.configurations.StructureFeatureConfiguration;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Supplier;
+
+/**
+ * 只借用匹配维度的生成参数。1.17.1 没有 {@code Structure} 类，结构由
+ * {@link ConfiguredStructureFeature} + {@link StructureFeature} 描述；展开不访问存档区块，
+ * 放置仍在专用临时维度。
+ */
+record StructureGeneration(StructureStart<?> start, ChunkGenerator generator,
+                           ConfiguredStructureFeature<?, ?> structure, ResourceLocation dimension,
+                           long seed, boolean fixedBiome, BiomeSource biomeSource,
+                           BiomeZoomer zoomer, ServerLevel level, LevelHeightAccessor height) {
+
+    static final class Environment {
+        final RegistryAccess registries;
+        final StructureManager templates;
+        final ResourceLocation dimension;
+        final long seed;
+        final LevelHeightAccessor height;
+        /** 匹配到的原维度；Surface 阶段需要 WorldGenRegion 载体，离线测试可为 null。 */
+        final ServerLevel level;
+        final Supplier<NoiseGeneratorSettings> noiseSettings;
+        final BiomeZoomer zoomer;
+
+        Environment(RegistryAccess registries, StructureManager templates, ResourceLocation dimension, long seed,
+                    LevelHeightAccessor height, ServerLevel level,
+                    Supplier<NoiseGeneratorSettings> noiseSettings, BiomeZoomer zoomer) {
+            this.registries = registries;
+            this.templates = templates;
+            this.dimension = dimension;
+            this.seed = seed;
+            this.height = height;
+            this.level = level;
+            this.noiseSettings = noiseSettings;
+            this.zoomer = zoomer;
+        }
+    }
+
+    BiomeManager biomes() {
+        BiomeZoomer actual = zoomer != null ? zoomer
+                : (zoomSeed, x, y, z, source) -> source.getNoiseBiome(x, y, z);
+        return new BiomeManager(biomeSource, BiomeManager.obfuscateSeed(seed), actual);
+    }
+
+    static StructureGeneration find(MinecraftServer server, ConfiguredStructureFeature<?, ?> structure,
+                                    ResourceLocation id, ChunkPos center) {
+        Registry<Biome> biomeRegistry = server.registryAccess().registryOrThrow(Registry.BIOME_REGISTRY);
+        List<ServerLevel> candidates = new ArrayList<>();
+        for (ServerLevel level : server.getAllLevels()) {
+            ResourceKey<Level> key = level.dimension();
+            if (key.equals(Level.OVERWORLD) || key.location().getNamespace().equals("meowarchive")) continue;
+            List<Biome> possible = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes();
+            if (possible.stream().noneMatch(biome -> valid(structure, biome))) continue;
+            // 不把同样包含平原等主世界群系的无关维度认作来源。
+            if (key.location().getNamespace().equals(id.getNamespace())
+                    || key.equals(Level.NETHER) || key.equals(Level.END)
+                    || possible.stream().anyMatch(biome -> valid(structure, biome)
+                    && belongsTo(biomeRegistry, biome, key.location().getNamespace()))) {
+                candidates.add(level);
+            }
+        }
+        candidates.sort(Comparator.comparing((ServerLevel l) ->
+                        !l.dimension().location().getNamespace().equals(id.getNamespace()))
+                .thenComparing(l -> l.dimension().location()));
+        for (ServerLevel level : candidates) {
+            try {
+                ChunkGenerator generator = level.getChunkSource().getGenerator();
+                Environment environment = new Environment(server.registryAccess(), server.getStructureManager(),
+                        level.dimension().location(), level.getSeed(), level, level,
+                        settingsOf(generator), level.dimensionType().getBiomeZoomer());
+                StructureGeneration result = findIn(environment, structure, generator, center);
+                if (result != null) return result;
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.warn("结构 {} 在 {} 展开失败，继续尝试其他环境", id,
+                        level.dimension().location(), failure);
+            }
+        }
+        return null;
+    }
+
+    static StructureGeneration findIn(Environment environment, ConfiguredStructureFeature<?, ?> structure,
+                                      ChunkGenerator generator, ChunkPos center) {
+        BiomeSource source = generator.getBiomeSource();
+        StructureFeatureConfiguration config = configuration(generator, structure);
+        int attempts = 0;
+        // 按群系预筛，避免对每个候选都运行完整的结构展开。
+        for (int r = 0; r <= 10 && attempts < 8; r++) {
+            for (int dx = -r; dx <= r && attempts < 8; dx++) {
+                for (int dz = -r; dz <= r && attempts < 8; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    ChunkPos region = new ChunkPos(center.x + dx * 8, center.z + dz * 8);
+                    ChunkPos pos = structure.feature.getPotentialFeatureChunk(config, environment.seed,
+                            new WorldgenRandom(), region.x, region.z);
+                    Biome biome = source.getNoiseBiome(pos.getMiddleBlockX() >> 2,
+                            generator.getSeaLevel() >> 2, pos.getMiddleBlockZ() >> 2);
+                    if (!valid(structure, biome)) continue;
+                    attempts++;
+                    StructureGeneration result = generate(environment, structure, generator, pos, biome, false);
+                    if (result != null) return result;
+                }
+            }
+        }
+        // 有些结构直接从 generator 取群系。只替换传入的 biomeSource 参数无效，另建固定群系生成器。
+        if (generator instanceof NoiseBasedChunkGenerator && environment.noiseSettings != null) {
+            int tries = 0;
+            for (Biome biome : source.possibleBiomes()) {
+                if (!valid(structure, biome)) continue;
+                if (++tries > 8) break;
+                NoiseBasedChunkGenerator fixed = new NoiseBasedChunkGenerator(new FixedBiomeSource(biome),
+                        environment.seed, environment.noiseSettings);
+                ChunkPos pos = structure.feature.getPotentialFeatureChunk(config, environment.seed,
+                        new WorldgenRandom(), center.x, center.z);
+                StructureGeneration result = generate(environment, structure, fixed, pos, biome, true);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
+    private static StructureGeneration generate(Environment environment, ConfiguredStructureFeature<?, ?> structure,
+                                                ChunkGenerator generator, ChunkPos chunk, Biome biome, boolean fixed) {
+        StructureFeatureConfiguration config = configuration(generator, structure);
+        StructureStart<?> start;
+        try {
+            start = structure.generate(environment.registries, generator, generator.getBiomeSource(),
+                    environment.templates, environment.seed, chunk, biome, generator.getSeaLevel(),
+                    config, environment.height);
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构在区块 {} 展开失败: {}", chunk, failure.toString());
+            return null;
+        }
+        if (start == null || !start.isValid() || start.getPieces().isEmpty()) return null;
+        return new StructureGeneration(start, generator, structure, environment.dimension, environment.seed,
+                fixed, generator.getBiomeSource(), environment.zoomer, environment.level, environment.height);
+    }
+
+    private static StructureFeatureConfiguration configuration(ChunkGenerator generator,
+                                                               ConfiguredStructureFeature<?, ?> structure) {
+        StructureFeatureConfiguration config = generator.getSettings().getConfig(structure.feature);
+        if (config == null) {
+            config = new StructureFeatureConfiguration(32, 8, 0);
+        }
+        return config;
+    }
+
+    private static boolean valid(ConfiguredStructureFeature<?, ?> structure, Biome biome) {
+        try {
+            return biome.getGenerationSettings().isValidStart(structure.feature);
+        } catch (RuntimeException | LinkageError failure) {
+            return false;
+        }
+    }
+
+    private static boolean belongsTo(Registry<Biome> registry, Biome biome, String namespace) {
+        try {
+            ResourceLocation key = registry.getKey(biome);
+            return key != null && key.getNamespace().equals(namespace);
+        } catch (RuntimeException | LinkageError failure) {
+            return false;
+        }
+    }
+
+    private static Supplier<NoiseGeneratorSettings> settingsOf(ChunkGenerator generator) {
+        if (generator instanceof NoiseBasedChunkGenerator
+                && (Object) generator instanceof NoiseBasedChunkGeneratorAccess access) {
+            try {
+                return access.meowarchive$settings();
+            } catch (RuntimeException | LinkageError failure) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+}

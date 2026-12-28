@@ -288,8 +288,16 @@ public final class StructureExportService {
                 snapshot.terrainMissing
                         ? job.label + "定义（无地形样本）"
                         : snapshot.sizeX + " × " + snapshot.sizeY + " × " + snapshot.sizeZ
-                                + " · " + snapshot.nonAirCount + " 方块"});
+                                + " · " + snapshot.nonAirCount + " 方块" + missingSuffix(snapshot)});
         doneCount++;
+    }
+
+    /** 单模板中解码为空气的未注册方块数（只提示，不改方块统计）。 */
+    private static String missingSuffix(StructureData snapshot) {
+        if (snapshot.templateSource == null || !snapshot.templateSource.has("missingBlocks")) {
+            return "";
+        }
+        return " · 缺失方块 " + snapshot.templateSource.getAsJsonObject("missingBlocks").entrySet().size() + " 格";
     }
 
     /**

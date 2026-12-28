@@ -245,8 +245,10 @@ public final class StructureCapture {
         StructureData data = new StructureData(id, sx, sy, sz);
 
         NBTTagList paletteList = null;
+        boolean singlePalette = false;
         if (root.hasKey("palette")) {
             paletteList = root.getList("palette", 10);
+            singlePalette = true;
         } else if (root.hasKey("palettes")) {
             NBTTagList palettes = root.getList("palettes", 10);
             if (palettes.size() > 0) {
@@ -254,6 +256,8 @@ public final class StructureCapture {
             }
         }
         List<IBlockState> palette = new ArrayList<>();
+        String[] paletteMissing = singlePalette && paletteList != null
+                ? new String[paletteList.size()] : null;
         if (paletteList != null) {
             for (int i = 0; i < paletteList.size(); i++) {
                 NBTTagCompound entry = paletteList.getCompound(i);
@@ -261,6 +265,11 @@ public final class StructureCapture {
                 NBTTagCompound props = entry.hasKey("Properties")
                         ? entry.getCompound("Properties") : null;
                 palette.add(resolveState(name, props));
+                // 单 palette 模板：调色板注册名不存在就是解码时被丢成空气的候选。
+                if (paletteMissing != null && name != null && !name.isEmpty()
+                        && !isBlockRegistered(name)) {
+                    paletteMissing[i] = MissingTemplateBlocks.describe(name, props);
+                }
             }
         }
         if (root.hasKey("blocks")) {
@@ -289,10 +298,33 @@ public final class StructureCapture {
                 }
             }
         }
+        data.templateSource = templateSource(id);
+        // 多调色板模板无法证明所选 palette 与 blocks.state 的对应关系，不记录缺失方块。
+        if (paletteMissing != null && root.hasKey("blocks")) {
+            MissingTemplateBlocks.collect(data, root.getList("blocks", 10), paletteMissing, size);
+        }
         return data;
     }
 
-    private static int[] readInts(NBTTagCompound tag, String key) {
+    private static boolean isBlockRegistered(String name) {
+        String full = name.indexOf(':') >= 0 ? name : "minecraft:" + name;
+        try {
+            // 按注册键精确判断：minecraft:air 已注册，不能当缺失；未注册键不含在 names 表中。
+            return ForgeRegistries.BLOCKS.containsKey(new ResourceLocation(full));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static com.google.gson.JsonObject templateSource(ResourceLocation id) {
+        com.google.gson.JsonObject source = new com.google.gson.JsonObject();
+        source.addProperty("mode", "template");
+        source.addProperty("templates", 1);
+        source.addProperty("template", id.toString());
+        return source;
+    }
+
+    static int[] readInts(NBTTagCompound tag, String key) {
         if (!tag.hasKey(key)) {
             return null;
         }

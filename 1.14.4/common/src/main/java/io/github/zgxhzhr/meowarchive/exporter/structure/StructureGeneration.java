@@ -1,0 +1,298 @@
+package io.github.zgxhzhr.meowarchive.exporter.structure;
+
+import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import net.minecraft.core.Registry;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.biome.FixedBiomeSourceSettings;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.levelgen.OverworldGeneratorSettings;
+import net.minecraft.world.level.levelgen.OverworldLevelSource;
+import net.minecraft.world.level.levelgen.feature.StructureFeature;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 只借用匹配维度的生成参数。展开不访问存档区块，放置仍在专用临时维度。
+ *
+ * <p>1.14.4 没有可枚举的结构注册表与 {@code Structure.generate}：结构按
+ * {@link StructureFeature} + 群系 {@code validFeatureStarts} 配置，由
+ * {@code StructureStart.generatePieces(生成器, 模板管理器, chunkX, chunkZ, 群系)} 展开。
+ * 这里按已加载维度的真实群系源与群系有效性匹配候选维度，优先同命名空间维度；
+ * 筛不出候选时退回固定群系生成器（沿用原有逻辑）。
+ */
+final class StructureGeneration {
+    private final StructureStart start;
+    private final ChunkGenerator<?> generator;
+    private final ResourceLocation dimension;
+    private final long seed;
+    private final boolean fixedBiome;
+    private final LevelAccessor level;
+    /** 展开时通过群系校验的群系，供放置阶段按该群系的装饰步与特征索引取随机种子。 */
+    private final Biome biome;
+
+    StructureGeneration(StructureStart start, ChunkGenerator<?> generator, ResourceLocation dimension,
+                        long seed, boolean fixedBiome, LevelAccessor level, Biome biome) {
+        this.start = start;
+        this.generator = generator;
+        this.dimension = dimension;
+        this.seed = seed;
+        this.fixedBiome = fixedBiome;
+        this.level = level;
+        this.biome = biome;
+    }
+
+    StructureStart start() {
+        return start;
+    }
+
+    ChunkGenerator<?> generator() {
+        return generator;
+    }
+
+    ResourceLocation dimension() {
+        return dimension;
+    }
+
+    long seed() {
+        return seed;
+    }
+
+    boolean fixedBiome() {
+        return fixedBiome;
+    }
+
+    LevelAccessor level() {
+        return level;
+    }
+
+    Biome biome() {
+        return biome;
+    }
+
+    BiomeSource biomes() {
+        return generator.getBiomeSource();
+    }
+
+    /** 展开所需环境：上下文维度、模板管理器、维度 ID 与种子。 */
+    static final class Environment {
+        final LevelAccessor level;
+        final StructureManager templates;
+        final ResourceLocation dimension;
+        final long seed;
+
+        Environment(LevelAccessor level, StructureManager templates, ResourceLocation dimension, long seed) {
+            this.level = level;
+            this.templates = templates;
+            this.dimension = dimension;
+            this.seed = seed;
+        }
+    }
+
+    /**
+     * 在服务端已加载的维度里找最匹配的生成环境：真实群系源能产出该结构合法的群系，
+     * 排除辅助维度与固定群系镜像，优先同命名空间维度。匹配属于推断，结果记入 generation。
+     */
+    static StructureGeneration find(MinecraftServer server, StructureFeature<?> structure,
+                                    ResourceLocation id, ChunkPos center) {
+        List<ServerLevel> candidates = new ArrayList<ServerLevel>();
+        Set<ResourceLocation> seen = new HashSet<ResourceLocation>();
+        for (ServerLevel level : server.getAllLevels()) {
+            if (Services.PLATFORM.isVoidLevel(level)) {
+                continue;
+            }
+            DimensionType type = level.getDimension().getType();
+            ResourceLocation dimension = DimensionType.getName(type);
+            if (dimension == null || !seen.add(dimension)) {
+                continue;
+            }
+            // 辅助维度（地形镜像等）与主世界只提供通用地形，不当作结构原生环境。
+            if ("meowarchive".equals(dimension.getNamespace()) || type == DimensionType.OVERWORLD) {
+                continue;
+            }
+            ChunkGenerator<?> generator = level.getChunkSource().getGenerator();
+            BiomeSource source = generator.getBiomeSource();
+            Set<Biome> possible;
+            try {
+                possible = source.getBiomesWithin(0, 0, 512);
+            } catch (Throwable failure) {
+                possible = Collections.emptySet();
+            }
+            boolean intersects = false;
+            boolean ownBiome = false;
+            for (Biome biome : possible) {
+                if (biome == null || !isValidStart(biome, structure)) {
+                    continue;
+                }
+                intersects = true;
+                ResourceLocation key = Registry.BIOME.getKey(biome);
+                if (key != null && key.getNamespace().equals(dimension.getNamespace())) {
+                    ownBiome = true;
+                }
+            }
+            if (!intersects) {
+                continue;
+            }
+            if (dimension.getNamespace().equals(id.getNamespace())
+                    || type == DimensionType.NETHER || type == DimensionType.THE_END || ownBiome) {
+                candidates.add(level);
+            }
+        }
+        Collections.sort(candidates, new Comparator<ServerLevel>() {
+            @Override
+            public int compare(ServerLevel a, ServerLevel b) {
+                boolean aOwn = dimensionName(a).getNamespace().equals(id.getNamespace());
+                boolean bOwn = dimensionName(b).getNamespace().equals(id.getNamespace());
+                if (aOwn != bOwn) {
+                    return aOwn ? -1 : 1;
+                }
+                return dimensionName(a).toString().compareTo(dimensionName(b).toString());
+            }
+        });
+        for (ServerLevel level : candidates) {
+            try {
+                ChunkGenerator<?> generator = level.getChunkSource().getGenerator();
+                Environment environment = new Environment(level, level.getStructureManager(),
+                        dimensionName(level), level.getSeed());
+                StructureGeneration result = findIn(environment, structure, generator, center);
+                if (result != null) {
+                    return result;
+                }
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.warn("结构 {} 在 {} 展开失败，继续尝试其他环境", id,
+                        dimensionName(level), failure);
+            }
+        }
+        return null;
+    }
+
+    private static ResourceLocation dimensionName(Level level) {
+        ResourceLocation name = DimensionType.getName(level.getDimension().getType());
+        return name == null ? new ResourceLocation("minecraft", "unknown") : name;
+    }
+
+    /**
+     * 在给定真实生成器上按噪声群系筛候选区块并展开。需要固定群系时用同一群系源参数
+     * 另建固定群系生成器（部分结构直接查生成器自身的群系设置）。
+     */
+    static StructureGeneration findIn(Environment environment, StructureFeature<?> structure,
+                                      ChunkGenerator<?> generator, ChunkPos center) {
+        BiomeSource source = generator.getBiomeSource();
+        int attempts = 0;
+        for (int r = 0; r <= 10 && attempts < 8; r++) {
+            for (int dx = -r; dx <= r && attempts < 8; dx++) {
+                for (int dz = -r; dz <= r && attempts < 8; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) {
+                        continue;
+                    }
+                    ChunkPos pos = new ChunkPos(center.x + dx * 8, center.z + dz * 8);
+                    Biome biome;
+                    try {
+                        // 1.14.4 群系源只做二维噪声采样（quart 坐标）。
+                        biome = source.getNoiseBiome((pos.x << 2) + 2, (pos.z << 2) + 2);
+                    } catch (RuntimeException failure) {
+                        continue;
+                    }
+                    if (biome == null || !canStart(generator, biome, structure)) {
+                        continue;
+                    }
+                    attempts++;
+                    StructureGeneration result = generate(environment, structure, generator, pos, biome, false);
+                    if (result != null) {
+                        return result;
+                    }
+                }
+            }
+        }
+        // 有些结构直接从生成器自己的群系源取群系。只替换独立参数时它们仍会拒绝生成，
+        // 用匹配维度真实群系源的候选群系另建固定群系生成器再试。
+        Set<Biome> possible;
+        try {
+            possible = source.getBiomesWithin(0, 0, 512);
+        } catch (Throwable failure) {
+            possible = Collections.emptySet();
+        }
+        int tries = 0;
+        for (ResourceLocation key : Registry.BIOME.keySet()) {
+            Biome biome = Registry.BIOME.get(key);
+            if (biome == null || !possible.contains(biome) || !isValidStart(biome, structure)) {
+                continue;
+            }
+            if (++tries > 8) {
+                break;
+            }
+            try {
+                FixedBiomeSourceSettings settings = new FixedBiomeSourceSettings();
+                settings.setBiome(biome);
+                BiomeSource fixed = new FixedBiomeSource(settings);
+                ChunkGenerator<?> fixedGenerator = new OverworldLevelSource(environment.level, fixed,
+                        new OverworldGeneratorSettings());
+                StructureGeneration result = generate(environment, structure, fixedGenerator, center, biome, true);
+                if (result != null) {
+                    return result;
+                }
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.debug("固定群系展开失败 {}: {}", key, failure.toString());
+            }
+        }
+        return null;
+    }
+
+    private static StructureGeneration generate(Environment environment, StructureFeature<?> structure,
+                                                ChunkGenerator<?> generator, ChunkPos chunk, Biome biome,
+                                                boolean fixed) {
+        StructureStart start;
+        try {
+            // 1.14.4 的 StructureStartFactory#create 需要群系参数，且直接查群系的配置。
+            start = structure.getStartFactory().create(structure, chunk.x, chunk.z, biome,
+                    BoundingBox.getUnknownBox(), 0, generator.getSeed());
+            if (start == null) {
+                return null;
+            }
+            start.generatePieces(generator, environment.templates, chunk.x, chunk.z, biome);
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构展开尝试失败: {}", failure.toString());
+            return null;
+        }
+        if (!start.isValid() || start.getPieces().isEmpty()) {
+            return null;
+        }
+        return new StructureGeneration(start, generator, environment.dimension, generator.getSeed(), fixed,
+                environment.level, biome);
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    static boolean isValidStart(Biome biome, StructureFeature<?> structure) {
+        try {
+            return biome.isValidStart((StructureFeature) structure);
+        } catch (Throwable failure) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    static boolean canStart(ChunkGenerator<?> generator, Biome biome, StructureFeature<?> structure) {
+        try {
+            return generator.isBiomeValidStartForStructure(biome, (StructureFeature) structure);
+        } catch (Throwable failure) {
+            return false;
+        }
+    }
+}

@@ -32,7 +32,7 @@ final class StructureResources {
     private StructureResources() {}
 
     static List<Identifier> merge(Collection<Identifier> registered,
-                                  Collection<Identifier> files, String namespace) {
+                                        Collection<Identifier> files, String namespace) {
         Set<Identifier> ids = new LinkedHashSet<>(registered);
         for (var file : files) ids.add(STRUCTURES.fileToId(file));
         return ids.stream().filter(id -> namespace == null || namespace.isBlank() || namespace.equals(id.getNamespace()))
@@ -52,6 +52,9 @@ final class StructureResources {
                         id, root, definition, lookup, "unregistered");
                 snapshot.templateSource.addProperty("registered", false);
                 snapshot.templateSource.addProperty("template", templateId.toString());
+                if (snapshot.templateSource.get("templates").getAsInt() == 1) {
+                    MissingTemplateBlocks.annotate(resources, templateId, snapshot);
+                }
                 if (definition.has("neoforge:conditions")) {
                     snapshot.templateSource.add("conditions", definition.get("neoforge:conditions"));
                 }
