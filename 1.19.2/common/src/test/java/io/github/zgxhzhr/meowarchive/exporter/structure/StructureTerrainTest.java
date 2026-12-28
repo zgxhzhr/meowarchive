@@ -43,6 +43,106 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StructureTerrainTest {
+    @Test void nearbyTerrainKeepsNoiseContextEvenWithoutTerrainAdaptation() {
+        checkTerrainSearch(3);
+    }
+
+    @Test void biomeSearchCanFindAValidSiteBeyondTheNearRadius() {
+        checkTerrainSearch(StructureCapture.MAX_SEARCH_RADIUS + 5);
+    }
+
+    private static void checkTerrainSearch(int radius) {
+        var access = TestRegistries.vanilla();
+        var settings = access.registryOrThrow(Registry.NOISE_GENERATOR_SETTINGS_REGISTRY).getHolderOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        var biome = access.registryOrThrow(Registry.BIOME_REGISTRY).getHolderOrThrow(Biomes.STONY_PEAKS);
+        var source = new FixedBiomeSource(biome);
+        var noise = new NoiseBasedChunkGenerator(access.registryOrThrow(Registry.STRUCTURE_SET_REGISTRY), access.registryOrThrow(Registry.NOISE_REGISTRY), source, settings);
+        var random = RandomState.create(settings.value(), access.registryOrThrow(Registry.NOISE_REGISTRY), 73L);
+        var env = new StructureGeneration.Environment(access, null, new ResourceLocation("test", "terrain"), 73L,
+                LevelHeightAccessor.create(-64, 384));
+        var center = new ChunkPos(-15, 10);
+        var target = new ChunkPos(center.x + 1, center.z - radius);
+        var seen = new java.util.HashSet<ChunkPos>();
+        var structure = new Structure(new Structure.StructureSettings(HolderSet.direct(biome), Map.of(), net.minecraft.world.level.levelgen.GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE)) {
+            @Override public net.minecraft.world.level.levelgen.structure.StructureType<?> type() {
+                return net.minecraft.world.level.levelgen.structure.StructureType.BURIED_TREASURE;
+            }
+            @Override public java.util.Optional<GenerationStub> findGenerationPoint(GenerationContext context) {
+                assertSame(noise, context.chunkGenerator());
+                assertSame(source, context.biomeSource());
+                assertSame(random, context.randomState());
+                assertEquals(env.seed(), context.seed());
+                assertTrue(seen.add(context.chunkPos()));
+                if (seen.size() == 1) throw new IllegalArgumentException("bad candidate");
+                if (!target.equals(context.chunkPos())) return java.util.Optional.empty();
+                if (radius > StructureCapture.MAX_SEARCH_RADIUS) {
+                    assertFalse(context.validBiome().test(access.registryOrThrow(Registry.BIOME_REGISTRY).getHolderOrThrow(Biomes.DESERT)));
+                }
+                var pos = new BlockPos(target.getMinBlockX(), 95, target.getMinBlockZ());
+                return java.util.Optional.of(new GenerationStub(pos,
+                        builder -> builder.addPiece(new BuriedTreasurePieces.BuriedTreasurePiece(pos))));
+            }
+        };
+        var result = StructureGeneration.findNearbyTerrain(env, structure, noise, random, center);
+        assertNotNull(result);
+        assertFalse(seen.contains(center));
+        assertEquals(TerrainAdjustment.NONE, structure.terrainAdaptation());
+        assertEquals(target, result.start().getChunkPos());
+        assertEquals("nearby", result.terrainSearch(center));
+        assertSame(noise, result.generator());
+        assertSame(random, result.random());
+        assertEquals(env.dimension(), result.dimension());
+        assertFalse(result.fixedBiome());
+    }
+
+    @Test void distantSearchKeepsSeedAndSkipsIncompatibleBiomes() {
+        var access = TestRegistries.vanilla();
+        var settings = access.registryOrThrow(Registry.NOISE_GENERATOR_SETTINGS_REGISTRY).getHolderOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        var biomes = access.registryOrThrow(Registry.BIOME_REGISTRY);
+        var peaks = biomes.getHolderOrThrow(Biomes.STONY_PEAKS);
+        var desert = biomes.getHolderOrThrow(Biomes.DESERT);
+        var generator = new NoiseBasedChunkGenerator(access.registryOrThrow(Registry.STRUCTURE_SET_REGISTRY), access.registryOrThrow(Registry.NOISE_REGISTRY), new FixedBiomeSource(peaks), settings);
+        var env = new StructureGeneration.Environment(access, null, new ResourceLocation("test", "terrain"), 8L,
+                LevelHeightAccessor.create(-64, 384));
+        var random = RandomState.create(settings.value(), access.registryOrThrow(Registry.NOISE_REGISTRY), env.seed());
+        var center = new ChunkPos(1024, 1024);
+        var attempts = new java.util.ArrayList<ChunkPos>();
+        var structure = new Structure(new Structure.StructureSettings(HolderSet.direct(peaks), Map.of(), net.minecraft.world.level.levelgen.GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE)) {
+            @Override public net.minecraft.world.level.levelgen.structure.StructureType<?> type() {
+                return net.minecraft.world.level.levelgen.structure.StructureType.BURIED_TREASURE;
+            }
+            @Override public java.util.Optional<GenerationStub> findGenerationPoint(GenerationContext context) {
+                assertSame(generator, context.chunkGenerator());
+                assertSame(random, context.randomState());
+                assertEquals(env.seed(), context.seed());
+                assertFalse(context.validBiome().test(desert));
+                var chunk = context.chunkPos();
+                assertTrue(Math.max(Math.abs(chunk.x - center.x), Math.abs(chunk.z - center.z)) > 64);
+                attempts.add(chunk);
+                if (attempts.size() % 2 != 0) return java.util.Optional.empty();
+                var pos = new BlockPos(chunk.getMinBlockX(), 95, chunk.getMinBlockZ());
+                return java.util.Optional.of(new GenerationStub(pos,
+                        builder -> builder.addPiece(new BuriedTreasurePieces.BuriedTreasurePiece(pos))));
+            }
+        };
+        Holder<Structure> holder = Holder.direct(structure);
+        var wrong = new NoiseBasedChunkGenerator(access.registryOrThrow(Registry.STRUCTURE_SET_REGISTRY), access.registryOrThrow(Registry.NOISE_REGISTRY), new FixedBiomeSource(desert), settings);
+        assertNull(StructureGeneration.findDistantTerrain(env, structure, wrong, random, center));
+        assertTrue(attempts.isEmpty());
+        var first = StructureGeneration.findDistantTerrain(env, structure, generator, random, center);
+        var second = StructureGeneration.findDistantTerrain(env, structure, generator, random, center);
+        assertNotNull(first);
+        assertNotNull(second);
+        assertEquals("distant", first.terrainSearch(center));
+        assertEquals(first.start().getChunkPos(), second.start().getChunkPos());
+        assertEquals(attempts.subList(0, 2), attempts.subList(2, 4));
+        assertNotEquals(attempts.get(0), attempts.get(1));
+    }
+
+
+
+
+
     private static final ResourceLocation ID = new ResourceLocation("test", "cave");
 
     @BeforeAll static void bootstrap() { TemplateSnapshotTest.bootstrap(); }

@@ -27,6 +27,9 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.Random;
+import java.util.function.Predicate;
 
 /** 只借用匹配维度的生成参数。展开不访问存档区块，放置仍在专用临时维度。 */
 record StructureGeneration(StructureStart start, ChunkGenerator generator, RandomState random,
@@ -151,7 +154,7 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator, Rando
                             pos.getMiddleBlockZ() >> 2, random.sampler());
                     if (!biomes.contains(biome)) continue;
                     attempts++;
-                    var result = generate(environment, structure, generator, random, pos, false);
+                    var result = generate(environment, structure, generator, random, pos, false, biomes::contains);
                     if (result != null) return result;
                 }
             }
@@ -163,19 +166,105 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator, Rando
                 if (!source.possibleBiomes().contains(biome)) continue;
                 if (++tries > 8) break;
                 var fixed = new NoiseBasedChunkGenerator(new FixedBiomeSource(biome), noise.generatorSettings());
-                var result = generate(environment, structure, fixed, random, center, true);
+                var result = generate(environment, structure, fixed, random, center, true, biomes::contains);
                 if (result != null) return result;
             }
         }
         return null;
     }
 
+    private static final int BIOME_SEARCH_RADIUS = 64;
+    private static final long BIOME_SEARCH_NANOS = 2_400_000_000L;
+    private static final int DISTANT_RADIUS = 512;
+    private static final int DISTANT_SAMPLES = 4096;
+    private static final int DISTANT_ATTEMPTS = 96;
+
+    String terrainSearch(ChunkPos center) {
+        var chunk = start.getChunkPos();
+        int radius = Math.max(Math.abs(chunk.x() - center.x()), Math.abs(chunk.z() - center.z()));
+        if (radius == 0) return "origin";
+        return radius <= BIOME_SEARCH_RADIUS ? "nearby" : "distant";
+    }
+
+    /** 近处放宽群系限制。近处未命中或用完预算后，沿同一圈继续，只尝试结构声明的群系。 */
+    static StructureGeneration findNearbyTerrain(Environment env, Holder<Structure> structure, ChunkGenerator generator,
+                                                 RandomState random, ChunkPos center) {
+        var source = generator.getBiomeSource();
+        var biomes = structure.value().biomes();
+        boolean filter = false;
+        long begin = System.nanoTime();
+        nearby:
+        for (int r = 1; r <= BIOME_SEARCH_RADIUS; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                int step = Math.abs(dx) == r ? 1 : 2 * r;
+                for (int dz = -r; dz <= r; dz += step) {
+                    long now = System.nanoTime();
+                    if (!filter && (r > StructureCapture.MAX_SEARCH_RADIUS || now - begin >= StructureCapture.MAX_SEARCH_NANOS)) {
+                        if (source.possibleBiomes().stream().noneMatch(biomes::contains)) return null;
+                        filter = true;
+                        begin = now;
+                    }
+                    if (filter && now - begin >= BIOME_SEARCH_NANOS) break nearby;
+                    var chunk = new ChunkPos(center.x() + dx, center.z() + dz);
+                    if (filter && !matchesBiome(structure, generator, random, chunk)) continue;
+                    var result = tryTerrain(env, structure, generator, random, chunk, filter);
+                    if (result != null) return result;
+                }
+            }
+        }
+        return findDistantTerrain(env, structure, generator, random, center);
+    }
+
+    // 连续几千个候选可能都在同一个平原或海洋。只换采样坐标，不改种子、不加载存档区块。
+    static StructureGeneration findDistantTerrain(Environment env, Holder<Structure> structure, ChunkGenerator generator,
+                                                  RandomState random, ChunkPos center) {
+        var positions = new Random(env.seed());
+        var visited = new HashSet<ChunkPos>();
+        long begin = System.nanoTime();
+        int attempts = 0;
+        for (int i = 0; i < DISTANT_SAMPLES && attempts < DISTANT_ATTEMPTS; i++) {
+            if (System.nanoTime() - begin >= BIOME_SEARCH_NANOS) break;
+            int dx = positions.nextInt(-DISTANT_RADIUS, DISTANT_RADIUS + 1);
+            int dz = positions.nextInt(-DISTANT_RADIUS, DISTANT_RADIUS + 1);
+            if (Math.max(Math.abs(dx), Math.abs(dz)) <= BIOME_SEARCH_RADIUS) continue;
+            var chunk = new ChunkPos(center.x() + dx, center.z() + dz);
+            if (!visited.add(chunk) || !matchesBiome(structure, generator, random, chunk)) continue;
+            attempts++;
+            var result = tryTerrain(env, structure, generator, random, chunk, true);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    private static boolean matchesBiome(Holder<Structure> structure, ChunkGenerator generator,
+                                        RandomState random, ChunkPos chunk) {
+        try {
+            return structure.value().biomes().contains(generator.getBiomeSource().getNoiseBiome(
+                    chunk.getMiddleBlockX() >> 2, generator.getSeaLevel() >> 2,
+                    chunk.getMiddleBlockZ() >> 2, random.sampler()));
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("辅助地形区块 {} 群系采样失败，跳过该位置", chunk, failure);
+            return false;
+        }
+    }
+
+    private static StructureGeneration tryTerrain(Environment env, Holder<Structure> structure, ChunkGenerator generator,
+                                                  RandomState random, ChunkPos chunk, boolean filter) {
+        try {
+            return generate(env, structure, generator, random, chunk, false,
+                    filter ? structure.value().biomes()::contains : biome -> true);
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("辅助地形区块 {} 展开失败，跳过该位置", chunk, failure);
+            return null;
+        }
+    }
+
     private static StructureGeneration generate(Environment environment, Holder<Structure> structure,
                                                 ChunkGenerator generator, RandomState random,
-                                                ChunkPos chunk, boolean fixed) {
+                                                ChunkPos chunk, boolean fixed, Predicate<Holder<Biome>> validBiome) {
         var start = structure.value().generate(structure, ResourceKey.create(Registries.DIMENSION, environment.dimension()),
                 environment.registries(), generator, generator.getBiomeSource(), random, environment.templates(),
-                environment.seed(), chunk, 0, environment.height(), structure.value().biomes()::contains);
+                environment.seed(), chunk, 0, environment.height(), validBiome);
         if (start == null || !start.isValid() || start.getPieces().isEmpty()) return null;
         return new StructureGeneration(start, generator, random, environment.dimension(), environment.seed(), fixed);
     }

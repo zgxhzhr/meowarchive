@@ -115,8 +115,8 @@ public final class StructureCapture {
     static final int MAX_VOLUME = 32_000_000;
     private static final int MAX_HEIGHT = 384;
     /** 结构展开搜索上限：避免自定义结构不匹配时遍历数万次组合把服务端线程卡死。 */
-    private static final int MAX_SEARCH_RADIUS = 8;
-    private static final long MAX_SEARCH_NANOS = 1_200_000_000L;
+    static final int MAX_SEARCH_RADIUS = 8;
+    static final long MAX_SEARCH_NANOS = 1_200_000_000L;
 
     private StructureCapture() {
     }
@@ -335,14 +335,13 @@ public final class StructureCapture {
         // 只取 generator 做纯计算，放置仍写入临时结构维度。
         ServerLevel terrain = auxLevel(server, TERRAIN_KEY);
         if (terrain != null) {
-            ChunkGenerator terrainGenerator = terrain.getChunkSource().getGenerator();
-            start = expandStructure(server, structure, terrainGenerator, manager, level);
-            placementGenerator = terrainGenerator;
-            if (valid(start)) {
-                generation = new StructureGeneration(start, terrainGenerator, structure,
-                        terrain.dimension().location(), terrain.getSeed(), false,
-                        terrainGenerator.getBiomeSource(), terrain.dimensionType().getBiomeZoomer(),
-                        terrain);
+            StructureGeneration found = StructureGeneration.findTerrain(server, structure, terrain, chunkPos);
+            if (found != null) {
+                try {
+                    return placeStructure(id, found.start(), level, found.generator(), found);
+                } catch (RuntimeException | LinkageError failure) {
+                    ExporterLog.LOG.warn("结构 {} 地形放置失败，继续平台回退", id, failure);
+                }
             }
         }
         // 2) 原结构维度薄平台
@@ -563,6 +562,9 @@ public final class StructureCapture {
                         data.tintBiomes = context.biomes();
                         data.generation.addProperty("dimension", context.dimension().toString());
                         data.generation.addProperty("fixedBiome", context.fixedBiome());
+                        if (TERRAIN_KEY.location().equals(context.dimension())) {
+                            data.generation.addProperty("terrainSearch", context.terrainSearch(new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4)));
+                        }
                     }
                     data.generation.addProperty("terrain", withTerrain && !replayed);
                     data.generation.addProperty("strategy", replayed ? 1 : strategy);
