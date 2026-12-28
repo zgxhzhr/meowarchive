@@ -129,6 +129,11 @@ final class TemplateSnapshot {
     /** 只有整体生成失败时才使用部件布局。未知的代码生成件不能冒充已经合成。 */
     static StructureData pieces(ResourceLocation id, List<? extends StructurePiece> pieces,
                                 StructureManager manager) {
+        return pieces(id, pieces, manager, false);
+    }
+
+    static StructureData pieces(ResourceLocation id, List<? extends StructurePiece> pieces,
+                                StructureManager manager, boolean comparison) {
         List<Part> parts = new ArrayList<>();
         int missed = 0;
         for (StructurePiece piece : pieces) {
@@ -142,6 +147,10 @@ final class TemplateSnapshot {
                         continue;
                     }
                     settings = settings.copy();
+                    // copy() 仍共享随机源，核对布局不能推进游戏处理器的随机序列。
+                    if (comparison) {
+                        settings.setRandom(null);
+                    }
                     boolean ignoreAir = settings.getProcessors().contains(BlockIgnoreProcessor.STRUCTURE_AND_AIR)
                             || settings.getProcessors().contains(BlockIgnoreProcessor.AIR);
                     parts.add(read(id, template, position, settings, ignoreAir));
@@ -159,9 +168,21 @@ final class TemplateSnapshot {
         if (parts.isEmpty()) {
             return null;
         }
-        StructureData data = compose(id, parts, "pieces");
+        StructureData data = compose(id, parts, "pieces", comparison);
         data.templateSource.addProperty("unresolvedPieces", missed);
         return data;
+    }
+
+    /** 序列化往返后的部件是否仍带齐模板、位置与放置设置；缺失时不能用于布局比对。 */
+    static boolean usable(StructurePiece piece) {
+        if (piece instanceof TemplateStructurePiece) {
+            return pieceTemplate(piece) != null && piecePosition(piece) != null && pieceSettings(piece) != null;
+        }
+        if (piece instanceof PoolElementStructurePiece) {
+            PoolElementStructurePiece pool = (PoolElementStructurePiece) piece;
+            return pool.getElement() != null && pool.getPosition() != null && pool.getRotation() != null;
+        }
+        return true;
     }
 
     @SuppressWarnings("unchecked")
@@ -208,6 +229,10 @@ final class TemplateSnapshot {
     }
 
     static StructureData compose(ResourceLocation id, List<Part> parts, String source) {
+        return compose(id, parts, source, false);
+    }
+
+    static StructureData compose(ResourceLocation id, List<Part> parts, String source, boolean comparison) {
         int minX = Integer.MAX_VALUE;
         int minY = Integer.MAX_VALUE;
         int minZ = Integer.MAX_VALUE;
@@ -222,8 +247,17 @@ final class TemplateSnapshot {
             maxY = Math.max(maxY, part.bounds.y1);
             maxZ = Math.max(maxZ, part.bounds.z1);
         }
-        checkSize((long) maxX - minX + 1, (long) maxY - minY + 1, (long) maxZ - minZ + 1);
-        StructureData data = new StructureData(id, maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1);
+        long sx = (long) maxX - minX + 1;
+        long sy = (long) maxY - minY + 1;
+        long sz = (long) maxZ - minZ + 1;
+        checkSize(sx, sy, sz);
+        if (comparison && sx * sy * sz > StructureComparison.MAX_CELLS) {
+            throw new IllegalArgumentException("比对模板超出预算");
+        }
+        StructureData data = new StructureData(id, (int) sx, (int) sy, (int) sz);
+        if (comparison) {
+            data.tintOrigin = new BlockPos(minX, minY, minZ);
+        }
         data.templateSource = new JsonObject();
         data.templateSource.addProperty("mode", source);
         data.templateSource.addProperty("templates", parts.size());
@@ -289,7 +323,7 @@ final class TemplateSnapshot {
                 }
                 data.cells[cell] = index;
                 data.nonAirCount++;
-                if (nbt != null) {
+                if (nbt != null && !comparison) {
                     CompoundTag copy = nbt.copy();
                     copy.putInt("x", x);
                     copy.putInt("y", y);
@@ -297,8 +331,10 @@ final class TemplateSnapshot {
                     data.blockEntities.put(cell, copy);
                 }
             }
-            for (StructureEntityInfo entity : part.entities) {
-                addEntity(data, entity, settings, offset);
+            if (!comparison) {
+                for (StructureEntityInfo entity : part.entities) {
+                    addEntity(data, entity, settings, offset);
+                }
             }
         }
         if (data.nonAirCount == 0 && data.entities.isEmpty()) {
