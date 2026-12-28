@@ -267,7 +267,12 @@ public final class StructureExportService {
                     ExporterLog.LOG.info("追加部件：{} +{} {}", injection.pool(),
                             injection.count(), injection.template());
                 }
-                return new Listing(listed, found.stream().map(InjectedParts.Injection::template).distinct().toList());
+                try {
+                    return new Listing(listed, LinkedParts.expand(server, found));
+                } catch (RuntimeException | LinkageError failure) {
+                    ExporterLog.LOG.warn("追加部件连接扫描失败，保留直接追加项", failure);
+                    return new Listing(listed, found.stream().map(InjectedParts.Injection::template).distinct().toList());
+                }
             });
             return;
         }
