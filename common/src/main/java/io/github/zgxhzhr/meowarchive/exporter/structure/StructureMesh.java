@@ -19,6 +19,9 @@ final class StructureMesh {
         float g;
         float b;
         int sprite;
+        int tintIndex = -1;
+        int whiteFallback = 0xffffff;
+        float shade;
 
         /** 原版 1.14 每个顶点占 7 个整数，模组可能在 UV 后追加属性。 */
         boolean readVertices(int[] vertices) {
