@@ -21,8 +21,15 @@ public final class StructureData {
     public static final class StateRef {
         public final Block block;
         public final int meta;
+        // 双格植物的上半截只记录朝向，品种参与模型去重，但不改变原始方块 ID。
+        final int lowerPlantMeta;
 
         public StateRef(Block block, int meta) {
+            this(block, meta, -1);
+        }
+
+        StateRef(Block block, int meta, int lowerPlantMeta) {
+            this.lowerPlantMeta = lowerPlantMeta;
             this.block = block;
             this.meta = meta;
         }
@@ -44,12 +51,12 @@ public final class StructureData {
                 return false;
             }
             StateRef other = (StateRef) o;
-            return block == other.block && meta == other.meta;
+            return block == other.block && meta == other.meta && lowerPlantMeta == other.lowerPlantMeta;
         }
 
         @Override
         public int hashCode() {
-            return System.identityHashCode(block) * 31 + meta;
+            return (System.identityHashCode(block) * 31 + meta) * 31 + lowerPlantMeta;
         }
 
         @Override

@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockDoublePlant;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.EntityList;
@@ -180,7 +181,9 @@ public final class StructureCapture {
         }
         try {
             NBTTagCompound root = CompressedStreamTools.readCompressed(new ByteArrayInputStream(bytes));
-            return readTemplate(new ResourceLocation(namespace, path), root);
+            StructureData data = readTemplate(new ResourceLocation(namespace, path), root);
+            if (data != null) resolvePlantTops(data);
+            return data;
         } catch (Throwable t) {
             ExporterLog.LOG.warn("读取结构模板失败 {}：{}", id, t.toString());
             return null;
@@ -244,6 +247,21 @@ public final class StructureCapture {
             out.write(buf, 0, n);
         }
         return out.toByteArray();
+    }
+
+    // 模板中的格子不一定按高度排序，读完再关联上下半截。
+    private static void resolvePlantTops(StructureData data) {
+        int layer = data.sizeX * data.sizeZ;
+        for (int i = layer; i < data.cells.length; i++) {
+            int upper = data.cells[i], lower = data.cells[i - layer];
+            if (upper < 0 || lower < 0) continue;
+            StructureData.StateRef top = data.states.get(upper);
+            if (!(top.block instanceof BlockDoublePlant) || (top.meta & 8) == 0) continue;
+            StructureData.StateRef bottom = data.states.get(lower);
+            if (bottom.block == top.block && (bottom.meta & 8) == 0) {
+                data.cells[i] = data.stateId(new StructureData.StateRef(top.block, top.meta, bottom.meta));
+            }
+        }
     }
 
     private static StructureData readTemplate(ResourceLocation id, NBTTagCompound root) {
@@ -537,7 +555,14 @@ public final class StructureCapture {
                         continue;
                     }
                     int meta = world.getBlockMetadata(wx, wy, wz);
-                    raw.set(x, y, z, block, meta);
+                    // 选区可能从植物中间切过，只读取下格品种，不扩大选区。
+                    if (block instanceof BlockDoublePlant && (meta & 8) != 0 && wy > 0
+                            && world.getBlock(wx, wy - 1, wz) == block) {
+                        int lower = world.getBlockMetadata(wx, wy - 1, wz);
+                        raw.set(x, y, z, new StructureData.StateRef(block, meta, (lower & 8) == 0 ? lower : -1));
+                    } else {
+                        raw.set(x, y, z, block, meta);
+                    }
                     try {
                         TileEntity te = world.getTileEntity(wx, wy, wz);
                         if (te != null) {

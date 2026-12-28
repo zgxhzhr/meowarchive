@@ -5,6 +5,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockCocoa;
+import net.minecraft.block.BlockDoublePlant;
+import net.minecraft.block.BlockLeaves;
+import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
@@ -184,15 +188,25 @@ public final class StructureModelBuilder {
                 return block.getRenderColor(state.meta);
             }
         };
-        for (int si = 0; si < data.states.size(); si++) {
-            StructureData.StateRef state = data.states.get(si);
+        StructureLiquids models = new StructureLiquids(data, worldTint ? mc.theWorld : null, originX, originY, originZ);
+        for (int si = 0; si < models.states.size(); si++) {
+            StructureData.StateRef state = models.states.get(si);
             List<Quad> quads = new ArrayList<>();
+            StructureLiquids.Surface surface = models.surfaces.get(si);
             try {
-                appendBlockModel(quads, state, atlas, mc);
+                if (surface == null) {
+                    appendBlockModel(quads, state, atlas, mc);
+                } else if (surface.faces != 0) {
+                    int still = spriteId(mc, atlas, safeIcon(state.block, 1, state.meta));
+                    int flow = spriteId(mc, atlas, safeIcon(state.block, 2, state.meta));
+                    if (still >= 0 || flow >= 0) {
+                        surface.append(quads, still >= 0 ? still : flow, flow >= 0 ? flow : still);
+                    }
+                }
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("结构方块模型烘焙失败 {}：{}", state, t.toString());
             }
-            if (quads.isEmpty()) {
+            if (quads.isEmpty() && (surface == null || surface.faces != 0)) {
                 TextureAtlasSprite missing = missingSprite(mc);
                 int sprite = atlas.indexOf("missing", spriteImage(missing));
                 if (sprite < 0) {
@@ -210,7 +224,7 @@ public final class StructureModelBuilder {
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", state.id());
-            boolean translucent = false;
+            boolean translucent = surface != null && state.block.getMaterial() == Material.water;
             for (Quad quad : quads) {
                 Sprite sprite = atlas.sprites.get(quad.sprite);
                 if (sprite != null && sprite.semiTransparent) {
@@ -219,6 +233,10 @@ public final class StructureModelBuilder {
                 }
             }
             stateJson.addProperty("translucent", translucent);
+            // 树叶的透明孔洞应看到下一格正面，不能再叠加同一平面的镜像背面。
+            if (state.block instanceof BlockLeaves && quads.size() == 6) {
+                stateJson.addProperty("cullBackFaces", true);
+            }
             statesJson.add(stateJson);
         }
 
@@ -228,7 +246,7 @@ public final class StructureModelBuilder {
         int[] outHeight = new int[1];
         BufferedImage atlasImage = packAtlas(atlas.sprites, outHeight);
         ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
-                data.states.size(), atlas.sprites.size(), atlasImage.getWidth(),
+                models.states.size(), atlas.sprites.size(), atlasImage.getWidth(),
                 atlasImage.getHeight(),
                 atlas.failed > 0 ? "，读取失败 " + atlas.failed + " 张" : "");
         StructureTints[] tints = new StructureTints[statesJson.size()];
@@ -239,9 +257,9 @@ public final class StructureModelBuilder {
                 if (sprite == null) {
                     continue;
                 }
-                if (quad.tintIndex >= 0 && i < data.states.size()) {
+                if (quad.tintIndex >= 0) {
                     if (tints[i] == null) {
-                        tints[i] = new StructureTints(data.states.get(i), i, statesJson, tintProvider);
+                        tints[i] = new StructureTints(models.states.get(i), i, statesJson, tintProvider);
                     }
                     // 四边形布局：4 顶点 × (x,y,z,u,v) 后紧跟 r,g,b；只替换 RGB。
                     tints[i].add(quad.tintIndex, quadsJson.size() + 20, quad.r);
@@ -270,7 +288,7 @@ public final class StructureModelBuilder {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
                     int cell = data.index(x, y, z);
-                    int state = data.cells[cell];
+                    int state = models.cells[cell];
                     if (state < 0) {
                         continue;
                     }
@@ -372,6 +390,14 @@ public final class StructureModelBuilder {
             return;
         }
         int meta = state.meta;
+        if (block instanceof BlockCocoa) {
+            int age = Math.min(2, BlockCocoa.func_149987_c(meta));
+            int sprite = spriteId(mc, atlas, ((BlockCocoa) block).getCocoaIcon(age));
+            if (sprite >= 0) {
+                appendCocoa(out, sprite, age, meta & 3);
+                return;
+            }
+        }
         // RenderBlocks 的交叉植物用两张对角面，预览器会双面绘制单面几何。
         boolean crossed = false;
         try {
@@ -379,8 +405,17 @@ public final class StructureModelBuilder {
         } catch (RuntimeException | LinkageError e) {
             ExporterLog.LOG.warn("读取 {} 渲染类型失败，按立方体导出", state, e);
         }
-        if (crossed) {
-            int sprite = spriteId(mc, atlas, safeIcon(block, 0, meta));
+        boolean doublePlant = block instanceof BlockDoublePlant;
+        if (crossed || doublePlant) {
+            IIcon icon = null;
+            if (doublePlant) {
+                boolean top = (meta & 8) != 0;
+                int species = top ? state.lowerPlantMeta : meta;
+                if (species >= 0 && species < BlockDoublePlant.field_149892_a.length) {
+                    icon = ((BlockDoublePlant) block).func_149888_a(top, species);
+                }
+            }
+            int sprite = spriteId(mc, atlas, icon != null ? icon : safeIcon(block, 0, meta));
             if (sprite >= 0) {
                 for (int i = 0; i < 2; i++) {
                     Quad plant = plantFace(i != 0);
@@ -583,6 +618,37 @@ public final class StructureModelBuilder {
                     v == 1 || v == 2 ? 1 : 0, v < 2 ? 1 : 0);
         }
         return quad;
+    }
+
+    // RenderBlocks.renderBlockCocoa：贴图左上为端面，右侧为果身，右上为双面果梗。
+    static void appendCocoa(List<Quad> out, int sprite, int age, int direction) {
+        int width = 4 + 2 * age, height = width + 1;
+        int x0 = direction == 1 ? 1 : direction == 3 ? 15 - width : 8 - width / 2;
+        int z0 = direction == 2 ? 1 : direction == 0 ? 15 - width : 8 - width / 2;
+        for (int side = 0; side < 6; side++) {
+            Quad q = cubeFace(side);
+            q.sprite = sprite;
+            for (int i = 0; i < 4; i++) {
+                float x = q.xyz[i * 3], y = q.xyz[i * 3 + 1], z = q.xyz[i * 3 + 2];
+                int cap = Math.min(width, 7);
+                float u = side < 2 ? x * cap : 15 - width + q.uv[i * 2] * width;
+                float v = side < 2 ? z * cap : 4 + (1 - y) * height;
+                setVertex(q, i, (x0 + x * width) / 16, (12 - height + y * height) / 16,
+                        (z0 + z * width) / 16, u / 16, v / 16);
+            }
+            out.add(q);
+        }
+        Quad stem = new Quad();
+        stem.sprite = sprite;
+        for (int i = 0; i < 4; i++) {
+            boolean outer = i == 1 || i == 2;
+            float distance = outer ? 0.5F : 0.25F;
+            float x = 0.5F + (direction == 1 ? -distance : direction == 3 ? distance : 0);
+            float z = 0.5F + (direction == 2 ? -distance : direction == 0 ? distance : 0);
+            float u = outer == ((direction & 1) != 0) ? 1F : 0.75F;
+            setVertex(stem, i, x, i < 2 ? 0.75F : 1F, z, u, i < 2 ? 0.25F : 0F);
+        }
+        out.add(stem);
     }
 
     static Quad plantFace(boolean reverse) {

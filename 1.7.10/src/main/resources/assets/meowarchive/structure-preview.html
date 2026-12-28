@@ -351,7 +351,7 @@ for (let i = 0; i < DATA.states.length; i++) {
   for (const group of faceGroups(st.q)) {
     const mesh = makeMesh(group[0], instances[i]);
     mesh.translucent = !!st.translucent;
-    mesh.cull = group[1];
+    mesh.cull = !!st.cullBackFaces || group[1];
     meshes.push(mesh);
   }
 }
