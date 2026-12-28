@@ -56,6 +56,9 @@ final class StructureVolume {
             return src;
         }
         StructureData dst = new StructureData(src.id, nx, ny, nz);
+        dst.tintOrigin = src.tintOrigin.offset(minX, minY, minZ);
+        dst.tintBiomes = src.tintBiomes;
+        dst.generation = src.generation;
         dst.states.addAll(src.states);
         dst.meta = src.meta;
         dst.colors = src.colors;
