@@ -20,6 +20,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import java.util.Random;
 import net.minecraft.server.packs.resources.ResourceProvider;
+import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -207,6 +208,9 @@ public final class StructureModelBuilder {
                 data.states.size(), atlas.sprites.size(), atlasImage.getWidth(), atlasImage.getHeight(),
                 atlas.failed > 0 ? "，读取失败 " + atlas.failed + " 张" : "");
         // 图集排好之后才知道每张 sprite 的格子位置，这时再把 UV 换算成图集坐标
+        StructureTints[] tints = new StructureTints[stateQuads.size()];
+        BlockAndTintGetter tintView = mc == null ? null
+                : data.tintBiomes == null ? mc.level : new StructureTintView(data);
         for (int i = 0; i < stateQuads.size(); i++) {
             JsonArray quadsJson = new JsonArray();
             JsonArray alphaJson = new JsonArray();
@@ -214,6 +218,13 @@ public final class StructureModelBuilder {
                 Sprite sprite = atlas.sprites.get(quad.sprite);
                 if (sprite == null) {
                     continue;
+                }
+                if (quad.tintIndex >= 0 && tintView != null) {
+                    if (tints[i] == null) {
+                        tints[i] = new StructureTints(data.states.get(i), i, statesJson, blockColors::getColor);
+                    }
+                    int offset = (sprite.semiTransparent ? alphaJson : quadsJson).size() + 20;
+                    tints[i].add(quad.tintIndex, sprite.semiTransparent, offset, quad.shade, quad.whiteFallback);
                 }
                 if (sprite.semiTransparent) {
                     appendQuadJson(alphaJson, quad, sprite, atlasImage);
@@ -236,6 +247,8 @@ public final class StructureModelBuilder {
         appendQuadList(entityQuads, entityJson, entityAlphaJson, atlasImage, atlas);
 
         new StructureParts(statesJson).hideCopies(data, hiddenCells);
+        BlockPos tintOrigin = worldOrigin != null ? worldOrigin : data.tintOrigin;
+        BlockPos.MutableBlockPos sample = new BlockPos.MutableBlockPos();
         JsonArray blocksJson = new JsonArray();
         for (int y = 0; y < data.sizeY; y++) {
             for (int z = 0; z < data.sizeZ; z++) {
@@ -249,6 +262,10 @@ public final class StructureModelBuilder {
                     block.add(x);
                     block.add(y);
                     block.add(z);
+                    if (tints[state] != null) {
+                        sample.setWithOffset(tintOrigin, x, y, z);
+                        state = tints[state].at(tintView, sample);
+                    }
                     block.add(state);
                     if (hiddenCells.contains(cell)) {
                         // 真实方块实体或相邻主格已经绘制完整模型。保留本格的状态、拾取和碰撞。
@@ -265,6 +282,7 @@ public final class StructureModelBuilder {
         if (missingModels.size() > 0) root.add("missingModels", missingModels);
         if (resourceModels[0] > 0) root.addProperty("resourceModels", resourceModels[0]);
         if (data.templateSource != null) root.add("templateSource", data.templateSource);
+        if (data.generation != null) root.add("generation", data.generation);
         JsonArray size = new JsonArray();
         size.add(data.sizeX);
         size.add(data.sizeY);
@@ -562,12 +580,17 @@ public final class StructureModelBuilder {
                 // 取不到染色就按白色
             }
         }
-        // 炼药锅等模型也会直接使用灰度水贴图，资源包可能没有提供 tintIndex。
-        if (tint == 0xFFFFFF && StructureFluids.waterTexture(sprite.getName())) {
-            tint = StructureFluids.tint(Fluids.WATER, Services.PLATFORM.fluidTint(Fluids.WATER));
-        }
         float shade = shadeOf(quad.getDirection());
         Quad target = new Quad();
+        // 炼药锅等模型也会直接使用灰度水贴图，资源包可能没有提供 tintIndex。
+        if (StructureFluids.waterTexture(sprite.getName())) {
+            target.whiteFallback = StructureFluids.tint(Fluids.WATER, Services.PLATFORM.fluidTint(Fluids.WATER)) & 0xFFFFFF;
+            if (tint == 0xFFFFFF) {
+                tint = target.whiteFallback;
+            }
+        }
+        target.tintIndex = quad.getTintIndex();
+        target.shade = shade;
         target.r = ((tint >> 16) & 0xFF) / 255.0F * shade;
         target.g = ((tint >> 8) & 0xFF) / 255.0F * shade;
         target.b = (tint & 0xFF) / 255.0F * shade;
