@@ -53,22 +53,36 @@ final class TemplateSnapshot {
         }
         var size = template.getSize();
         checkSize(size.getX(), size.getY(), size.getZ());
-        var palettes = access.meowarchive$palettes();
+        List<StructureTemplate.Palette> palettes;
+        List<StructureEntityInfo> entities;
+        try {
+            palettes = access.meowarchive$palettes();
+            entities = settings.isIgnoreEntities() ? List.of() : access.meowarchive$entities();
+        } catch (LinkageError failure) {
+            // 与未注入接口走同一条回退路径，避免中断后续模板的读取。
+            throw new IllegalStateException("客户端模板读取接口不可用", failure);
+        }
         var blocks = palettes.isEmpty() ? List.<StructureBlockInfo>of()
                 : settings.getRandomPalette(palettes, position).blocks();
-        return new Part(position, settings, template.getBoundingBox(settings, position), blocks,
-                settings.isIgnoreEntities() ? List.of() : access.meowarchive$entities(), ignoreAir);
+        return new Part(position, settings, template.getBoundingBox(settings, position), blocks, entities, ignoreAir);
     }
 
     /** 只有整体生成失败时才使用部件布局。未知的代码生成件不能冒充已经合成。 */
     static StructureData pieces(ResourceLocation id, List<StructurePiece> pieces, StructureTemplateManager manager,
                                 HolderLookup<Block> lookup) {
+        return pieces(id, pieces, manager, lookup, false);
+    }
+
+    static StructureData pieces(ResourceLocation id, List<StructurePiece> pieces, StructureTemplateManager manager,
+                                HolderLookup<Block> lookup, boolean comparison) {
         List<Part> parts = new ArrayList<>();
         int missed = 0;
         for (var piece : pieces) {
             try {
                 if (piece instanceof TemplateStructurePiece t) {
                     var settings = t.placeSettings().copy();
+                    // copy() 仍共享随机源，核对布局不能推进游戏处理器的随机序列。
+                    if (comparison) settings.setRandom(null);
                     boolean ignoreAir = settings.getProcessors().contains(BlockIgnoreProcessor.STRUCTURE_AND_AIR)
                             || settings.getProcessors().contains(BlockIgnoreProcessor.AIR);
                     parts.add(read(t.template(), t.templatePosition(), settings, ignoreAir));
@@ -83,7 +97,7 @@ final class TemplateSnapshot {
             }
         }
         if (parts.isEmpty()) return null;
-        StructureData data = compose(id, parts, lookup, "pieces");
+        StructureData data = compose(id, parts, lookup, "pieces", false, comparison);
         data.templateSource.addProperty("unresolvedPieces", missed);
         return data;
     }
@@ -112,20 +126,24 @@ final class TemplateSnapshot {
     }
 
     static StructureData compose(ResourceLocation id, List<Part> parts, HolderLookup<Block> lookup, String source) {
-        return compose(id, parts, lookup, source, false);
+        return compose(id, parts, lookup, source, false, false);
     }
 
     /** 道路模板经常把整栋房屋的空间都留成空气。允许包围盒重叠，但不能覆盖已有实体方块。 */
     static StructureData join(ResourceLocation id, Part street, Part house, HolderLookup<Block> lookup) {
-        return compose(id, List.of(street, house), lookup, "linkedParts", true);
+        return compose(id, List.of(street, house), lookup, "linkedParts", true, false);
     }
 
     private static StructureData compose(ResourceLocation id, List<Part> parts, HolderLookup<Block> lookup,
-                                         String source, boolean rejectOverlap) {
+                                         String source, boolean rejectOverlap, boolean comparison) {
         BoundingBox box = BoundingBox.encapsulatingBoxes(parts.stream().map(Part::bounds).toList()).orElseThrow();
         checkSize((long) box.maxX() - box.minX() + 1, (long) box.maxY() - box.minY() + 1,
                 (long) box.maxZ() - box.minZ() + 1);
+        if (comparison && (long) box.getXSpan() * box.getYSpan() * box.getZSpan() > StructureComparison.MAX_CELLS) {
+            throw new IllegalArgumentException("比对模板超出预算");
+        }
         StructureData data = new StructureData(id, box.getXSpan(), box.getYSpan(), box.getZSpan());
+        if (comparison) data.tintOrigin = new BlockPos(box.minX(), box.minY(), box.minZ());
         data.templateSource = new JsonObject();
         data.templateSource.addProperty("mode", source);
         data.templateSource.addProperty("templates", parts.size());
@@ -175,7 +193,7 @@ final class TemplateSnapshot {
                 }
                 data.cells[cell] = index;
                 data.nonAirCount++;
-                if (nbt != null) {
+                if (!comparison && nbt != null) {
                     CompoundTag copy = nbt.copy();
                     copy.putInt("x", x);
                     copy.putInt("y", y);
@@ -183,13 +201,16 @@ final class TemplateSnapshot {
                     data.blockEntities.put(cell, copy);
                 }
             }
-            for (StructureEntityInfo entity : part.entities) addEntity(data, entity, settings, offset);
+            if (!comparison) {
+                for (StructureEntityInfo entity : part.entities) addEntity(data, entity, settings, offset);
+            }
         }
         if (data.nonAirCount == 0 && data.entities.isEmpty()) throw new IllegalStateException("模板没有可导出内容：" + id);
         return data;
     }
 
     private static void addEntity(StructureData data, StructureEntityInfo entity, StructurePlaceSettings settings, BlockPos offset) {
+        if (entity.nbt == null) return;
         ResourceLocation type = ResourceLocation.tryParse(entity.nbt.getStringOr("id", ""));
         if (type == null || type.getPath().isEmpty() || type.equals(ResourceLocation.withDefaultNamespace("player"))) return;
         Mirror mirror = settings.getMirror();
