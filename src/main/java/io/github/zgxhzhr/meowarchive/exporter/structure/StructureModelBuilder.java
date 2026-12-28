@@ -53,6 +53,8 @@ public final class StructureModelBuilder {
         float g = 1.0F;
         float b = 1.0F;
         int sprite;
+        /** -1 表示不染色；1.7.10 没有 tintIndex，统一用 0 表示按方块颜色染色。 */
+        int tintIndex = -1;
     }
 
     static final class Sprite {
@@ -167,17 +169,26 @@ public final class StructureModelBuilder {
         Atlas atlas = new Atlas();
         List<List<Quad>> stateQuads = new ArrayList<>();
         JsonArray statesJson = new JsonArray();
-        // 部分方块的染色会读取当前位置的 metadata，不能给所有状态传选区原点。
-        int[] samples = hasWorldOrigin ? sampleCells(data) : null;
+        // 按格子真实坐标取方块颜色；没有世界原点（模板）时退回方块默认渲染色。
+        final boolean worldTint = hasWorldOrigin && mc != null && mc.theWorld != null;
+        final StructureTints.TintProvider tintProvider = new StructureTints.TintProvider() {
+            @Override
+            public int color(StructureData.StateRef state, int x, int y, int z) {
+                Block block = state == null ? null : state.block;
+                if (block == null) {
+                    return -1;
+                }
+                if (worldTint) {
+                    return block.colorMultiplier(mc.theWorld, x, y, z);
+                }
+                return block.getRenderColor(state.meta);
+            }
+        };
         for (int si = 0; si < data.states.size(); si++) {
             StructureData.StateRef state = data.states.get(si);
             List<Quad> quads = new ArrayList<>();
             try {
-                boolean hasSample = samples != null && samples[si] >= 0;
-                int cell = hasSample ? samples[si] : 0;
-                appendBlockModel(quads, state, atlas, mc,
-                        originX + cell % data.sizeX, originY + cell / data.sizeX / data.sizeZ,
-                        originZ + cell / data.sizeX % data.sizeZ, hasSample);
+                appendBlockModel(quads, state, atlas, mc);
             } catch (Throwable t) {
                 ExporterLog.LOG.warn("结构方块模型烘焙失败 {}：{}", state, t.toString());
             }
@@ -220,12 +231,20 @@ public final class StructureModelBuilder {
                 data.states.size(), atlas.sprites.size(), atlasImage.getWidth(),
                 atlasImage.getHeight(),
                 atlas.failed > 0 ? "，读取失败 " + atlas.failed + " 张" : "");
+        StructureTints[] tints = new StructureTints[statesJson.size()];
         for (int i = 0; i < stateQuads.size(); i++) {
             JsonArray quadsJson = new JsonArray();
             for (Quad quad : stateQuads.get(i)) {
                 Sprite sprite = atlas.sprites.get(quad.sprite);
                 if (sprite == null) {
                     continue;
+                }
+                if (quad.tintIndex >= 0 && i < data.states.size()) {
+                    if (tints[i] == null) {
+                        tints[i] = new StructureTints(data.states.get(i), i, statesJson, tintProvider);
+                    }
+                    // 四边形布局：4 顶点 × (x,y,z,u,v) 后紧跟 r,g,b；只替换 RGB。
+                    tints[i].add(quad.tintIndex, quadsJson.size() + 20, quad.r);
                 }
                 for (int v = 0; v < 4; v++) {
                     quadsJson.add(new JsonPrimitive(round(quad.xyz[v * 3])));
@@ -254,6 +273,12 @@ public final class StructureModelBuilder {
                     int state = data.cells[cell];
                     if (state < 0) {
                         continue;
+                    }
+                    if (state < tints.length && tints[state] != null) {
+                        int px = hasWorldOrigin ? originX + x : 0;
+                        int py = hasWorldOrigin ? originY + y : 0;
+                        int pz = hasWorldOrigin ? originZ + z : 0;
+                        state = tints[state].at(px, py, pz);
                     }
                     JsonArray block = new JsonArray();
                     block.add(new JsonPrimitive(x));
@@ -314,6 +339,9 @@ public final class StructureModelBuilder {
         if (data.meta != null) {
             root.add("meta", data.meta);
         }
+        if (data.templateSource != null) {
+            root.add("templateSource", data.templateSource);
+        }
         if (data.colors != null) {
             root.add("colors", data.colors);
         }
@@ -338,34 +366,12 @@ public final class StructureModelBuilder {
     }
 
     private static void appendBlockModel(List<Quad> out, StructureData.StateRef state, Atlas atlas,
-                                        Minecraft mc, int sampleX, int sampleY, int sampleZ,
-                                        boolean hasSample) {
+                                        Minecraft mc) {
         Block block = state.block;
         if (block == null || block == Blocks.air) {
             return;
         }
         int meta = state.meta;
-        int color = -1;
-        try {
-            if (hasSample && mc.theWorld != null) {
-                color = block.colorMultiplier(mc.theWorld, sampleX, sampleY, sampleZ);
-            } else {
-                color = block.getRenderColor(meta);
-            }
-        } catch (Throwable ignored) {
-            color = -1;
-        }
-        if (color == 0xFFFFFF) {
-            color = -1;
-        }
-        float tr = 1.0F;
-        float tg = 1.0F;
-        float tb = 1.0F;
-        if (color != -1) {
-            tr = ((color >> 16) & 0xFF) / 255.0F;
-            tg = ((color >> 8) & 0xFF) / 255.0F;
-            tb = (color & 0xFF) / 255.0F;
-        }
         // RenderBlocks 的交叉植物用两张对角面，预览器会双面绘制单面几何。
         boolean crossed = false;
         try {
@@ -379,9 +385,8 @@ public final class StructureModelBuilder {
                 for (int i = 0; i < 2; i++) {
                     Quad plant = plantFace(i != 0);
                     plant.sprite = sprite;
-                    plant.r = tr;
-                    plant.g = tg;
-                    plant.b = tb;
+                    // 交叉植物沿用原有做法：不做方向明暗，只按方块颜色染色。
+                    plant.tintIndex = 0;
                     out.add(plant);
                 }
                 return;
@@ -415,9 +420,10 @@ public final class StructureModelBuilder {
             float shade = SHADE[side];
             // 草方块侧面和底面已有泥土底色，不能整张乘上草色。
             boolean tint = block != Blocks.grass || side == 1;
-            quad.r = tint ? tr * shade : shade;
-            quad.g = tint ? tg * shade : shade;
-            quad.b = tint ? tb * shade : shade;
+            quad.r = shade;
+            quad.g = shade;
+            quad.b = shade;
+            quad.tintIndex = tint ? 0 : -1;
             out.add(quad);
         }
     }

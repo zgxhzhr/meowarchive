@@ -262,8 +262,17 @@ public final class StructureCapture {
     private static StructureData readPaletteTemplate(ResourceLocation id, NBTTagCompound root,
                                                      NBTTagList paletteList) {
         List<StructureData.StateRef> palette = new ArrayList<>();
+        String[] paletteMissing = new String[paletteList.tagCount()];
         for (int i = 0; i < paletteList.tagCount(); i++) {
-            palette.add(resolveState(paletteList.getCompoundTagAt(i)));
+            NBTTagCompound entry = paletteList.getCompoundTagAt(i);
+            palette.add(resolveState(entry));
+            // 单 palette 模板：调色板注册名不存在就是解码时被丢成空气的候选。
+            String name = entry.hasKey("Name") ? entry.getString("Name") : null;
+            if (name != null && !name.isEmpty() && resolveBlock(name) == null) {
+                NBTTagCompound props = entry.hasKey("Properties", 10)
+                        ? entry.getCompoundTag("Properties") : null;
+                paletteMissing[i] = MissingTemplateBlocks.describe(name, props);
+            }
         }
         int sx = 1;
         int sy = 1;
@@ -290,11 +299,11 @@ public final class StructureCapture {
             stateList.add(block.hasKey("state") ? block.getInteger("state") : 0);
             nbtList.add(block.hasKey("nbt", 10) ? block.getCompoundTag("nbt") : null);
         }
-        int[] size = readIntArray(root, "size");
-        if (size != null && size.length >= 3 && size[0] > 0 && size[1] > 0 && size[2] > 0) {
-            sx = Math.min(size[0], MAX_TEMPLATE_SIZE);
-            sy = Math.min(size[1], MAX_TEMPLATE_SIZE);
-            sz = Math.min(size[2], MAX_TEMPLATE_SIZE);
+        int[] rawSize = readIntArray(root, "size");
+        if (rawSize != null && rawSize.length >= 3 && rawSize[0] > 0 && rawSize[1] > 0 && rawSize[2] > 0) {
+            sx = Math.min(rawSize[0], MAX_TEMPLATE_SIZE);
+            sy = Math.min(rawSize[1], MAX_TEMPLATE_SIZE);
+            sz = Math.min(rawSize[2], MAX_TEMPLATE_SIZE);
         } else {
             sx = Math.max(1, Math.min(maxX, MAX_TEMPLATE_SIZE));
             sy = Math.max(1, Math.min(maxY, MAX_TEMPLATE_SIZE));
@@ -325,6 +334,8 @@ public final class StructureCapture {
         data.meta = new com.google.gson.JsonObject();
         data.meta.addProperty("kind", "template");
         data.meta.addProperty("format", "structure-nbt");
+        data.templateSource = templateSource(id);
+        MissingTemplateBlocks.collect(data, blocks, paletteMissing, rawSize);
         return data;
     }
 
@@ -365,7 +376,16 @@ public final class StructureCapture {
         metaJson.addProperty("kind", "template");
         metaJson.addProperty("format", "legacy-schematic");
         out.meta = metaJson;
+        out.templateSource = templateSource(id);
         return out;
+    }
+
+    private static com.google.gson.JsonObject templateSource(ResourceLocation id) {
+        com.google.gson.JsonObject source = new com.google.gson.JsonObject();
+        source.addProperty("mode", "template");
+        source.addProperty("templates", 1);
+        source.addProperty("template", id.toString());
+        return source;
     }
 
     private static StructureData.StateRef resolveState(NBTTagCompound entry) {
@@ -413,7 +433,7 @@ public final class StructureCapture {
         return block;
     }
 
-    private static int[] readIntArray(NBTTagCompound tag, String key) {
+    static int[] readIntArray(NBTTagCompound tag, String key) {
         if (!tag.hasKey(key)) {
             return null;
         }
