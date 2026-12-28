@@ -57,9 +57,27 @@ class StructureComparisonTest {
         assertEquals(3, comparison.report().get("protected").getAsInt());
     }
 
+    @Test void replayFootingsCannotTurnUnchangedGroundIntoStructure() {
+        var actual = stone(16);
+        var terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 15, 0, 0));
+        var stone = Blocks.STONE.defaultBlockState();
+        for (int i = 0; i < 16; i++) terrain.record(i, stone, stone);
+        terrain.recordPlacement(new BlockPos(4, 0, 0), stone);
+        actual.cells[7] = 1;
+        actual.states.add(Blocks.COBBLESTONE.defaultBlockState());
+        var comparison = new StructureComparison(actual, stone(16));
+        terrain.retainStructure(actual, TerrainAdjustment.NONE, comparison);
+        assertEquals(2, actual.nonAirCount);
+        assertEquals(0, actual.cells[4]);
+        assertEquals(1, actual.cells[7]);
+        assertEquals(15, comparison.report().get("matched").getAsInt());
+        assertEquals(0, comparison.report().get("protected").getAsInt());
+    }
+
     @Test void outOfBoundsOrIncidentalMatchesDoNotRestoreTerrain() {
         var actual = stone(8);
         var ref = stone(8);
+        ref.templateSource = new JsonObject();
         ref.tintOrigin = BlockPos.ZERO.east();
         var mask = new java.util.BitSet();
         var comparison = new StructureComparison(actual, ref);

@@ -101,8 +101,8 @@ public final class StructureCapture {
     static final int MAX_VOLUME = 32_000_000;
     private static final int MAX_HEIGHT = 384;
     /** 结构展开搜索上限：避免自定义结构不匹配时遍历数万次组合把服务端线程卡死。 */
-    private static final int MAX_SEARCH_RADIUS = 8;
-    private static final long MAX_SEARCH_NANOS = 1_200_000_000L;
+    static final int MAX_SEARCH_RADIUS = 8;
+    static final long MAX_SEARCH_NANOS = 1_200_000_000L;
 
     private StructureCapture() {
     }
@@ -336,10 +336,25 @@ public final class StructureCapture {
         if (terrain != null) {
             RandomState terrainRandom = terrain.getChunkSource().randomState();
             var terrainGenerator = terrain.getChunkSource().getGenerator();
-            start = expand(server, structure, terrainGenerator, terrainRandom, manager, level, chunkPos);
+            start = tryGenerate(server, structure, terrainGenerator, terrainRandom, manager, terrain, chunkPos,
+                    terrainGenerator.getBiomeSource());
             placementGenerator = terrainGenerator;
-            if (start != null && start.isValid() && !start.getPieces().isEmpty()
-                    && structure.terrainAdaptation() != net.minecraft.world.level.levelgen.structure.TerrainAdjustment.NONE) {
+            if (start == null || !start.isValid() || start.getPieces().isEmpty()) {
+                var env = new StructureGeneration.Environment(server.registryAccess(), manager,
+                        terrain.dimension().location(), terrain.getSeed(),
+                        net.minecraft.world.level.LevelHeightAccessor.create(terrain.getMinBuildHeight(), terrain.getHeight()));
+                var nearby = StructureGeneration.findNearbyTerrain(env, structure, terrainGenerator, terrainRandom, chunkPos);
+                if (nearby != null) {
+                    try {
+                        ExporterLog.LOG.info("结构 {} 在辅助地形区块 {} 展开，搜索方式 {}，部件 {}",
+                                id, nearby.start().getChunkPos(), nearby.terrainSearch(chunkPos), nearby.start().getPieces().size());
+                        return placeStructure(id, nearby.start(), level, terrainGenerator, nearby);
+                    } catch (RuntimeException | LinkageError failure) {
+                        ExporterLog.LOG.warn("结构 {} 附近地形放置失败，继续尝试平台", id, failure);
+                    }
+                }
+            }
+            if (start != null && start.isValid() && !start.getPieces().isEmpty()) {
                 generation = new StructureGeneration(start, terrainGenerator, terrainRandom,
                         terrain.dimension().location(), terrain.getSeed(), false);
             }
@@ -515,6 +530,9 @@ public final class StructureCapture {
                         data.tintBiomes = context.biomes();
                         data.generation.addProperty("dimension", context.dimension().toString());
                         data.generation.addProperty("fixedBiome", context.fixedBiome());
+                        if (TERRAIN_KEY.location().equals(context.dimension())) {
+                            data.generation.addProperty("terrainSearch", context.terrainSearch(new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4)));
+                        }
                     }
                     data.generation.addProperty("terrain", withTerrain && !replayed);
                     data.generation.addProperty("strategy", replayed ? 1 : strategy);
