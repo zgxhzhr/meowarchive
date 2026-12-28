@@ -1297,6 +1297,17 @@ function renderStructure(model, pixels) {
         if (x<0 || y<0 || z<0 || x>=size[0] || y>=cutLayer || z>=size[2]) break;
         const index=(y*size[2]+z)*size[0]+x;
         const state=model.states[grid[index]];
+        const missing=!state && model.templateSource?.missingBlocks?.[index];
+        if (typeof missing==='string' && t>0) {
+          const id=missing.split('[')[0];
+          // 无模型时仅估计拾取高度，避免脚下的薄毯挡住前方的空位。
+          const height=/(?:^|[:_])(?:rug|carpet|mat)$/.test(id) ? 1/16 : 1;
+          const box=[x,y,z,x+1,y+height,z+1];
+          if (intersect(eye,dir,box,far)!==null) {
+            hit={key:'block:'+index,type:'block',id,state:missing,missing:true,pos:cell.slice(),box};
+            break;
+          }
+        }
         if (state) {
           const box=state.pickBox.map((v,i)=>v+cell[i%3]);
           const distance=intersect(eye,dir,box,far);
@@ -1334,8 +1345,9 @@ function renderStructure(model, pixels) {
     detailsLink.hidden=!href;
     if (href) detailsLink.href=href;
     else detailsLink.removeAttribute('href');
-    panel.querySelector('h2').textContent=hit.type==='block' ? '方块' : '实体';
+    panel.querySelector('h2').textContent=hit.missing ? '缺失方块 · 模板记录' : hit.type==='block' ? '方块' : '实体';
     panelBody.textContent=(hit.state || hit.id)+'\n坐标 ('+hit.pos.join(', ')+')'
+      +(hit.missing ? '\n导出时未注册此方块，选框仅示意模板位置。' : '')
       +(hit.nbt ? '\n\nNBT\n'+hit.nbt : '');
     panel.style.display='block';
     panel.scrollTop=0;
