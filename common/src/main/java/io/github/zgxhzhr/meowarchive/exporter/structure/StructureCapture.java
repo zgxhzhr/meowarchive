@@ -104,8 +104,8 @@ public final class StructureCapture {
     static final int MAX_VOLUME = 32_000_000;
     private static final int MAX_HEIGHT = 384;
     /** 结构展开搜索上限：避免自定义结构不匹配时遍历数万次组合把服务端线程卡死。 */
-    private static final int MAX_SEARCH_RADIUS = 8;
-    private static final long MAX_SEARCH_NANOS = 1_200_000_000L;
+    static final int MAX_SEARCH_RADIUS = 8;
+    static final long MAX_SEARCH_NANOS = 1_200_000_000L;
 
     private StructureCapture() {
     }
@@ -340,12 +340,22 @@ public final class StructureCapture {
         if (terrain != null) {
             RandomState terrainRandom = terrain.getChunkSource().randomState();
             var terrainGenerator = terrain.getChunkSource().getGenerator();
-            start = expand(server, structure, terrainGenerator, terrainRandom, manager, level, chunkPos);
+            var env = new StructureGeneration.Environment(server.registryAccess(), manager,
+                    terrain.dimension(), terrain.getSeed(),
+                    net.minecraft.world.level.LevelHeightAccessor.create(terrain.getMinY(), terrain.getHeight()));
+            var found = StructureGeneration.findOriginTerrain(env, structure, terrainGenerator, terrainRandom, chunkPos);
+            if (found == null) found = StructureGeneration.findNearbyTerrain(env, structure, terrainGenerator, terrainRandom, chunkPos);
             placementGenerator = terrainGenerator;
-            if (start != null && start.isValid() && !start.getPieces().isEmpty()
-                    && structure.value().terrainAdaptation() != net.minecraft.world.level.levelgen.structure.TerrainAdjustment.NONE) {
-                generation = new StructureGeneration(start, terrainGenerator, terrainRandom,
-                        terrain.dimension().location(), terrain.getSeed(), false);
+            if (found != null) {
+                start = found.start();
+                generation = found;
+                try {
+                    return placeStructure(id, start, level, terrainGenerator, found);
+                } catch (RuntimeException | LinkageError failure) {
+                    ExporterLog.LOG.warn("结构 {} 辅助地形放置失败，继续尝试平台", id, failure);
+                    start = null;
+                    generation = null;
+                }
             }
         }
         // 2) 原结构维度薄平台
@@ -520,6 +530,9 @@ public final class StructureCapture {
                         data.tintBiomes = context.biomes();
                         data.generation.addProperty("dimension", context.dimension().toString());
                         data.generation.addProperty("fixedBiome", context.fixedBiome());
+                        if (TERRAIN_KEY.location().equals(context.dimension())) {
+                            data.generation.addProperty("terrainSearch", context.terrainSearch(new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4)));
+                        }
                     }
                     data.generation.addProperty("terrain", withTerrain && !replayed);
                     data.generation.addProperty("strategy", replayed ? 1 : strategy);
