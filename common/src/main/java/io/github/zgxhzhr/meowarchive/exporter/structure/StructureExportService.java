@@ -55,6 +55,10 @@ public final class StructureExportService {
     private record Task(Job job, String namespace) {
     }
 
+    /** 一次枚举的任务快照：整体/裸模板列表、直接追加记录、最终追加模板 ID 列表与拼接计划。 */
+    private record Listing(List<Identifier> ids, List<InjectedParts.Injection> direct, LinkedParts.Plan parts) {
+    }
+
     private Phase phase = Phase.IDLE;
     private boolean running;
     private boolean cancelRequested;
@@ -63,14 +67,16 @@ public final class StructureExportService {
     private boolean lastFailed;
     private Job job = Job.STRUCTURE;
     private String namespace = "";
-    private CompletableFuture<List<Identifier>> listFuture;
+    private CompletableFuture<Listing> listFuture;
     private CompletableFuture<StructureData> captureFuture;
     private List<Identifier> ids = new ArrayList<>();
     /** true = 整体结构（worldgen/structure 展开），false = 裸模板（structures/*.nbt）。 */
     private boolean wholeStructure = true;
     private boolean fallbackTried;
     /** 整体结构跑完后接着导出的「被追加进现有池子」的部件。 */
-    private final List<InjectedParts.Injection> injected = new ArrayList<>();
+    private LinkedParts.Plan parts = LinkedParts.Plan.EMPTY;
+    /** 本次任务快照中的直接追加记录；与最终模板 ID 列表分开保存，不共享可变状态。 */
+    private List<InjectedParts.Injection> direct = List.of();
     private boolean partMode;
     private boolean partsTried;
     private int index;
@@ -164,7 +170,8 @@ public final class StructureExportService {
         ids = new ArrayList<>();
         wholeStructure = true;
         fallbackTried = false;
-        injected.clear();
+        parts = LinkedParts.Plan.EMPTY;
+        direct = List.of();
         partMode = false;
         partsTried = false;
         written.clear();
@@ -245,46 +252,50 @@ public final class StructureExportService {
 
     private void tickList(MinecraftServer server) {
         if (listFuture == null) {
+            Job type = job;
+            String ns = namespace;
+            boolean whole = wholeStructure;
             listFuture = server.submit(() -> {
-                List<Identifier> listed = switch (job) {
-                    case STRUCTURE -> wholeStructure
-                            ? StructureCapture.listStructures(server, namespace)
-                            : StructureCapture.listTemplates(server, namespace);
-                    case BIOME -> WorldCapture.listBiomes(server, namespace);
-                    case DIMENSION -> WorldCapture.listDimensions(server, namespace);
+                List<Identifier> listed = switch (type) {
+                    case STRUCTURE -> whole
+                            ? StructureCapture.listStructures(server, ns)
+                            : StructureCapture.listTemplates(server, ns);
+                    case BIOME -> WorldCapture.listBiomes(server, ns);
+                    case DIMENSION -> WorldCapture.listDimensions(server, ns);
                 };
-                if (job != Job.STRUCTURE) {
-                    return listed;
+                if (type != Job.STRUCTURE || (whole && listed.isEmpty())) {
+                    return new Listing(listed, List.of(), LinkedParts.Plan.EMPTY);
                 }
                 List<InjectedParts.Injection> found;
                 try {
-                    found = InjectedParts.scan(server, namespace);
+                    found = InjectedParts.scan(server, ns);
                 } catch (Throwable t) {
-                    ExporterLog.LOG.warn("{}追加部件扫描失败，跳过：{}", namespace, t.toString());
+                    ExporterLog.LOG.warn("{}追加部件扫描失败，跳过：{}", ns, t.toString());
                     found = List.of();
-                }
-                synchronized (injected) {
-                    injected.clear();
-                    injected.addAll(found);
                 }
                 for (InjectedParts.Injection injection : found) {
                     ExporterLog.LOG.info("追加部件：{} +{} {}", injection.pool(),
                             injection.count(), injection.template());
                 }
-                return listed;
+                try {
+                    return new Listing(listed, found, LinkedParts.expand(server, found));
+                } catch (RuntimeException | LinkageError failure) {
+                    ExporterLog.LOG.warn("追加部件连接扫描失败，保留直接追加项", failure);
+                    var roots = found.stream().map(InjectedParts.Injection::template).distinct().toList();
+                    return new Listing(listed, found, new LinkedParts.Plan(roots, java.util.Map.of()));
+                }
             });
             return;
         }
         if (!listFuture.isDone()) {
             return;
         }
-        ids = listFuture.join();
+        Listing listing = listFuture.join();
         listFuture = null;
-        if (ids.isEmpty()) {
-            if (job == Job.STRUCTURE && !wholeStructure && (summary != null || !injected.isEmpty())) {
-                phase = Phase.CAPTURE;
-                return;
-            }
+        parts = listing.parts();
+        direct = listing.direct();
+        ids = wholeStructure ? listing.ids() : parts.standalone(listing.ids());
+        if (ids.isEmpty() && parts.templates().isEmpty()) {
             if (job == Job.STRUCTURE && wholeStructure && !fallbackTried) {
                 // 没有 worldgen 定义的模组只能退回到裸模板
                 fallbackTried = true;
@@ -322,20 +333,14 @@ public final class StructureExportService {
             }
             if (!partsTried) {
                 partsTried = true;
-                List<Identifier> parts = new ArrayList<>();
-                synchronized (injected) {
-                    for (InjectedParts.Injection injection : injected) {
-                        if ((wholeStructure || !ids.contains(injection.template())) && !parts.contains(injection.template())) {
-                            parts.add(injection.template());
-                        }
-                    }
-                }
-                if (!parts.isEmpty()) {
+                List<Identifier> queue = parts.queue();
+                if (!wholeStructure) queue.removeAll(ids);
+                if (!queue.isEmpty()) {
                     // 整体结构不动，追加件单独成页
                     partMode = true;
-                    ids = parts;
+                    ids = queue;
                     index = 0;
-                    message = "共 " + parts.size() + " 个追加部件";
+                    message = "共 " + queue.size() + " 个追加部件";
                     phase = Phase.CAPTURE;
                     return;
                 }
@@ -347,10 +352,22 @@ public final class StructureExportService {
             current = ids.get(index).toString();
             Identifier id = ids.get(index);
             boolean whole = wholeStructure && !partMode;
-            captureFuture = server.submit(() -> switch (job) {
-                case STRUCTURE -> whole
-                        ? StructureCapture.captureStructure(server, id)
-                        : StructureCapture.captureTemplate(server, id);
+            var join = partMode ? parts.joins().get(id) : null;
+            Job type = job;
+            captureFuture = server.submit(() -> switch (type) {
+                case STRUCTURE -> {
+                    if (whole) yield StructureCapture.captureStructure(server, id);
+                    if (join != null) {
+                        try {
+                            yield join.assemble(id, server.getStructureManager()::get,
+                                    server.registryAccess().lookupOrThrow(
+                                            net.minecraft.core.registries.Registries.BLOCK));
+                        } catch (RuntimeException | LinkageError failure) {
+                            ExporterLog.LOG.warn("街道 {} 与 {} 拼接失败，分别导出", join.street(), id, failure);
+                        }
+                    }
+                    yield StructureCapture.captureTemplate(server, id);
+                }
                 case BIOME -> WorldCapture.captureBiome(server, id);
                 case DIMENSION -> WorldCapture.captureDimension(server, id);
             });
@@ -416,12 +433,19 @@ public final class StructureExportService {
                 ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
                         result.json.getAsJsonArray("missingModels").size());
             }
-            writeSummaryLine(snapshot, payload);
+            boolean summarized = writeSummaryLine(snapshot, payload);
+            if (partMode && summarized) parts.afterWrite(ids, snapshot);
             String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
                     && snapshot.meta.getAsJsonObject("terrainSource").has("label")
                     ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
             boolean inactive = snapshot.templateSource != null && snapshot.templateSource.has("registered")
                     && !snapshot.templateSource.get("registered").getAsBoolean();
+            if (snapshot.generation != null && snapshot.generation.has("possiblyIncomplete")) {
+                source += " · 可能不完整";
+            }
+            if (snapshot.templateSource != null && snapshot.templateSource.has("missingBlocks")) {
+                source += " · 缺失方块 " + snapshot.templateSource.getAsJsonObject("missingBlocks").size() + " 格";
+            }
             written.add(new String[]{rel, snapshot.id.toString(),
                     snapshot.terrainMissing
                             ? job.label + "定义（无地形样本）"
@@ -438,36 +462,6 @@ public final class StructureExportService {
         progressHint();
     }
 
-    /**
-     * 追加一行汇总 jsonl：名称、英文名、注册名、类别，外加这份内容自身的 json。
-     *
-     * <p>逐条写盘，不缓存整张表；单条含内联图集，结构大时可能几 MB，
-     * 边生成边写能避免峰值内存翻倍。
-     */
-    private void writeSummaryLine(StructureData snapshot, String payload) {
-        try {
-            if (summary == null) {
-                // 和 _items.json / _entities.json 放在同一层，方便按命名空间整体取用
-                summary = new StructureSummary(output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl"));
-            }
-            com.google.gson.JsonObject line = new com.google.gson.JsonObject();
-            line.addProperty("name", localizedName(snapshot.id));
-            line.addProperty("Englishname", snapshot.id.getPath());
-            line.addProperty("registerName", snapshot.id.toString());
-            // 区分来源：整体结构 / 拼图结构 / 裸模板 / 附加部件 / 群系 / 维度
-            String kind = kindOf(snapshot);
-            line.addProperty("kind", kind);
-            line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
-            // 结构沿用 structure 键，群系与维度用 data，避免和方块体素混淆
-            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
-            StructureSummary.addPayload(line, job == Job.STRUCTURE, payload);
-            summary.append(line);
-        } catch (Exception e) {
-            ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
-        }
-    }
-
-    /** 结构抓取或展开失败时也占一行汇总，保留名称与注册名，后续字段留空。 */
     /** 单个结构烘焙失败只跳过这一条，记录失败并继续后面的结构，不终止整批导出。 */
     private void failBuild(Throwable t) {
         Identifier failed = index < ids.size() ? ids.get(index) : null;
@@ -485,6 +479,38 @@ public final class StructureExportService {
         progressHint();
     }
 
+    /**
+     * 追加一行汇总 jsonl：名称、英文名、注册名、类别，外加这份内容自身的 json。
+     *
+     * <p>逐条写盘，不缓存整张表；单条含内联图集，结构大时可能几 MB，
+     * 边生成边写能避免峰值内存翻倍。
+     */
+    private boolean writeSummaryLine(StructureData snapshot, String payload) {
+        try {
+            if (summary == null) {
+                // 和 _items.json / _entities.json 放在同一层，方便按命名空间整体取用
+                summary = new StructureSummary(output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl"));
+            }
+            com.google.gson.JsonObject line = new com.google.gson.JsonObject();
+            line.addProperty("name", localizedName(snapshot.id));
+            line.addProperty("Englishname", snapshot.id.getPath());
+            line.addProperty("registerName", snapshot.id.toString());
+            // 区分来源：整体结构 / 拼图结构 / 裸模板 / 附加部件 / 群系 / 维度
+            String kind = kindOf(snapshot);
+            line.addProperty("kind", kind);
+            line.addProperty("kindName", KIND_NAMES.getOrDefault(kind, kind));
+            // 结构沿用 structure 键，群系与维度用 data，避免和方块体素混淆
+            line.addProperty(io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.FIELD, io.github.zgxhzhr.meowarchive.exporter.ExporterVersion.VERSION);
+            StructureSummary.addPayload(line, job == Job.STRUCTURE, payload);
+            summary.append(line);
+            return true;
+        } catch (Exception e) {
+            ExporterLog.LOG.warn("{}汇总 jsonl 写入失败 {}: {}", job.label, snapshot.id, e.toString());
+            return false;
+        }
+    }
+
+    /** 结构抓取或展开失败时也占一行汇总，保留名称与注册名，后续字段留空。 */
     private void writeFailedSummaryLine(Identifier id) {
         try {
             if (summary == null) {
@@ -616,6 +642,8 @@ public final class StructureExportService {
         data = null;
         listFuture = null;
         captureFuture = null;
+        parts = LinkedParts.Plan.EMPTY;
+        direct = List.of();
         ids = new ArrayList<>();
         index = 0;
         ExporterLog.LOG.info("{}导出结束：{}，失败 {} 个，耗时 {} ms", job.label, text,
