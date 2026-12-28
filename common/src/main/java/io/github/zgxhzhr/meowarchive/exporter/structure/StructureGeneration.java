@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.platform.Services;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -10,13 +11,20 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.biome.FixedBiomeSourceSettings;
+import net.minecraft.world.level.biome.FuzzyOffsetConstantColumnBiomeZoomer;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.OverworldGeneratorSettings;
 import net.minecraft.world.level.levelgen.OverworldLevelSource;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -172,7 +180,15 @@ final class StructureGeneration {
                 ChunkGenerator<?> generator = level.getChunkSource().getGenerator();
                 Environment environment = new Environment(level, level.getStructureManager(),
                         dimensionName(level), level.getSeed());
-                StructureGeneration result = findIn(environment, structure, generator, center);
+                StructureGeneration result = null;
+                try {
+                    result = findPlacement(environment, structure, generator, center);
+                } catch (RuntimeException | LinkageError failure) {
+                    ExporterLog.LOG.debug("结构 {} 按放置规则定位失败，改走群系采样：{}", id, failure.toString());
+                }
+                if (result == null) {
+                    result = findIn(environment, structure, generator, center);
+                }
                 if (result != null) {
                     return result;
                 }
@@ -182,6 +198,128 @@ final class StructureGeneration {
             }
         }
         return null;
+    }
+
+    private static final int PLACEMENT_RADIUS = 128;
+    private static final int PLACEMENT_PROBES = 16_384;
+    private static final long PLACEMENT_SEARCH_NANOS = 400_000_000L;
+
+    /**
+     * 按本版放置规则在内存区块里查找真实起点：优先调用自定义生成器覆写的
+     * {@code createStructures}，否则复现原版 {@code createStructures} 对目标结构的判定
+     * （群系源可生成、群系在区块中点合法、{@code StructureFeature.isFeatureChunk}）。
+     * 不读写存档区块，也不重抽起始池。
+     */
+    static StructureGeneration findPlacement(Environment environment, StructureFeature<?> structure,
+                                             ChunkGenerator<?> generator, ChunkPos center) {
+        if (environment == null || environment.level == null || structure == null
+                || generator == null || center == null) {
+            return null;
+        }
+        BiomeSource source = generator.getBiomeSource();
+        try {
+            if (!source.canGenerateStructure(structure)) {
+                return null;
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 的群系源不支持放置判定：{}", structure.getFeatureName(),
+                    failure.toString());
+            return null;
+        }
+        BiomeManager biomeManager = null;
+        try {
+            biomeManager = environment.level.getBiomeManager();
+        } catch (RuntimeException | LinkageError unavailable) {
+            // 离线代理环境没有群系管理器，用生成器群系源构造等价的缩放视图。
+        }
+        if (biomeManager == null) {
+            biomeManager = new BiomeManager(source, environment.seed,
+                    FuzzyOffsetConstantColumnBiomeZoomer.INSTANCE);
+        }
+        boolean custom = overridesCreateStructures(generator);
+        int probes = 0;
+        long deadline = System.nanoTime() + PLACEMENT_SEARCH_NANOS;
+        for (int r = 0; r <= PLACEMENT_RADIUS; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                int step = Math.abs(dx) == r ? 1 : 2 * r;
+                for (int dz = -r; dz <= r; dz += step) {
+                    if (probes >= PLACEMENT_PROBES) {
+                        return null;
+                    }
+                    if ((probes & 63) == 0 && System.nanoTime() > deadline) {
+                        return null;
+                    }
+                    probes++;
+                    ChunkPos pos = new ChunkPos(center.x + dx, center.z + dz);
+                    Biome biome;
+                    try {
+                        biome = biomeManager.getBiome(new BlockPos(pos.getMinBlockX() + 9, 0,
+                                pos.getMinBlockZ() + 9));
+                    } catch (RuntimeException failure) {
+                        continue;
+                    }
+                    if (biome == null) {
+                        continue;
+                    }
+                    if (custom) {
+                        StructureStart start = customStart(environment, generator, structure, pos,
+                                biomeManager);
+                        if (start != null && start.isValid() && !start.getPieces().isEmpty()) {
+                            return new StructureGeneration(start, generator, environment.dimension,
+                                    generator.getSeed(), false, environment.level, biome);
+                        }
+                        continue;
+                    }
+                    if (!isFeatureChunk(structure, generator, biomeManager, pos, biome)) {
+                        continue;
+                    }
+                    StructureGeneration result = generate(environment, structure, generator, pos, biome, false);
+                    if (result != null) {
+                        return result;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean overridesCreateStructures(ChunkGenerator<?> generator) {
+        try {
+            return generator.getClass().getMethod("createStructures", BiomeManager.class,
+                    ChunkAccess.class, ChunkGenerator.class, StructureManager.class)
+                    .getDeclaringClass() != ChunkGenerator.class;
+        } catch (NoSuchMethodException | SecurityException missing) {
+            return false;
+        }
+    }
+
+    private static StructureStart customStart(Environment environment, ChunkGenerator<?> generator,
+                                              StructureFeature<?> structure, ChunkPos pos,
+                                              BiomeManager biomeManager) {
+        try {
+            ProtoChunk chunk = new ProtoChunk(pos, UpgradeData.EMPTY);
+            generator.createBiomes(chunk);
+            chunk.setStatus(ChunkStatus.BIOMES);
+            generator.createStructures(biomeManager, chunk, generator, environment.templates);
+            StructureStart start = chunk.getStartForFeature(structure.getFeatureName());
+            return start != null && start.isValid() && !start.getPieces().isEmpty() ? start : null;
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 的自定义放置规则失败：{}", structure.getFeatureName(),
+                    failure.toString());
+            return null;
+        }
+    }
+
+    private static boolean isFeatureChunk(StructureFeature<?> structure, ChunkGenerator<?> generator,
+                                          BiomeManager biomeManager, ChunkPos pos, Biome biome) {
+        try {
+            return structure.isFeatureChunk(biomeManager, generator, new WorldgenRandom(),
+                    pos.x, pos.z, biome);
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 的放置判定失败：{}", structure.getFeatureName(),
+                    failure.toString());
+            return false;
+        }
     }
 
     private static ResourceLocation dimensionName(Level level) {

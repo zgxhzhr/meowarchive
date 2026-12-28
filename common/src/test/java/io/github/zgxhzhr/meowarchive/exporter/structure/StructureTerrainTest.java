@@ -22,6 +22,7 @@ import net.minecraft.world.level.levelgen.OverworldLevelSource;
 import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructureFeatureIO;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.storage.LevelData;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -162,6 +163,169 @@ class StructureTerrainTest {
         assertEquals(0, data.cells[hole + 1]);
         assertEquals(0, data.cells[1]);
         assertEquals(1, data.cells[0]);
+    }
+
+    @Test
+    void surfaceOnlyChangesKeepCavitiesAndHillsButIgnoreSoilReplacements() {
+        StructureData data = new StructureData(ID, 5, 3, 5);
+        StructureTerrain terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 4, 2, 4));
+        net.minecraft.world.level.block.state.BlockState stone = Blocks.STONE.defaultBlockState();
+        data.states.add(stone);
+        int hole = data.index(2, 0, 2);
+        for (int i = 0; i < 25; i++) {
+            net.minecraft.world.level.block.state.BlockState state =
+                    i == hole ? Blocks.AIR.defaultBlockState() : stone;
+            terrain.record(i, state, state);
+            terrain.recordSurface(i, true);
+            if (i != hole) {
+                data.cells[i] = 0;
+            }
+        }
+        int hill = data.index(2, 2, 2);
+        terrain.record(hill, stone, stone);
+        terrain.recordSurface(hill, false);
+        data.cells[hill] = 0;
+        data.nonAirCount = 25;
+        terrain.excludeBackground();
+        terrain.retainStructure(data);
+        assertEquals(5, data.nonAirCount);
+        assertEquals(0, data.cells[hill]);
+        assertEquals(0, data.cells[hole + 1]);
+        assertEquals(-1, data.cells[0]);
+    }
+
+    @Test
+    void spanningSurfaceIsExcludedButPlacementAndStartSpecificChangesSurvive() {
+        StructureData data = new StructureData(ID, 7, 3, 5);
+        StructureTerrain terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 6, 2, 4));
+        net.minecraft.world.level.block.state.BlockState fill = Blocks.STONE.defaultBlockState();
+        data.states.add(fill);
+        data.states.add(Blocks.OAK_PLANKS.defaultBlockState());
+        for (int x = 0; x < 7; x++) {
+            int i = data.index(x, 1, 2);
+            terrain.record(i, fill, fill);
+            terrain.recordSurface(i, false);
+            data.cells[i] = 0;
+            int j = data.index(x, 1, 4);
+            terrain.record(j, Blocks.AIR.defaultBlockState(), fill);
+            terrain.recordSurface(j, false);
+            data.cells[j] = 0;
+        }
+        terrain.excludeBackground();
+        data.cells[data.index(3, 1, 2)] = 1;
+        data.cells[data.index(5, 1, 2)] = -1;
+        data.nonAirCount = 13;
+        terrain.retainStructure(data);
+        assertEquals(8, data.nonAirCount);
+        assertEquals(1, data.cells[data.index(3, 1, 2)]);
+        assertEquals(-1, data.cells[data.index(4, 1, 2)]);
+        assertEquals(0, data.cells[data.index(4, 1, 4)]);
+    }
+
+    @Test
+    void foundationDropsDetachedStoneButKeepsExplicitSameStateAndIndependentPieces() {
+        StructureData data = new StructureData(ID, 5, 6, 3);
+        StructureTerrain terrain = new StructureTerrain(new BoundingBox(-18, -4, 9, -14, 1, 11));
+        net.minecraft.world.level.block.state.BlockState stone = Blocks.STONE.defaultBlockState();
+        data.states.add(stone);
+        for (int y : new int[]{0, 3}) {
+            for (int x = 0; x < 5; x++) {
+                int i = data.index(x, y, 1);
+                terrain.record(i, Blocks.AIR.defaultBlockState(), stone);
+                data.cells[i] = 0;
+            }
+        }
+        int top = data.index(2, 4, 1);
+        terrain.record(top, stone, stone);
+        data.cells[top] = 0;
+        terrain.recordPlacement(new BlockPos(-16, 0, 10), stone);
+        data.cells[data.index(0, 5, 0)] = 0;
+        data.nonAirCount = 12;
+        terrain.retainStructure(data);
+        assertEquals(7, data.nonAirCount);
+        assertEquals(0, data.cells[top]);
+        assertEquals(-1, data.cells[data.index(2, 0, 1)]);
+        assertEquals(0, data.cells[data.index(0, 5, 0)]);
+    }
+
+    @Test
+    void generatedBarsUseFinalNeighboursAndPreserveWater() {
+        StructureData data = new StructureData(ID, 3, 1, 3);
+        net.minecraft.world.level.block.IronBarsBlock bars =
+                (net.minecraft.world.level.block.IronBarsBlock) Blocks.IRON_BARS;
+        net.minecraft.world.level.block.state.BlockState original = bars.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true)
+                .setValue(net.minecraft.world.level.block.PipeBlock.NORTH, true);
+        data.states.add(original);
+        data.states.add(Blocks.STONE.defaultBlockState());
+        data.cells[data.index(0, 0, 1)] = 0;
+        data.cells[data.index(2, 0, 1)] = 1;
+        net.minecraft.world.level.block.state.BlockState result = StructureCapture.connectBars(
+                new StructureTintView(data), new BlockPos(1, 0, 1), original, bars);
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.WEST));
+        assertTrue(result.getValue(net.minecraft.world.level.block.PipeBlock.EAST));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.NORTH));
+        assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.SOUTH));
+        assertTrue(result.getValue(
+                net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED));
+    }
+
+    @Test
+    void placementFindsChunkAcceptedByStructureRules() {
+        StructureFeature<?> fortress = Registry.STRUCTURE_FEATURE.get(new ResourceLocation("minecraft", "fortress"));
+        assertNotNull(fortress, "缺少原版下界要塞注册项");
+        Biome nether = biome("nether");
+        LevelAccessor level = level(9876L);
+        ChunkGenerator<?> noise = new OverworldLevelSource(level, fixed(nether), new OverworldGeneratorSettings());
+        StructureGeneration.Environment environment = new StructureGeneration.Environment(level, null,
+                new ResourceLocation("minecraft", "the_nether"), 9876L);
+        StructureGeneration result = StructureGeneration.findPlacement(environment, fortress, noise,
+                new ChunkPos(-17, 22));
+        assertNotNull(result, "应按放置规则找到真实起点");
+        assertTrue(fortress.isFeatureChunk(new net.minecraft.world.level.biome.BiomeManager(
+                        noise.getBiomeSource(), 9876L,
+                        net.minecraft.world.level.biome.FuzzyOffsetConstantColumnBiomeZoomer.INSTANCE),
+                noise, new net.minecraft.world.level.levelgen.WorldgenRandom(),
+                result.start().getChunkX(), result.start().getChunkZ(), result.biome()), "起点必须满足本版放置规则");
+        assertSame(nether, result.biome());
+        assertTrue(result.start().getPieces().size() > 1);
+    }
+
+    @Test
+    void customGeneratorCreateStructuresRuleIsUsed() {
+        final StructureFeature<?> fortress = Registry.STRUCTURE_FEATURE.get(
+                new ResourceLocation("minecraft", "fortress"));
+        assertNotNull(fortress, "缺少原版下界要塞注册项");
+        Biome nether = biome("nether");
+        final LevelAccessor level = level(9876L);
+        ChunkGenerator<?> base = new OverworldLevelSource(level, fixed(nether), new OverworldGeneratorSettings());
+        final ChunkPos target = new ChunkPos(5, -7);
+        StructureGeneration reference = StructureGeneration.findIn(
+                new StructureGeneration.Environment(level, null,
+                        new ResourceLocation("test", "custom"), 9876L),
+                fortress, base, target);
+        assertNotNull(reference);
+        final StructureStart start = reference.start();
+        ChunkGenerator<?> custom = new OverworldLevelSource(level, fixed(nether),
+                new OverworldGeneratorSettings()) {
+            @Override
+            public void createStructures(net.minecraft.world.level.biome.BiomeManager biomeManager,
+                                         net.minecraft.world.level.chunk.ChunkAccess chunk,
+                                         ChunkGenerator<?> generator,
+                                         net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager manager) {
+                if (chunk.getPos().equals(target)) {
+                    chunk.setStartForFeature(fortress.getFeatureName(), start);
+                }
+            }
+        };
+        StructureGeneration result = StructureGeneration.findPlacement(
+                new StructureGeneration.Environment(level, null,
+                        new ResourceLocation("test", "custom"), 9876L),
+                fortress, custom, new ChunkPos(0, 0));
+        assertNotNull(result, "自定义生成器的 createStructures 起点应被采用");
+        assertEquals(target.x, result.start().getChunkX());
+        assertEquals(target.z, result.start().getChunkZ());
+        assertSame(custom, result.generator());
     }
 
     @Test
