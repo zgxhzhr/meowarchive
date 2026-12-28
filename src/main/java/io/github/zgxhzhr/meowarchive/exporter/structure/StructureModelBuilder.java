@@ -19,6 +19,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.fluids.Fluid;
 import net.minecraftforge.fluids.FluidRegistry;
 
@@ -59,6 +60,8 @@ public final class StructureModelBuilder {
         float g = 1.0F;
         float b = 1.0F;
         int sprite;
+        /** 模型面片的染色槽；-1 表示不染色。 */
+        int tintIndex = -1;
     }
 
     static final class Sprite {
@@ -278,8 +281,7 @@ public final class StructureModelBuilder {
         return Math.abs(max - min) < 1.0E-6F ? 0.0F : (uv - min) / (max - min);
     }
 
-    private static void appendQuad(List<Quad> out, BakedQuad baked, IBlockState state,
-                                   BlockColors blockColors, Minecraft mc, BlockPos tintPos, Atlas atlas) {
+    private static void appendQuad(List<Quad> out, BakedQuad baked, Atlas atlas) {
         TextureAtlasSprite icon = baked.getSprite();
         int sprite = atlas.indexOf(icon);
         if (sprite < 0) {
@@ -304,26 +306,17 @@ public final class StructureModelBuilder {
         EnumFacing face = baked.getFace();
         float shade = face == null ? 1.0F : SHADE[face.getIndex()];
         int tintIndex = baked.getTintIndex();
-        int color = -1;
-        if (tintIndex >= 0 && state != null) {
-            color = blockColors.colorMultiplier(state, mc.world, tintPos, tintIndex);
-        }
-        if (color == -1) {
-            quad.r = shade;
-            quad.g = shade;
-            quad.b = shade;
-        } else {
-            quad.r = (((color >> 16) & 0xFF) / 255.0F) * shade;
-            quad.g = (((color >> 8) & 0xFF) / 255.0F) * shade;
-            quad.b = ((color & 0xFF) / 255.0F) * shade;
-        }
+        // 先写入方向明暗，稍后按方块所在坐标替换 RGB，保留 UV、透明与明暗关系。
+        quad.r = shade;
+        quad.g = shade;
+        quad.b = shade;
+        quad.tintIndex = tintIndex;
         quad.sprite = sprite;
         out.add(quad);
     }
 
     /** 流体（水/岩浆）：用静止贴图拼一个满方块并着色。 */
-    private static boolean appendFluidCube(List<Quad> out, IBlockState state, Atlas atlas,
-                                           BlockColors blockColors, Minecraft mc, BlockPos tintPos) {
+    private static boolean appendFluidCube(List<Quad> out, IBlockState state, Atlas atlas) {
         if (state == null) {
             return false;
         }
@@ -339,8 +332,8 @@ public final class StructureModelBuilder {
         if (still == null) {
             return false;
         }
-        int tint = blockColors.colorMultiplier(state, mc.world, tintPos, 0);
-        BufferedImage image = readTexture(still, tint, 16);
+        // 贴图保持原色，水/流体颜色改由四边形的 RGB 按方块坐标采样。
+        BufferedImage image = readTexture(still, -1, 16);
         if (image == null) {
             return false;
         }
@@ -355,6 +348,7 @@ public final class StructureModelBuilder {
             quad.r = shade;
             quad.g = shade;
             quad.b = shade;
+            quad.tintIndex = 0;
             appendCubeFace(quad, face);
             out.add(quad);
         }
@@ -539,6 +533,22 @@ public final class StructureModelBuilder {
         BlockColors blockColors = mc.getBlockColors();
         BlockPos tintPos = mc.player == null ? new BlockPos(0, 0, 0)
                 : new BlockPos(mc.player.posX, mc.player.posY, mc.player.posZ);
+        // 结构实际世界原点：选区导出沿用真实世界原点，模板从 0 开始。
+        final int originX = worldOrigin == null ? 0 : worldOrigin.getX();
+        final int originY = worldOrigin == null ? 0 : worldOrigin.getY();
+        final int originZ = worldOrigin == null ? 0 : worldOrigin.getZ();
+        // 选区导出直接对真实世界取色（含真实群系与邻居）；模板使用快照视图和固定平原群系。
+        final IBlockAccess tintWorld = worldOrigin != null && mc.world != null
+                ? mc.world : new StructureTintView(data, originX, originY, originZ, mc.world);
+        final StructureTints.TintProvider tintProvider = new StructureTints.TintProvider() {
+            @Override
+            public int color(IBlockState state, int x, int y, int z, int tintIndex) {
+                if (blockColors == null || state == null || tintIndex < 0) {
+                    return -1;
+                }
+                return blockColors.colorMultiplier(state, tintWorld, new BlockPos(x, y, z), tintIndex);
+            }
+        };
         Atlas atlas = new Atlas();
         // 每种状态挑一份方块实体 NBT 当代表：模型几何按状态共享，做不到逐块贴不同内容
         Map<Integer, NBTTagCompound> stateTags = new HashMap<>();
@@ -564,12 +574,12 @@ public final class StructureModelBuilder {
                         addAll(all, model.getQuads(state, direction, 42L));
                     }
                     for (BakedQuad quad : all) {
-                        appendQuad(quads, quad, state, blockColors, mc, tintPos, atlas);
+                        appendQuad(quads, quad, atlas);
                     }
                     if (quads.isEmpty()) {
                         if (BlockIconRenderer.isExplicitlyEmpty(state, stateTag)) {
                             // 方块明确不为该状态创建实体：保留普通烘焙几何（这里为空），不补投影或粒子。
-                        } else if (!appendFluidCube(quads, state, atlas, blockColors, mc, tintPos)
+                        } else if (!appendFluidCube(quads, state, atlas)
                                 && !appendOffscreenIcon(quads, state, stateTag, atlas, blockColors, mc, tintPos)) {
                             appendFallbackCube(quads, particleIcon(model, state), atlas);
                         }
@@ -594,9 +604,6 @@ public final class StructureModelBuilder {
         }
 
         // 实体贴片必须在图集打包前加入，打包后才知道每个贴片的 UV。
-        int originX = worldOrigin == null ? 0 : worldOrigin.getX();
-        int originY = worldOrigin == null ? 0 : worldOrigin.getY();
-        int originZ = worldOrigin == null ? 0 : worldOrigin.getZ();
         StructureEntityPreview.Capture entityPreview = StructureEntityPreview.capture(
                 data, originX, originY, originZ, worldOrigin != null, atlas);
         int[] outHeight = new int[1];
@@ -604,12 +611,20 @@ public final class StructureModelBuilder {
         ExporterLog.LOG.info("结构 {}：{} 个状态，{} 张贴图，图集 {}x{}{}", data.id,
                 data.states.size(), atlas.sprites.size(), atlasImage.getWidth(), atlasImage.getHeight(),
                 atlas.failed > 0 ? "，读取失败 " + atlas.failed + " 张" : "");
+        StructureTints[] tints = new StructureTints[statesJson.size()];
         for (int i = 0; i < stateQuads.size(); i++) {
             JsonArray quadsJson = new JsonArray();
             for (Quad quad : stateQuads.get(i)) {
                 Sprite sprite = atlas.sprites.get(quad.sprite);
                 if (sprite == null) {
                     continue;
+                }
+                if (quad.tintIndex >= 0 && i < data.states.size()) {
+                    if (tints[i] == null) {
+                        tints[i] = new StructureTints(data.states.get(i), i, statesJson, tintProvider);
+                    }
+                    // 四边形布局：4 顶点 × (x,y,z,u,v) 后紧跟 r,g,b；只替换 RGB。
+                    tints[i].add(quad.tintIndex, quadsJson.size() + 20, quad.r);
                 }
                 for (int v = 0; v < 4; v++) {
                     quadsJson.add(round(quad.xyz[v * 3]));
@@ -637,6 +652,9 @@ public final class StructureModelBuilder {
                     int state = data.cells[cell];
                     if (state < 0) {
                         continue;
+                    }
+                    if (state < tints.length && tints[state] != null) {
+                        state = tints[state].at(originX + x, originY + y, originZ + z);
                     }
                     JsonArray block = new JsonArray();
                     block.add(x);
@@ -696,6 +714,9 @@ public final class StructureModelBuilder {
         }
         if (data.meta != null) {
             root.add("meta", data.meta);
+        }
+        if (data.templateSource != null) {
+            root.add("templateSource", data.templateSource);
         }
         if (data.colors != null) {
             root.add("colors", data.colors);
