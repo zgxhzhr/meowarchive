@@ -94,6 +94,20 @@ class StructureTerrainTest {
         var customResult = StructureGeneration.findPlacement(environment, fortress, custom, state, center);
         assertNotNull(customResult);
         assertEquals(target, customResult.start().getChunkPos());
+        // 近处 4096 次盲探都落空，远处符合结构集放置规则的起点仍应被检查。
+        var far = placement.getPotentialStructureChunk(environment.seed(), 35, 35);
+        var rare = new DebugLevelSource(wastes) {
+            @Override public void createStructures(RegistryAccess registries, ChunkGeneratorStructureState world,
+                                                   StructureManager manager, ChunkAccess chunk, StructureTemplateManager templates) {
+                if (far.equals(chunk.getPos())) {
+                    chunk.setStartForStructure(fortress, new StructureStart(fortress, far, 0,
+                            new PiecesContainer(result.start().getPieces())));
+                }
+            }
+        };
+        var locatedFar = StructureGeneration.findPlacement(environment, fortress, rare, state, center);
+        assertNotNull(locatedFar);
+        assertEquals(far, locatedFar.start().getChunkPos());
         var unrelated = new NoiseBasedChunkGenerator(new FixedBiomeSource(biomes.getHolderOrThrow(Biomes.PLAINS)), settings);
         assertNull(StructureGeneration.findIn(environment, fortress, unrelated, random, center));
     }
@@ -148,6 +162,51 @@ class StructureTerrainTest {
         assertEquals(1, data.cells[data.index(3, 1, 2)]);
         assertEquals(-1, data.cells[data.index(4, 1, 2)]);
         assertEquals(0, data.cells[data.index(4, 1, 4)]);
+    }
+
+    @Test void foundationDropsDetachedStoneButKeepsExplicitSameStateAndIndependentPieces() {
+        var data = new StructureData(ID, 5, 6, 3);
+        var terrain = new StructureTerrain(new BoundingBox(-18, -4, 9, -14, 1, 11));
+        var stone = Blocks.STONE.defaultBlockState();
+        data.states.add(stone);
+        for (int y : new int[]{0, 3}) {
+            for (int x = 0; x < 5; x++) {
+                int i = data.index(x, y, 1);
+                terrain.record(i, Blocks.AIR.defaultBlockState(), stone);
+                data.cells[i] = 0;
+            }
+        }
+        int top = data.index(2, 4, 1);
+        terrain.record(top, stone, stone);
+        data.cells[top] = 0;
+        terrain.recordPlacement(new BlockPos(-16, 0, 10), stone);
+        data.cells[data.index(0, 5, 0)] = 0;
+        data.nonAirCount = 12;
+        terrain.retainStructure(data, TerrainAdjustment.BEARD_BOX);
+        assertEquals(7, data.nonAirCount);
+        assertEquals(0, data.cells[top]);
+        assertEquals(-1, data.cells[data.index(2, 0, 1)]);
+        assertEquals(0, data.cells[data.index(0, 5, 0)]);
+    }
+
+    @Test void levelGroundRestoresOnlyExistingSurfaceInsideTheRim() {
+        var data = new StructureData(ID, 7, 3, 7);
+        var terrain = new StructureTerrain(new BoundingBox(0, 0, 0, 6, 2, 6));
+        var grass = Blocks.GRASS_BLOCK.defaultBlockState();
+        data.states.add(grass);
+        for (int x = 0; x < 7; x++) for (int z = 0; z < 7; z++) {
+            if (x == 2 && z == 2) continue;
+            int i = data.index(x, 1, z);
+            boolean rim = Math.max(Math.abs(3 - x), Math.abs(3 - z)) == 2;
+            terrain.record(i, rim ? Blocks.AIR.defaultBlockState() : grass, grass);
+            data.cells[i] = 0;
+            data.nonAirCount++;
+        }
+        terrain.recordPlacement(new BlockPos(1, 1, 3), grass);
+        terrain.retainStructure(data, TerrainAdjustment.BEARD_THIN);
+        assertEquals(0, data.cells[data.index(3, 1, 3)]);
+        assertEquals(-1, data.cells[data.index(2, 1, 2)]);
+        assertEquals(-1, data.cells[data.index(0, 1, 0)]);
     }
 
     @Test void burialNeedsCompatibleTerrainButOtherAdaptationsStillRun() {

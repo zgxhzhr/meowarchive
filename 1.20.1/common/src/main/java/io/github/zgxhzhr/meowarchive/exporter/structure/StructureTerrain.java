@@ -34,6 +34,7 @@ final class StructureTerrain {
     private final BlockState[] ground;
     private final BitSet changed = new BitSet();
     private final BitSet surfaceFill = new BitSet();
+    private final BitSet placed = new BitSet();
     private final int width, depth;
     private final BlockPos origin;
 
@@ -131,20 +132,34 @@ final class StructureTerrain {
         }
     }
 
+    void recordPlacement(BlockPos pos, BlockState state) {
+        // StructureRegion 已按工作区边界裁剪。保留模板主动写入但和原地形相同的地板。
+        int i = ((pos.getY() - origin.getY()) * depth + pos.getZ() - origin.getZ()) * width
+                + pos.getX() - origin.getX();
+        placed.set(i, !state.isAir());
+    }
+
     // 两次地表生成都出现的新增实体若连通到工作区相对两端，通常是跨区块的环境层。
     // 仍安装它供部件定位，读回时才排除。仅沿六面相邻格遍历，洞壁和局部隆起保留。
     void excludeBackground() {
+        filterComponents(surfaceFill, changed, null);
+    }
+
+    // 背景筛选只检查跨区连通层。地基筛选只去掉与任何实际部件都不连通的地形。
+    private void filterComponents(BitSet candidates, BitSet keep, BitSet anchors) {
         int plane = width * depth;
-        var pending = (BitSet) surfaceFill.clone();
+        var pending = (BitSet) candidates.clone();
         int[] queue = new int[Math.min(1024, pending.cardinality())];
         for (int first = pending.nextSetBit(0); first >= 0; first = pending.nextSetBit(first + 1)) {
             int x0 = first % width, z0 = first / width % depth;
-            if (x0 != 0 && z0 != 0) continue;
+            if (anchors == null && x0 != 0 && z0 != 0) continue;
             int end = 1, edges = 0;
+            boolean attached = false;
             queue[0] = first;
             pending.clear(first);
             for (int head = 0; head < end; head++) {
                 int i = queue[head], x = i % width, z = i / width % depth;
+                if (anchors != null && anchors.get(i)) attached = true;
                 if (x == 0) edges |= 1;
                 if (x == width - 1) edges |= 2;
                 if (z == 0) edges |= 4;
@@ -157,8 +172,9 @@ final class StructureTerrain {
                 if (i >= plane) end = enqueue(pending, queue, end, i - plane);
                 if (i + plane < ground.length) end = enqueue(pending, queue, end, i + plane);
             }
-            if ((edges & 3) == 3 || (edges & 12) == 12) {
-                for (int k = 0; k < end; k++) changed.clear(queue[k]);
+            boolean spans = (edges & 3) == 3 || (edges & 12) == 12;
+            if (anchors == null ? spans : !attached) {
+                for (int k = 0; k < end; k++) keep.clear(queue[k]);
             }
         }
     }
@@ -229,12 +245,20 @@ final class StructureTerrain {
 
     /** 只保留结构改动与紧贴新空腔的表面，不能把整块背景山石当成建筑。 */
     void retainStructure(StructureData data) {
+        retainStructure(data, TerrainAdjustment.NONE);
+    }
+
+    void retainStructure(StructureData data, TerrainAdjustment adjustment) {
+        retainStructure(data, adjustment, null);
+    }
+
+    void retainStructure(StructureData data, TerrainAdjustment adjustment, StructureComparison comparison) {
         int plane = width * depth;
         var keep = (BitSet) changed.clone();
         for (int i = 0; i < ground.length; i++) {
             int state = data.cells[i];
             if (state >= 0) {
-                if (data.states.get(state) != ground[i]) keep.set(i);
+                if (data.states.get(state) != ground[i] || data.blockEntities.containsKey(i)) placed.set(i);
             } else if (changed.get(i) || (ground[i] != null && !surfaceFill.get(i))) {
                 if (i % width > 0) keep.set(i - 1);
                 if (i % width + 1 < width) keep.set(i + 1);
@@ -244,14 +268,58 @@ final class StructureTerrain {
                 if (i + plane < ground.length) keep.set(i + plane);
             }
         }
-        // 建筑挖掉环境层时，不在洞口边缘残留一圈树冠。覆盖环境层的新方块仍然保留。
+        keep.or(placed);
+        for (int i = keep.nextSetBit(0); i >= 0; i = keep.nextSetBit(i + 1)) {
+            if (data.cells[i] < 0 || (surfaceFill.get(i) && !changed.get(i) && !placed.get(i))) keep.clear(i);
+        }
+        if (adjustment == TerrainAdjustment.BEARD_THIN || adjustment == TerrainAdjustment.BEARD_BOX) {
+            retainLevelSurface(keep, data);
+            if (placed.intersects(keep)) filterComponents(keep, keep, placed);
+        }
+        // 最后再保护重合格，不能让一格同材质地板把整片相邻环境层也带回来。
+        if (comparison != null) comparison.protect(keep);
         for (int i = 0; i < ground.length; i++) {
-            if (data.cells[i] >= 0 && (!keep.get(i) || (surfaceFill.get(i) && !changed.get(i)
-                    && data.states.get(data.cells[i]) == ground[i]))) {
+            if (data.cells[i] >= 0 && !keep.get(i)) {
                 data.cells[i] = -1;
                 data.nonAirCount--;
                 if (!data.blockEntities.isEmpty()) data.blockEntities.remove(i);
             }
+        }
+    }
+
+    /** 保留平整场地内本来就等高的地面。只取快照中实际存在、露天且横纵都被同层地面夹住的格子。 */
+    private void retainLevelSurface(BitSet keep, StructureData data) {
+        int plane = width * depth;
+        var rows = new BitSet();
+        for (int bottom = 0; bottom + plane < ground.length; bottom += plane) {
+            int first = keep.nextSetBit(bottom);
+            if (first < 0) break;
+            if (first >= bottom + plane) continue;
+            for (int z = 0; z < depth; z++) {
+                int start = bottom + z * width;
+                span(keep, data, start, width, 1, rows, null);
+            }
+            for (int x = 0; x < width; x++) {
+                span(keep, data, bottom + x, depth, width, keep, rows);
+            }
+        }
+    }
+
+    private void span(BitSet keep, StructureData data, int start, int length, int step, BitSet out, BitSet rows) {
+        int last = -1;
+        for (int n = 0, i = start; n < length; n++, i += step) {
+            if (ground[i] == null || data.cells[i] < 0 || data.cells[i + width * depth] >= 0
+                    || (surfaceFill.get(i) && !changed.get(i))) {
+                last = -1;
+                continue;
+            }
+            if (!keep.get(i)) continue;
+            if (last >= 0) {
+                for (int j = last + step; j < i; j += step) {
+                    if (rows == null || rows.get(j)) out.set(j);
+                }
+            }
+            last = i;
         }
     }
 }

@@ -96,22 +96,34 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator, Rando
         var source = generator.getBiomeSource();
         var sampler = state.randomState().sampler();
         var allowed = structure.biomes();
-        int probes = 0;
+        int probes = 0, placementProbes = 0;
+        var placements = state.possibleStructureSets().stream().map(set -> set.value().placement()).distinct().toList();
         for (int r = 0; r <= 192; r++) {
             for (int dx = -r; dx <= r; dx++) {
                 // 每圈只看边界，避免固定步长跳过合法起点。
                 int step = Math.abs(dx) == r ? 1 : 2 * r;
                 for (int dz = -r; dz <= r; dz += step) {
                     int x = center.x + dx, z = center.z + dz;
+                    // 常见群系会很快耗尽盲探预算。为放置规则明确命中的稀有起点预留独立预算。
+                    boolean candidate = false;
+                    for (var placement : placements) {
+                        if (placement.isStructureChunk(state, x, z)) {
+                            candidate = true;
+                            break;
+                        }
+                    }
+                    if (candidate ? placementProbes >= 512 : probes >= 4096) continue;
                     var biome = source.getNoiseBiome((x << 2) + 2, generator.getSeaLevel() >> 2, (z << 2) + 2, sampler);
-                    if (!allowed.contains(biome)) continue;
-                    if (++probes > 4096) return null;
+                    if (!candidate && !allowed.contains(biome)) continue;
+                    if (candidate) placementProbes++;
+                    else probes++;
                     var chunk = new ProtoChunk(new ChunkPos(x, z), UpgradeData.EMPTY, env.height(), registry, null);
                     generator.createStructures(env.registries(), state, manager, chunk, env.templates());
                     var start = chunk.getStartForStructure(structure);
                     if (start != null && start.isValid() && !start.getPieces().isEmpty()) {
                         return new StructureGeneration(start, generator, state.randomState(), env.dimension(), env.seed(), false);
                     }
+                    if (probes >= 4096 && placementProbes >= 512) return null;
                 }
             }
         }

@@ -21,6 +21,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -33,6 +34,7 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.TemplateStructurePiece;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.pools.SinglePoolElement;
 import net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
@@ -448,7 +450,7 @@ public final class StructureCapture {
         StructureData data = null;
         try {
             StructureManager structureManager = level.structureManager();
-            // 放置方式按可靠性依次尝试，哪种真的留下了方块就用哪种：
+            // 原地形放置成功时先和同布局兜底核对。无有效结果时再逐级重试。
             // 0 = 原版 placeInChunk（轴心取首个部件包围盒中心）
             // 1 = 逐部件 postProcess，轴心取该部件自己的包围盒中心
             // 2 = 逐部件 postProcess，轴心取原点
@@ -463,7 +465,7 @@ public final class StructureCapture {
                 placedEntities.clear();
                 try {
                     placed = strategy == 0 && context != null
-                            ? placeChunks(context, level, placeBox, source)
+                            ? placeChunks(context, level, placeBox, source, withTerrain ? terrain : null)
                             : placeAll(strategy, start, level, structureManager, generator, placeBox, chunkPos);
                 } catch (Throwable t) {
                     failed++;
@@ -475,7 +477,18 @@ public final class StructureCapture {
                 StructureData attempt = new StructureData(id, px, py, pz);
                 readRegion(level, origin, px, py, pz, attempt, placedEntities);
                 attempt.tintOrigin = origin;
-                if (withTerrain) terrain.retainStructure(attempt);
+                StructureComparison comparison = null;
+                boolean replayed = false;
+                if (withTerrain) {
+                    StructureData reference = comparisonSource(level, context, placeBox, attempt, floor, placedEntities);
+                    if (reference != null) comparison = new StructureComparison(attempt, reference);
+                    terrain.retainStructure(attempt, start.getStructure().terrainAdaptation(), comparison);
+                    if (comparison != null && suspicious(box, attempt.nonAirCount) && comparison.preferReplay(attempt)) {
+                        attempt = reference;
+                        replayed = true;
+                        ExporterLog.LOG.warn("结构 {} 原地形放置近乎为空，改用同布局完整的逐件放置", id);
+                    }
+                }
                 if (attempt.nonAirCount == 0 && strategy == 0 && !withTerrain) {
                     // 沙漠神殿、女巫小屋这类部件会按「最低地表」把自己挪到很低（甚至世界底部），
                     // 读回范围兜不住。按放置区的水平范围扫整个高度，找出真实方块范围再读一次。
@@ -504,8 +517,9 @@ public final class StructureCapture {
                         data.generation.addProperty("dimension", context.dimension().toString());
                         data.generation.addProperty("fixedBiome", context.fixedBiome());
                     }
-                    data.generation.addProperty("terrain", withTerrain);
-                    data.generation.addProperty("strategy", strategy);
+                    data.generation.addProperty("terrain", withTerrain && !replayed);
+                    data.generation.addProperty("strategy", replayed ? 1 : strategy);
+                    if (comparison != null) data.generation.add("comparison", comparison.report());
                 } else {
                     ExporterLog.LOG.warn("结构 {} 用方式 {} 放置后没有任何方块，换下一种", id, strategy);
                 }
@@ -535,8 +549,58 @@ public final class StructureCapture {
         return volume >= 4096 && blocks <= 8;
     }
 
+    /** 只比较已展开的同一座结构。重新抽起始池可能生成另一套建筑，不能拿来补缺。 */
+    private static StructureData comparisonSource(ServerLevel level, StructureGeneration context, BoundingBox box,
+                                                  StructureData actual, int floor, List<Entity> entities) {
+        if (actual.cellCount() > StructureComparison.MAX_CELLS) return null;
+        var start = context.start();
+        try {
+            var reference = TemplateSnapshot.pieces(actual.id, start.getPieces(), level.getServer().getStructureManager(),
+                    level.registryAccess().registryOrThrow(Registries.BLOCK).asLookup(), true);
+            if (reference != null) return reference;
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 模板比对不可用，尝试逐件放置", actual.id, failure);
+        }
+        // 纯代码部件没有 NBT 模板。隔离会在 postProcess 中改位置或置位的部件，不能重用原起点。
+        try {
+            var codec = StructurePieceSerializationContext.fromLevel(level);
+            var pos = start.getChunkPos();
+            var copy = StructureStart.loadStaticStart(codec, start.createTag(codec, pos), context.seed());
+            if (!sameLayout(start, copy)) return null;
+            discard(entities);
+            entities.clear();
+            resetWorkspace(level, actual.tintOrigin, actual.sizeX, actual.sizeZ);
+            var footholds = layPlatform(level, box, copy, floor);
+            var region = StructureRegion.features(level, level, context.biomes(), pos, box, null);
+            int placed = placeAll(1, copy, region, level.structureManager(), context.generator(), box, pos);
+            removeFootholds(level, footholds);
+            if (placed != copy.getPieces().size() || !sameLayout(start, copy)) return null;
+            var replay = new StructureData(actual.id, actual.sizeX, actual.sizeY, actual.sizeZ);
+            replay.tintOrigin = actual.tintOrigin;
+            readRegion(level, replay.tintOrigin, replay.sizeX, replay.sizeY, replay.sizeZ, replay, entities);
+            return replay.nonAirCount == 0 ? null : replay;
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.debug("结构 {} 无法重放同一布局，保留原地形放置", actual.id, failure);
+            return null;
+        }
+    }
+
+    static boolean sameLayout(StructureStart original, StructureStart copy) {
+        if (copy == null || !copy.isValid() || copy.getStructure() != original.getStructure()
+                || !copy.getChunkPos().equals(original.getChunkPos())
+                || copy.getPieces().size() != original.getPieces().size()) return false;
+        for (int i = 0; i < original.getPieces().size(); i++) {
+            var a = original.getPieces().get(i);
+            var b = copy.getPieces().get(i);
+            if (a.getClass() != b.getClass() || a.getOrientation() != b.getOrientation()
+                    || !a.getBoundingBox().equals(b.getBoundingBox())) return false;
+        }
+        return true;
+    }
+
     /** 和游戏装饰阶段一样，以每个区块的种子和裁剪区域调用结构。 */
-    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds, ServerLevel source) {
+    private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds,
+                                   ServerLevel source, StructureTerrain terrain) {
         var start = context.start();
         var structure = start.getStructure();
         int index = 0;
@@ -555,7 +619,8 @@ public final class StructureCapture {
                         bounds.maxY(), Math.min(bounds.maxZ(), pos.getMaxBlockZ()));
                 long seed = random.setDecorationSeed(context.seed(), pos.getMinBlockX(), pos.getMinBlockZ());
                 random.setFeatureSeed(seed, index, structure.step().ordinal());
-                var region = source == null ? level : StructureRegion.features(level, source, context.biomes(), pos, bounds);
+                var region = source == null && terrain == null ? level : StructureRegion.features(level,
+                        source == null ? level : source, context.biomes(), pos, bounds, terrain);
                 start.placeInChunk(region, level.structureManager(), context.generator(), random, clip, pos);
             }
         }
@@ -563,7 +628,7 @@ public final class StructureCapture {
     }
 
     /** 按指定方式把结构部件写进世界，返回部件数量。 */
-    private static int placeAll(int strategy, StructureStart start, ServerLevel level,
+    private static int placeAll(int strategy, StructureStart start, WorldGenLevel level,
                                 StructureManager structureManager,
                                 net.minecraft.world.level.chunk.ChunkGenerator generator,
                                 BoundingBox box, ChunkPos chunkPos) {

@@ -21,24 +21,26 @@ final class StructureRegion extends WorldGenRegion {
     private final ServerLevel source;
     private final BiomeManager biomes;
     private final BoundingBox bounds;
+    private final StructureTerrain terrain;
 
     private StructureRegion(ServerLevel workspace, ServerLevel source, BiomeManager biomes,
-                            ChunkAccess chunk, BoundingBox bounds) {
+                            ChunkAccess chunk, BoundingBox bounds, StructureTerrain terrain) {
         super(workspace, List.of(chunk), bounds == null ? ChunkStatus.SURFACE : ChunkStatus.FEATURES, 0);
         StructureCapture.requireWorkspace(workspace);
         this.workspace = workspace;
         this.source = source;
         this.biomes = biomes;
         this.bounds = bounds;
+        this.terrain = terrain;
     }
 
     static StructureRegion surface(ServerLevel workspace, ServerLevel source, BiomeManager biomes, ProtoChunk chunk) {
-        return new StructureRegion(workspace, source, biomes, chunk, null);
+        return new StructureRegion(workspace, source, biomes, chunk, null, null);
     }
 
     static StructureRegion features(ServerLevel workspace, ServerLevel source, BiomeManager biomes,
-                                    ChunkPos center, BoundingBox bounds) {
-        return new StructureRegion(workspace, source, biomes, workspace.getChunk(center.x, center.z), bounds);
+                                    ChunkPos center, BoundingBox bounds, StructureTerrain terrain) {
+        return new StructureRegion(workspace, source, biomes, workspace.getChunk(center.x, center.z), bounds, terrain);
     }
 
     @Override public boolean isOldChunkAround(ChunkPos pos, int radius) { return false; }
@@ -64,7 +66,14 @@ final class StructureRegion extends WorldGenRegion {
 
     @Override public boolean setBlock(BlockPos pos, BlockState state, int flags, int depth) {
         if (!ensureCanWrite(pos)) return false;
-        if (bounds != null) return workspace.setBlock(pos, state, flags, depth);
+        if (bounds != null) {
+            boolean changed = workspace.setBlock(pos, state, flags, depth);
+            // 原地写入同一状态时 setBlock 可返回 false，模板仍明确包含这一格。
+            if (terrain != null && (changed || workspace.getBlockState(pos) == state)) {
+                terrain.recordPlacement(pos, state);
+            }
+            return changed;
+        }
         getChunk(pos).setBlockState(pos, state, false);
         return true;
     }
