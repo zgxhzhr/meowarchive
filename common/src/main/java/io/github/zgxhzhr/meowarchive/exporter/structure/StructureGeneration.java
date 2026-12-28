@@ -31,6 +31,8 @@ import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Random;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
@@ -198,13 +200,82 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator,
         return null;
     }
 
+
+    String terrainSearch(ChunkPos center) {
+
+        var pos = start.getChunkPos();
+        int radius = Math.max(Math.abs(pos.x - center.x), Math.abs(pos.z - center.z));
+        return radius == 0 ? "origin" : radius <= 64 ? "nearby" : "distant";
+    }
+
+    static StructureGeneration findTerrain(MinecraftServer server, ConfiguredStructureFeature<?, ?> structure, ServerLevel level, ChunkPos center) {
+        var generator = level.getChunkSource().getGenerator();
+        var env = new Environment(server.registryAccess(), server.getStructureManager(), level.dimension().location(), level.getSeed(), level, LevelHeightAccessor.create(level.getMinBuildHeight(), level.getHeight()));
+        var source = generator.getBiomeSource();
+        var random = new Random(level.getSeed());
+        var visited = new HashSet<ChunkPos>();
+        long begin = System.nanoTime();
+        boolean filter = false;
+        for (int r = 0; r <= 64; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                int step = Math.abs(dx) == r ? 1 : 2 * r;
+                for (int dz = -r; dz <= r; dz += step) {
+                    long now = System.nanoTime();
+                    if (!filter && (r > 8 || now - begin >= 1_200_000_000L)) {
+                        filter = true;
+                        begin = now;
+                    }
+                    if (filter && now - begin >= 2_400_000_000L) break;
+                    var pos = new ChunkPos(center.x + dx, center.z + dz);
+                    try {
+                        var biome = source.getNoiseBiome((pos.x << 2) + 2, generator.getSeaLevel() >> 2, (pos.z << 2) + 2, generator.climateSampler());
+                        if (biome == null || (filter && !(structure.biomes().contains(biome)))) continue;
+                        var found = generateTerrain(env, structure, generator, pos, filter);
+                        if (found != null) return found;
+                    } catch (RuntimeException | LinkageError failure) {
+                        ExporterLog.LOG.debug("辅助地形区块 {} 展开失败", pos, failure);
+                    }
+                }
+                if (filter && System.nanoTime() - begin >= 2_400_000_000L) break;
+            }
+            if (filter && System.nanoTime() - begin >= 2_400_000_000L) break;
+        }
+        begin = System.nanoTime();
+        int attempts = 0;
+        for (int i = 0; i < 4096 && attempts < 96 && System.nanoTime() - begin < 2_400_000_000L; i++) {
+            int dx = random.nextInt(1025) - 512, dz = random.nextInt(1025) - 512;
+            if (Math.max(Math.abs(dx), Math.abs(dz)) <= 64) continue;
+            var pos = new ChunkPos(center.x + dx, center.z + dz);
+            if (!visited.add(pos)) continue;
+            try {
+                var biome = source.getNoiseBiome((pos.x << 2) + 2, generator.getSeaLevel() >> 2, (pos.z << 2) + 2, generator.climateSampler());
+                if (biome == null || !(structure.biomes().contains(biome))) continue;
+                attempts++;
+                var found = generateTerrain(env, structure, generator, pos, filter);
+                if (found != null) return found;
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.debug("远处地形区块 {} 展开失败", pos, failure);
+            }
+        }
+        return null;
+    }
+
     private static StructureGeneration generate(Environment environment, ConfiguredStructureFeature<?, ?> structure,
                                                 ChunkGenerator generator, ChunkPos chunk, boolean fixed) {
+        return generateTerrain(environment, structure, generator, chunk, true, fixed);
+    }
+
+    private static StructureGeneration generateTerrain(Environment environment, ConfiguredStructureFeature<?, ?> structure,
+                                                       ChunkGenerator generator, ChunkPos chunk, boolean filter) {
+        return generateTerrain(environment, structure, generator, chunk, filter, false);
+    }
+    private static StructureGeneration generateTerrain(Environment environment, ConfiguredStructureFeature<?, ?> structure,
+                                                       ChunkGenerator generator, ChunkPos chunk, boolean filter, boolean fixed) {
         StructureStart start;
         try {
             start = structure.generate(environment.registries(), generator, generator.getBiomeSource(),
                     environment.templates(), environment.seed(), chunk, 0, environment.height(),
-                    structure.biomes()::contains);
+                    filter ? structure.biomes()::contains : biome -> true);
         } catch (RuntimeException | LinkageError failure) {
             ExporterLog.LOG.debug("结构在区块 {} 展开失败: {}", chunk, failure.toString());
             return null;
