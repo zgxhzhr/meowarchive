@@ -56,7 +56,7 @@ public final class StructureExportService {
     private record Task(Job job, String namespace) {
     }
 
-    private record Listing(List<ResourceLocation> ids, List<ResourceLocation> parts) {
+    private record Listing(List<ResourceLocation> ids, LinkedParts.Plan parts) {
     }
 
     private Phase phase = Phase.IDLE;
@@ -73,7 +73,7 @@ public final class StructureExportService {
     private boolean wholeStructure = true;
     private boolean fallbackTried;
     /** 整体结构跑完后接着导出的「被追加进现有池子」的部件。 */
-    private List<ResourceLocation> parts = List.of();
+    private LinkedParts.Plan parts = LinkedParts.Plan.EMPTY;
     private boolean partMode;
     private boolean partsTried;
     private int index;
@@ -167,7 +167,7 @@ public final class StructureExportService {
         ids = new ArrayList<>();
         wholeStructure = true;
         fallbackTried = false;
-        parts = List.of();
+        parts = LinkedParts.Plan.EMPTY;
         partMode = false;
         partsTried = false;
         written.clear();
@@ -260,7 +260,7 @@ public final class StructureExportService {
                     case DIMENSION -> WorldCapture.listDimensions(server, ns);
                 };
                 if (type != Job.STRUCTURE || (whole && listed.isEmpty())) {
-                    return new Listing(listed, List.of());
+                    return new Listing(listed, LinkedParts.Plan.EMPTY);
                 }
                 List<InjectedParts.Injection> found;
                 try {
@@ -273,7 +273,13 @@ public final class StructureExportService {
                     ExporterLog.LOG.info("追加部件：{} +{} {}", injection.pool(),
                             injection.count(), injection.template());
                 }
-                return new Listing(listed, found.stream().map(InjectedParts.Injection::template).distinct().toList());
+                try {
+                    return new Listing(listed, LinkedParts.expand(server, found));
+                } catch (RuntimeException | LinkageError failure) {
+                    ExporterLog.LOG.warn("追加部件连接扫描失败，保留直接追加项", failure);
+                    var direct = found.stream().map(InjectedParts.Injection::template).distinct().toList();
+                    return new Listing(listed, new LinkedParts.Plan(direct, java.util.Map.of()));
+                }
             });
             return;
         }
@@ -281,10 +287,10 @@ public final class StructureExportService {
             return;
         }
         Listing listing = listFuture.join();
-        ids = listing.ids();
         parts = listing.parts();
+        ids = wholeStructure ? listing.ids() : parts.standalone(listing.ids());
         listFuture = null;
-        if (ids.isEmpty() && parts.isEmpty()) {
+        if (ids.isEmpty() && parts.templates().isEmpty()) {
             if (job == Job.STRUCTURE && wholeStructure && !fallbackTried) {
                 // 没有 worldgen 定义的模组只能退回到裸模板
                 fallbackTried = true;
@@ -322,18 +328,14 @@ public final class StructureExportService {
             }
             if (!partsTried) {
                 partsTried = true;
-                List<ResourceLocation> parts = new ArrayList<>();
-                for (ResourceLocation template : this.parts) {
-                    if ((wholeStructure || !ids.contains(template)) && !parts.contains(template)) {
-                        parts.add(template);
-                    }
-                }
-                if (!parts.isEmpty()) {
+                List<ResourceLocation> queue = parts.queue();
+                if (!wholeStructure) queue.removeAll(ids);
+                if (!queue.isEmpty()) {
                     // 整体结构不动，追加件单独成页
                     partMode = true;
-                    ids = parts;
+                    ids = queue;
                     index = 0;
-                    message = "共 " + parts.size() + " 个追加部件";
+                    message = "共 " + queue.size() + " 个追加部件";
                     phase = Phase.CAPTURE;
                     return;
                 }
@@ -345,11 +347,21 @@ public final class StructureExportService {
             current = ids.get(index).toString();
             ResourceLocation id = ids.get(index);
             boolean whole = wholeStructure && !partMode;
+            var join = partMode ? parts.joins().get(id) : null;
             Job type = job;
             captureFuture = server.submit(() -> switch (type) {
-                case STRUCTURE -> whole
-                        ? StructureCapture.captureStructure(server, id)
-                        : StructureCapture.captureTemplate(server, id);
+                case STRUCTURE -> {
+                    if (whole) yield StructureCapture.captureStructure(server, id);
+                    if (join != null) {
+                        try {
+                            yield join.assemble(id, server.getStructureManager()::get,
+                                    server.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK));
+                        } catch (RuntimeException | LinkageError failure) {
+                            ExporterLog.LOG.warn("街道 {} 与 {} 拼接失败，分别导出", join.street(), id, failure);
+                        }
+                    }
+                    yield StructureCapture.captureTemplate(server, id);
+                }
                 case BIOME -> WorldCapture.captureBiome(server, id);
                 case DIMENSION -> WorldCapture.captureDimension(server, id);
             });
@@ -490,11 +502,18 @@ public final class StructureExportService {
             finish(job.label + "导出失败：" + rootMessage(t));
             return;
         }
+        if (partMode) parts.afterWrite(ids, snapshot);
         boolean inactive = snapshot.templateSource != null && snapshot.templateSource.has("registered")
                 && !snapshot.templateSource.get("registered").getAsBoolean();
         String source = snapshot.meta != null && snapshot.meta.has("terrainSource")
                 && snapshot.meta.getAsJsonObject("terrainSource").has("label")
                 ? " · " + snapshot.meta.getAsJsonObject("terrainSource").get("label").getAsString() : "";
+        if (snapshot.generation != null && snapshot.generation.has("possiblyIncomplete")) {
+            source += " · 可能不完整";
+        }
+        if (snapshot.templateSource != null && snapshot.templateSource.has("missingBlocks")) {
+            source += " · 缺失方块 " + snapshot.templateSource.getAsJsonObject("missingBlocks").size() + " 格";
+        }
         written.add(new String[]{rel + ".html", snapshot.id.toString(),
                 snapshot.terrainMissing
                         ? job.label + "定义（无地形样本）"
@@ -636,7 +655,7 @@ public final class StructureExportService {
         }
         lastFailed = !completed || !failures.isEmpty();
         data = null;
-        parts = List.of();
+        parts = LinkedParts.Plan.EMPTY;
         message = text;
         String suffix = failures.isEmpty() ? "" : "，失败 " + failures.size() + " 个";
         lastResult = text + suffix;
