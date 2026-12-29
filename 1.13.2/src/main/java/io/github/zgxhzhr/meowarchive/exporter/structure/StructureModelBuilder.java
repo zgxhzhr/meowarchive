@@ -40,6 +40,51 @@ import java.util.Set;
  * 1.13.2 的模型 API 没有世界上下文，方块实体几何退回原有离屏渲染图标。
  */
 public final class StructureModelBuilder {
+    // 仅对六个完整外向面组成的镂空树叶外壳启用背面剔除。
+    private static boolean isCutoutLeafShell(IBlockState state, List<Quad> quads, List<Sprite> sprites) {
+        if (!(state.getBlock() instanceof net.minecraft.block.BlockLeaves) || quads.size() != 6) return false;
+        int faces = 0;
+        for (Quad quad : quads) {
+            if (quad.sprite < 0 || quad.sprite >= sprites.size()) return false;
+            Sprite sprite = sprites.get(quad.sprite);
+            if (sprite == null || sprite.semiTransparent) return false;
+            boolean cutout = false;
+            for (int y = 0; y < sprite.image.getHeight(); y++) {
+                for (int x = 0; x < sprite.image.getWidth(); x++) {
+                    int alpha = sprite.image.getRGB(x, y) >>> 24;
+                    if (alpha != 0 && alpha != 255) return false;
+                    if (alpha == 0) cutout = true;
+                }
+            }
+            if (!cutout) return false;
+            int corners = 0;
+            for (int v = 0; v < 4; v++) {
+                int corner = 0;
+                for (int axis = 0; axis < 3; axis++) {
+                    float c = quad.xyz[v * 3 + axis];
+                    if (c != 0 && c != 1) return false;
+                    if (c == 1) corner |= 1 << axis;
+                }
+                corners |= 1 << corner;
+            }
+            int face = -1;
+            int[] masks = {85, 170, 51, 204, 15, 240};
+            for (int i = 0; i < 6; i++) if (corners == masks[i]) face = i;
+            if (face < 0 || (faces & (1 << face)) != 0) return false;
+            // 两个三角形均须朝向对应格边外侧，排除交叉和反向绕序。
+            int axis = face / 2;
+            for (int t = 1; t <= 2; t++) {
+                int a = 0, b = t, c = t + 1;
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                float cross = (quad.xyz[b*3+u]-quad.xyz[a*3+u])*(quad.xyz[c*3+v]-quad.xyz[a*3+v])
+                        -(quad.xyz[b*3+v]-quad.xyz[a*3+v])*(quad.xyz[c*3+u]-quad.xyz[a*3+u]);
+                if (cross * (face % 2 == 0 ? -1 : 1) <= 0) return false;
+            }
+            faces |= 1 << face;
+        }
+        return faces == 63;
+    }
+
     /** 方向光照系数：DOWN, UP, NORTH, SOUTH, WEST, EAST。 */
     private static final float[] SHADE = {0.68F, 1.0F, 0.74F, 0.58F, 0.86F, 0.86F};
 
@@ -549,6 +594,9 @@ public final class StructureModelBuilder {
                 }
             }
             stateJson.addProperty("translucent", translucent);
+            if (!translucent && isCutoutLeafShell(state, quads, atlas.sprites)) {
+                stateJson.addProperty("cullBackFaces", true);
+            }
             statesJson.add(stateJson);
         }
 
@@ -629,6 +677,10 @@ public final class StructureModelBuilder {
         atlasJson.addProperty("w", atlasImage.getWidth());
         atlasJson.addProperty("h", atlasImage.getHeight());
         root.add("atlas", atlasJson);
+        JsonObject sky = new JsonObject();
+        addSkyTexture(sky, mc, "sun", "sun.png");
+        addSkyTexture(sky, mc, "moon", "moon_phases.png");
+        if (sky.entrySet().size() != 0) root.add("sky", sky);
         root.add("states", statesJson);
         root.add("blocks", blocksJson);
 
@@ -696,5 +748,23 @@ public final class StructureModelBuilder {
             }
         }
         return mc.getTextureMap().getAtlasSprite("missingno");
+    }
+
+    // 天体沿用当前资源包。贴图缺失或过大时，仍可离线查看结构。
+    private static void addSkyTexture(JsonObject sky, Minecraft mc,
+                                      String key, String name) {
+        ResourceLocation file = new ResourceLocation("minecraft", "textures/environment/" + name);
+        try (java.io.InputStream in = mc.getResourceManager().getResource(file).getInputStream()) {
+            java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            for (int n; (n = in.read(buffer)) != -1; ) {
+                if (png.size() + n > 1024 * 1024) return;
+                png.write(buffer, 0, n);
+            }
+            if (png.size() > 0) sky.addProperty(key, "data:image/png;base64,"
+                    + java.util.Base64.getEncoder().encodeToString(png.toByteArray()));
+        } catch (Exception ignored) {
+            // 纯数据包资源可能没有客户端纹理。
+        }
     }
 }

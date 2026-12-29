@@ -15,6 +15,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
+import net.minecraft.world.IBlockAccess;
 
 import java.io.File;
 import java.io.InputStream;
@@ -40,6 +41,17 @@ import java.util.jar.JarFile;
 public final class StructureCapture {
     private static final Map<ResourceLocation, String> TEMPLATE_URLS = new TreeMap<>();
     private static boolean scanned;
+
+    static IBlockState actualState(IBlockState state, IBlockAccess view, BlockPos pos) {
+        if (state.getBlock() instanceof net.minecraft.block.BlockDoublePlant
+                && (state.getBlock().getMetaFromState(state) & 8) != 0) {
+            IBlockState lower = view.getBlockState(pos.down());
+            if (lower.getBlock() != state.getBlock()
+                    || (lower.getBlock().getMetaFromState(lower) & 8) != 0) return state;
+        }
+        IBlockState actual = state.getBlock().getActualState(state, view, pos);
+        return actual != null && actual.getBlock() == state.getBlock() ? actual : state;
+    }
 
     private StructureCapture() {
     }
@@ -308,6 +320,7 @@ public final class StructureCapture {
         if (paletteMissing != null) {
             MissingTemplateBlocks.collect(data, root.getTagList("blocks", 10), paletteMissing, size);
         }
+        resolveActualStates(data);
         return data;
     }
 
@@ -418,6 +431,28 @@ public final class StructureCapture {
 
     // ------------------------------------------------------------------ 世界区域采样
 
+    private static void resolveActualStates(StructureData data) {
+        StructureTintView view = new StructureTintView(data, 0, 0, 0, null);
+        int[] resolved = data.cells.clone();
+        for (int y = 0; y < data.sizeY; y++) {
+            for (int z = 0; z < data.sizeZ; z++) {
+                for (int x = 0; x < data.sizeX; x++) {
+                    int cell = data.index(x, y, z);
+                    int id = data.cells[cell];
+                    if (id < 0) continue;
+                    IBlockState state = data.states.get(id);
+                    try {
+                        IBlockState actual = actualState(state, view, new BlockPos(x, y, z));
+                        if (actual != null && actual.getBlock() == state.getBlock()) resolved[cell] = data.stateId(actual);
+                    } catch (Throwable ignored) {
+                        // 部分模组需要真实世界上下文，保留原状态。
+                    }
+                }
+            }
+        }
+        System.arraycopy(resolved, 0, data.cells, 0, resolved.length);
+    }
+
     /** 从当前世界读取一个区域（选区导出）。 */
     public static StructureData captureRegion(World world, ResourceLocation id, BlockPos origin,
                                               int sx, int sy, int sz) {
@@ -440,6 +475,16 @@ public final class StructureCapture {
                     }
                     if (state == null || state.getBlock() == Blocks.AIR) {
                         continue;
+                    }
+                    // 只在邻域已加载时解析实际状态，避免加载新区块。
+                    if (world.isAreaLoaded(pos, 1) || (state.getBlock() instanceof net.minecraft.block.BlockDoublePlant
+                            && world.isBlockLoaded(pos.down()))) {
+                        try {
+                            IBlockState actual = actualState(state, world, pos);
+                            if (actual != null && actual.getBlock() == state.getBlock()) state = actual;
+                        } catch (Throwable ignored) {
+                            // 无法解析时保留原状态。
+                        }
                     }
                     data.set(x, y, z, state);
                     try {

@@ -392,6 +392,14 @@ test('压缩 JSONL 按需解码，兼容两种字段及普通记录', async () =
   assert.equal(adapter.structureOfRow({encoding:'meowarchive-v1',structure:' \n '}),' \n ');
 });
 
+test('树叶剔除标志经过普通 JSON 归一化，缺省状态保持无标志', () => {
+  const { structure } = helpers.makeModernSynthetic();
+  structure.states[0].cullBackFaces = true;
+  const model = adapter.modelFromStructure(structure);
+  assert.equal(model.states[0].cullBackFaces, true);
+  assert.equal(model.states[1].cullBackFaces, undefined);
+});
+
 test('玻璃只移除同材质接触面，保留端面、颜色交界和剖切封顶', () => {
   const viewer = fs.readFileSync(path.join(ASSETS, 'viewer.js'), 'utf8');
   const shell = viewer.slice(viewer.indexOf('  const meshes ='), viewer.indexOf('  const cubes ='));
@@ -429,6 +437,28 @@ test('玻璃只移除同材质接触面，保留端面、颜色交界和剖切�
   assert.equal(joined.meshes.filter(m=>m.capLayer===1).length,1);
   assert.equal(pair(a,b.replace('yellow','blue'),false,true).surface.length,4);
   assert.equal(pair(a,b,false,true,true).surface.length,4);
+});
+
+test('透视只保留异种交界，剖切只补被上层遮挡的顶面', () => {
+  const viewer = fs.readFileSync(path.join(ASSETS, 'viewer.js'), 'utf8');
+  const visibility = viewer.slice(viewer.indexOf('  const registryName='), viewer.indexOf('  for (let i=0; i<model.states.length;', viewer.indexOf('  function bucketFaces')));
+  const caps = viewer.slice(viewer.indexOf('  const caps=new Map();'), viewer.indexOf('  // 图集',viewer.indexOf('  function updateCaps()')));
+  function sample(top, xray) {
+    const ctx = {
+      model:{states:[{id:'Block{minecraft:stone}[a=1]'},{id:top}]},
+      grid:[0,1], cubes:[true,true], size:[1,2,1], cutLayer:1, xray,
+      gl:{bindBuffer(){},bufferData(){}}, origin:new Float32Array(3), recorded:new Set(),
+      section:[],through:[],makeMesh:(_,a)=>({offsets:a.length/3})
+    };
+    return vm.runInNewContext(visibility+caps+`
+      for (let i=0;i<2;i++) visibleFaces(i,new Float32Array(138),[0,i,0],[0,1,2,3,4,5]);
+      updateCaps();
+      [exterior.length, interfaces.length, section.length].join(',')
+    `,ctx);
+  }
+  assert.equal(sample('Block{minecraft:stone}[a=2]',true),'10,0,1');
+  assert.equal(sample('Block{minecraft:dirt}',true),'10,2,0');
+  assert.equal(sample('Block{minecraft:dirt}',false),'10,2,1');
 });
 
 (async () => {

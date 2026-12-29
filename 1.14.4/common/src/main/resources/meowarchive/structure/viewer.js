@@ -60,9 +60,16 @@ function renderStructure(model, pixels) {
 
   const VS = `#version 300 es
   in vec3 aPos; in vec2 aUV; in vec3 aCol; in vec3 aOff;
-  uniform mat4 uVP; uniform float uBlockMode; uniform vec2 uSpin;
+  uniform mat4 uVP; uniform float uCutLayer; uniform float uBlockMode; uniform vec2 uSpin;
+  out vec3 vWorld;
   centroid out vec2 vUV; out vec3 vCol; out float vY; out float vLayer;
   void main() {
+    if (uBlockMode < -1.5) {
+      vec2 pos=vec2(gl_VertexID==1 ? 3. : -1.,gl_VertexID==2 ? 3. : -1.);
+      vWorld=vec3(pos,0.); vLayer=-2.; vY=0.; vUV=vec2(0.); vCol=vec3(1.);
+      gl_Position=vec4(pos,0.,1.);
+      return;
+    }
     vec3 p = aPos;
     if (uBlockMode > 1.5) {
       // 录制时已包含展示生物的缩放和俯角，仅绕局部方块中心的 Y 轴旋转。
@@ -70,22 +77,72 @@ function renderStructure(model, pixels) {
     }
     p += aOff;
     vY = p.y; vUV = aUV; vCol = aCol;
+    vWorld=p;
     vLayer = uBlockMode > 0.5 ? aOff.y : -1.0;
-    gl_Position = uVP * vec4(p, 1.0);
+    gl_Position = vLayer >= uCutLayer ? vec4(2,2,2,1) : uVP * vec4(p, 1.0);
   }`;
 
   const FS = `#version 300 es
   precision highp float;
+  in vec3 vWorld; uniform float uCutLayer;
+  uniform vec4 uSun;
+  uniform sampler2D uBody;
+  uniform float uBodyRadius;
+  uniform vec3 uAmbient, uDirect, uSky; uniform mat3 uRays;
+  uniform sampler2D uHeights; uniform float uSkyScale;
+  // 从当前建筑的列顶高度估计天空可见度。层切时不让被切掉的楼层继续遮光。
+  float occlusion(vec3 p) {
+    ivec2 at=ivec2(floor(p.xz/uSkyScale)), dim=textureSize(uHeights,0);
+    if (any(lessThan(at,ivec2(0))) || any(greaterThanEqual(at,dim))) return 0.;
+    float roof=min(texelFetch(uHeights,at,0).r,uCutLayer);
+    return smoothstep(.05,1.1,roof-p.y);
+  }
   centroid in vec2 vUV; in vec3 vCol; in float vY; in float vLayer;
-  uniform sampler2D uTex; uniform float uCut; uniform float uCutLayer; uniform float uAlpha;
+  uniform sampler2D uTex; uniform float uCut; uniform float uAlpha;
   out vec4 fragColor;
   void main() {
+    if (vLayer < -1.5) {
+      vec3 ray=normalize(uRays*vec3(vWorld.xy,1.));
+      vec3 axis=normalize(uSun.xyz);
+      float sun=max(0.,dot(ray,axis));
+      vec3 horizon=mix(vec3(.08,.13,.24),vec3(.77,.88,.98),uSky.x);
+      horizon=mix(horizon,vec3(1.,.57,.32),uSky.y*(.62+.38*sun));
+      vec3 zenith=mix(vec3(.013,.027,.09),vec3(.18,.48,.84),uSky.x);
+      vec3 sky=mix(horizon,zenith,smoothstep(0.,.86,ray.y));
+      sky*=1.-.56*smoothstep(0.,1.,-ray.y);
+      vec3 glow=mix(vec3(1.,.86,.54),vec3(.58,.75,1.),uSky.z);
+      // 以天体方向为中心投影方形贴图。黑底用加色混合，透明像素不影响天空。
+      if (sun>.9) {
+        vec3 right=normalize(cross(axis,vec3(0.,1.,0.)));
+        vec3 up=cross(right,axis);
+        vec2 offset=vec2(dot(ray,right),-dot(ray,up))/sun;
+        float edge=max(abs(offset.x),abs(offset.y));
+        if (uBodyRadius>0.) {
+          if (edge<uBodyRadius) {
+            vec4 body=texture(uBody,.5+.5*offset/uBodyRadius);
+            sky+=body.rgb*body.a;
+          }
+        } else {
+          sky+=glow*(.16*pow(sun,48.)+step(edge,.065));
+        }
+      }
+      fragColor=vec4(sky,1.);
+      return;
+    }
     if (vLayer >= 0.0) {
       if (vLayer >= uCutLayer - 0.001) discard;
     } else if (vY >= uCut - 0.001) discard;
     vec4 c = texture(uTex, vUV);
+    vec3 rgb=c.rgb*vCol;
+    if (uSun.w>0.) {
+      vec3 normal=normalize(cross(dFdx(vWorld),dFdy(vWorld)));
+      vec3 p=vWorld+normal*.04;
+      float shade=.45*occlusion(p)+.35*occlusion(p+uSun.xyz*1.4)+.2*occlusion(p+uSun.xyz*4.);
+      float direct=max(dot(normal,uSun.xyz),0.)*(1.-shade);
+      rgb*=uAmbient*(1.-.24*shade)+uDirect*direct;
+    }
     if (c.a < 0.05) discard;
-    fragColor = vec4(c.rgb * vCol, c.a * uAlpha);
+    fragColor = vec4(rgb, c.a * uAlpha);
   }`;
 
   function compile(type, src) {
@@ -113,6 +170,14 @@ function renderStructure(model, pixels) {
     vp: gl.getUniformLocation(program, 'uVP'),
     tex: gl.getUniformLocation(program, 'uTex'),
     cut: gl.getUniformLocation(program, 'uCut'),
+    sky: gl.getUniformLocation(program,'uSky'),
+    rays: gl.getUniformLocation(program,'uRays'),
+    sun: gl.getUniformLocation(program,'uSun'),
+    body: gl.getUniformLocation(program,'uBody'),
+    radius: gl.getUniformLocation(program,'uBodyRadius'),
+    ambient: gl.getUniformLocation(program,'uAmbient'),
+    direct: gl.getUniformLocation(program,'uDirect'),
+    heights: gl.getUniformLocation(program,'uHeights'),
     alpha: gl.getUniformLocation(program, 'uAlpha')
   };
 
@@ -170,7 +235,7 @@ function renderStructure(model, pixels) {
     return mesh;
   }
 
-  // 保留全模型给透视、剖切和穿入实体内部时使用。普通视角只提交外露面。
+  // 剖切与透视共用外露面，穿入实体时保留外壳背面。
   // 稀少的不透明模型合并为一批，最多展开 32768 个面，限制额外显存。
   const origin=new Float32Array(3);
   let small=null, used=0;
@@ -255,7 +320,7 @@ function renderStructure(model, pixels) {
     }
     return {material,edges,groups};
   }
-  const glass = model.states.map(glassFaces);
+  const glass = model.states.map(st => st.cullBackFaces === true ? null : glassFaces(st));
   function transparentShell(state, q, a, dirs, pane) {
     if (pane) {
       for (const {face,dir,alpha,patch} of pane.groups.values()) shellFace(state,face,a,dir,alpha,patch);
@@ -308,35 +373,51 @@ function renderStructure(model, pixels) {
       meshes.push(cap);
     }
   }
-  const cubes = model.states.map(st => cubeFaces(st));
-  function visibleFaces(q, a, dirs) {
+  const cubes = model.states.map(st => st.cullBackFaces === true ? null : cubeFaces(st));
+  const registryName=id=>String(id || '').match(/[\w.-]+:[\w./-]+/)?.[0] || String(id || '');
+  const names=model.states.map(st=>registryName(st.id));
+  const exterior=[], interfaces=[], tops=new Map();
+  function visibleFaces(state,q,a,dirs) {
     const [w,h,d]=size, stride=w*d;
     const delta=[-1,1,-stride,stride,-w,w];
     const out=new Float32Array(a.length);
+    // 同一临时数组两端分别存外露面和异材质交界面，不为相同材料的内面分配显存。
+    tops.set(state,q.slice(dirs.indexOf(3)*23,dirs.indexOf(3)*23+23));
     for (let j=0; j<6; j++) {
       const dir=dirs[j], axis=dir>>1, edge=dir%2 ? size[axis]-1 : 0;
-      let n=0;
+      let n=0, tail=out.length;
       for (let k=0; k<a.length; k+=3) {
         const x=a[k], y=a[k+1], z=a[k+2];
-        if (a[k+axis]!==edge && cubes[grid[y*stride+z*w+x+delta[dir]]]) continue;
-        out[n++]=x; out[n++]=y; out[n++]=z;
+        const other=a[k+axis]===edge ? -1 : grid[y*stride+z*w+x+delta[dir]];
+        if (cubes[other]) {
+          if (names[other]===names[state]) continue;
+          tail-=3;
+          out[tail]=x; out[tail+1]=y; out[tail+2]=z;
+        } else {
+          out[n++]=x; out[n++]=y; out[n++]=z;
+        }
       }
-      if (!n) continue;
-      // 依外法线方向分桶。相机移动后按坐标截取朝向相机的实例前缀，无需重传。
-      const edgeCount=size[axis], counts=new Uint32Array(edgeCount+1);
-      const bucket=k=>dir%2 ? out[k+axis] : edgeCount-1-out[k+axis];
-      for (let k=0; k<n; k+=3) counts[bucket(k)+1]++;
-      for (let k=1; k<=edgeCount; k++) counts[k]+=counts[k-1];
-      const sorted=new Float32Array(n);
-      for (let k=0; k<n; k+=3) {
-        let l=3*counts[bucket(k)]++;
-        sorted[l]=out[k]; sorted[l+1]=out[k+1]; sorted[l+2]=out[k+2];
-      }
-      const m=makeMesh(q.subarray(j*23,j*23+23),sorted);
-      m.dir=dir;
-      m.counts=counts;
-      surface.push(m);
+      const face=q.subarray(j*23,j*23+23);
+      if (n) bucketFaces(face,out.subarray(0,n),dir,exterior);
+      if (tail<out.length) bucketFaces(face,out.subarray(tail),dir,interfaces);
     }
+  }
+  function bucketFaces(face,out,dir,batch) {
+    const n=out.length, axis=dir>>1;
+    // 依外法线方向分桶。相机移动后按坐标截取朝向相机的实例前缀，无需重传。
+    const edgeCount=size[axis], counts=new Uint32Array(edgeCount+1);
+    const bucket=k=>dir%2 ? out[k+axis] : edgeCount-1-out[k+axis];
+    for (let k=0; k<n; k+=3) counts[bucket(k)+1]++;
+    for (let k=1; k<=edgeCount; k++) counts[k]+=counts[k-1];
+    const sorted=new Float32Array(n);
+    for (let k=0; k<n; k+=3) {
+      let l=3*counts[bucket(k)]++;
+      sorted[l]=out[k]; sorted[l+1]=out[k+1]; sorted[l+2]=out[k+2];
+    }
+    const m=makeMesh(face,sorted);
+    m.dir=dir;
+    m.counts=counts;
+    batch.push(m);
   }
   for (let i=0; i<model.states.length; i++) {
     const st=model.states[i], a=model.instances[i];
@@ -359,26 +440,35 @@ function renderStructure(model, pixels) {
       st.q=st.qAlpha=null;
       continue;
     }
+    if (cubes[i]) {
+      visibleFaces(i,st.q,a,cubes[i]);
+      st.q=st.qAlpha=null;
+      continue;
+    }
     // 坐标按层排列。剖切时直接截断实例数，不再把上方所有方块送进 GPU。
     const levels=new Uint32Array(size[1]+1);
     for (let k=1; k<a.length; k+=3) levels[a[k]+1]++;
     for (let y=1; y<levels.length; y++) levels[y]+=levels[y-1];
     for (const q of [st.q,st.qAlpha]) {
       if (!q || !q.length) continue;
-      const groups=cubes[i] ? [[q,false]] : /^Block\{minecraft:chorus_(flower|plant)\}/.test(st.id)
+      const groups=/^Block\{minecraft:chorus_(flower|plant)\}/.test(st.id)
           ? [[q,true]] : faceGroups(q);
       for (const [faces,cull] of groups) {
         const m=makeMesh(faces,a);
         m.translucent=q!==st.q;
-        m.cull=cull;
+        m.cull=cull || st.cullBackFaces === true;
         m.levels=levels;
         meshes.push(m);
-        if (cubes[i] && a.length>=384) visibleFaces(q,a,cubes[i]);
-        else if (m.translucent || m.cull || !mergeSmall(faces,a)) surface.push(m);
+        if (m.translucent || m.cull || !mergeSmall(faces,a)) surface.push(m);
       }
     }
     st.q=st.qAlpha=null;
   }
+  const section=meshes.concat(exterior);
+  const through=section.concat(interfaces);
+  surface.push(...exterior);
+  const amounts=model.instances.map(a=>a.length/3);
+  for (const i of model.hidden) amounts[grid[i]-model.states.length]++;
   model.instances=null;
   // 额外几何不按方块分层，仍按顶点位置裁切。
   glass.length=0; // 释放已上传的窗格面和连接索引。
@@ -442,8 +532,44 @@ function renderStructure(model, pixels) {
   }
   model.extra=model.extraAlpha=model.entityExtra=model.entityAlpha=model.entitySprites=null;
   // 第五字段标记的额外几何恢复为普通状态索引，供拾取和碰撞使用。
+  const recorded = new Set(model.hidden);
   for (let i of model.hidden) grid[i]-=model.states.length;
   model.hidden=null;
+
+  // 只在切层变化时扫描切面一层。补上被上层遮住的顶面，复用每种材料的 VAO。
+  const caps=new Map();
+  let capKey='';
+  function updateCaps() {
+    const key=cutLayer+':'+xray;
+    if (key===capKey) return;
+    capKey=key;
+    for (const m of caps.values()) m.offsets=0;
+    if (!cutLayer || cutLayer>=size[1]) return;
+    const w=size[0], stride=w*size[2], start=(cutLayer-1)*stride;
+    const groups=new Map();
+    for (let i=0;i<stride;i++) {
+      const cell=start+i, id=grid[cell], above=grid[cell+stride];
+      if (!tops.has(id) || !cubes[above] || recorded.has(cell) || recorded.has(cell+stride)) continue;
+      if (xray && names[id]!==names[above]) continue; // 交界面已在透视批次中
+      if (!groups.has(id)) groups.set(id,[]);
+      groups.get(id).push(i%w,cutLayer-1,Math.floor(i/w));
+    }
+    for (const [id,coords] of groups) {
+      let m=caps.get(id);
+      if (!m) {
+        const buffers=[];
+        m=makeMesh(tops.get(id),origin,buffers);
+        m.offsetBuffer=buffers[buffers.length-1];
+        m.box=[0,0,0,...size];
+        caps.set(id,m);
+        section.push(m);
+        through.push(m);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER,m.offsetBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(coords),gl.DYNAMIC_DRAW);
+      m.offsets=coords.length/3;
+    }
+  }
 
   // 图集
   const texture = gl.createTexture();
@@ -645,7 +771,7 @@ function renderStructure(model, pixels) {
       lastT=t;
       motion();
     } else lastT=0;
-    const fast=isTouch && interacting;
+    const fast=interacting && (isTouch || (model.blockCount>250000 && (xray || cutLayer<size[1])));
     if (fast) {
       clearTimeout(settle);
       settle=setTimeout(()=>{interacting=false;draw()},180);
@@ -662,14 +788,14 @@ function renderStructure(model, pixels) {
     const cw=canvas.clientWidth, ch=canvas.clientHeight;
     if (!cw || !ch) return;
     // 高分屏仅在操作时限制像素量。停止后恢复原有清晰度，拾取始终使用 CSS 坐标。
-    const dpr=Math.min(window.devicePixelRatio||1, fast ? Math.min(1.25,Math.sqrt(520000/(cw*ch))) : 2);
+    const dpr=Math.min(window.devicePixelRatio||1, fast ? Math.min(1.25,Math.sqrt((isTouch ? 520000 : 1600000)/(cw*ch))) : 2);
     const w=Math.max(1,Math.floor(cw*dpr));
     const h=Math.max(1,Math.floor(ch*dpr));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w; canvas.height = h;
     }
     gl.viewport(0, 0, w, h);
-    gl.clearColor(0.078, 0.094, 0.113, 1);
+    applyLighting();
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -681,6 +807,17 @@ function renderStructure(model, pixels) {
     const view = lookAt(mat4(), cam.eye, cam.at, [0, 1, 0]);
     const vp = multiply(mat4(), proj, view);
     gl.uniformMatrix4fv(loc.vp, false, vp);
+    if (sunlight.checked) {
+      gl.uniformMatrix3fv(loc.rays,false,[
+        view[0]/proj[0],view[4]/proj[0],view[8]/proj[0],
+        view[1]/proj[5],view[5]/proj[5],view[9]/proj[5],
+        -view[2],-view[6],-view[10]
+      ]);
+      gl.uniform1f(loc.blockMode,-2);
+      gl.disable(gl.DEPTH_TEST);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.enable(gl.DEPTH_TEST);
+    }
     drawOutline(vp,cw,ch);
     // 视锥的六个平面。包围盒整体在任一平面外时才跳过，允许跨边界的模型。
     let plane=0;
@@ -707,14 +844,17 @@ function renderStructure(model, pixels) {
     } else {
       gl.uniform1f(loc.alpha, 1.0);
     }
-    const batch = xray || cutLayer<size[1] || blockedAt(cam.eye) ? meshes : surface;
-    drawPass(false,batch,cam.eye);
+    updateCaps();
+    const batch = xray ? through : cutLayer<size[1] ? section : surface;
+    const insideSolid=!xray && blockedAt(cam.eye);
+    drawPass(false,batch,cam.eye,insideSolid);
     // 半透明：最后画，关掉深度写入；透视模式下也要一起变淡，别留一层实心壳
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
     gl.uniform1f(loc.alpha, xray ? 0.22 : 1.0);
     drawPass(true,batch,cam.eye);
+    drawMarks(vp);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
   }
@@ -753,14 +893,15 @@ function renderStructure(model, pixels) {
     }
     return false;
   }
-  function drawPass(translucent,batch,eye) {
+  function drawPass(translucent,batch,eye,insideSolid=false) {
     gl.uniform1f(loc.blockMode, 1.0);
     let culling=false;
     for (const m of batch) {
-      if (m.capLayer && m.capLayer!==cutLayer) continue;
+      if (!cutLayer || (m.capLayer && m.capLayer!==cutLayer)) continue;
+      if (m.counts && (m.box[1]>cutLayer || (m.box[1]===cutLayer && m.dir!==3))) continue;
       if (m.translucent !== translucent || outside(m.box)) continue;
       let count=m.levels ? m.levels[cutLayer] : m.offsets;
-      if (m.counts) {
+      if (m.counts && !insideSolid) {
         const axis=m.dir>>1, d=m.dir%2 ? eye[axis] : size[axis]-eye[axis];
         if (d<1) continue;
         count=m.counts[Math.min(size[axis],Math.floor(d))-1];
@@ -815,6 +956,7 @@ function renderStructure(model, pixels) {
   let lastTouchTime = 0;
   let hoverPoint=null, hoverFrame=0, rightLook=false, lockWanted=false;
   function hoverAt(e) {
+    if (!drawer.hidden) return;
     hoverPoint={clientX:e.clientX,clientY:e.clientY};
     if (hoverFrame) return;
     hoverFrame=requestAnimationFrame(()=>{
@@ -907,7 +1049,7 @@ function renderStructure(model, pixels) {
       updateSpeedLabel();
       return;
     }
-    dist = Math.max(maxDim * 0.25, Math.min(maxDim * 8, dist * Math.exp(e.deltaY * 0.0012)));
+    dist = Math.max(savedView ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * Math.exp(e.deltaY * 0.0012)));
     motion();
   }, {passive: false});
 
@@ -980,7 +1122,7 @@ function renderStructure(model, pixels) {
     } else if (own.length >= 2 && mode === 'orbit') {
       const p = pinchInfo(own);
       if (tPinchDist > 0) {
-        dist = Math.max(maxDim * 0.25, Math.min(maxDim * 8, dist * (tPinchDist / p.dist)));
+        dist = Math.max(savedView ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * (tPinchDist / p.dist)));
       }
       const dx = p.mx - tMidX, dy = p.my - tMidY;
       tPinchDist = p.dist; tMidX = p.mx; tMidY = p.my;
@@ -1120,24 +1262,20 @@ function renderStructure(model, pixels) {
   const xrayBtn = document.getElementById('xray');
   function toggleXray() {
     xray = !xray;
-    xrayBtn.textContent = xray ? '透视：开' : '透视：关';
+    xrayBtn.setAttribute('aria-pressed',String(xray));
     draw();
   }
   xrayBtn.addEventListener('click', toggleXray);
   const noclipBtn = document.getElementById('noclip');
   function toggleNoclip() {
     noclip = !noclip;
-    noclipBtn.textContent = noclip ? '穿墙：开' : '穿墙：关';
+    noclipBtn.setAttribute('aria-pressed',String(noclip));
   }
   noclipBtn.addEventListener('click', toggleNoclip);
   const showEntBtn = document.getElementById('showEnt');
   function toggleShowEntities() {
     showEntities = !showEntities;
-    showEntBtn.textContent = showEntities ? '生物：开' : '生物：关';
-    const box = document.getElementById('ent');
-    if (box && model.entities && model.entities.length) {
-      box.style.display = showEntities ? 'block' : 'none';
-    }
+    showEntBtn.setAttribute('aria-pressed',String(showEntities));
     draw();
   }
   showEntBtn.addEventListener('click', toggleShowEntities);
@@ -1161,6 +1299,7 @@ function renderStructure(model, pixels) {
       return;
     }
     if (locked) {
+      if (!rightLook) openTool('');
       if (!rightLook) hoverPoint=null;
       mouseReleased=false;
       clearSelection();
@@ -1178,6 +1317,9 @@ function renderStructure(model, pixels) {
     }
   });
   window.addEventListener('keydown', e => {
+    if (e.code==='Escape' && !drawer.hidden) { openTool(''); return; }
+    if (e.target===search || e.isComposing) return;
+    if (e.target.closest?.('#drawer, #tools, #finder') && (e.code==='Space' || e.code.startsWith('Arrow'))) return;
     if (e.code === 'Escape') {
       if (e.repeat || mode !== 'free') return;
       const now = performance.now();
@@ -1453,22 +1595,376 @@ function renderStructure(model, pixels) {
     if (extra) {
       document.getElementById('hud').innerHTML += extra;
     }
-    const ent = model.entities || [];
-    if (ent.length) {
-      const box = document.getElementById('ent');
-      const head = document.getElementById('entHead');
-      const list = document.getElementById('entList');
-      head.textContent = '结构内实体 ' + ent.length;
-      let html = '';
-      for (const e of ent.slice(0, 12)) {
-        html += escapeHtml(String(e.type)) + ' @ (' + e.pos[0] + ', ' + e.pos[1] + ', ' + e.pos[2] + ')<br>';
-      }
-      if (ent.length > 12) html += '…';
-      list.innerHTML = html;
-      box.open = !isTouch;
-      box.style.display = showEntities ? 'block' : 'none';
-    }
   })();
+
+  // 统计按注册名归并状态。第五字段隐藏的格子也计入，不能仅统计可见面。
+  const byId=new Map(), mobs=new Map(), rowsByState=[];
+  const capacity=isTouch ? 512 : 2048;
+  const marked=new Set();
+  function entry(table,id) {
+    if (!table.has(id)) table.set(id,{id,count:0,container:false,boxes:[]});
+    return table.get(id);
+  }
+  names.forEach((id,i)=>{
+    if (!amounts[i]) return;
+    const row=entry(byId,id);
+    row.count+=amounts[i];
+    rowsByState[i]=row;
+  });
+  // 没有显式物品栏的空箱子也要能查到。不要把所有方块实体（床、告示牌等）当容器。
+  for (const row of byId.values()) {
+    row.container=/(?:^|[:_])(?:chest|barrel|shulker_box|furnace|smoker|hopper|dispenser|dropper|brewing_stand|crafter|chiseled_bookshelf|decorated_pot)$/.test(row.id);
+  }
+  for (const [pos,tag] of Object.entries(model.blockEntities||{})) {
+    const [x,y,z]=pos.split(',').map(Number);
+    const cell=pos.includes(",") ? (y*size[2]+z)*size[0]+x : x;
+    const row=rowsByState[grid[cell]];
+    if (row && /(?:^|[,{])\s*["']?(?:Items|LootTable|Inventory|ItemHandler)["']?\s*:/i.test(
+        typeof tag==='string'?tag:JSON.stringify(tag))) row.container=true;
+  }
+  for (const e of entities) {
+    const row=entry(mobs,e.id);
+    row.count++;
+    row.boxes.push(e.box?.length===6 ? e.box : legacyBounds({type:e.id,pos:e.pos}));
+    (row.members ||= []).push(e);
+  }
+  const sortRows=table=>Array.from(table.values()).sort((a,b)=>b.count-a.count || a.id.localeCompare(b.id));
+  const catalog={blocks:sortRows(byId),entities:sortRows(mobs)};
+  const $=id=>document.getElementById(id);
+  const drawer=$('drawer'), search=$('lookup'), list=$('results'), tabs=$('categories');
+  const toolButtons=document.querySelectorAll('[data-tool]');
+  let tool='',category='all',total=0,indexed=false;
+  function indexTargets() {
+    if (indexed) return;
+    // 只为能勾选的小类建立坐标索引，不保留几百万个石头的实例数组。
+    for (const row of byId.values()) if (row.count<=capacity) {
+      row.cells=new Uint32Array(row.count);
+      row.next=0;
+    }
+    for (let i=0;i<grid.length;i++) {
+      if (grid[i]<0) continue;
+      const row=rowsByState[grid[i]];
+      if (row?.cells) row.cells[row.next++]=i;
+    }
+    indexed=true;
+  }
+
+  // 一个实例批次绘制所有目标，方块用金色，实体用青色。可透墙查看，不改变原场景深度。
+  let marks,markCount=0;
+  function createMarks() {
+    const program=gl.createProgram();
+    gl.attachShader(program,compile(gl.VERTEX_SHADER,'#version 300 es\n'+
+      'layout(location=0) in vec3 corner; layout(location=1) in vec3 lo; layout(location=2) in vec3 hi;\n'+
+      'layout(location=3) in float entity; uniform mat4 vp; uniform float cut; uniform float minimum;\n'+
+      'out vec3 local; flat out float kind;\n'+
+      'void main(){ local=corner; kind=entity; vec3 p=mix(lo,hi,corner); p.y=min(p.y,cut);\n'+
+      'vec4 c=vp*vec4((lo+hi)*.5,1.); vec4 projected=vp*vec4(p,1.);\n'+
+      'vec2 delta=projected.xy-c.xy; float scale=max(1.,minimum*c.w/max(.01,length(hi-lo)));\n'+
+      'projected.xy=c.xy+delta*scale; gl_Position=lo.y+(1.-entity)*.012>=cut?vec4(2,2,2,1):projected; }'));
+    gl.attachShader(program,compile(gl.FRAGMENT_SHADER,'#version 300 es\n'+
+      'precision highp float; in vec3 local; flat in float kind; out vec4 color;\n'+
+      'void main(){ vec3 d=min(local,1.-local)/max(fwidth(local),vec3(.00001));\n'+
+      'float edge=min(max(d.x,d.y),min(max(d.x,d.z),max(d.y,d.z)));\n'+
+      'color=vec4(mix(vec3(1.,.79,.16),vec3(.13,1.,.87),kind),.12+.86*(1.-smoothstep(.7,1.8,edge))); }'));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    const vao=gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vertices=[];
+    for (const face of [[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3],[0,2,3,1],[4,5,7,6]]) {
+      for (const i of [0,1,2,0,2,3]) vertices.push(face[i]&1,(face[i]>>1)&1,face[i]>>2);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+    const buffer=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+    for (let i=1;i<=3;i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,i===3?1:3,gl.FLOAT,false,28,12*(i-1));
+      gl.vertexAttribDivisor(i,1);
+    }
+    gl.bindVertexArray(null);
+    return {vao,program,buffer,vp:gl.getUniformLocation(program,'vp'),minimum:gl.getUniformLocation(program,'minimum'),cut:gl.getUniformLocation(program,'cut')};
+  }
+  function uploadMarks() {
+    markCount=total;
+    if (!total) restoreView();
+    focusIndex=-1;
+    finder.hidden=!total;
+    $('locate').title='定位下一个目标，必要时恢复显示全部楼层';
+    $('focusLabel').textContent='穿墙高亮 · '+total;
+    if (total) {
+      if (!marks) marks=createMarks();
+      const data=new Float32Array(total*7);
+      let n=0;
+      for (const row of marked) {
+        for (const box of row.boxes) { data.set(box,n); data[n+6]=1; n+=7; }
+        if (!row.cells) continue;
+        for (const i of row.cells) {
+          const p=[i%size[0],Math.floor(i/(size[0]*size[2])),Math.floor(i/size[0])%size[2]];
+          const box=model.states[grid[i]].pickBox;
+          for (let k=0;k<6;k++) data[n+k]=p[k%3]+box[k]+(k<3?-.012:.012);
+          n+=7;
+        }
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER,marks.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER,data,gl.DYNAMIC_DRAW);
+    }
+    draw();
+  }
+  function drawMarks(vp) {
+    if (!markCount || !cutLayer) return;
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+    gl.useProgram(marks.program);
+    gl.uniformMatrix4fv(marks.vp,false,vp);
+    gl.uniform1f(marks.cut,cutPlane());
+    gl.uniform1f(marks.minimum,16/Math.max(1,canvas.clientHeight));
+    gl.bindVertexArray(marks.vao);
+    gl.drawArraysInstanced(gl.TRIANGLES,0,36,markCount);
+    gl.bindVertexArray(null);
+    gl.useProgram(program);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.DEPTH_TEST);
+  }
+  // 按所选类型循环取景，恢复时回到定位前的相机与剖切高度。
+  const finder=$('finder');
+  let focusIndex=-1, savedView=null;
+  function restoreView() {
+    if (savedView) {
+      clearSelection();
+      const v=savedView;
+      savedView=null;
+      setMode('orbit');
+      target.splice(0,3,...v.target);
+      yaw=v.yaw; pitch=v.pitch; dist=v.dist;
+      cutEl.value=v.cut;
+      refreshCut();
+    }
+    focusIndex=-1;
+    $('focusLabel').textContent='穿墙高亮 · '+total;
+    $('backToScene').hidden=true;
+  }
+  function locate(step) {
+    if (!total) return;
+    if (!savedView) savedView={target:target.slice(),yaw,pitch,dist,cut:cutLayer};
+    focusIndex=focusIndex<0 ? (step>0?0:total-1) : (focusIndex+step+total)%total;
+    let k=focusIndex;
+    for (const row of marked) {
+      if (k>=row.count) { k-=row.count; continue; }
+      const i=row.cells?.[k], box=row.boxes[k];
+      const center=box ? box.slice(0,3).map((v,j)=>(v+box[j+3])/2)
+        : [i%size[0]+.5, Math.floor(i/(size[0]*size[2]))+.5, Math.floor(i/size[0])%size[2]+.5];
+      setMode('orbit');
+      openTool('');
+      clearSelection();
+      target.splice(0,3,...center);
+      dist=Math.max(6,Math.min(14,maxDim*.15));
+      if (cutLayer<Math.ceil(box?box[4]:center[1])) {
+        cutEl.value=size[1];
+        refreshCut();
+      }
+      if (box) showHit({...row.members[k],box});
+      $('focusLabel').textContent=(focusIndex+1)+' / '+total+' · '+row.id+' ('+center.map(Math.floor).join(', ')+')';
+      $('backToScene').hidden=false;
+      draw();
+      break;
+    }
+  }
+  $('locate').onclick=()=>locate(1);
+  $('previous').onclick=()=>locate(-1);
+  $('backToScene').onclick=restoreView;
+  function updateChecks() {
+    $('marked').textContent='已高亮 '+total.toLocaleString()+' / '+capacity.toLocaleString();
+    $('clearMarks').disabled=!total;
+    for (const input of list.querySelectorAll('input')) {
+      input.checked=marked.has(input.row);
+      input.disabled=!input.checked && total+input.row.count>capacity;
+      input.closest('label').title=input.disabled?'超过高亮预算，仍计入统计':input.row.id;
+    }
+    for (const button of toolButtons) {
+      button.classList.toggle('hasMarks',catalog[button.dataset.tool]?.some(row=>marked.has(row)) || false);
+    }
+  }
+  function showRows() {
+    const rows=catalog[tool];
+    if (!rows) return;
+    const query=search.value.trim().toLowerCase();
+    const filtered=rows.filter(r=>(category==='all'||r.container===(category==='containers')) &&
+      r.id.toLowerCase().includes(query));
+    const sum=filtered.reduce((n,r)=>n+r.count,0);
+    $('summary').textContent=filtered.length+' 种 · '+sum.toLocaleString()+(tool==='blocks'?' 格':' 个');
+    list.replaceChildren();
+    if (!filtered.length) list.textContent=query?'没有匹配的注册名':'暂无记录';
+    for (const row of filtered) {
+      const label=document.createElement('label'), name=document.createElement('span');
+      const count=document.createElement('b'), input=document.createElement('input');
+      name.textContent=row.id;
+      count.textContent=row.count.toLocaleString();
+      input.type='checkbox';
+      input.row=row;
+      input.addEventListener('change',()=>{
+        if (input.checked) {
+          if (tool==='blocks') indexTargets();
+          else if (!showEntities) toggleShowEntities();
+          marked.add(row);
+          total+=row.count;
+        } else { marked.delete(row); total-=row.count; }
+        updateChecks();
+        uploadMarks();
+      });
+      label.append(name,count,input);
+      list.append(label);
+    }
+    list.scrollTop=0;
+    updateChecks();
+  }
+  function openTool(next) {
+    tool=next;
+    drawer.hidden=!next;
+    document.body.classList.toggle('inspecting',!!next);
+    for (const button of toolButtons) button.setAttribute('aria-expanded',String(button.dataset.tool===tool));
+    if (!next) { search.blur(); return; }
+    keys.clear();
+    hoverPoint=null;
+    clearSelection();
+    $('drawerTitle').textContent={blocks:'方块统计',entities:'实体统计',light:'日月光照'}[tool];
+    $('catalog').hidden=tool==='light';
+    $('lighting').hidden=tool!=='light';
+    search.value='';
+    tabs.hidden=tool!=='blocks';
+    filter('all');
+  }
+  function filter(next) {
+    category=next;
+    for (const b of tabs.children) b.setAttribute('aria-pressed',String(b.dataset.filter===category));
+    showRows();
+  }
+  for (const b of tabs.children) b.onclick=()=>filter(b.dataset.filter);
+  for (const b of toolButtons) b.onclick=()=>openTool(tool===b.dataset.tool?'':b.dataset.tool);
+  $('closeTool').onclick=()=>openTool('');
+  $('clearMarks').onclick=()=>{marked.clear(); total=0; uploadMarks(); updateChecks();};
+  search.oninput=showRows;
+  search.onkeydown=e=>{
+    if (e.key==='Enter' && !e.isComposing) {
+      const options=Array.from(list.querySelectorAll('input'));
+      const target=options.find(el=>el.row.id.toLowerCase()===search.value.trim().toLowerCase()) ||
+        (options.length===1?options[0]:null);
+      if (target) target.click();
+    }
+  };
+
+  // 日光仅在用户启用时采样。用建筑最高实心面近似遮光，时间变化不重建几何。
+  const clock=$('clock'), sunlight=$('sunlight');
+  let heightMap=null, minutes=720;
+  const bodies={}, icon=$('celestial');
+
+  function isNight() {
+    return minutes<360 || minutes>1080;
+  }
+  function displayBody() {
+    if (!icon) return;
+    const body=bodies[isNight()?'moon':'sun'];
+    icon.hidden=!body;
+    if (!body) return;
+    const ctx=icon.getContext('2d');
+    ctx.imageSmoothingEnabled=false;
+    ctx.clearRect(0,0,64,64);
+    ctx.drawImage(body.tile,0,0,64,64);
+  }
+  function loadBody(key) {
+    const src=model.sky?.[key];
+    if (typeof src!=='string' || !src.startsWith('data:image/png;base64,')) return;
+    const img=new Image();
+    img.onload=()=>{
+      // 旧版月相图按 4×2 排列，左上角为满月。新版满月是独立的正方形。
+      const side=key==='moon' && img.width===img.height*2 ? img.width/4 : img.width;
+      if (!Number.isInteger(side) || !side || side>gl.getParameter(gl.MAX_TEXTURE_SIZE) || side>img.height) return;
+      const tile=document.createElement('canvas');
+      tile.width=tile.height=side;
+      tile.getContext('2d').drawImage(img,0,0,side,side,0,0,side,side);
+      const tex=gl.createTexture();
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,tile);
+      gl.activeTexture(gl.TEXTURE0);
+      bodies[key]={tile,tex};
+      displayBody();
+      if (sunlight.checked) draw();
+    };
+    img.src=src;
+  }
+  loadBody('sun');
+  loadBody('moon');
+  function prepareSky() {
+    if (heightMap) return;
+    const [w,h,d]=size, stride=w*d;
+    const limit=gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    const scale=Math.max(1,Math.ceil(Math.max(w,d)/limit));
+    const width=Math.ceil(w/scale), depth=Math.ceil(d/scale);
+    const heights=new Float32Array(width*depth);
+    for (let i=0;i<stride;i++) {
+      for (let y=h-1;y>=0;y--) {
+        if (!cubes[grid[y*stride+i]]) continue;
+        const k=Math.floor(i%w/scale)+width*Math.floor(i/w/scale);
+        heights[k]=Math.max(heights[k],y+1);
+        break;
+      }
+    }
+    heightMap=gl.createTexture();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D,heightMap);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,width,depth,0,gl.RED,gl.FLOAT,heights);
+    gl.uniform1i(loc.heights,1);
+    gl.uniform1f(gl.getUniformLocation(program,'uSkyScale'),scale);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  function applyLighting() {
+    if (!sunlight.checked) {
+      gl.clearColor(.078,.094,.113,1);
+      gl.uniform4f(loc.sun,0,0,0,0);
+      return;
+    }
+    prepareSky();
+    const angle=(minutes-360)*Math.PI/720;
+    const altitude=Math.sin(angle), sun=Math.max(0,altitude), moon=Math.max(0,-altitude);
+    const day=Math.min(1,Math.max(0,altitude*3+.5)), dusk=Math.exp(-24*altitude*altitude);
+    const night=isNight(), x=Math.cos(angle)*(night?-1:1), y=Math.abs(altitude);
+    const body=bodies[night?'moon':'sun'];
+    gl.uniform1f(loc.radius,body ? (night ? .2 : .3) : 0);
+    gl.uniform1i(loc.body,body?2:0);
+    if (body) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D,body.tex);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    gl.uniform4f(loc.sun,x,.94*y,.34*y,1);
+    gl.uniform3f(loc.ambient,.31+.46*day+.14*dusk,.39+.42*day,.59+.26*day);
+    gl.uniform3f(loc.direct,.54*Math.sqrt(sun)+.11*moon+.46*dusk,.47*sun+.16*moon+.2*dusk,.38*sun+.29*moon+.08*dusk);
+    gl.uniform3f(loc.sky,day,dusk,moon);
+  }
+  function displayTime() {
+    const n=Math.floor(minutes);
+    clock.value=n;
+    displayBody();
+    $('timeLabel').textContent=[Math.floor(n/60),n%60].map(v=>String(v).padStart(2,'0')).join(':');
+    for (const b of document.querySelectorAll('[data-hour]')) {
+      b.setAttribute('aria-pressed',String(sunlight.checked && n===b.dataset.hour*60));
+    }
+    draw();
+  }
+  function setTime(n) { minutes=n; sunlight.checked=true; displayTime(); }
+  clock.oninput=()=>setTime(+clock.value);
+  sunlight.onchange=displayTime;
+  for (const button of document.querySelectorAll('[data-hour]')) button.onclick=()=>setTime(button.dataset.hour*60);
+  displayTime();
+
 
   const animateDisplays = model.motion
     ? startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera}) : null;

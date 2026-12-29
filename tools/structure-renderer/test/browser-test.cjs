@@ -48,6 +48,12 @@ function decodeLocalBlob(html) {
 function buildFixtures() {
   const modern = helpers.makeModernSynthetic().structure;
   const old4 = helpers.makeOld4Synthetic().structure;
+  const phases = new Uint8Array(4 * 2 * 4);
+  phases.set([12, 34, 56, 255]);
+  old4.sky = {
+    sun: helpers.pngDataUrl(new Uint8Array([234, 201, 122, 255]), 1, 1),
+    moon: helpers.pngDataUrl(phases, 4, 2)
+  };
   const modernRow = {
     name: '合成现代结构', Englishname: 'synthetic', registerName: 'example:synthetic',
     kind: 'structure', kindName: '结构', exporterVersion: '2.6.0', structure: modern
@@ -61,6 +67,8 @@ function buildFixtures() {
     kind: '', kindName: '', exporterVersion: '2.6.0', structure: {}
   };
   const fixtures = {
+    '/tools-smoke.html': fs.readFileSync(path.join(REPO, '1.7.10/src/main/resources/assets/meowarchive/structure-preview.html'), 'utf8')
+        .replace('__DATA__', () => JSON.stringify(old4)),
     '/sample-modern.jsonl': [modernRow, emptyRow].map((row) => JSON.stringify(row)).join('\n') + '\n',
     '/sample-old4.jsonl': JSON.stringify(old4Row) + '\n',
     // 旧四版导出 HTML 自包含但没有 #blob；这里用最小页面验证“自包含 HTML 直接显示”分支。
@@ -202,6 +210,44 @@ async function openPage(browser, url, timeoutMs = 45000) {
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Page.navigate', { url });
+    if (url.endsWith('/tools-smoke.html')) {
+      for (let i=0; i<100; i++) {
+        if (await evaluate("document.getElementById('timeLabel')?.textContent==='12:00'").catch(()=>false)) break;
+        await sleep(100);
+      }
+      const result = await evaluate(`(async()=>{
+        const get=id=>document.getElementById(id);
+        const open=name=>document.querySelector('[data-tool='+name+']').click();
+        const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+        open('blocks');
+        get('lookup').value='minecraft:stone';
+        get('lookup').dispatchEvent(new Event('input'));
+        get('results').querySelector('input').click();
+        open('entities');
+        get('results').querySelector('input').click();
+        get('locate').click();
+        await frame();
+        const located=get('focusLabel').textContent;
+        get('backToScene').click();
+        open('light');
+        const icon=get('celestial');
+        const pixel=()=>Array.from(icon.getContext('2d').getImageData(52,52,1,1).data);
+        for(let i=0;icon.hidden && i<60;i++) await frame();
+        const noon=pixel();
+        get('hours').lastElementChild.click();
+        for(let i=0;icon.hidden && i<60;i++) await frame();
+        const midnight=pixel();
+        get('xray').click();
+        get('cut').value=0;
+        get('cut').dispatchEvent(new Event('input'));
+        await frame();
+        get('clearMarks').click();
+        return [located, get('timeLabel').textContent, get('finder').hidden, get('view').getContext('webgl2').getError(),noon,midnight];
+      })()`);
+      assert.match(result[0], /minecraft:stone/);
+      assert.deepEqual(result.slice(1), ['00:00',true,0,[234,201,122,255],[12,34,56,255]]);
+      return {snapshot:{status:'交互通过'},consoleLines,exceptions};
+    }
 
     const start = Date.now();
     let snapshot = null;
@@ -255,6 +301,7 @@ async function openPage(browser, url, timeoutMs = 45000) {
   const { server, port } = await startServer(fixtures);
   const base = `http://127.0.0.1:${port}/index.html`;
   const cases = [
+    { name:'旧版单文件方块与实体多选、定位、手动调时、透视及层切',url:`http://127.0.0.1:${port}/tools-smoke.html`,expect:'交互通过' },
     { name: '压缩 JSONL 维度', url: `${base}?url=/packed.jsonl`, expect: '渲染完成 · touhou_little_maid_spell:the_retreat', render:'ok' },
     { name: 'JSONL 现代结构（额外几何/实体贴片/画作）', url: `${base}?url=/sample-modern.jsonl&row=0`, expect: '渲染完成 · example:synthetic', render: 'ok' },
     { name: 'JSONL 旧四版结构（translucent→qAlpha、旧 9 项贴片）', url: `${base}?url=/sample-old4.jsonl&row=0`, expect: '渲染完成 · example:old4', render: 'ok' }

@@ -49,6 +49,17 @@ import java.util.jar.JarFile;
 public final class StructureCapture {
     private static final int MAX_TEMPLATE_SIZE = 256;
 
+    static IBlockState actualState(IBlockState state, IBlockAccess view, BlockPos pos) {
+        if (state.getBlock() instanceof net.minecraft.block.BlockDoublePlant
+                && (state.getBlock().getMetaFromState(state) & 8) != 0) {
+            IBlockState lower = view.getBlockState(pos.down());
+            if (lower.getBlock() != state.getBlock()
+                    || (lower.getBlock().getMetaFromState(lower) & 8) != 0) return state;
+        }
+        IBlockState actual = state.getBlock().getActualState(state, view, pos);
+        return actual != null && actual.getBlock() == state.getBlock() ? actual : state;
+    }
+
     private StructureCapture() {
     }
 
@@ -352,20 +363,8 @@ public final class StructureCapture {
                                                List<Integer> stateList, int sx, int sy, int sz) {
         int count = stateList.size();
         IBlockState[] placed = new IBlockState[count];
-        boolean hasPane = false;
-        for (int i = 0; i < count; i++) {
-            int stateIndex = stateList.get(i);
-            if (stateIndex < 0 || stateIndex >= palette.size()) {
-                continue;
-            }
-            IBlockState state = palette.get(stateIndex);
-            if (state != null && state.getBlock() instanceof BlockPane) {
-                hasPane = true;
-                break;
-            }
-        }
-        // 只用调色板下标记录格子，避免为大模板额外分配 IBlockState 引用数组。
-        int[] grid = hasPane ? new int[sx * sy * sz] : null;
+        // 实际状态解析需要完整模板邻域。
+        int[] grid = new int[sx * sy * sz];
         for (int i = 0; i < count; i++) {
             int stateIndex = stateList.get(i);
             if (stateIndex < 0 || stateIndex >= palette.size()) {
@@ -382,24 +381,24 @@ public final class StructureCapture {
                 continue;
             }
             placed[i] = state;
-            if (grid != null) {
-                grid[(y * sz + z) * sx + x] = stateIndex + 1;
-            }
-        }
-        if (!hasPane) {
-            return placed;
+            grid[(y * sz + z) * sx + x] = stateIndex + 1;
         }
         TemplateNeighbours neighbours = new TemplateNeighbours(palette, grid, sx, sy, sz);
         for (int i = 0; i < count; i++) {
             IBlockState state = placed[i];
-            if (state == null || !(state.getBlock() instanceof BlockPane)) {
-                continue;
-            }
+            if (state == null) continue;
             int x = posList.get(i * 3);
             int y = posList.get(i * 3 + 1);
             int z = posList.get(i * 3 + 2);
             BlockPos pos = new BlockPos(x, y, z);
-            placed[i] = connectPane(neighbours, pos, state, (BlockPane) state.getBlock());
+            try {
+                placed[i] = state.getBlock() instanceof BlockPane
+                        ? connectPane(neighbours, pos, state, (BlockPane) state.getBlock())
+                        : actualState(state, neighbours, pos);
+                if (placed[i] == null) placed[i] = state;
+            } catch (Throwable ignored) {
+                placed[i] = state;
+            }
         }
         return placed;
     }
@@ -736,6 +735,15 @@ public final class StructureCapture {
                     IBlockState state = world.getBlockState(pos);
                     if (state == null || state.getBlock() == Blocks.air) {
                         continue;
+                    }
+                    if (world.isAreaLoaded(pos, 1) || (state.getBlock() instanceof net.minecraft.block.BlockDoublePlant
+                            && world.isBlockLoaded(pos.down()))) {
+                        try {
+                            IBlockState actual = actualState(state, world, pos);
+                            if (actual != null && actual.getBlock() == state.getBlock()) state = actual;
+                        } catch (Throwable ignored) {
+                            // 无法解析时保留原状态。
+                        }
                     }
                     raw.set(x, y, z, state);
                     try {

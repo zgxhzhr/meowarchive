@@ -322,6 +322,10 @@ public final class StructureModelBuilder {
         atlasJson.addProperty("w", atlasImage.getWidth());
         atlasJson.addProperty("h", atlasImage.getHeight());
         root.add("atlas", atlasJson);
+        JsonObject sky = new JsonObject();
+        addSkyTexture(sky, mc, "sun", "sun.png");
+        addSkyTexture(sky, mc, "moon", "moon_phases.png");
+        if (sky.entrySet().size() != 0) root.add("sky", sky);
         root.add("states", statesJson);
         root.add("blocks", blocksJson);
 
@@ -722,5 +726,23 @@ public final class StructureModelBuilder {
 
     private static float round(float v) {
         return Math.round(v * 1000.0F) / 1000.0F;
+    }
+
+    // 天体沿用当前资源包。贴图缺失或过大时，仍可离线查看结构。
+    private static void addSkyTexture(JsonObject sky, Minecraft mc,
+                                      String key, String name) {
+        ResourceLocation file = new ResourceLocation("minecraft", "textures/environment/" + name);
+        try (java.io.InputStream in = mc.getResourceManager().getResource(file).getInputStream()) {
+            java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            for (int n; (n = in.read(buffer)) != -1; ) {
+                if (png.size() + n > 1024 * 1024) return;
+                png.write(buffer, 0, n);
+            }
+            if (png.size() > 0) sky.addProperty(key, "data:image/png;base64,"
+                    + java.util.Base64.getEncoder().encodeToString(png.toByteArray()));
+        } catch (Exception ignored) {
+            // 纯数据包资源可能没有客户端纹理。
+        }
     }
 }
