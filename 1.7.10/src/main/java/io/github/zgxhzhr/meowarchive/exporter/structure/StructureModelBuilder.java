@@ -224,6 +224,12 @@ public final class StructureModelBuilder {
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", state.id());
+            try {
+                stateJson.addProperty("emission", state.block.getLightValue());
+                stateJson.addProperty("lightBlock", Math.min(15, state.block.getLightOpacity()));
+            } catch (RuntimeException | LinkageError ignored) {
+                // Missing light properties are inferred by the viewer.
+            }
             boolean translucent = surface != null && state.block.getMaterial() == Material.water;
             for (Quad quad : quads) {
                 Sprite sprite = atlas.sprites.get(quad.sprite);

@@ -48,6 +48,7 @@ function decodeLocalBlob(html) {
 function buildFixtures() {
   const modern = helpers.makeModernSynthetic().structure;
   const old4 = helpers.makeOld4Synthetic().structure;
+  old4.states[0].emission = 12; // 模拟自定义发光方块，覆盖三维光照纹理与日月贴图共存的路径。
   const phases = new Uint8Array(4 * 2 * 4);
   phases.set([12, 34, 56, 255]);
   old4.sky = {
@@ -230,6 +231,8 @@ async function openPage(browser, url, timeoutMs = 45000) {
         const located=get('focusLabel').textContent;
         get('backToScene').click();
         open('light');
+        const cycle=get('cycle'), rate=get('cycleRate'), light=get('sunlight');
+        if (!light.checked || cycle.checked || rate.value!=='1') throw Error('初始光照状态错误');
         const icon=get('celestial');
         const pixel=()=>Array.from(icon.getContext('2d').getImageData(52,52,1,1).data);
         for(let i=0;icon.hidden && i<60;i++) await frame();
@@ -237,6 +240,60 @@ async function openPage(browser, url, timeoutMs = 45000) {
         get('hours').lastElementChild.click();
         for(let i=0;icon.hidden && i<60;i++) await frame();
         const midnight=pixel();
+        const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+        rate.value='120';
+        rate.dispatchEvent(new Event('change'));
+        cycle.click();
+        await wait(260);
+        if (+get('clock').value<10 || get('dayLength').textContent!=='一昼夜 10 秒') throw Error('倍速循环未推进');
+        cycle.click();
+        const held=get('clock').value;
+        await wait(160);
+        if (get('clock').value!==held) throw Error('关闭循环后时刻仍在变化');
+        cycle.click();
+        get('hours').lastElementChild.click();
+        if (cycle.checked) throw Error('手动调时未暂停循环');
+        cycle.click();
+        light.click();
+        if (cycle.checked || light.checked) throw Error('关闭光照后时钟仍在运行');
+        light.click();
+        get('closeTool').click();
+        // 模拟报告桌面指针能力的浏览器，首次真实触屏输入应切换到摇杆模式。
+        get('mode').dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',bubbles:true}));
+        get('mode').click();
+        if (getComputedStyle(get('stick')).display==='none' || getComputedStyle(get('escHint')).display!=='none') throw Error('触控模式未生效');
+        if (get('flight').hidden) throw Error('缺少飞行面板');
+        get('slower').click();
+        if (get('resetSpeed').textContent!=='0.75×') throw Error('飞行减速未生效');
+        for(let i=0;i<16;i++) get('slower').click();
+        if (!get('slower').disabled || get('resetSpeed').textContent!=='0.01×') throw Error('飞行速度下限错误');
+        get('resetSpeed').click();
+        get('faster').click();
+        if (get('resetSpeed').textContent!=='1.5×') throw Error('飞行加速未生效');
+        get('resetSpeed').click();
+        const gl=get('view').getContext('webgl2');
+        const matrix=()=>{
+          const program=gl.getParameter(gl.CURRENT_PROGRAM);
+          return gl.getUniform(program,gl.getUniformLocation(program,'uVP'))[13];
+        };
+        const press=(id,type)=>get(id).dispatchEvent(new PointerEvent(type,{pointerType:'touch',pointerId:12,bubbles:true}));
+        await frame();
+        const start=matrix();
+        press('rise','pointerdown');
+        await frame();
+        press('rise','pointercancel');
+        const up=matrix();
+        if (!(up<start)) throw Error('上升未移动视角');
+        await frame();
+        if (matrix()!==up) throw Error('取消触点后仍上升');
+        press('sink','pointerdown');
+        await frame();
+        press('sink','pointerup');
+        if (!(matrix()>up)) throw Error('下降未移动视角');
+        get('mode').click();
+        if (!get('flight').hidden) throw Error('轨道模式仍在显示飞行面板');
+        get('mode').dispatchEvent(new PointerEvent('pointerdown',{pointerType:'mouse',bubbles:true}));
+        if (getComputedStyle(get('escHint')).display==='none') throw Error('鼠标模式未恢复');
         get('xray').click();
         get('cut').value=0;
         get('cut').dispatchEvent(new Event('input'));

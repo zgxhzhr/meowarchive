@@ -439,6 +439,105 @@ test('玻璃只移除同材质接触面，保留端面、颜色交界和剖切�
   assert.equal(pair(a,b,false,true,true).surface.length,4);
 });
 
+test('光源优先采用快照等级，旧数据区分命名空间、开关状态和蜡烛数', () => {
+  const viewer = fs.readFileSync(path.join(ASSETS,'viewer.js'),'utf8');
+  const read = vm.runInNewContext(viewer + '\nsnapshotEmission');
+  const legacy = (id, props='')=>read({id:'Block{'+id+'}['+props+']'},id);
+  assert.equal(legacy('mod:lantern'),0);
+  assert.equal(legacy('minecraft:lantern'),15);
+  assert.equal(read({emission:0},'minecraft:lantern'),0);
+  assert.equal(read({emission:12},'mod:crystal'),12);
+  assert.equal(legacy('minecraft:furnace','lit=false'),0);
+  assert.equal(legacy('minecraft:furnace','facing=east,lit=true'),13);
+  assert.equal(legacy('minecraft:blue_candle','candles=3,lit=true'),9);
+  assert.equal(legacy('minecraft:candle','candles=4,lit=false'),0);
+});
+
+test('方块光在六个方向逐格衰减，取最亮值，遵守遮光等级和遮光面', () => {
+  const viewer = fs.readFileSync(path.join(ASSETS,'viewer.js'),'utf8');
+  const bake = vm.runInNewContext(viewer + '\nbuildBlockLight');
+  const states = [{emission:15,lightBlock:15},{lightBlock:15},{lightBlock:0},
+    {emission:10},{lightBlock:3},{lightFaces:1<<4}];
+  const size=[23,7,9], grid=new Int32Array(23*7*9).fill(-1);
+  const pos=(x,y=3,z=4)=>(y*9+z)*23+x;
+  const build=(limit=256)=>bake({size,grid,states},states.map(()=>'mod:light'),[],limit);
+  const at=({levels,width,depth},x,y=3,z=4)=>levels[((y+1)*depth+z+1)*width+x+1]/17;
+  grid[pos(4)] = 0;
+  let f=build();
+  assert.equal(at(f,4),15);
+  for (const [x,y,z] of [[3,3,4],[5,3,4],[4,2,4],[4,4,4],[4,3,3],[4,3,5]])
+    assert.equal(at(f,x,y,z),14);
+  assert.equal(at(f,18),1);
+  assert.equal(at(f,19),0);
+  grid[pos(5)]=2;
+  grid[pos(6)]=4;
+  grid[pos(9)]=3;
+  f=build();
+  assert.equal(at(f,5),14);
+  assert.equal(at(f,6),11);
+  assert.equal(at(f,8),9);
+  grid[pos(9)]=-1;
+  grid[pos(5)]=5;
+  assert.equal(at(build(),5),12); // 从侧边绕行
+  for (let y=0;y<7;y++) for (let z=0;z<9;z++) grid[pos(5,y,z)]=1;
+  f=build();
+  assert.equal(at(f,5),0);
+  assert.ok(at(f,6)<10); // 绕过整面墙才可到达
+  assert.ok(build(12).width<=12);
+  grid.fill(-1);
+  assert.equal(bake({size,grid,states:[{emission:0}]},['mod:lamp'],[],256),null);
+});
+
+test('相机按连续路径检测碰撞，允许通过门、玻璃板和已切掉的楼层', () => {
+  const src = fs.readFileSync(path.join(ASSETS,'viewer.js'),'utf8');
+  const code = src.slice(src.indexOf('  const radius=.12'),src.indexOf('  function insideCube('));
+  function move(id, collision, start, step, layer=2, pickBox=[0,0,0,1,1,1]) {
+    const context={model:{states:[{collision,pickBox}]},names:[id],size:[1,2,1],
+      grid:[0,-1],cutLayer:layer,start,step};
+    vm.runInNewContext(code+'\nmoveCamera(start,step)',context);
+    return start;
+  }
+  for(const id of ['minecraft:glass_pane','minecraft:red_stained_glass_pane','mod:steel_door',
+                   'mod:iron_trapdoor','minecraft:oak_fence_gate']) {
+    assert.equal(move(id,true,[-2,.5,.5],[8,0,0])[0],6);
+  }
+  assert.equal(move('mod:stone',true,[-2,.5,.5],[8,0,0])[0],-.12);
+  assert.equal(move('mod:stone',true,[2,.5,.5],[-8,0,0])[0],1.12);
+  assert.equal(move('mod:stone',true,[-2,.5,.5],[8,0,0],0)[0],6);
+  assert.equal(move('mod:flower',[],[-2,.5,.5],[8,0,0])[0],6);
+  assert.equal(move('minecraft:carpet',[0,0,0,1,.0625,1],[-2,.3,.5],[8,0,0])[0],6);
+  assert.equal(move('minecraft:carpet',[0,0,0,1,.0625,1],[.5,3,.5],[0,-8,0])[1],.0625+.12);
+  assert.equal(move('minecraft:ladder',undefined,[-2,.5,.5],[8,0,0],2,[0,0,0,1,1,.125])[0],6);
+  assert.equal(move('minecraft:ladder',[0,0,0,1,1,.125],[.5,.5,2],[0,0,-5])[2],.125+.12);
+  assert.equal(move('mod:stairs',[0,0,0,1,.5,1,0,.5,0,1,1,.5],[-2,.7,.8],[8,0,0])[0],6);
+  assert.equal(move('mod:fence',[.4,0,.4,.6,1.5,.6],[-2,1.2,.5],[8,0,0])[0],.4-.12);
+});
+
+test('多层立方体保留覆盖层，缺底面、反面和镂空底面不遮挡', () => {
+  const viewer = fs.readFileSync(path.join(ASSETS, 'viewer.js'), 'utf8');
+  const code = viewer.slice(viewer.indexOf('  function cubeFaces('),viewer.indexOf('  const VS ='));
+  const pixels = Uint8Array.of(255,255,255,255, 255,255,255,0);
+  const cube = vm.runInNewContext(code+'\ncubeFaces', {model:{atlas:{w:2,h:1}},pixels});
+  function side(dir,alpha=false) {
+    const axis=dir>>1, data=[];
+    for(const [a,b] of [[0,0],[1,0],[1,1],[0,1]]) {
+      const pos=[0,0,0];
+      pos[axis]=dir%2;
+      pos[(axis+1)%3]=dir%2 ? a : b;
+      pos[(axis+2)%3]=dir%2 ? b : a;
+      data.push(...pos,alpha ? .75 : .25,.5);
+    }
+    return data.concat(1,1,1);
+  }
+  const base=[0,1,2,3,4,5].map(dir=>side(dir));
+  const overlay=side(3,true);
+  const q=base.flat().concat(overlay);
+  assert.deepEqual([...cube({q})],[0,1,2,3,4,5,3]);
+  assert.equal(cube({q:q.slice(23)}),null);
+  assert.equal(cube({q:base.flat().concat(...[3,2,1,0].map(i=>overlay.slice(i*5,i*5+5)),[1,1,1])}),null);
+  assert.equal(cube({q:base.slice(1).flat().concat(side(0,true),overlay)}),null);
+});
+
 test('透视只保留异种交界，剖切只补被上层遮挡的顶面', () => {
   const viewer = fs.readFileSync(path.join(ASSETS, 'viewer.js'), 'utf8');
   const visibility = viewer.slice(viewer.indexOf('  const registryName='), viewer.indexOf('  for (let i=0; i<model.states.length;', viewer.indexOf('  function bucketFaces')));

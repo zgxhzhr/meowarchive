@@ -32,10 +32,17 @@
     <small>统计整个结构，超出高亮上限的条目不可选。</small>
   </div>
   <div id="lighting" hidden>
-    <label>环境光照<input id="sunlight" type="checkbox"></label>
+    <label>环境光照<input id="sunlight" type="checkbox" checked></label>
     <div id="sky"><canvas id="celestial" width="64" height="64" aria-hidden="true" hidden></canvas><output id="timeLabel"></output><input aria-label="时刻" id="clock" type="range" min="0" max="1439" value="720"></div>
     <div id="hours"><button data-hour="6">日出</button><button data-hour="12">正午</button><button data-hour="18">日落</button><button data-hour="0">午夜</button></div>
-    <small>拖动滑杆选择固定时刻，关闭环境光照恢复原色。</small>
+    <label>日月循环<input id="cycle" type="checkbox"></label>
+    <label>循环速度<select id="cycleRate">
+      <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option><option value="2">2×</option>
+      <option value="5">5×</option><option value="10">10×</option>
+      <option value="20">20×</option><option value="60">60×</option><option value="120">120×</option>
+    </select></label>
+    <small><span id="dayLength"></span> · 手动调时会暂停循环，关闭环境光照恢复原色。</small>
   </div>
 </section>
 <div id="finder" hidden>
@@ -54,6 +61,17 @@
   <span id="stat" style="color:#78828d"></span>
 </div>
 <div id="stick"><div id="knob"></div></div>
+<div id="flight" hidden role="group" aria-label="自由飞行">
+  <div id="lift">
+    <button id="rise" aria-label="按住上升">↑<span>上升</span></button>
+    <button id="sink" aria-label="按住下降">↓<span>下降</span></button>
+  </div>
+  <div id="throttle">
+    <button id="slower" aria-label="降低飞行速度">−</button>
+    <button id="resetSpeed" aria-label="恢复默认飞行速度" title="点击恢复 1×">1×</button>
+    <button id="faster" aria-label="提高飞行速度">+</button>
+  </div>
+</div>
 <script>
 {{CODEC}}
 </script>

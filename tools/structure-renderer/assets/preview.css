@@ -137,7 +137,12 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #drawer input:disabled,#drawer button:disabled { opacity:.43; cursor:not-allowed; }
 #results label:has(:checked) { color:#ffdb77; background:#ffc85812; }
 #drawer footer { padding-top:10px; border-top:1px solid #354459; font-size:12px; }
-#lighting { display:grid; gap:14px; }
+#lighting { display:grid; gap:12px; }
+#cycleRate { color:var(--ink); background:#253344; border:1px solid #415672; border-radius:9px;
+  min-height:34px; min-width:92px; font:inherit; padding:4px 8px; cursor:pointer; }
+.touch #bar .key,.touch #bar #escHint,.touch #bar button::after,.touch #hud button::after { display:none; }
+.touch #lighting label { min-height:34px; cursor:pointer; }
+.touch #clock { min-height:26px; }
 #sky { background:linear-gradient(100deg,#152047,#a56471 24%,#75bded 50%,#c17864 75%,#17224b);
   border-radius:12px; padding:14px; text-align:center; }
 #clock { display:block; width:100%; margin:12px 0 0; }
@@ -166,3 +171,31 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #focusLabel { overflow-wrap:anywhere; margin:0 6px; }
 @media(max-width:720px) { #finder:not([hidden]) { bottom:calc(120px + env(safe-area-inset-bottom)); max-width:calc(100% - 56px); } }
 @media(max-height:520px) { #finder:not([hidden]) { bottom:72px; } }
+
+/* 左手移动，右手升降。短屏将飞行控件放到工具栏左侧。 */
+#flight { position:fixed; z-index:2; right:calc(14px + env(safe-area-inset-right));
+  bottom:calc(108px + env(safe-area-inset-bottom)); touch-action:none; }
+#flight[hidden],.inspecting #flight,.inspecting #stick { display:none !important; }
+#lift,#throttle { display:flex; justify-content:space-between; }
+#flight button { display:grid; place-items:center; color:#eaf6ff; font:600 22px/1 system-ui;
+  border:0; background:transparent; padding:0; min-width:44px; min-height:44px;
+  border-radius:24px; touch-action:none; -webkit-touch-callout:none; user-select:none; }
+#lift button,#throttle { background:#101a28df; border:1px solid #86bde575; box-shadow:0 2px 8px #0003; }
+#lift { gap:8px; margin-bottom:8px; }
+#lift button { flex:1; height:60px; padding:5px 0; border-radius:20px; color:#96dbff; }
+#lift span { color:white; font-size:12px; }
+#throttle { border-radius:24px; }
+#flight #resetSpeed { color:#96dbff; font-size:14px; min-width:56px; font-variant-numeric:tabular-nums; }
+#flight button:active,#flight button.held { background:#22638a; border-color:#96dbff; }
+#flight button:disabled { opacity:.38; }
+.flying #stick { bottom:calc(108px + env(safe-area-inset-bottom)); left:calc(14px + env(safe-area-inset-left)); }
+.flying #finder:not([hidden]) { bottom:calc(242px + env(safe-area-inset-bottom)); }
+@media(max-height:560px) {
+  #flight { right:calc(68px + env(safe-area-inset-right)); bottom:calc(74px + env(safe-area-inset-bottom)); }
+  .flying #stick { bottom:calc(20px + env(safe-area-inset-bottom)); }
+  .flying #finder:not([hidden]) { bottom:calc(76px + env(safe-area-inset-bottom)); max-width:calc(100% - 400px); }
+}
+@media(max-width:580px) and (max-height:560px) {
+  .flying #stick { bottom:calc(85px + env(safe-area-inset-bottom)); width:86px; height:86px; }
+  .flying #finder:not([hidden]) { bottom:calc(202px + env(safe-area-inset-bottom)); max-width:calc(100% - 96px); }
+}

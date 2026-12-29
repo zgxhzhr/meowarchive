@@ -319,6 +319,8 @@ public final class StructureModelBuilder {
         final BlockPos tintOrigin = worldOrigin != null ? worldOrigin : data.tintOrigin;
         final net.minecraft.world.level.BlockAndBiomeGetter finalTintView = tintView;
         BlockPos.MutableBlockPos sample = new BlockPos.MutableBlockPos();
+        FluidView snapshotView = new FluidView(data);
+        boolean[] sampledProperties = new boolean[data.states.size()];
         JsonArray blocksJson = new JsonArray();
         for (int y = 0; y < data.sizeY; y++) {
             for (int z = 0; z < data.sizeZ; z++) {
@@ -327,6 +329,11 @@ public final class StructureModelBuilder {
                     int state = data.cells[cell];
                     if (state < 0) {
                         continue;
+                    }
+                    if (!sampledProperties[state]) {
+                        sampledProperties[state] = true;
+                        addStateProperties(statesJson.get(state).getAsJsonObject(), data.states.get(state),
+                                snapshotView, new BlockPos(x, y, z));
                     }
                     JsonArray block = new JsonArray();
                     block.add(x);
@@ -1068,6 +1075,58 @@ public final class StructureModelBuilder {
 
     private static float round(float value) {
         return Math.round(value * 10000.0F) / 10000.0F;
+    }
+
+    // 每种状态在结构快照中的首个实际位置采样一次，染色副本沿用该形状。
+    private static void addStateProperties(JsonObject json, BlockState state, FluidView view, BlockPos pos) {
+        addCameraShape(json, state, view, pos);
+        try {
+            json.addProperty("emission", state.getLightEmission());
+            int opacity = state.getLightBlock(view, pos);
+            json.addProperty("lightBlock", opacity);
+            if (opacity < 15 && state.canOcclude() && state.useShapeForLightOcclusion()) {
+                net.minecraft.world.phys.shapes.VoxelShape shape = state.getOcclusionShape(view, pos);
+                int faces = 0;
+                for (Direction direction : Direction.values()) {
+                    if (net.minecraft.world.level.block.Block.isFaceFull(shape, direction)) {
+                        faces |= 1 << direction.ordinal();
+                    }
+                }
+                if (faces != 0) json.addProperty("lightFaces", faces);
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // 个别模组依赖真实世界，缺失的光照属性由预览器估算。
+        }
+    }
+
+    // true 表示满格，空数组表示可通过，其他数组每六个数是一组局部包围盒。
+    private static void addCameraShape(JsonObject json, BlockState state, FluidView view, BlockPos pos) {
+        try {
+            JsonArray boxes = new JsonArray();
+            if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)
+                    && !(state.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock)
+                    && !(state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock)
+                    && state.getBlock() != net.minecraft.world.level.block.Blocks.GLASS_PANE
+                    && !(state.getBlock() instanceof net.minecraft.world.level.block.StainedGlassPaneBlock)) {
+                java.util.List<net.minecraft.world.phys.AABB> shape = state.getCollisionShape(view, pos).toAabbs();
+                for (net.minecraft.world.phys.AABB box : shape) {
+                    if (box.minX == 0 && box.minY == 0 && box.minZ == 0
+                            && box.maxX == 1 && box.maxY == 1 && box.maxZ == 1) {
+                        json.addProperty("collision", true);
+                        return;
+                    }
+                    boxes.add(box.minX);
+                    boxes.add(box.minY);
+                    boxes.add(box.minZ);
+                    boxes.add(box.maxX);
+                    boxes.add(box.maxY);
+                    boxes.add(box.maxZ);
+                }
+            }
+            json.add("collision", boxes);
+        } catch (RuntimeException | LinkageError ignored) {
+            // 依赖真实世界或方块实体的模组可由预览器按模型边界估算。
+        }
     }
 
     // 天体沿用当前资源包。贴图缺失或过大时，仍可离线查看结构。
