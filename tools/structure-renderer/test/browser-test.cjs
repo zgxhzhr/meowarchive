@@ -221,7 +221,26 @@ async function openPage(browser, url, timeoutMs = 45000, exercise) {
         const get=id=>document.getElementById(id);
         const open=name=>document.querySelector('[data-tool='+name+']').click();
         const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+        const shortcuts={blocks:'B',entities:'N',light:'L',xray:'R',noclip:'G',showEnt:'V'};
+        const toolButton=id=>document.querySelector('[data-tool='+id+']') || get(id);
+        const sendKey=(target,key,opts={})=>target.dispatchEvent(new KeyboardEvent('keydown',{code:'Key'+key,bubbles:true,...opts}));
+        for (const [id,key] of Object.entries(shortcuts)) {
+          const button=toolButton(id);
+          if (getComputedStyle(button,'::before').content!==JSON.stringify(key)
+              || button.scrollWidth>button.clientWidth || button.scrollHeight>button.clientHeight)
+            throw Error(id+' 快捷键缺失或溢出');
+          for (const state of ['true','false']) {
+            sendKey(document.body,key);
+            sendKey(document.body,key,{repeat:true});
+            if (button.getAttribute(button.dataset.tool?'aria-expanded':'aria-pressed')!==state) throw Error(key+' 无法切换 '+id);
+            if (id==='showEnt' && button.textContent!==(state==='true'?'隐藏实体':'显示实体')) throw Error('实体显隐动作不符');
+          }
+        }
+        sendKey(document.body,'B',{ctrlKey:true});
+        if (!get('drawer').hidden) throw Error('占用了浏览器组合键');
         open('blocks');
+        sendKey(get('lookup'),'N');
+        if (get('drawerTitle').textContent!=='方块统计') throw Error('输入注册名误触快捷键');
         get('lookup').value='minecraft:stone';
         get('lookup').dispatchEvent(new Event('input'));
         get('results').querySelector('input').click();
@@ -278,6 +297,8 @@ async function openPage(browser, url, timeoutMs = 45000, exercise) {
         get('closeTool').click();
         // 模拟报告桌面指针能力的浏览器，首次真实触屏输入应切换到摇杆模式。
         get('mode').dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',bubbles:true}));
+        for (const id of Object.keys(shortcuts))
+          if (getComputedStyle(toolButton(id),'::before').content!=='none') throw Error(id+' 触控时未隐藏快捷键');
         get('mode').click();
         if (getComputedStyle(get('stick')).display==='none' || getComputedStyle(get('escHint')).display!=='none') throw Error('触控模式未生效');
         if (get('flight').hidden) throw Error('缺少飞行面板');

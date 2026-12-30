@@ -14,12 +14,12 @@
 <div id="hud"></div>
 <div id="panel"><button id="dismiss" aria-label="取消选中">×</button><h2></h2><a id="detailsLink" hidden target="_blank" rel="noopener noreferrer">点击选中对象查看详情 ↗</a><pre id="panelBody"></pre></div>
 <nav id="tools" aria-label="预览工具">
-  <button data-tool="blocks" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 2 2 7v10l10 5 10-5V7L12 2ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5"/></svg>方块</button>
-  <button data-tool="entities" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM7 9v2m10-2v2m-9 9v-6h8v6M11 16v1m2-1v1"/></svg>实体</button>
-  <button data-tool="light" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>光照</button>
-  <button id="xray" title="透视建筑 (R)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M1 12Q12-4 23 12 12 28 1 12Z"/><circle cx="12" cy="12" r="4"/></svg>透视</button>
-  <button id="noclip" title="自由视角穿墙 (G)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 8V3l6 2v4m0 6v6l-6-2v-3M2 12h20m-4-4 4 4-4 4"/></svg>穿墙</button>
-  <button id="showEnt" title="显示或隐藏实体模型 (V)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 2h8v7H8zM4 20v-8h16v8M8 16v6m8-6v6"/></svg>生物</button>
+  <button data-tool="blocks" aria-keyshortcuts="B" title="方块统计与高亮 (B)" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 2 2 7v10l10 5 10-5V7L12 2ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5"/></svg>方块统计</button>
+  <button data-tool="entities" aria-keyshortcuts="N" title="实体统计与高亮 (N)" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM7 9v2m10-2v2m-9 9v-6h8v6M11 16v1m2-1v1"/></svg>实体统计</button>
+  <button data-tool="light" aria-keyshortcuts="L" title="环境与光照 (L)" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>光照</button>
+  <button id="xray" aria-keyshortcuts="R" title="透视建筑 (R)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M1 12Q12-4 23 12 12 28 1 12Z"/><circle cx="12" cy="12" r="4"/></svg>透视</button>
+  <button id="noclip" aria-keyshortcuts="G" title="自由视角穿墙 (G)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 8V3l6 2v4m0 6v6l-6-2v-3M2 12h20m-4-4 4 4-4 4"/></svg>穿墙</button>
+  <button id="showEnt" aria-keyshortcuts="V" title="显示或隐藏实体模型 (V)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 2h8v7H8zM4 20v-8h16v8M8 16v6m8-6v6"/></svg><span>显示实体</span></button>
 </nav>
 <section id="drawer" aria-labelledby="drawerTitle" hidden>
   <header><strong id="drawerTitle"></strong><button id="closeTool" aria-label="关闭窗口">×</button></header>
