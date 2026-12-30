@@ -33,6 +33,16 @@
   </div>
   <div id="lighting" hidden>
     <label>环境光照<input id="sunlight" type="checkbox" checked></label>
+    <label>维度环境<select id="environment" autocomplete="off">
+      <option value="overworld" selected>主世界</option><option value="the_nether">下界</option><option value="the_end">末地</option>
+    </select></label>
+    <label>天空<select id="skyMode" autocomplete="off">
+      <option value="follow" selected>跟随维度</option><option value="overworld">主世界</option><option value="the_nether">下界</option><option value="the_end">末地</option>
+    </select></label>
+    <div id="fluidControls" hidden>
+      <div><small id="fluidInfo"></small><button id="restartFluid" type="button">重置流体</button></div>
+    </div>
+    <div id="dayControls">
     <div id="sky"><canvas id="celestial" width="64" height="64" aria-hidden="true" hidden></canvas><output id="timeLabel"></output><input aria-label="时刻" id="clock" type="range" min="0" max="1439" value="720"></div>
     <div id="hours"><button data-hour="6">日出</button><button data-hour="12">正午</button><button data-hour="18">日落</button><button data-hour="0">午夜</button></div>
     <label>日月循环<input id="cycle" type="checkbox"></label>
@@ -43,6 +53,7 @@
       <option value="20">20×</option><option value="60">60×</option><option value="120">120×</option>
     </select></label>
     <small><span id="dayLength"></span> · 手动调时会暂停循环，关闭环境光照恢复原色。</small>
+    </div>
   </div>
 </section>
 <div id="finder" hidden>

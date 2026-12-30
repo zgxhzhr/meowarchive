@@ -102,6 +102,178 @@ function readBlobFixture() {
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
 
+const flow=vm.runInNewContext(fs.readFileSync(path.join(ASSETS,'motion.js'),'utf8')+
+  '\n({createFluidField,createFluidSimulation,fluidTiles,fluidGeometry,coolingModels,rockGeometry})');
+function fluidSample(width,height,depth=1) {
+  const grid=new Int32Array(width*height*depth).fill(-1);
+  const states=['water','stone','water','bubble_column','lava','water'].map(id=>({id:'Block{minecraft:'+id+'}'}));
+  const model={size:[width,height,depth],grid,states,motion:{shapes:[0,8191,0,0,0,0]}};
+  const occupied=new Set();
+  function field(name='water',dimension) {
+    const levels=name==='water'?{0:0,2:1,3:-1,5:8}:{4:0};
+    return flow.createFluidField(model,name,{levels,still:[0,0,16,16],flow:[0,0,16,16]},occupied,dimension);
+  }
+  return {grid,model,field};
+}
+
+test('围住的竖井、平台开口和悬崖能逐格下落，实体碰撞面仍挡水',()=>{
+  const shaft=fluidSample(3,5,3);
+  shaft.grid.fill(1);
+  for(let y=0;y<4;y++) shaft.grid[y*9+4]=-1;
+  shaft.grid[40]=0;
+  const f=shaft.field();
+  for(let k=1;k<=4;k++) {
+    assert.ok(f.step());
+    assert.equal(f.cells.size,k+1);
+    assert.equal(f.cells.get(40-9*k),8);
+  }
+  const edge=fluidSample(4,3);
+  edge.grid[4]=edge.grid[5]=edge.grid[8]=1;
+  edge.grid[9]=0;
+  const water=edge.field();
+  water.step();
+  assert.equal(water.cells.get(10),1);
+  water.step();
+  assert.equal(water.cells.get(6),8);
+  assert.ok(!water.cells.has(5));
+  assert.equal(edge.grid[10],-1);
+});
+
+test('落地后铺开，双水源汇流，断流消退，固定水体和异种流体不被覆盖',()=>{
+  const fall=fluidSample(3,3);
+  fall.grid.fill(1,0,3);fall.grid[7]=0;
+  const f=fall.field();f.step();f.step();
+  assert.equal(f.cells.get(3),1);
+  assert.equal(f.cells.get(5),1);
+  const pool=fluidSample(3,2);
+  pool.grid.fill(1,0,3);pool.grid[3]=pool.grid[5]=0;
+  const w=pool.field();w.step();
+  assert.equal(w.cells.get(4),0);
+  assert.equal(w.step(),false);
+  const dry=fluidSample(3,1);dry.grid[1]=2;
+  const stream=dry.field();stream.step();assert.equal(stream.cells.size,0);
+  const mixed=fluidSample(5,1);mixed.grid.set([0,-1,4,-1,3]);
+  const a=mixed.field(),b=mixed.field('lava');
+  a.step();b.step();
+  for (const i of b.cells.keys()) assert.ok(!a.cells.has(i));
+  assert.equal(a.cells.get(4),-1);
+  assert.equal(b.cells.get(3),2);
+  assert.equal(b.delay,30);
+});
+
+test('默认主世界，维度切换影响岩浆的刻数和距离，保留导出时的源',()=>{
+  for (const [dimension,delay,reach] of [[undefined,30,3],['the_end',30,3],['the_nether',10,7]]) {
+    const s=fluidSample(10,2);
+    s.model.meta={terrainSource:{dimension:'minecraft:the_nether'}};
+    s.grid.fill(1,0,10);
+    s.grid[10]=4;
+    const lava=s.field('lava',dimension);
+    assert.equal(lava.delay,delay);
+    for(let n=0;n<10;n++) lava.step();
+    assert.equal(lava.cells.size,reach+1);
+    assert.equal(s.grid[11],-1);
+  }
+});
+
+test('两股对流只在有支撑的双源之间成源，碰撞面隔断供水',()=>{
+  const s=fluidSample(7,2);
+  s.grid.fill(1,0,7);
+  s.grid[7]=s.grid[13]=0;
+  const field=s.field();
+  for (let n=0;n<10;n++) field.step();
+  assert.deepEqual(Array.from({length:7},(_,i)=>field.cells.get(i+7)),[0,1,2,3,2,1,0]);
+  const drop=fluidSample(3,2);
+  drop.grid.set([1,-1,1,0,-1,0]);
+  const gap=drop.field();
+  gap.step();gap.step();
+  assert.equal(gap.cells.get(4),1);
+  assert.equal(gap.cells.get(1),8);
+  const wall=fluidSample(3,2);
+  wall.grid.set([1,1,1,0,-1,3]);
+  wall.model.motion.shapes[3]=64<<4;
+  const blocked=wall.field();
+  blocked.step();
+  assert.equal(blocked.cells.get(4),1);
+});
+
+test('水寻找最近落差，等距分流，离开水源的残流逐步消退',()=>{
+  for (const left of [0,1]) {
+    const s=fluidSample(7,2);
+    s.grid.fill(1,0,7);
+    s.grid[left]=s.grid[5]=-1;
+    s.grid[10]=0;
+    const f=s.field();
+    f.step();
+    assert.equal(f.cells.has(9),left===1);
+    assert.equal(f.cells.get(11),1);
+    f.step();f.step();
+    assert.equal(f.cells.get(5),8);
+  }
+  const s=fluidSample(5,2);
+  s.grid.fill(1,0,5);s.grid[6]=s.grid[7]=s.grid[8]=2;
+  const f=s.field();
+  for (let i=0;i<10;i++) f.step();
+  assert.equal(f.cells.size,0);
+});
+
+test('水岩浆接触按方向和源状态生成石材，重置不修改快照，水和岩浆独立计时',()=>{
+  function mix(data,dim) {
+    const s=fluidSample(3,data.length/3);
+    s.grid.set(data);
+    s.model.states.push({id:'minecraft:lava'});
+    s.model.motion.shapes.push(0);
+    s.model.motion.fluids={lava:{levels:{4:0,6:2}},water:{levels:{0:0,3:-1}}};
+    return {sim:flow.createFluidSimulation(s.model,dim),...s};
+  }
+  for(const [id,kind] of [[4,'obsidian'],[6,'cobblestone']]) {
+    const {sim,grid,model}=mix([1,1,1,0,1,1,1,id,1,1,0,1]);
+    sim.tick();
+    assert.equal(sim.blocks.get(7),kind);
+    assert.ok(sim.water.solid(7) && !sim.lava.cells.has(7));
+    assert.equal(grid[7],id);
+    const reset=flow.createFluidSimulation(model,'the_end',sim.blocks);
+    assert.equal(reset.blocks.size,0);
+    assert.ok(reset.lava.cells.has(7));
+  }
+  const {sim}=mix([1,1,1,0,-1,4]);
+  for(let n=1;n<5;n++) assert.equal(sim.tick(),false);
+  sim.tick();
+  assert.equal(sim.water.cells.get(4),1);
+  assert.equal(sim.blocks.get(5),'obsidian');
+  for (const [dim,ticks] of [['overworld',30],['the_nether',10],['the_end',30]]) {
+    const {sim}=mix([1,0,1,1,4,1],dim);
+    for(let n=1;n<ticks;n++) sim.tick();
+    assert.equal(sim.blocks.size,0);
+    sim.tick();
+    assert.equal(sim.blocks.get(1),'stone');
+    assert.ok(!sim.water.cells.has(1) && sim.lava.cells.has(4));
+    for(let n=0;n<ticks;n++) sim.tick();
+    assert.ok(!sim.lava.cells.has(1));
+  }
+});
+
+test('流体分区延迟建网格，边界变化只重建受影响区域，不丢面',()=>{
+  const sample=fluidSample(49,2), atlas={w:16,h:16};
+  sample.grid.fill(1,0,49);
+  sample.grid[49+15]=0;sample.grid[49+48]=3;
+  const field=sample.field(),meshes=[];
+  let uploads=0,deleted=0;
+  const gl={deleteVertexArray(){deleted++;},deleteBuffer(){}};
+  const invalidate=flow.fluidTiles(field,atlas,meshes,faces=>{
+    uploads++;
+    return {vao:{},count:faces.length/23*6};
+  },gl);
+  assert.equal(uploads,0);
+  for(const m of meshes) m.ensure();
+  assert.equal(uploads,2);
+  assert.ok(field.step(invalidate));
+  assert.equal(uploads,2);
+  for(const m of meshes) {m.ensure();m.ensure();}
+  assert.equal(uploads,4);
+  assert.equal(deleted,1);
+  assert.equal(meshes.reduce((n,m)=>n+m.count,0),flow.fluidGeometry(field,atlas).length/23*6);
+});
+
 test('统一预览器与全部现代版本资源逐字节一致，1.14.4 保留自身兼容变体', () => {
   const unifiedVersions = [
     '1.15.2', '1.16.5', '1.17.1', '1.18.2', '1.19.2', '1.19.3', '1.19.4',
@@ -493,7 +665,7 @@ test('相机按连续路径检测碰撞，允许通过门、玻璃板和已切�
   const code = src.slice(src.indexOf('  const radius=.12'),src.indexOf('  function insideCube('));
   function move(id, collision, start, step, layer=2, pickBox=[0,0,0,1,1,1]) {
     const context={model:{states:[{collision,pickBox}]},names:[id],size:[1,2,1],
-      grid:[0,-1],cutLayer:layer,start,step};
+      grid:[0,-1],cutLayer:layer,start,step,cooling:null};
     vm.runInNewContext(code+'\nmoveCamera(start,step)',context);
     return start;
   }

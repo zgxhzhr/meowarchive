@@ -141,7 +141,7 @@ async function waitForFile(file, timeoutMs) {
 }
 
 /** 极简 CDP 客户端：只够跑一个页面、取状态/控制台/异常/截图。 */
-async function openPage(browser, url, timeoutMs = 45000) {
+async function openPage(browser, url, timeoutMs = 45000, exercise) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mama-structure-renderer-'));
   const args = [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--enable-unsafe-swiftshader',
@@ -211,6 +211,7 @@ async function openPage(browser, url, timeoutMs = 45000) {
     await send('Runtime.enable');
     await send('Page.enable');
     await send('Page.navigate', { url });
+    if (exercise) return await exercise({evaluate,send,sleep,exceptions,consoleLines});
     if (url.endsWith('/tools-smoke.html')) {
       for (let i=0; i<100; i++) {
         if (await evaluate("document.getElementById('timeLabel')?.textContent==='12:00'").catch(()=>false)) break;
@@ -233,6 +234,21 @@ async function openPage(browser, url, timeoutMs = 45000) {
         open('light');
         const cycle=get('cycle'), rate=get('cycleRate'), light=get('sunlight');
         if (!light.checked || cycle.checked || rate.value!=='1') throw Error('初始光照状态错误');
+        const select=(id,value)=>{
+          get(id).value=value;
+          get(id).dispatchEvent(new Event('change'));
+        };
+        if (get('environment').value!=='overworld' || get('skyMode').value!=='follow'
+            || get('dayControls').hidden || !get('fluidControls').hidden) throw Error('默认环境或静态结构的流体控件错误');
+        for (const dimension of ['the_nether','the_end']) {
+          select('environment',dimension);
+          await frame();
+          if (!get('dayControls').hidden) throw Error('无日月的维度仍展示时钟');
+          select('skyMode','overworld');
+          if (get('dayControls').hidden || get('environment').value!==dimension) throw Error('天空覆盖改变了维度');
+          select('skyMode','follow');
+        }
+        select('environment','overworld');
         const icon=get('celestial');
         const pixel=()=>Array.from(icon.getContext('2d').getImageData(52,52,1,1).data);
         for(let i=0;icon.hidden && i<60;i++) await frame();
@@ -345,7 +361,8 @@ async function openPage(browser, url, timeoutMs = 45000) {
   }
 }
 
-(async () => {
+module.exports = {openPage, findBrowser};
+if (require.main === module) (async () => {
   const browser = findBrowser();
   if (!browser) {
     console.log('SKIP - 未找到 Chrome/Edge（可设置 CHROME_PATH）；浏览器冒烟测试未运行');

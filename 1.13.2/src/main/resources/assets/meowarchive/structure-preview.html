@@ -144,8 +144,12 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #drawer input:disabled,#drawer button:disabled { opacity:.43; cursor:not-allowed; }
 #results label:has(:checked) { color:#ffdb77; background:#ffc85812; }
 #drawer footer { padding-top:10px; border-top:1px solid #354459; font-size:12px; }
-#lighting { display:grid; gap:12px; }
-#cycleRate { color:var(--ink); background:#253344; border:1px solid #415672; border-radius:9px;
+#lighting,#dayControls,#fluidControls { display:grid; gap:12px; }
+#lighting { overflow:auto; min-height:0; }
+#fluidControls { border-block:1px solid #354459; padding:10px 0; gap:6px; }
+#fluidControls>div { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+#restartFluid { flex:none; padding:5px 9px; font-size:12px; }
+#lighting select { color:var(--ink); background:#253344; border:1px solid #415672; border-radius:9px;
   min-height:34px; min-width:92px; font:inherit; padding:4px 8px; cursor:pointer; }
 .touch #bar .key,.touch #bar #escHint,.touch #bar button::after,.touch #hud button::after { display:none; }
 .touch #lighting label { min-height:34px; cursor:pointer; }
@@ -234,6 +238,16 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
   </div>
   <div id="lighting" hidden>
     <label>环境光照<input id="sunlight" type="checkbox" checked></label>
+    <label>维度环境<select id="environment" autocomplete="off">
+      <option value="overworld" selected>主世界</option><option value="the_nether">下界</option><option value="the_end">末地</option>
+    </select></label>
+    <label>天空<select id="skyMode" autocomplete="off">
+      <option value="follow" selected>跟随维度</option><option value="overworld">主世界</option><option value="the_nether">下界</option><option value="the_end">末地</option>
+    </select></label>
+    <div id="fluidControls" hidden>
+      <div><small id="fluidInfo"></small><button id="restartFluid" type="button">重置流体</button></div>
+    </div>
+    <div id="dayControls">
     <div id="sky"><canvas id="celestial" width="64" height="64" aria-hidden="true" hidden></canvas><output id="timeLabel"></output><input aria-label="时刻" id="clock" type="range" min="0" max="1439" value="720"></div>
     <div id="hours"><button data-hour="6">日出</button><button data-hour="12">正午</button><button data-hour="18">日落</button><button data-hour="0">午夜</button></div>
     <label>日月循环<input id="cycle" type="checkbox"></label>
@@ -244,6 +258,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
       <option value="20">20×</option><option value="60">60×</option><option value="120">120×</option>
     </select></label>
     <small><span id="dayLength"></span> · 手动调时会暂停循环，关闭环境光照恢复原色。</small>
+    </div>
   </div>
 </section>
 <div id="finder" hidden>
@@ -931,6 +946,9 @@ function renderStructure(model, pixels) {
   precision highp float;
   in vec3 vWorld; uniform float uCutLayer;
   uniform vec4 uSun;
+  uniform int uEnvironment, uSkyMode;
+  uniform vec3 uCamera;
+  uniform float uFogRange;
   uniform sampler2D uBody;
   uniform float uBodyRadius;
   uniform vec3 uAmbient, uDirect, uSky; uniform mat3 uRays;
@@ -960,6 +978,24 @@ function renderStructure(model, pixels) {
   void main() {
     if (vLayer < -1.5) {
       vec3 ray=normalize(uRays*vec3(vWorld.xy,1.));
+      if (uSkyMode==1) {
+        // 顶部在近地平线处转暗，洞内保留暖色散射光，不向结构添加遮挡物。
+        float ceiling=smoothstep(.01,.40,ray.y);
+        float floorFade=smoothstep(0.,.85,-ray.y);
+        vec3 fog=mix(vec3(.36,.108,.062),vec3(.115,.035,.028),floorFade);
+        fragColor=vec4(mix(fog,vec3(.069,.024,.022),ceiling),1.);
+        return;
+      }
+      if (uSkyMode==2) {
+        // 将视线投到立方体天空，避免球面取整产生密集的斜纹和碎点。
+        vec3 a=abs(ray);
+        vec3 cell=floor(ray*(160./max(a.x,max(a.y,a.z)))+.5);
+        vec3 p=fract(cell*vec3(.1031,.11369,.13787));
+        p+=dot(p,p.yzx+19.19);
+        float grain=fract((p.x+p.y)*p.z);
+        fragColor=vec4(vec3(.059,.045,.080)*(.88+.24*grain),1.);
+        return;
+      }
       vec3 axis=normalize(uSun.xyz);
       float sun=max(0.,dot(ray,axis));
       vec3 horizon=mix(vec3(.08,.13,.24),vec3(.77,.88,.98),uSky.x);
@@ -996,12 +1032,16 @@ function renderStructure(model, pixels) {
     if (c.a < 0.05) discard;
     if (uSun.w>0.) {
       vec3 p=vWorld+normal*.04;
-      float shade=.45*occlusion(p)+.35*occlusion(p+uSun.xyz*1.4)+.2*occlusion(p+uSun.xyz*4.);
+      float shade=uEnvironment==0 ? .45*occlusion(p)+.35*occlusion(p+uSun.xyz*1.4)+.2*occlusion(p+uSun.xyz*4.) : 0.;
       float direct=max(dot(normal,uSun.xyz),0.)*(1.-shade);
       vec3 skyLight=uAmbient*(1.-.24*shade)+uDirect*direct;
       float light=localLight(normal);
       vec3 warm=vec3(1.28,1.12,.92)*light*light;
       rgb*=max(skyLight,warm)+.23*min(skyLight,warm);
+      if (uEnvironment==1) {
+        float distanceFog=smoothstep(.24,1.,length(vWorld-uCamera)/uFogRange);
+        rgb=mix(rgb,vec3(.36,.108,.062),.48*distanceFog);
+      }
     }
     fragColor = vec4(rgb, c.a * uAlpha);
   }`;
@@ -1034,6 +1074,10 @@ function renderStructure(model, pixels) {
     sky: gl.getUniformLocation(program,'uSky'),
     rays: gl.getUniformLocation(program,'uRays'),
     sun: gl.getUniformLocation(program,'uSun'),
+    environment: gl.getUniformLocation(program,'uEnvironment'),
+    skyMode: gl.getUniformLocation(program,'uSkyMode'),
+    camera: gl.getUniformLocation(program,'uCamera'),
+    fogRange: gl.getUniformLocation(program,'uFogRange'),
     body: gl.getUniformLocation(program,'uBody'),
     radius: gl.getUniformLocation(program,'uBodyRadius'),
     ambient: gl.getUniformLocation(program,'uAmbient'),
@@ -1079,6 +1123,7 @@ function renderStructure(model, pixels) {
       if (buffers) buffers.push(buffer);
       gl.bindBuffer(target,buffer);
       gl.bufferData(target,data,gl.STATIC_DRAW);
+      return buffer;
     }
     function attr(location,size,start,stride=32,type=gl.FLOAT) {
       gl.enableVertexAttribArray(location);
@@ -1089,7 +1134,7 @@ function renderStructure(model, pixels) {
     attr(loc.uv,2,12);
     attr(loc.col,3,20);
     upload(gl.ELEMENT_ARRAY_BUFFER,index);
-    upload(gl.ARRAY_BUFFER,offsets);
+    mesh.offsetBuffer=upload(gl.ARRAY_BUFFER,offsets);
     attr(loc.off,3,0,0,offsets instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.FLOAT);
     gl.vertexAttribDivisor(loc.off,1);
     gl.bindVertexArray(null);
@@ -1235,6 +1280,8 @@ function renderStructure(model, pixels) {
     }
   }
   const cubes = model.states.map(st => st.cullBackFaces === true ? null : cubeFaces(st));
+  const cooling=model.motion?.fluids?.water && model.motion.fluids.lava
+    ? {blocks:new Map(),models:coolingModels(model,cubes,pixels)} : null;
   const registryName=id=>String(id || '').match(/[\w.-]+:[\w./-]+/)?.[0] || String(id || '');
   const names=model.states.map(st=>registryName(st.id));
   const exterior=[], interfaces=[], tops=new Map();
@@ -1265,7 +1312,33 @@ function renderStructure(model, pixels) {
       if (tail<out.length) bucketFaces(face,out.subarray(tail),dir,interfaces);
     }
   }
+  // 大批次如果横跨整座建筑，单个包围盒几乎总在视野内。沿最长轴稳定划分，
+  // 保留每个子批次的层序。小批次继续合并绘制，限制远景的提交次数。
+  function spatialBatches(a,quads,emit,depth=0) {
+    const count=a.length/3;
+    if (count<256 || count*quads<=(quads===1?4096:2048) || depth>=7) return emit(a);
+    const b=bounds(a,3);
+    let axis=0;
+    for (let j=1;j<3;j++) if (b[j+3]-b[j]>b[axis+3]-b[axis]) axis=j;
+    if (b[axis+3]-b[axis]<24) return emit(a);
+    const mid=(b[axis+3]+b[axis])*.5;
+    let split=0;
+    for (let k=axis;k<a.length;k+=3) if (a[k]<mid) split+=3;
+    if (!split || split===a.length) return emit(a);
+    const out=new Float32Array(a.length);
+    let lo=0,hi=split;
+    for (let k=0;k<a.length;k+=3) {
+      const left=a[k+axis]<mid, start=left?lo:hi;
+      if (left) lo+=3; else hi+=3;
+      out[start]=a[k];out[start+1]=a[k+1];out[start+2]=a[k+2];
+    }
+    spatialBatches(out.subarray(0,split),quads,emit,depth+1);
+    spatialBatches(out.subarray(split),quads,emit,depth+1);
+  }
   function bucketFaces(face,out,dir,batch) {
+    spatialBatches(out,face.length/23,part=>uploadFaces(face,part,dir,batch));
+  }
+  function uploadFaces(face,out,dir,batch) {
     const n=out.length, axis=dir>>1;
     // 依外法线方向分桶。相机移动后按坐标截取朝向相机的实例前缀，无需重传。
     const edgeCount=size[axis], counts=new Uint32Array(edgeCount+1);
@@ -1310,20 +1383,39 @@ function renderStructure(model, pixels) {
       continue;
     }
     // 坐标按层排列。剖切时直接截断实例数，不再把上方所有方块送进 GPU。
-    const levels=new Uint32Array(size[1]+1);
-    for (let k=1; k<a.length; k+=3) levels[a[k]+1]++;
-    for (let y=1; y<levels.length; y++) levels[y]+=levels[y-1];
+    function layerCounts(part) {
+      const levels=new Uint32Array(size[1]+1);
+      for (let k=1;k<part.length;k+=3) levels[part[k]+1]++;
+      for (let y=1;y<levels.length;y++) levels[y]+=levels[y-1];
+      return levels;
+    }
+    let allLevels;
     for (const q of [st.q,st.qAlpha]) {
       if (!q || !q.length) continue;
       const groups=/^Block\{minecraft:chorus_(flower|plant)\}/.test(st.id)
           ? [[q,true]] : faceGroups(q);
       for (const [faces,cull] of groups) {
-        const m=makeMesh(faces,a);
+        const parts=[];
+        if (q===st.q) spatialBatches(a,faces.length/23,part=>parts.push(part));
+        const offsets=parts.length>1 ? new Float32Array(a.length) : a;
+        const ranges=[];
+        if (parts.length>1) {
+          // 各分区共用一份模型和坐标缓冲，相邻的可见区间仍能一次提交。
+          let start=0;
+          for (const part of parts) {
+            offsets.set(part,start);
+            ranges.push({first:start/3,levels:layerCounts(part),
+              box:bounds(part,3).map((v,j)=>v+box[j])});
+            start+=part.length;
+          }
+        }
+        const m=makeMesh(faces,offsets);
         m.translucent=q!==st.q;
         m.cull=cull || st.cullBackFaces === true;
-        m.levels=levels;
+        if (ranges.length) m.ranges=ranges;
+        else m.levels=(allLevels??=layerCounts(a));
         meshes.push(m);
-        if (m.translucent || m.cull || !mergeSmall(faces,a)) surface.push(m);
+        if (ranges.length || m.translucent || m.cull || !mergeSmall(faces,a)) surface.push(m);
       }
     }
     st.q=st.qAlpha=null;
@@ -1379,6 +1471,14 @@ function renderStructure(model, pixels) {
       if (!q?.length) continue;
       inset(q);
       const mesh = makeMesh(q, offsets);
+      // 旋转过程中四角可能越出未旋转的包围盒。
+      const centers=bounds(offsets,3);
+      const radius=Math.hypot(...[0,2].map(j=>Math.max(
+          centers[j]+.5-mesh.box[j],mesh.box[j+3]-centers[j+3]-.5)));
+      for (const axis of [0,2]) {
+        mesh.box[axis]=centers[axis]+.5-radius;
+        mesh.box[axis+3]=centers[axis+3]+.5+radius;
+      }
       mesh.translucent = q===group.qAlpha;
       mesh.group = group;
       displays.push(mesh);
@@ -1625,9 +1725,9 @@ function renderStructure(model, pixels) {
       for (cell[1]=lo[1];cell[1]<=hi[1];cell[1]++)
       for (cell[2]=lo[2];cell[2]<=hi[2];cell[2]++)
       for (cell[0]=lo[0];cell[0]<=hi[0];cell[0]++) {
-        const state=grid[(cell[1]*size[2]+cell[2])*size[0]+cell[0]];
-        if (state<0) continue;
-        const boxes=cameraShapes[state];
+        const index=(cell[1]*size[2]+cell[2])*size[0]+cell[0];
+        const boxes=cooling?.blocks.has(index) ? fullBox : cameraShapes[grid[index]];
+        if (!boxes) continue;
         for (let j=0;j<boxes.length;j+=6) {
           if (p[u]<=cell[u]+boxes[j+u]-radius || p[u]>=cell[u]+boxes[j+3+u]+radius ||
               p[v]<=cell[v]+boxes[j+v]-radius || p[v]>=cell[v]+boxes[j+3+v]+radius) continue;
@@ -1702,6 +1802,13 @@ function renderStructure(model, pixels) {
 
     const proj = perspective(mat4(), Math.PI / 4, cw / ch, 0.1, maxDim * 12);
     const cam = camera();
+    gl.uniform3fv(loc.camera,cam.eye);
+    if (dimension===1) {
+      // 远距离总览时降低雾的密度，避免整座结构沉入雾中。
+      const [x,y,z]=cam.eye;
+      const reach=Math.hypot(x-center[0],y-center[1],z-center[2]);
+      gl.uniform1f(loc.fogRange,Math.max(96,maxDim*1.45,reach*2.15));
+    }
     if (billboards && (showEntities || billboards.decorations)) {
       const dx = cam.at[0] - cam.eye[0], dz = cam.at[2] - cam.eye[2];
       const length = Math.hypot(dx, dz);
@@ -1775,6 +1882,28 @@ function renderStructure(model, pixels) {
     }
     return false;
   }
+  function drawRanges(m) {
+    let first=0,end=0;
+    function submit() {
+      if (end<=first) return;
+      if (first!==(m.first||0)) {
+        gl.bindBuffer(gl.ARRAY_BUFFER,m.offsetBuffer);
+        gl.vertexAttribPointer(loc.off,3,gl.FLOAT,false,0,first*12);
+        m.first=first;
+      }
+      gl.drawElementsInstanced(gl.TRIANGLES,m.count,m.type,0,end-first);
+    }
+    for (const part of m.ranges) {
+      const n=part.levels[cutLayer];
+      if (!n || outside(part.box)) continue;
+      if (part.first!==end) {
+        submit();
+        first=part.first;
+      }
+      end=part.first+n;
+    }
+    submit();
+  }
   function drawPass(translucent,batch,eye,insideSolid=false) {
     gl.uniform1f(loc.blockMode, 1.0);
     let culling=false;
@@ -1798,13 +1927,14 @@ function renderStructure(model, pixels) {
         culling=cull;
       }
       gl.bindVertexArray(m.vao);
-      gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, count);
+      if (m.ranges) drawRanges(m);
+      else gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, count);
     }
     if (culling) gl.disable(gl.CULL_FACE);
     if (displays.length) {
       gl.uniform1f(loc.blockMode, 2.0);
       for (const m of displays) {
-        if (m.translucent !== translucent) continue;
+        if (m.translucent !== translucent || outside(m.box)) continue;
         const angle = m.group.angle;
         gl.uniform2f(loc.spin, Math.cos(angle), Math.sin(angle));
         gl.bindVertexArray(m.vao);
@@ -1813,13 +1943,15 @@ function renderStructure(model, pixels) {
     }
     gl.uniform1f(loc.blockMode, 0.0);
     for (const m of extraMeshes) {
-      if (m.count === 0 || m.translucent !== translucent) continue;
+      if (m.translucent !== translucent || m.box[1]>=cutPlane() || outside(m.box)) continue;
+      m.ensure?.();
+      if (!m.count) continue;
       gl.bindVertexArray(m.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, 1);
     }
     if (showEntities) {
       for (const m of entityMeshes) {
-        if (m.count === 0 || m.translucent !== translucent) continue;
+        if (!m.count || m.translucent !== translucent || m.box[1]>=cutPlane() || outside(m.box)) continue;
         gl.bindVertexArray(m.vao);
         gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, 1);
       }
@@ -2413,6 +2545,12 @@ function renderStructure(model, pixels) {
         const [x,y,z]=cell;
         if (x<0 || y<0 || z<0 || x>=size[0] || y>=cutLayer || z>=size[2]) break;
         const index=(y*size[2]+z)*size[0]+x;
+        const rock=cooling?.blocks.get(index);
+        if (rock) {
+          const id='minecraft:'+rock;
+          hit={key:'reaction:'+index,type:'block',id,state:id+'（流体反应）',pos:cell.slice(),box:[x,y,z,x+1,y+1,z+1]};
+          break;
+        }
         const state=model.states[grid[index]];
         const missing=!state && model.templateSource?.missingBlocks?.[index];
         if (typeof missing==='string' && t>0) {
@@ -2784,7 +2922,7 @@ function renderStructure(model, pixels) {
     resetFlight();
     hoverPoint=null;
     clearSelection();
-    $('drawerTitle').textContent={blocks:'方块统计',entities:'实体统计',light:'日月光照'}[tool];
+    $('drawerTitle').textContent={blocks:'方块统计',entities:'实体统计',light:'环境与光照'}[tool];
     $('catalog').hidden=tool==='light';
     $('lighting').hidden=tool!=='light';
     search.value='';
@@ -2812,6 +2950,11 @@ function renderStructure(model, pixels) {
 
   // 日光仅在用户启用时采样。用建筑最高实心面近似遮光，时间变化不重建几何。
   const clock=$('clock'), sunlight=$('sunlight');
+  const environment=$('environment'), skyMode=$('skyMode');
+  const dimensions=['overworld','the_nether','the_end'];
+  let dimension=0, skyType=0;
+  if (environment) environment.value='overworld';
+  if (skyMode) skyMode.value='follow';
   const cycle=$('cycle'), cycleRate=$('cycleRate');
   let heightMap=null, minutes=720, previousMinute=-1, previousLight=false;
   let cycleTimer, lastClock=0, rate=Number(cycleRate.value);
@@ -2903,6 +3046,8 @@ function renderStructure(model, pixels) {
     gl.activeTexture(gl.TEXTURE0);
   }
   function applyLighting() {
+    gl.uniform1i(loc.environment,dimension);
+    gl.uniform1i(loc.skyMode,skyType);
     if (!sunlight.checked) {
       gl.clearColor(.078,.094,.113,1);
       gl.uniform4f(loc.sun,0,0,0,0);
@@ -2925,6 +3070,11 @@ function renderStructure(model, pixels) {
     gl.uniform3f(loc.ambient,.31+.46*day+.14*dusk,.39+.42*day,.59+.26*day);
     gl.uniform3f(loc.direct,.54*Math.sqrt(sun)+.11*moon+.46*dusk,.47*sun+.16*moon+.2*dusk,.38*sun+.29*moon+.08*dusk);
     gl.uniform3f(loc.sky,day,dusk,moon);
+    if (dimension!==0) {
+      if (dimension===1) gl.uniform3f(loc.ambient,.86,.71,.62);
+      else gl.uniform3f(loc.ambient,.71,.67,.79);
+      gl.uniform3f(loc.direct,0,0,0);
+    }
   }
   function displayTime() {
     const n=Math.floor(minutes);
@@ -2949,7 +3099,7 @@ function renderStructure(model, pixels) {
   }
   function scheduleClock() {
     clearTimeout(cycleTimer);
-    if (!cycle.checked || !sunlight.checked || document.hidden) return;
+    if (!cycle.checked || !sunlight.checked || document.hidden || (dimension && skyType)) return;
     lastClock=performance.now();
     const delay=Math.max(isTouch ? 100 : 50,Math.min(500,250/rate));
     function tick() {
@@ -2973,6 +3123,15 @@ function renderStructure(model, pixels) {
     scheduleClock();
   }
   cycleRate.onchange=changeRate;
+  function updateEnvironment() {
+    dimension=dimensions.indexOf(environment.value);
+    skyType=skyMode.value==='follow'?dimension:dimensions.indexOf(skyMode.value);
+    $('dayControls').hidden=dimension!==0 && skyType!==0;
+    sunlight.checked=true;
+    scheduleClock();
+    displayTime();
+  }
+  if (environment && skyMode) environment.onchange=skyMode.onchange=updateEnvironment;
   cycle.onchange=()=>{
     if (cycle.checked) sunlight.checked=true;
     scheduleClock();
@@ -2991,7 +3150,7 @@ function renderStructure(model, pixels) {
 
 
   const animateDisplays = model.motion
-    ? startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera}) : null;
+    ? startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, cooling}) : null;
   function setTouchInput(touch) {
     if (touch===isTouch) return;
     isTouch=touch;
