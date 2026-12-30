@@ -24,7 +24,16 @@ function packUniforms(properties) {
       if (k==='-') {const value=read(7);a=get=>-value(get);}
       else if (k==='!') {const value=read(7);a=get=>!value(get);}
       else if (k==='(') {a=read();if(t[i++]!==')') throw Error();}
-      else if (t[i]==='(') {
+      else if (k==='random' && t[i]==='(' && t[i+1]===')') {
+        i+=2;
+        // All passes for the same frame must share this jitter sample.
+        let frame,value;
+        a=get=>{
+          const n=get('frameCounter');
+          if (frame!==n) {frame=n;value=Math.random();}
+          return value;
+        };
+      } else if (t[i]==='(') {
         const fn=calls.get(k);
         if (!fn && k!=='smooth') throw Error();
         const args=[];

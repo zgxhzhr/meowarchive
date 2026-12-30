@@ -53,12 +53,15 @@ function zip(files) {
     'variable.float.hour=worldTime * 0.001',
     'uniform.float.day=clamp((hour-2)*.25,0,1)',
     'uniform.int.cycle=fmod(frameCounter,16)',
+    'uniform.float.jitter=random()',
     'uniform.float.dusk=if(hour >= 16 && hour < 19, day * 0.7,0.0)',
     'uniform.float.invalid=globalThis.alert()'
   ].join('\n'));
   const get=evaluate.frame({worldTime:17000,frameCounter:34});
   assert.equal(get('dusk'),.7);
   assert.equal(get('cycle'),2);
+  assert.ok(get('jitter')>=0 && get('jitter')<1);
+  assert.equal(evaluate.frame({frameCounter:34})('jitter'),get('jitter'));
   assert.equal(evaluate.has('invalid'),false);
   const biome=ctx.packUniforms('uniform.float.visited=if(in(biome, BIOME_NETHER_WASTES, BIOME_THE_END),1,0)');
   assert.equal(biome.frame({biome:1})('visited'),0);
@@ -72,6 +75,17 @@ function zip(files) {
   ].join('\n'),['minecraft:oak_log[axis=y]','Block{minecraft:oak_log}[axis=z]','example:thing[lit=true]','example:water'].map(id=>({id})));
   assert.deepEqual(Array.from(materials.ids),[24,25,25,0]);
   assert.equal(materials.water,7);
+  const compat=ctx.packPair([
+    '#define PORTAL 10091.0','attribute int blockEntityId;',
+    'uniform float far;','#define RANGE min(far / 2, 96)',
+    'uniform int worldTime;','float hour = worldTime;',
+    'void main(){if(blockEntityId == PORTAL) gl_Position=ftransform();}'
+  ].join('\n'),'uniform int isEyeInWater;\nvoid main(){gl_FragColor=vec4(isEyeInWater==0.9);}','void main(){}');
+  assert.match(compat.vs,/uniform int blockEntityId;/);
+  assert.match(compat.vs,/float\(blockEntityId\) == PORTAL/);
+  assert.match(compat.vs,/min\(far \/ 2\.0, 96\.0\)/);
+  assert.match(compat.vs,/float\(worldTime\)/);
+  assert.match(compat.fs,/float\(isEyeInWater\)==0\.9/);
   const tinted=ctx.packWaterTint({motion:{fluids:{water:{still:[0,0,2,1]}}},atlas:{w:2,h:1}},[25,50,100,120,255,0,0,0]);
   assert.deepEqual(Array.from(tinted),[.25,.5,1]);
   const sun=ctx.packSource('#define ANGLE vec2(1.,0.)\nvoid main(){vec3 a=vec3(0.,ANGLE * 2.0);}',true);
@@ -114,6 +128,14 @@ function zip(files) {
   assert.match(strength,/float\(OSIEBCA\)\*2\.0/);
   const layout=ctx.fragmentLayout('#if A\n/* DRAWBUFFERS:064 */\n#else\n/* RENDERTARGETS: 0,10 */\n#endif\nvoid main(){gl_FragData[0]=vec4(1.);}',4);
   assert.deepEqual(Array.from(layout.layouts[2]),[0,10]);
+  const explicit=ctx.fragmentLayout('/* RENDERTARGETS: 0,6 */\nlayout(location=0) out vec4 color;\nlayout(location = 1) out vec4 aux;\nvoid main(){color=vec4(1.);aux=color;}',4);
+  assert.deepEqual(Array.from(explicit.layouts[1]),[0,6]);
+  assert.match(explicit.frag,/maOut1=MA_RESULT_1/);
+  const pair=ctx.packPair('attribute vec4 at_midBlock;\nvoid main(){gl_Position=ftransform();}',
+    'void main(){gl_FragColor=vec4(1.);}','void main(){}');
+  assert.match(pair.vs,/#define IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE 1/);
+  assert.match(pair.fs,/#define IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE 1/);
+  assert.match(pair.vs,/max\(block,maEmission\/15\.\)/);
   const metadata=ctx.packBuffers([
     '/* const int colortex0Format = R11F_G11F_B10F;',
     'const int gaux1Format = RGBA8_SNORM; */',
@@ -138,6 +160,26 @@ function zip(files) {
   assert.equal(sky.levels[3*25+12],0);
   assert.equal(sky.levels[2*25+12],14*17);
   assert.equal(sky.levels[2*25+11],255);
+  // An enclosed shaft separates vertical attenuation from light entering via the sides.
+  function shaft(top) {
+    const cells=new Int32Array(36).fill(0);
+    cells[31]=1;
+    cells[22]=cells[13]=-1;
+    const field=ctx.packSkyLight({size:[3,4,3],states:[{lightBlock:15},top],grid:cells},[true,false],256);
+    return [4,3,2].map(y=>field.levels[25*y+12]/17);
+  }
+  assert.deepEqual(shaft({lightBlock:0}),[15,15,15]);
+  assert.deepEqual(shaft({id:'minecraft:water'}),[14,13,12]);
+  assert.deepEqual(shaft({id:'minecraft:water',lightBlock:0}),[15,15,15]);
+  assert.deepEqual(shaft({lightBlock:5}),[10,9,8]);
+  assert.deepEqual(shaft({lightBlock:0,lightFaces:1}),[15,0,0]);
+  assert.deepEqual(shaft({lightBlock:0,lightFaces:2}),[0,0,0]);
+  const noon=ctx.packLightmap('overworld',720),night=ctx.packLightmap('overworld',0);
+  assert.equal(noon.length,1024);
+  assert.equal(noon[0],night[0]);
+  assert.ok(noon[15*64]>night[15*64]);
+  assert.ok(night[32]>night[34] && night[34]>night[0]);
+  assert.deepEqual(ctx.packLightmap('the_nether',720),ctx.packLightmap('the_nether',0));
   const basis=ctx.packVertexBasis([0,0,0,0,0, 1,0,0,1,0, 1,1,0,1,1, 0,1,0,0,1, 1,1,1]);
   assert.deepEqual(Array.from(basis.slice(0,8)),[0,0,127,0,127,0,0,127]);
   const pack=await ctx.readShaderPack(zip({
@@ -145,12 +187,15 @@ function zip(files) {
     'example/shaders/world0/final.fsh':'#include "/lib/settings.glsl"\n#ifdef FOG\nfloat x=GAIN;\n#endif',
     'example/shaders/lib/settings.glsl':'//#define FOG\n#define GAIN 1.0 // [0.5 1.0 2.0]',
     'example/shaders/lib/bad.glsl':'#include "bad.glsl"',
+    'example/shaders/lib/extra.options':'#include "more.inc"',
+    'example/shaders/lib/more.inc':'#define EXTRA 1',
     'example/shaders/img/test.png':Buffer.from([0,128,255,13,10]),
     'example/shaders/lang/en_us.lang':'option.GAIN=Gain\noption.FOG=Fog',
     'example/shaders/lang/zh_CN.lang':'option.GAIN=§e强度',
     'example/shaders/shaders.properties':'screen=FOG GAIN\nsliders=GAIN\nprofile.base=FOG\nprofile.high=profile.base GAIN:2.0'
   }));
   assert.equal(pack.programs.get('final'),'world0/final');
+  assert.match(await pack.expand('lib/extra.options'),/#define EXTRA 1/);
   assert.deepEqual([...await pack.read('img/test.png')],[0,128,255,13,10]);
   await assert.rejects(pack.expand('img/test.png'),/include/);
   for (const mode of ['0','1','2']) {

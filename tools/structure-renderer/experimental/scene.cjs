@@ -14,6 +14,11 @@ module.exports=function installScene(hook) {
   hook('part=>uploadFaces(face,part,dir,batch)', 'part=>uploadFaces(face,part,dir,batch,state)');
   hook('function uploadFaces(face,out,dir,batch)', 'function uploadFaces(face,out,dir,batch,state)');
   hook('    m.dir=dir;', '    m.state=state; m.dir=dir;');
+  hook('      m.translucent=alpha;', '      m.state=state; m.translucent=alpha;');
+  hook('      cap.translucent=alpha;', '      cap.state=state; cap.translucent=alpha;');
+  // The combined mesh has no per-instance material or local block origin.
+  // Reuse the individual VAOs already kept for slicing in the experimental page.
+  hook('if (ranges.length || m.translucent || m.cull || !mergeSmall(faces,a)) surface.push(m);','surface.push(m);');
   hook('        m.translucent=q!==st.q;', '        m.state=i; m.translucent=q!==st.q;');
   hook('      if (m.ranges) drawRanges(m);','      if (loc!==sceneLoc) packs.material(m.state);\n      if (m.ranges) drawRanges(m);');
   hook('    if (culling) gl.disable(gl.CULL_FACE);','    if (loc!==sceneLoc) packs.material(-1);\n    if (culling) gl.disable(gl.CULL_FACE);');
@@ -152,12 +157,12 @@ module.exports=function installScene(hook) {
     });`);
   hook('    drawPass(true,batch,cam.eye);','    packs.captureWater();\n    drawPass(true,batch,cam.eye);');
   hook('      if (!m.count) continue;',`      if (!m.count) continue;
-      if (loc.shadow) packs.material(m.ensure && m.translucent?'water':-1);
+      if (loc!==sceneLoc) packs.material(m.ensure?(m.translucent?'water':'lava'):-1);
       else if (m.ensure && m.translucent) {
         if (packs.queueWater(m)) continue;
         packs.water(true);
       }`);
-  hook('    }\n    if (showEntities) {',`      if (loc.shadow) packs.material(-1);
+  hook('    }\n    if (showEntities) {',`      if (loc!==sceneLoc) packs.material(-1);
       else if (m.ensure && m.translucent) packs.water(false);
     }
     if (showEntities) {`);

@@ -38,40 +38,82 @@ function packSkyLight({size,states,grid},cubes,limit) {
   const dim=n=>Math.ceil(n/scale)+2;
   while (dim(w)*dim(h)*dim(d)>8388608) scale++;
   const width=dim(w),height=dim(h),depth=dim(d),stride=width*depth;
-  const levels=new Uint8Array(stride*height), blocks=new Uint8Array(levels.length);
-  const solid=Uint8Array.from(states,(s,i)=>Number.isInteger(s.lightBlock)?s.lightBlock>=15:!!cubes[i]);
+  const levels=new Uint8Array(stride*height), opacity=new Uint8Array(levels.length);
+  const faces=new Uint8Array(levels.length);
+  const loss=Uint8Array.from(states,(s,i)=>{
+    if(Number.isInteger(s.lightBlock)) return Math.max(0,Math.min(15,s.lightBlock));
+    if(/\bminecraft:(?:(?:flowing_)?water|bubble_column|ice|\w+_leaves|leaves2?)\b/.test(s.id)) return 1;
+    return cubes[i]?15:0;
+  });
   for(let i=0,y=0;y<h;y++) for(let z=0;z<d;z++) {
     const row=(1+Math.floor(y/scale))*stride+(1+Math.floor(z/scale))*width+1;
-    for(let x=0;x<w;x++,i++) if(solid[grid[i]]) blocks[row+Math.floor(x/scale)]=1;
+    for(let x=0;x<w;x++,i++) {
+      const id=grid[i];
+      if(id<0||id>=states.length) continue;
+      const j=row+Math.floor(x/scale);
+      opacity[j]=Math.max(opacity[j],loss[id]);
+      if(scale===1) faces[j]=states[id].lightFaces&63;
+    }
   }
+  // Only uninterrupted, vertical skylight stays at 15. Once filtered, it
+  // travels like block light, including when continuing straight down.
   levels.fill(15);
   for(let z=1;z<depth-1;z++) for(let x=1;x<width-1;x++) {
     let open=15;
     for(let j=(height-2)*stride+z*width+x;j>=0;j-=stride) {
-      if (blocks[j]) open=0;
+      if (opacity[j] || (faces[j]&2) || (faces[j+stride]&1)) open=0;
       levels[j]=open;
     }
   }
-  const queue=new Int32Array(levels.length);
-  let tail=0;
+  // Visit the brightest frontier first. The cost depends on the destination,
+  // so the first unobstructed arrival wins and each cell is linked at most once.
+  const steps=[-stride,stride,-width,width,-1,1];
+  const heads=new Int32Array(16).fill(-1),next=new Int32Array(levels.length);
+  function enter(j,level) {
+    const value=level-Math.max(scale,opacity[j]);
+    if(value<=0) return;
+    levels[j]=value;
+    if(value<=scale) return;
+    next[j]=heads[value];
+    heads[value]=j;
+  }
   for(let i=0;i<levels.length;i++) {
-    if (levels[i]||blocks[i]) continue;
-    if (levels[i-1]===15||levels[i+1]===15||levels[i-width]===15||levels[i+width]===15) {
-      levels[i]=Math.max(0,15-scale);
-      queue[tail++]=i;
+    if (levels[i]||opacity[i]===15) continue;
+    for(let dir=0;dir<6;dir++) {
+      const j=i+steps[dir];
+      if(levels[j]!==15 || (faces[i] & (1<<dir)) || (faces[j] & (1<<(dir^1)))) continue;
+      enter(i,15);
+      break;
     }
   }
-  const steps=[-stride,stride,-width,width,-1,1];
-  for(let head=0;head<tail;head++) {
-    const i=queue[head],next=levels[i]-scale;
-    if (next<=0) continue;
-    for(const offset of steps) {
-      const j=i+offset;
-      if (j>=0 && levels[j]===0 && !blocks[j]) {levels[j]=next;queue[tail++]=j;}
+  for(let level=14;level>scale;level--) {
+    for(let i=heads[level];i!==-1;i=next[i]) for(let dir=0;dir<6;dir++) {
+      const j=i+steps[dir];
+      if(levels[j]!==0 || (faces[i] & (1<<dir)) || (faces[j] & (1<<(dir^1)))) continue;
+      enter(j,level);
     }
   }
   for(let i=0;i<levels.length;i++) levels[i]*=17;
   return {width,height,depth,scale,levels};
+}
+// Packs that sample lightmap directly expect block light on X and sky on Y.
+// Approximate a clear, static light texture without player effects or flicker.
+function packLightmap(dimension,minutes) {
+  const map=new Uint8Array(16*16*4);
+  const sun=Math.max(0,Math.min(1,Math.sin((minutes-360)*Math.PI/720)*2+.15));
+  const curve=level=>level/(60-3*level);
+  for(let sky=0;sky<16;sky++) for(let block=0;block<16;block++) {
+    const i=(sky*16+block)*4;
+    const daylight=dimension==='overworld'?curve(sky)*(.05+.95*sun):0;
+    const ambient=dimension==='the_nether'?.13:dimension==='the_end'?.19:.035;
+    const lamp=curve(block)*1.5;
+    const channel=v=>Math.round(255*Math.min(1,ambient+.96*v));
+    map[i]=channel(lamp+daylight*(.65+.35*sun));
+    map[i+1]=channel(lamp*((lamp*.6+.4)*.6+.4)+daylight*(.73+.27*sun));
+    map[i+2]=channel(lamp*(lamp*lamp*.6+.4)+daylight);
+    map[i+3]=255;
+  }
+  return map;
 }
 // Approximate the biome vertex colour from the already tinted atlas sprite.
 function packWaterTint(model,pixels) {

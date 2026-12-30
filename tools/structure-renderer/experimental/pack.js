@@ -1,6 +1,6 @@
 // Read local sources and PNG data. No filesystem extraction, network, HTML injection or JS from ZIP.
 async function readShaderPack(file,dimension='overworld') {
-  const pathPattern=/^(.*?)(?:^|\/)shaders\/(.+\.(?:glsl|fsh|vsh|gsh|csh|properties|lang|png(?:\.mcmeta)?))$/i;
+  const pathPattern=/^(.*?)(?:^|\/)shaders\/(.+\.(?:glsl|fsh|vsh|gsh|csh|options|inc|properties|lang|png(?:\.mcmeta)?))$/i;
   if (file.files) {
     const entries=new Map();
     let root='',total=0;
@@ -166,6 +166,7 @@ function packMaterials(text,states) {
     return result;
   }
   return {water:lookup('minecraft:water','level=0') || lookup('minecraft:flowing_water'),
+    lava:lookup('minecraft:lava','level=0') || lookup('minecraft:flowing_lava'),
     ids:states.map(({id})=>lookup(id?.match(/[\w.-]+:[\w./-]+/)?.[0],id))};
 }
 
@@ -240,11 +241,14 @@ function packHistoryValid(prev,info) {
 // Desktop GLSL promotes integer literals in mixed products. ES needs matching
 // types. Keep integer arithmetic intact and leave ambiguous declarations alone.
 function promoteFloatProducts(src) {
-  const floats=new Set(),other=new Set(),ints=new Set(),calls=new Map(),integerScalars=new Set();
+  const floats=new Set(),other=new Set(),ints=new Set(),calls=new Map(),integerScalars=new Set(),scalars=new Set();
   const clean=src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,'');
   const floatOutputs=new Set(Array.from(clean.matchAll(/\b(?:varying|out)\s+float\s+(\w+)\s*;/g),m=>m[1]));
+  for (const [,names] of clean.matchAll(/\buniform\s+float\s+(\w+(?:\s*,\s*\w+)+)\s*;/g))
+    for(const id of names.split(/\s*,\s*/)) {floats.add(id);scalars.add(id);}
   for (const [,type,id] of clean.matchAll(/\b(float|int|uint|bool|[biu]?vec[234]|mat[234])\s+(\w+)\b/g)) {
     if (type==='int') integerScalars.add(id);
+    if (type==='float') scalars.add(id);
     (/^(?:float|vec[234]|mat[234])$/.test(type)?floats:other).add(id);
   }
   for (const [,id,value] of clean.matchAll(/^[ \t]*#\s*define[ \t]+(\w+)[ \t]+([^\n]*)/gm)) {
@@ -259,9 +263,24 @@ function promoteFloatProducts(src) {
   for (const id of other) floats.delete(id);
   const cast=v=>/^\d+$/.test(v)?v+'.0':ints.has(v)?'float('+v+')':v;
   return src.replace(/^(?![ \t]*#(?!\s*define\b)).+$/gm,line=>line
+    .replace(/(?<![\w.])(\w+)([ \t]*=[ \t]*)(\w+)(?=[ \t]*;)/g,
+      (m,id,op,value)=>scalars.has(id)&&floats.has(id)&&integerScalars.has(value)?id+op+'float('+value+')':m)
+    .replace(/\b(?:min|max)\(\s*(\w+)\s*[*/]\s*\d+(?:\.\d*)?\s*,\s*\d+(?=\s*\))/g,
+      (m,id)=>scalars.has(id)&&floats.has(id)?m+'.0':m)
+    .replace(/(?<![\w.])(\w+)([ \t]*(?:==|!=|<=|>=|<|>)[ \t]*)([A-Z]\w*)\b/g,
+      (m,id,op,value)=>integerScalars.has(id)&&floats.has(value)?'float('+id+')'+op+value:m)
+    .replace(/(?<![\w.])(\w+)(?=[ \t]*(?:==|!=|<=|>=|<|>)[ \t]*-?\d*\.\d)/g,
+      (m,id)=>integerScalars.has(id)?'float('+id+')':m)
     .replace(/(?<![\w.])(\w+)\s*=\s*-?\d+(?=\s*;)/g,(m,id)=>floatOutputs.has(id)&&floats.has(id)?m+'.0':m)
     .replace(/(\babs\(\s*)(\w+)(?=\s*[-+]\s*\d+\.\d*)/g,
       (m,prefix,id)=>integerScalars.has(id)?prefix+'float('+id+')':m)
+    .replace(/\bfloat\([\w.]+\)\s*\/\s*\d+(?![.\w])/g,m=>m+'.0')
+    .replace(/\babs\((\w+)\s*[-+]\s*\d+(?=\s*\))/g,(m,id)=>floats.has(id)?m+'.0':m)
+    .replace(/(?<![\w.])(\d+)(\s*[-+]\s*)(\w+)(?=\s*\/\s*(\w+)\s*\))/g,
+      (m,n,op,a,b)=>floats.has(a)&&floats.has(b)?n+'.0'+op+a:m)
+    .replace(/\bfloat\((\w+)(?=\s*\/\s*\d+\.\d*)/g,(m,id)=>integerScalars.has(id)?'float(float('+id+')':m)
+    .replace(/\b(\w+)(\s*\/=\s*)(\w+)(?=\s*;)/g,
+      (m,id,op,n)=>floats.has(id)&&integerScalars.has(n)?id+op+'float('+n+')':m)
     .replace(/(?<![\w.])((\w+)(?:\.[xyzwrgbastpq]{1,4})?)([ \t]*(?:[*/]|==|!=|<=|>=|<|>)[ \t]*)(\w+)(?![.\w(])/g,
       (m,a,id,op,v)=>floats.has(id)?a+op+cast(v):ints.has(a)&&floats.has(v)?cast(a)+op+v:m)
     .replace(/\babs\((\w+)\)(\s*[*/]\s*)(\d+)(?![.\w])/g,(m,id)=>floats.has(id)?m+'.0':m)
@@ -379,6 +398,7 @@ function packSource(source,vertex) {
     .replace(/(\b\w+[ \t]*=[ \t]*)(cloudAlt\d+i)[ \t]*\+/g,'$1float($2) +')
     .replace(/(\b(?:max|min|clamp)\([^()\n;]*\))[ \t]*([+\-])[ \t]*(\d+)(?![\w.])/g,'$1 $2 $3.0')
     .replace(/\b(blockLightEmission|worldTime|worldDay)[ \t]*\/[ \t]*(?=\d+\.)/g,'float($1) /')
+    .replace(/\bblockLightEmission(?=\s*[<>]=?\s*\d+\.)/g,'float(blockLightEmission)')
     .replace(/\b(frameTimeCounter|viewWidth|viewHeight|frameTime|sunAngle)[ \t]*([*\/+-])[ \t]*(\d+)(?![\w.])/g,'$1 $2 $3.0')
     .replace(/(\bfloat\s+\w+[ \t]*=[ \t]*)(\d+)[ \t]*([+-])[ \t]*(?=[A-Za-z_])/g,'$1$2.0 $3 ')
     .replace(/(\bfloat\s+\w+[ \t]*=[ \t]*[^;?\n]+\?[ \t]*)(\d+)([ \t]*:[ \t]*)(\d+)([ \t]*;)/g,'$1$2.0$3$4.0$5')
@@ -420,6 +440,7 @@ function packSource(source,vertex) {
     .replace(/(\btracePos\.y\s*-\s*)cloudAltitude\b/g,'$1float(cloudAltitude)')
     .replace(/\bvarying\b/g,vertex?'out':'in')
     .replace(/\battribute\b/g,'in')
+    .replace(/\bsample\b/g,'maSample')
     .replace(/\btexture\b(?!\s*\()/g,'maAtlas')
     .replace(/\btexture(?:2D|3D|Cube)Lod(?:ARB|EXT)?\b/g,'textureLod')
     .replace(/\btexture(?:2D|3D|Cube)\b/g,'texture')
@@ -502,7 +523,21 @@ function fragmentLayout(source,limit) {
     layouts.push(slots.map(Number));
     return '\n#define MA_LAYOUT_'+(layouts.length-1)+'\n';
   });
-  const frag=packSource(marked,false).replace(/\bvoid\s+main\s*\(/g,'void maPackFragment(');
+  // Keep explicit desktop outputs as globals. Copy after the original main
+  // returns, preserving early returns, local names and conditional declarations.
+  const outputs=new Set();
+  let frag=packSource(marked,false).replace(
+    /\blayout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*out\s+(?:(?:lowp|mediump|highp)\s+)?vec4\s+(\w+)\s*;/g,
+    (_,slot,name)=>{
+      outputs.add(Number(slot));
+      return 'vec4 '+name+';\n#define MA_RESULT_'+Number(slot)+' '+name+'\n';
+    });
+  frag=frag.replace(/\bvoid\s+main\s*\(/g,outputs.size?'void maFragmentBody(':'void maPackFragment(');
+  if (outputs.size) {
+    frag+='\nvoid maPackFragment(){maFragmentBody();\n';
+    for(const slot of outputs) frag+='#ifdef MA_RESULT_'+slot+'\nmaOut'+slot+'=MA_RESULT_'+slot+';\n#endif\n';
+    frag+='}\n';
+  }
   const highest=Math.max(-1,...new Set(Array.from(frag.matchAll(/\bmaOut(\d+)\b/g),m=>Number(m[1]))));
   if (highest<0 || highest>31) throw Error('没有有效的颜色输出');
   const indices=Array.from({length:highest+1},(_,i)=>i);
@@ -535,8 +570,9 @@ function packPair(vsh,fsh,terrainVS,limit=4) {
       .replace(/\bgl_FogFragCoord\b/g,'maFogDepth')
       .replace(/\bftransform\s*\(\s*\)/g,'maClip');
   }
-  const vertex=packSource(terrainVS?terrainInputs(vsh):vsh,true).replace(/\bvoid\s+main\s*\(/g,'void maPackVertex(');
-  const {frag,declare,footer,layouts}=fragmentLayout(terrainVS?terrainInputs(fsh):fsh,limit);
+  let vertex=packSource(terrainVS?terrainInputs(vsh):vsh,true).replace(/\bvoid\s+main\s*\(/g,'void maPackVertex(');
+  const {frag,declare,footer,layouts}=fragmentLayout(terrainVS?terrainInputs(fsh):
+    fsh.replace(/\bgl_(?:ModelViewProjection|ModelView|Projection)Matrix\b/g,'mat4(1.)'),limit);
   const globals='vec4 maPosition,maUV,maLight,maColor;\nvec3 maNormal;\n';
   if (!terrainVS) {
     return {layouts,vs:head+globals+vertex.replace(/\bgl_(?:ModelViewProjection|ModelView|Projection)Matrix\b/g,'mat4(1.)')+'\n'+
@@ -545,9 +581,19 @@ function packPair(vsh,fsh,terrainVS,limit=4) {
   }
   // Retain instance placement, clipping and billboards. Simple terrain programs can then use the atlas directly.
   const base=terrainVS.replace(/^#version.*\n/,'').replace('void main()', 'void maSceneVertex()');
-  const camera='uniform mat4 maCameraView,maProjection; uniform vec3 maEye;\n';
-  const vs=head+base+'\n'+camera+globals+'out float maFogDepth;vec4 maClip;\n'+vertex+'\n'+`
+  // Iris stores the vector to the block center in 1/64-block units, and
+  // the source emission (independent of received light) in the fourth lane.
+  // Some packs declare the entity ID as a vertex input instead of a uniform.
+  // Don't let WebGL alias it to the floating-point tangent attribute.
+  vertex=vertex.replace(/\b(?:layout\s*\([^)]*\)\s*)?in\s+int\s+(blockEntityId|entityId)\s*;/g,'uniform int $1;');
+  const mid=/\b(?:layout\s*\([^)]*\)\s*)?in\s+(?:(?:lowp|mediump|highp)\s+)?vec([34])\s+at_midBlock\s*;/g;
+  const hasEmission=Array.from(vertex.matchAll(mid)).some(m=>m[1]==='4');
+  vertex=vertex.replace(mid,(_,n)=>'\n#define at_midBlock '+(n==='4'?'maMidBlock':'maMidBlock.xyz')+'\n');
+  const camera=(hasEmission?'#define IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE 1\n':'')+
+    'uniform mat4 maCameraView,maProjection; uniform vec3 maEye;\n';
+  const vs=head+base+'\n'+camera+globals+'out float maFogDepth;vec4 maClip,maMidBlock;\n'+vertex+'\n'+`
     layout(location=4) in vec3 maFace;
+    layout(location=8) in float maEmission;
     uniform highp sampler3D maLights;
     uniform highp sampler3D maDaylight;
     uniform float maScale,maSkyScale;
@@ -558,11 +604,13 @@ function packPair(vsh,fsh,terrainVS,limit=4) {
       maFogDepth=length(vWorld-maEye);
       maPosition=vec4(vWorld-maEye,1.); maUV=vec4(vUV,0.,1.); maColor=vec4(vCol*maVertexTint,1.);
       maNormal=dot(maFace,maFace)>.01?normalize(maFace):vec3(0.,1.,0.);
+      vec3 local=uBlockMode>.5?aPos:fract(vWorld-maNormal*.001);
+      maMidBlock=vec4((vec3(.5)-local)*64.,maEmission);
       vec3 samplePoint=(vWorld+maNormal*.48).xzy;
       float block=0.;
       if (maScale>0.) block=texture(maLights,(samplePoint/maScale+1.)/vec3(textureSize(maLights,0))).r;
       float sky=texture(maDaylight,(samplePoint/maSkyScale+1.)/vec3(textureSize(maDaylight,0))).r;
-      maLight=vec4(vec2(block,sky)*240.+8.,0.,1.);
+      maLight=vec4(vec2(max(block,maEmission/15.),sky)*240.+8.,0.,1.);
       maInit(); maPackVertex();
     }`;
   const fs=head+camera+'vec4 maShadow(sampler2DShadow t, vec3 p){return vec4(texture(t,p));}\n'+declare+'\n'+`

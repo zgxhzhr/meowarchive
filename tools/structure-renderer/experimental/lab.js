@@ -2,6 +2,16 @@ function createPackLab(context) {
   const {gl,VS,program,loc,draw,maxDim}=context;
   const halfFloat=!!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
   const world=makeWorldBridge(context);
+  let skylight;
+  const noSky={width:1,depth:1,height:1,levels:new Uint8Array(1),scale:1};
+  const emission=Uint8Array.from(context.model.states,s=>snapshotEmission(s,String(s.id).match(/[\w.-]+:[\w./-]+/)?.[0]||''));
+  const lava=context.model.states.findIndex(s=>/\bminecraft:(?:flowing_)?lava\b/.test(s.id));
+  function material(i) {
+    if (!active) return;
+    const fluid=i==='water'||i==='lava';
+    gl.vertexAttrib4f(7,fluid?active.materials[i]:active.materials.ids[i]||0,i==='water'?1:0,0,1);
+    gl.vertexAttrib1f(8,i==='lava'?(emission[lava]??15):emission[i]||0);
+  }
   const motion=document.getElementById('motion');
   let seconds=0,lastT=0;
   const root=document.createElement('section');
@@ -99,9 +109,17 @@ function createPackLab(context) {
       if (u.type!==gl.SAMPLER_2D) continue;
       const slot=colorIndex(u.name);
       const key='texture.'+stage+'.';
-      const path=paths.get(key+u.name) ?? (Number.isInteger(slot)?
+      let path=paths.get(key+u.name) ?? (Number.isInteger(slot)?
         paths.get(key+'colortex'+slot) ?? paths.get(key+[...aliases.keys()][slot]):undefined)
         ?? paths.get('customTexture.'+u.name) ?? (u.name==='noisetex'?paths.get('texture.noise'):undefined);
+      // Some packs include the PNG but omit the properties binding.
+      if (!path && /(?:Tex|Texture)$/.test(u.name)) {
+        const candidate='textures/'+u.name.replace(/(?:Tex|Texture)$/,'')+'.png';
+        if (pack.entries.has(candidate)) {
+          path=candidate;
+          report.push('按文件名匹配 '+u.name+' ← '+path);
+        }
+      }
       if (!path) continue;
       if (!images.has(path)) {
         if (images.size>=16) continue;
@@ -154,7 +172,7 @@ function createPackLab(context) {
       const menu=[];
       for (const key of pack.entries.keys()) {
         if (token!==epoch) return;
-        if (/\.(?:glsl|vsh|fsh)$/.test(key)) {
+        if (/\.(?:glsl|vsh|fsh|inc|options)$/i.test(key)) {
           const src=await pack.read(key);
           for (const line of src.split('\n')) if (/^\s*(?:\/\/\s*)?(?:#\s*define|const\s+)/.test(line)) menu.push(line);
         }
@@ -251,6 +269,10 @@ function createPackLab(context) {
       if (plan.mipped.size) report.push('按需生成多级纹理 · '+[...plan.mipped].join(', '));
       const needsShadow=passes.some(p=>p.uniforms.some(u=>/^shadow(?:tex|color)[01]$/.test(u.name)));
       const nativeShadow=needsShadow?shadow:null;
+      if (geometry && gl.getAttribLocation(geometry.id,'maEmission')!==-1)
+        report.push('逐状态发光等级 · '+emission.filter(value=>value>0).length+' 种发光状态 · '+(dimension==='overworld'?'天空光按遮光面和透光等级传播':'无天空光'));
+      if (passes.some(pass=>pass.uniforms.some(u=>u.name==='lightmap' && !u.image)))
+        report.push('模拟 16×16 光照贴图 · 方块光与天空光随环境合成');
       if (nativeShadow) report.push('原包阴影 · 不透明与透明深度分离 · '+shadow.dest.map(i=>'shadowcolor'+i).join(', '));
       const shaderText=needsShadow?[...sources.values()].join('\n'):'';
       const range=Number(settings.get('shadowDistance')??shaderText.match(/\bshadowDistance\s*=\s*(\d+\.?\d*)/)?.[1]??192);
@@ -280,6 +302,8 @@ function createPackLab(context) {
   const colorIndex=name=>aliases.get(name) ?? Number(name.match(/^colortex(\d+)$/)?.[1]);
   const known=new Set('inJungle lightningFlashOptifine thunderFactor eyeBrightness lightningBoltPosition inRainy inPaleGarden frameTimeSmooth maDaylight fovYInverse uWarp atlasSize relativeEyePosition moonPosition shadowLightPosition blindness darknessLightFactor heldItemId heldItemId2 heldBlockLightValue heldBlockLightValue2 tex shadowModelView shadowProjection shadowcolor0 shadowcolor1 shadowtex0 shadowtex1 maFog maFogColor maCameraView maProjection maEye taaOffset shadowFade gbufferPreviousModelView gbufferPreviousProjection worldTimeSmooth skyColor maxBlindnessDarkness inDry inSnowy renderStage moonPhase uWater uVP uBlockMode uSpin uCutLayer uCut uAlpha maScale maSkyScale maView maLights maHeights maAtlas lightmap gaux3 depthtex0 depthtex1 depthtex2 noisetex viewWidth viewHeight aspectRatio near far frameTimeCounter frameTime frameCounter pixelSizeX pixelSizeY worldTime sunAngle rainStrength wetness worldDay eyeAltitude inVanillaEnd worldAgeSmooth nightVision rainFactor cloudHeight fogColor cameraPosition previousCameraPosition inBasaltDeltas inCrimsonForest inNetherWastes inSoulValley inWarpedForest darknessFactor gbufferModelView gbufferModelViewInverse gbufferProjectionInverse eyeBrightnessM gbufferProjection sunPosition isDesert isMesa isCold isSwamp isMushroom isSavanna isJungle timeAngle timeBrightness blindFactor eyeBrightnessSmooth isEyeInWater screenBrightness'.split(' '));
   known.add('maVertexTint');
+  known.add('entityColor');
+  for (const name of ['gtexture','alphaTestRef','playerMood','time','cloudScale','cloudSpeed']) known.add(name);
   known.add('maAirScale');
   known.add('endFlashIntensity');
   known.add('endFlashPosition');
@@ -330,9 +354,10 @@ function createPackLab(context) {
     let seed=47;
     const noise=Uint8Array.from({length:128*128*4},()=>{seed=Math.imul(1664525,seed)+1013904223|0;return seed>>>24;});
     if (active.geometry || active.water || active.shadow) {
-      const field=packSkyLight(context.model,context.cubes,gl.getParameter(gl.MAX_3D_TEXTURE_SIZE));
+      const field=active.dimension==='overworld'
+        ? (skylight??=packSkyLight(context.model,context.cubes,gl.getParameter(gl.MAX_3D_TEXTURE_SIZE)))
+        : noSky;
       targets.skyField=field;
-      if (active.dimension!=='overworld') field.levels.fill(0);
       const t=gl.TEXTURE_3D;
       targets.daylight=gl.createTexture();
       targets.all.push(targets.daylight);
@@ -345,6 +370,8 @@ function createPackLab(context) {
       targets.uSkyScale=field.scale;
     }
     targets.noise=texture(128,128,false,noise,true);
+    if (active.passes.some(pass=>pass.uniforms.some(u=>u.name==='lightmap' && !u.image)))
+      targets.lightmap=texture(16,16);
     targets.images=new Map();
     for (const [path,img] of active.images) if (img) {
       const {bitmap,repeat,linear}=img;
@@ -416,6 +443,11 @@ function createPackLab(context) {
     // A structure snapshot contains no live sky flash event.
     values.endFlashIntensity=0;
     values.entityId=values.blockEntityId=-1;
+    values.alphaTestRef=.1;
+    values.playerMood=0;
+    if(!active.custom.has('time')) values.time=seconds;
+    if(!active.custom.has('cloudScale')) values.cloudScale=.3;
+    if(!active.custom.has('cloudSpeed')) values.cloudSpeed=.005;
     if (lightVP) {
       values.uAlpha=1;
       values.renderStage=translucent?12:8;
@@ -428,6 +460,7 @@ function createPackLab(context) {
     const computed=active.custom.frame(values);
     for (const {name,type,at,image} of pass.uniforms) {
       if (name==='uVP') gl.uniformMatrix4fv(at,false,lightVP||scene.vp);
+      else if (name==='entityColor') gl.uniform4f(at,0,0,0,0);
       else if (lightVP && name==='maCameraView') gl.uniformMatrix4fv(at,false,targets.shadowView);
       else if (lightVP && name==='maProjection') gl.uniformMatrix4fv(at,false,targets.shadowProj);
       else if (name==='shadowModelViewInverse') gl.uniformMatrix4fv(at,false,inverseLightView(targets.shadowView||scene.view));
@@ -472,7 +505,7 @@ function createPackLab(context) {
         const key=name==='maScale'?'uLightScale':'uSkyScale';
         if (!targets[key]) targets[key]=gl.getUniform(program,gl.getUniformLocation(program,key));
         gl.uniform1f(at,targets[key]);
-      } else if (name==='maAtlas'||name==='tex') gl.uniform1i(at,0);
+      } else if (name==='maAtlas'||name==='tex'||(name==='gtexture' && !image)) gl.uniform1i(at,0);
       else if (name==='maDaylight') gl.uniform1i(at,4);
       else if (name==='maLights') gl.uniform1i(at,3);
       else if (name==='maHeights') gl.uniform1i(at,1);
@@ -483,7 +516,7 @@ function createPackLab(context) {
           (scene.enabled && ((name==='shadowtex1' && targets.opaqueShadow)||targets.shadow) || targets.emptyDepth):
           name.startsWith('shadowcolor')?(scene.enabled && targets.shadowColors?.[Number(name.slice(11))]||white):name.startsWith('depthtex')?
             (targets.copied && (pass===active.water || name!=='depthtex0') ? targets.opaqueDepth : depth):
-          name==='noisetex'?noise:name==='lightmap'?white:
+          name==='noisetex'?noise:name==='lightmap'?targets.lightmap:
           pass===active.water && (slot===active.primary || (!ready && pass.dest.includes(slot))) ? targets.behind :
           ready ? colors[slot] : pass===present || pass.name==='final' || (pass.dest.includes(slot) && !active.plan.history.has(slot)) ? colors[active.primary] :
           name==='gaux3'?white:targets.zero;
@@ -578,6 +611,15 @@ function createPackLab(context) {
       }
       try {
         if (targets && !packHistoryValid(targets.previous,info)) targets.previous=null;
+        const minute=Math.floor(info.minutes);
+        if (targets?.lightmap && targets.lightMinute!==minute) {
+          gl.activeTexture(gl.TEXTURE4);
+          gl.bindTexture(gl.TEXTURE_2D,targets.lightmap);
+          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,16,16,gl.RGBA,gl.UNSIGNED_BYTE,packLightmap(active.dimension,minute));
+          gl.bindTexture(gl.TEXTURE_2D,null);
+          gl.activeTexture(gl.TEXTURE0);
+          targets.lightMinute=minute;
+        }
         if (active?.initial.length && info.enabled) {
           runStages(active.initial);
           gl.enable(gl.DEPTH_TEST);
@@ -652,9 +694,7 @@ function createPackLab(context) {
       waterTiles.push(m);
       return true;
     },
-    material(i) {
-      if (active) gl.vertexAttrib4f(7,i==='water'?active.materials.water:active.materials.ids[i]||0,i==='water'?1:0,0,1);
-    },
+    material,
     water(on) { if (active && scene.enabled) world.water(on); },
     budget() {
       if (!active) return Infinity;
@@ -708,13 +748,13 @@ function createPackLab(context) {
             clearAuxiliary(pass,i);
           bind(pass);
           gl.depthMask(scene.alpha===1);
-          gl.vertexAttrib4f(7,active.materials.water,1,0,1);
+          material('water');
           for (const m of waterTiles) {
             gl.bindVertexArray(m.vao);
             gl.drawElementsInstanced(gl.TRIANGLES,m.count,m.type,0,1);
           }
           gl.bindVertexArray(null);
-          gl.vertexAttrib4f(7,0,0,0,1);
+          material(-1);
           gl.depthMask(false);
           for (const i of pass.dest) {targets.ready.add(i);targets.filtered.delete(i);}
           if (targets.verify && gl.getError()!==gl.NO_ERROR) throw Error('光影包水面绘制异常');
