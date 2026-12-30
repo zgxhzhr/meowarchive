@@ -1623,6 +1623,7 @@ function renderStructure(model, pixels) {
   function toggleShowEntities() {
     showEntities = !showEntities;
     showEntBtn.setAttribute('aria-pressed',String(showEntities));
+    showEntBtn.querySelector('span').textContent=showEntities ? '隐藏实体' : '显示实体';
     draw();
   }
   showEntBtn.addEventListener('click', toggleShowEntities);
@@ -1666,6 +1667,10 @@ function renderStructure(model, pixels) {
       updateModeTitle();
     }
   });
+  // Keep visible key hints and keyboard actions on the same buttons.
+  const toolKeys=new Map();
+  for (const button of document.querySelectorAll('#tools [aria-keyshortcuts]'))
+    toolKeys.set('Key'+button.getAttribute('aria-keyshortcuts'),button);
   window.addEventListener('keydown', e => {
     if (e.code==='Escape' && !drawer.hidden) { openTool(''); return; }
     if (e.target===search || e.target.tagName==='SELECT' || e.isComposing) return;
@@ -1681,9 +1686,8 @@ function renderStructure(model, pixels) {
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.code === 'KeyF') { if (!e.repeat && !(isTouch && mode==='free')) toggleFreeView(); return; }
-      if (e.code === 'KeyR') { if (!e.repeat) toggleXray(); return; }
-      if (e.code === 'KeyG') { if (!e.repeat) toggleNoclip(); return; }
-      if (e.code === 'KeyV') { if (!e.repeat) toggleShowEntities(); return; }
+      const button=toolKeys.get(e.code);
+      if (button) { if (!e.repeat) button.click(); return; }
       if (e.code === 'KeyP') { if (!e.repeat) togglePause(); return; }
       if (e.code === 'KeyQ') { nudgeCut(-1); return; }
       if (e.code === 'KeyE') { nudgeCut(1); return; }
@@ -2221,6 +2225,8 @@ function renderStructure(model, pixels) {
     document.body.classList.toggle('inspecting',!!next);
     for (const button of toolButtons) button.setAttribute('aria-expanded',String(button.dataset.tool===tool));
     if (!next) { search.blur(); return; }
+    // Leave the camera in free view, but release the cursor to operate the panel.
+    if (locked || document.pointerLockElement===canvas) escapeFreeView();
     keys.clear();
     resetFlight();
     hoverPoint=null;
