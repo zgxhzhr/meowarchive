@@ -26,6 +26,16 @@ class StructureGeometryTest {
     }
 
     @Test
+    void upperPlantModelsKeepDifferentLowerSpeciesSeparate() {
+        StructureData data = new StructureData(new ResourceLocation("test:plants"), 2, 1, 1);
+        int fern = data.stateId(new StructureData.StateRef(null, 8, 3));
+        int grass = data.stateId(new StructureData.StateRef(null, 8, 2));
+        assertNotEquals(fern, grass);
+        assertEquals(fern, data.stateId(new StructureData.StateRef(null, 8, 3)));
+        assertEquals(8, data.states.get(fern).meta);
+    }
+
+    @Test
     void crossedPlantPlanesAndAtlasStayInsideBounds() {
         float[] first = StructureModelBuilder.plantFace(false).xyz;
         float[] second = StructureModelBuilder.plantFace(true).xyz;
