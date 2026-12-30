@@ -110,8 +110,12 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #tools button,#drawer button { color:inherit; font:inherit; border:1px solid #ffffff20; cursor:pointer;
   background:#253344; border-radius:9px; touch-action:manipulation; }
 #tools button { position:relative; display:grid; align-content:center; justify-items:center;
-  width:var(--rail); height:var(--rail); background:#131f2fea; gap:3px; font-size:12px; border-radius:15px; }
+  width:var(--rail); height:var(--rail); padding:0; white-space:nowrap; background:#131f2fea; gap:3px; font-size:12px; border-radius:15px; }
 #tools svg { width:22px; height:22px; stroke:var(--accent); stroke-width:1.7; fill:none; stroke-linejoin:round; stroke-linecap:round; }
+body:not(.touch) #tools [aria-keyshortcuts]::before { content:attr(aria-keyshortcuts);
+  position:absolute; top:5px; left:3px; min-width:13px; font:600 10px/14px system-ui,sans-serif;
+  color:var(--accent); background:#18212a; border:1px solid #52677a; border-radius:4px; }
+body:not(.touch) #tools [aria-keyshortcuts] svg { transform:translateX(3px); }
 #tools button.hasMarks::after { content:""; position:absolute; right:7px; top:7px; width:6px; height:6px; background:#ffcc56; border-radius:50%; }
 #tools [data-tool=entities].hasMarks::after { background:#23ffde; }
 #tools [aria-expanded=true],#tools [aria-pressed=true],#drawer [aria-pressed=true] { background:#194a67; border-color:#72d3ff; color:white; }
@@ -165,6 +169,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
   :root { --gap:8px; --rail:46px; }
   #tools button { font-size:11px; border-radius:12px; gap:1px; }
   #tools svg { width:19px; height:19px; }
+  body:not(.touch) #tools [aria-keyshortcuts]::before { min-width:11px; top:4px; left:2px; line-height:12px; }
   #drawer { padding:10px; max-height:calc(100% - 116px - env(safe-area-inset-top)); }
   #lookup { font-size:16px; }
   #bar { max-width:calc(100% - 36px); }
@@ -219,12 +224,12 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 <div id="hud"></div>
 <div id="panel"><button id="dismiss" aria-label="取消选中">×</button><h2></h2><a id="detailsLink" hidden target="_blank" rel="noopener noreferrer">点击选中对象查看详情 ↗</a><pre id="panelBody"></pre></div>
 <nav id="tools" aria-label="预览工具">
-  <button data-tool="blocks" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 2 2 7v10l10 5 10-5V7L12 2ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5"/></svg>方块</button>
-  <button data-tool="entities" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM7 9v2m10-2v2m-9 9v-6h8v6M11 16v1m2-1v1"/></svg>实体</button>
-  <button data-tool="light" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>光照</button>
-  <button id="xray" title="透视建筑 (R)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M1 12Q12-4 23 12 12 28 1 12Z"/><circle cx="12" cy="12" r="4"/></svg>透视</button>
-  <button id="noclip" title="自由视角穿墙 (G)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 8V3l6 2v4m0 6v6l-6-2v-3M2 12h20m-4-4 4 4-4 4"/></svg>穿墙</button>
-  <button id="showEnt" title="显示或隐藏实体模型 (V)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 2h8v7H8zM4 20v-8h16v8M8 16v6m8-6v6"/></svg>生物</button>
+  <button data-tool="blocks" aria-keyshortcuts="B" title="方块统计与高亮 (B)" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 2 2 7v10l10 5 10-5V7L12 2ZM2 7l10 5 10-5M12 12v10M7 4.5l10 5"/></svg>方块统计</button>
+  <button data-tool="entities" aria-keyshortcuts="N" title="实体统计与高亮 (N)" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM7 9v2m10-2v2m-9 9v-6h8v6M11 16v1m2-1v1"/></svg>实体统计</button>
+  <button data-tool="light" aria-keyshortcuts="L" title="环境与光照 (L)" aria-controls="drawer" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>光照</button>
+  <button id="xray" aria-keyshortcuts="R" title="透视建筑 (R)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M1 12Q12-4 23 12 12 28 1 12Z"/><circle cx="12" cy="12" r="4"/></svg>透视</button>
+  <button id="noclip" aria-keyshortcuts="G" title="自由视角穿墙 (G)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 8V3l6 2v4m0 6v6l-6-2v-3M2 12h20m-4-4 4 4-4 4"/></svg>穿墙</button>
+  <button id="showEnt" aria-keyshortcuts="V" title="显示或隐藏实体模型 (V)" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 2h8v7H8zM4 20v-8h16v8M8 16v6m8-6v6"/></svg><span>显示实体</span></button>
 </nav>
 <section id="drawer" aria-labelledby="drawerTitle" hidden>
   <header><strong id="drawerTitle"></strong><button id="closeTool" aria-label="关闭窗口">×</button></header>
@@ -2360,6 +2365,7 @@ function renderStructure(model, pixels) {
   function toggleShowEntities() {
     showEntities = !showEntities;
     showEntBtn.setAttribute('aria-pressed',String(showEntities));
+    showEntBtn.querySelector('span').textContent=showEntities ? '隐藏实体' : '显示实体';
     draw();
   }
   showEntBtn.addEventListener('click', toggleShowEntities);
@@ -2403,6 +2409,10 @@ function renderStructure(model, pixels) {
       updateModeTitle();
     }
   });
+  // Keep visible key hints and keyboard actions on the same buttons.
+  const toolKeys=new Map();
+  for (const button of document.querySelectorAll('#tools [aria-keyshortcuts]'))
+    toolKeys.set('Key'+button.getAttribute('aria-keyshortcuts'),button);
   window.addEventListener('keydown', e => {
     if (e.code==='Escape' && !drawer.hidden) { openTool(''); return; }
     if (e.target===search || e.target.tagName==='SELECT' || e.isComposing) return;
@@ -2418,9 +2428,8 @@ function renderStructure(model, pixels) {
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.code === 'KeyF') { if (!e.repeat && !(isTouch && mode==='free')) toggleFreeView(); return; }
-      if (e.code === 'KeyR') { if (!e.repeat) toggleXray(); return; }
-      if (e.code === 'KeyG') { if (!e.repeat) toggleNoclip(); return; }
-      if (e.code === 'KeyV') { if (!e.repeat) toggleShowEntities(); return; }
+      const button=toolKeys.get(e.code);
+      if (button) { if (!e.repeat) button.click(); return; }
       if (e.code === 'KeyP') { if (!e.repeat) togglePause(); return; }
       if (e.code === 'KeyQ') { nudgeCut(-1); return; }
       if (e.code === 'KeyE') { nudgeCut(1); return; }
@@ -2956,6 +2965,8 @@ function renderStructure(model, pixels) {
     document.body.classList.toggle('inspecting',!!next);
     for (const button of toolButtons) button.setAttribute('aria-expanded',String(button.dataset.tool===tool));
     if (!next) { search.blur(); return; }
+    // Leave the camera in free view, but release the cursor to operate the panel.
+    if (locked || document.pointerLockElement===canvas) escapeFreeView();
     keys.clear();
     resetFlight();
     hoverPoint=null;
