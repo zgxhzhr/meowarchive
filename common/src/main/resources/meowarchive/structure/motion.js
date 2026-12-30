@@ -1,5 +1,5 @@
 // 含动态内容的页面自动播放。以游戏刻为单位推进，暂停和后台标签页不积累欠下的刻。
-function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera}) {
+function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, cooling}) {
   const {clips, fluids, spawners = []} = model.motion;
   const tracks = clips.map(clip => {
     const pixels = Uint8Array.from(atob(clip.rgba), c => c.charCodeAt(0));
@@ -39,16 +39,38 @@ function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera}) 
       extraMeshes.push(mesh);
     };
   }
-  const occupied = new Set();
-  const fields = Object.entries(fluids).map(([name, spec]) => {
-    const field = createFluidField(model, name, spec, occupied);
-    const update = dynamicMesh(name === 'water');
-    const rebuild = () => update(fluidGeometry(field, model.atlas));
-    rebuild();
-    return {field, rebuild, name};
-  });
-  const water = fields.find(entry => entry.name==='water');
-  const bubbles = water && model.motion.bubble && bubbleEmitter(model, water.field, dynamicMesh(false));
+  const environment=document.getElementById('environment');
+  const staticCount=extraMeshes.length;
+  let simulation, bubbles;
+  function resetFluids() {
+    // 动态网格始终追加在快照的额外几何之后。只清理这些网格，保留静态方块和动画进度。
+    for (const m of extraMeshes.splice(staticCount)) if (m.vao) {
+      gl.deleteVertexArray(m.vao);
+      for (const buffer of m.buffers) gl.deleteBuffer(buffer);
+    }
+    simulation=createFluidSimulation(model,environment?.value,cooling?.blocks);
+    const {fields,water}=simulation;
+    for (const field of fields)
+      field.invalidate=fluidTiles(field,model.atlas,extraMeshes,makeMesh,gl);
+    if (cooling) {
+      const {width,layer}=water;
+      simulation.addRock=fluidTiles({width,layer,cells:cooling.blocks},model.atlas,extraMeshes,makeMesh,gl,
+        (field,atlas,indices)=>rockGeometry(field,indices,cooling.models));
+    }
+    bubbles=water && model.motion.bubble && bubbleEmitter(model,water,dynamicMesh(false));
+    const info=document.getElementById('fluidInfo');
+    if (info) info.textContent=fields.map(field=>
+      (field.name==='water'?'水':'岩浆')+'每 '+field.delay+' 刻更新').join('，');
+    draw();
+  }
+  if (Object.keys(fluids).length) {
+    resetFluids();
+    if (environment) {
+      document.getElementById('fluidControls').hidden=false;
+      document.getElementById('restartFluid').onclick=resetFluids;
+      environment.addEventListener('change',resetFluids);
+    }
+  }
 
   let tick = 0, running = true, timer, last, elapsed = 0;
   const button = document.createElement('button');
@@ -62,6 +84,7 @@ function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera}) 
     let changed = false;
     const now = performance.now();
     const before = tick;
+    last=Math.max(last,now-250); // 长帧后限制补算，避免主线程反复追赶。
     while (last+50 <= now) {
       last += 50;
       tick++;
@@ -73,18 +96,11 @@ function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera}) 
         }
         if (!track.age || track.interpolate) track.dirty = true;
       }
-      for (const entry of fields) {
-        if (!(tick%entry.field.delay) && entry.field.step()) entry.dirty = true;
-      }
+      if (simulation?.tick()) changed=true;
     }
     for (const track of tracks) if (track.dirty) {
       upload(track);
       track.dirty = false;
-      changed = true;
-    }
-    for (const entry of fields) if (entry.dirty) {
-      entry.rebuild();
-      entry.dirty = false;
       changed = true;
     }
     if (bubbles && tick>before && bubbles(camera(), tick-before)) changed = true;
@@ -128,25 +144,93 @@ function advanceSpawner(group) {
   group.delta = group.speed / (group.delay+200) * Math.PI/18;
 }
 
+// 共用一个游戏时钟。水先于同刻到期的岩浆更新，不依赖 JSON 的字段顺序。
+function createFluidSimulation(model,dimension='overworld',blocks=new Map()) {
+  blocks.clear();
+  const {fluids}=model.motion;
+  const mixed=fluids.water && fluids.lava;
+  const occupied=mixed ? new Set() : null;
+  const fields=['water','lava'].filter(name=>fluids[name]).map(name=>
+    createFluidField(model,name,fluids[name],occupied,dimension,blocks));
+  const water=fields.find(f=>f.name==='water'), lava=fields.find(f=>f.name==='lava');
+  let age=0;
+  const sim={water,lava,fields,blocks,tick};
+  // 只在首次更新和接触面变化时检查反应。向下浇到水中的岩浆要等自己的流体刻。
+  const contacts=mixed ? new Set(lava.cells.keys()) : null;
+  const falling=new Set();
+  function collect(field,i) {
+    field.invalidate?.(i);
+    if (!mixed) return;
+    if (field===lava) contacts.add(i);
+    else for (const d of [0,2,3,4,5]) {
+      const j=water.neighbor(i,d);
+      if (lava.cells.has(j)) contacts.add(j);
+    }
+    const above=i+field.layer;
+    if (field===water && lava.cells.has(above)) lava.wake(above);
+  }
+  function solidify(i,kind) {
+    blocks.set(i,kind);
+    occupied.delete(i);
+    for (const field of fields) {
+      field.cells.delete(i);
+      field.wake(i);
+      field.invalidate?.(i);
+    }
+    sim.addRock?.(i);
+  }
+  function cool() {
+    let changed=false;
+    for (const i of contacts) {
+      if (!lava.cells.has(i) || lava.fixed.has(i)) continue;
+      for (const d of [1,2,3,4,5]) {
+        if (!water.cells.has(lava.neighbor(i,d))) continue;
+        solidify(i,lava.cells.get(i)===0 ? 'obsidian' : 'cobblestone');
+        changed=true;
+        break;
+      }
+    }
+    contacts.clear();
+    for (const i of falling) {
+      if (!lava.cells.has(i+lava.layer) || !water.cells.has(i) || water.fixed.has(i)) continue;
+      solidify(i,'stone');
+      changed=true;
+    }
+    falling.clear();
+    return changed;
+  }
+  function tick() {
+    age++;
+    let changed=mixed && contacts.size ? cool() : false;
+    for (const field of fields) {
+      if (age%field.delay) continue;
+      if (field.step(i=>collect(field,i),mixed && field===lava ? water : null,falling)) changed=true;
+      if (mixed && (contacts.size || falling.size) && cool()) changed=true;
+    }
+    return changed;
+  }
+  return sim;
+}
+
 // 液位沿用原版约定。0 是源，1..7 逐级变浅，8 下落，-1 为含水方块。
 // 用独立的稀疏表保留预览时的变化，拾取仍能查看导出时的原始方块。
-function createFluidField(model, name, spec, occupied) {
+function createFluidField(model, name, spec, occupied, dimension='overworld', blocks) {
   const {grid} = model;
   const width = model.size[0], layer = width*model.size[2];
   const water = name === 'water';
-  const drop = water ? 1 : 2, search = water ? 4 : 2;
-  const cells = new Map(), original = new Set(), cleared = new Set(), fixed = new Set();
+  const fastLava = name==='lava' && dimension==='the_nether';
+  const drop = water || fastLava ? 1 : 2, search = water || fastLava ? 4 : 2;
+  const cells = new Map(), cleared = new Set(), fixed = new Set();
   const shape = model.motion.shapes || [], states = model.states || [];
   for (let i=0; i<grid.length; i++) {
     if (grid[i]<0) continue;
     const level = spec.levels[grid[i]];
     if (level===undefined) continue;
     cells.set(i, level);
-    original.add(i);
     if (occupied) occupied.add(i);
     // 气泡柱、含水方块等不是纯水/岩浆方块：游戏里不会主动向外流动，仅作为固定水体参与高度和邻接判断。
     const id = states[grid[i]]?.id || '';
-    const pure = id.startsWith('Block{minecraft:water') || id.startsWith('Block{minecraft:lava');
+    const pure = /^(?:Block\{)?minecraft:(?:flowing_)?(?:water|lava)(?:[}\[]|$)/.test(id);
     if (level<0 || (id && !pure)) fixed.add(i);
   }
   const horizontal = [2,3,4,5];
@@ -158,14 +242,20 @@ function createFluidField(model, name, spec, occupied) {
     return j<0 || j>=grid.length ? -1 : j;
   }
   // 每个状态的低六位为遮挡面，接下来六位为碰撞面，方向同 Direction 的序号。
-  const flags = i => i<0 || i>=grid.length || grid[i]<0 || cleared.has(i) ? 0 : shape[grid[i]] ?? 8191;
+  const flags = i => blocks?.size && blocks.has(i) ? 8191
+    : i<0 || i>=grid.length || grid[i]<0 || cleared.has(i) ? 0 : shape[grid[i]] ?? 8191;
   const solid = i => !!(flags(i)&4096);
   const open = (i,d) => i>=0 && !(flags(i)&(64<<d));
   const source = i => cells.get(i)<=0;
-  const amount = i => !cells.has(i) ? 0 : cells.get(i)>0 && cells.get(i)<8 ? 8-cells.get(i) : 8;
+  const amount = i => {
+    const level=cells.get(i);
+    return level===undefined ? 0 : level>0 && level<8 ? 8-level : 8;
+  };
   // 与原版 canHoldFluid 一致：空气和可被水替换的非实体方块可以接纳流体。
   function canHold(i) {
     if (i<0 || i>=grid.length) return false;
+    if (blocks?.has(i)) return false;
+    if (occupied?.has(i) && !cells.has(i)) return false;
     if (cleared.has(i) || grid[i]<0) return true;
     const f = flags(i);
     if (f&4096 || f&(63<<6)) return false;
@@ -175,6 +265,15 @@ function createFluidField(model, name, spec, occupied) {
   function connected(i,d) {
     const j = neighbor(i,d);
     return j>=0 && open(i,d) && open(j,d^1) ? j : -1;
+  }
+  // 汇流取最强的有效来水，不叠加两股浅水的水量。侧向与向下的流向也走同一套通路。
+  function gradient(i,d) {
+    const j=connected(i,d);
+    if (j<0) return 0;
+    if (cells.has(j)) return amount(i)-amount(j);
+    if (cells.has(j-layer) && open(j,0) && open(j-layer,1) && canHold(j))
+      return amount(i)+8-amount(j-layer);
+    return 0;
   }
   function incoming(i) {
     let max = 0, sources = 0;
@@ -187,32 +286,9 @@ function createFluidField(model, name, spec, occupied) {
     if (cells.has(connected(i,1))) return 8;
     return max>drop ? 8-max+drop : null;
   }
-  // 结构导出可能缺失结构下方的地形：四周被实心方块或相邻水体围住、
-  // 但下方整列都是空气的孤立水源，按有地形承托处理，避免虚幻地漏到结构底部。
-  function enclosed(i) {
-    for (const d of horizontal) {
-      const j = connected(i,d);
-      if (j>=0 && !cells.has(j) && canHold(j)) return false;
-    }
-    return true;
-  }
-  function supported(i) {
-    for (let b=i-layer; b>=0; b-=layer) {
-      if (cells.has(b) || !canHold(b)) return true;
-    }
-    return false;
-  }
-  // 导出结构可能缺少承托方块：被同层实心方块围住的悬空水源，或落在这种
-  // 平台孔洞里、上方还在下落的最底端流体，按下方有缺失方块处理，不再继续下漏。
-  function capped(i) {
-    const b = i-layer;
-    if (b<0 || !enclosed(i) || cells.has(b) || !canHold(b)) return false;
-    if (source(i) && !supported(i)) return true;
-    return cells.has(neighbor(i,1));
-  }
   // 与原版 isWaterHole 一致：下方能继续接纳同种流体，且中间可通过。
   function hole(i) {
-    if (i<layer || capped(i)) return false;
+    if (i<layer) return false;
     const b = i-layer;
     if (!open(i,0) || !open(b,1)) return false;
     return cells.has(b) || canHold(b);
@@ -221,39 +297,67 @@ function createFluidField(model, name, spec, occupied) {
     return cells.has(j) ? !source(j) : canHold(j);
   }
   // 搜索最近的落差。与原版一致，可穿过非源流体和可替换方块，源和实心方块会挡住搜索。
-  function slope(first, from) {
-    const seen = new Set([from,first]);
-    let queue = [first];
-    for (let n=0; n<=search && queue.length; n++) {
-      const next = [];
-      for (const i of queue) {
-        if (hole(i)) return n;
-        if (n === search) continue;
+  const seen=new Set(), queue=[];
+  function slope(first, from, best) {
+    if (hole(first)) return 0;
+    if (best===0) return Infinity;
+    seen.clear();
+    seen.add(from); seen.add(first);
+    queue.length=0; queue.push(first);
+    let head=0;
+    for (let n=1; n<=Math.min(search,best) && head<queue.length; n++) {
+      const end=queue.length;
+      while (head<end) {
+        const i=queue[head++];
         for (const d of horizontal) {
           const j = connected(i,d);
           if (j<0 || seen.has(j) || !passable(j)) continue;
+          if (hole(j)) return n;
           seen.add(j);
-          next.push(j);
+          queue.push(j);
         }
       }
-      queue = next;
     }
     return Infinity;
   }
   let active = new Set(cells.keys());
-  function step() {
+  function wake(i) {
+    if (cells.has(i)) active.add(i);
+    for (let d=0; d<6; d++) {
+      const j=neighbor(i,d);
+      if (cells.has(j)) active.add(j);
+    }
+  }
+  function step(onChange,waterBelow,falling) {
     if (!active.size) return false;
-    const changes = new Map();
+    // 先统一计算旧水体的消退、汇流和成源，再用更新后的液位寻找出口。
+    // 新流入的格子留到下一个流体刻处理，避免顺序不同导致一步流过多格。
+    const changes = new Map(), spread = new Map();
     for (const i of active) {
-      if (!cells.has(i) || fixed.has(i)) continue;
-      const level = source(i) ? cells.get(i) : incoming(i);
-      if (level!==cells.get(i)) changes.set(i, level);
-      if (level===null) continue;
+      if (fixed.has(i) || source(i)) continue;
+      const level=incoming(i);
+      if (level!==cells.get(i)) changes.set(i,level);
+    }
+    for (const [i,level] of changes) {
+      if (level===null) {
+        cells.delete(i);
+        if (occupied) occupied.delete(i);
+        if (grid[i]>=0) cleared.add(i);
+      } else cells.set(i,level);
+    }
+    for (const i of active) {
+      const level=cells.get(i);
+      if (level===undefined || fixed.has(i)) continue;
       const b = i-layer;
-      if (hole(i) && b>=0 && !cells.has(b) && canHold(b)) {
-        changes.set(b, 8);
-        if (horizontal.filter(d=>source(connected(i,d))).length<3) continue;
-      } else if (level>0 && hole(i)) continue;
+      const cools=waterBelow?.cells.has(b) && !waterBelow.fixed.has(b) && connected(i,0)===b;
+      const down=cools || hole(i);
+      if (down && !cells.has(b)) {
+        if (cools) falling.add(b);
+        else spread.set(b, incoming(b));
+        let nearby=0;
+        for (const d of horizontal) if (source(connected(i,d))) nearby++;
+        if (nearby<3) continue;
+      } else if (down && level>0) continue;
       if (level>0 && level<8 && level+drop>=8) continue;
       let best = Infinity;
       const targets = [];
@@ -262,9 +366,7 @@ function createFluidField(model, name, spec, occupied) {
         if (j<0) continue;
         const existing = cells.has(j);
         if (existing ? source(j) : !canHold(j)) continue;
-        // 有承托的平台边缘不向整列悬空的空气扩散，避免结构外缺失地形处漏出新的流体瀑布。
-        if (!existing && supported(i) && !supported(j)) continue;
-        const distance = slope(j,i);
+        const distance = slope(j,i,best);
         if (distance<best) {
           best = distance;
           targets.length = 0;
@@ -272,37 +374,143 @@ function createFluidField(model, name, spec, occupied) {
         } else if (distance===best) targets.push(j);
       }
       for (const j of targets) {
-        if (cells.has(j)) {
-          active.add(j);
-          continue;
-        }
+        if (cells.has(j)) continue;
         const next = incoming(j);
-        if (next!==null) changes.set(j,next);
+        if (next!==null) spread.set(j,next);
       }
     }
     active = new Set();
-    for (const [i,level] of changes) {
-      if (level===null) {
-        cells.delete(i);
-        if (occupied) occupied.delete(i);
-      } else {
-        if (!cells.has(i) && grid[i]>=0 && !original.has(i)) cleared.add(i);
-        cells.set(i,level);
-        if (occupied) occupied.add(i);
-        active.add(i);
-      }
-      for (let d=0; d<6; d++) {
-        const j = neighbor(i,d);
-        if (cells.has(j)) active.add(j);
-      }
+    for (const [i,level] of spread) {
+      if (grid[i]>=0) cleared.add(i);
+      cells.set(i,level);
+      if (occupied) occupied.add(i);
+      changes.set(i,level);
+    }
+    for (const i of changes.keys()) {
+      wake(i);
+      onChange?.(i);
     }
     return changes.size>0;
   }
-  return {cells, neighbor, amount, solid, flags, width, layer, spec, name, step, delay:water ? 5 : 30};
+  return {cells, fixed, neighbor, amount, gradient, solid, flags, width, layer, spec, name, step, wake, delay:water ? 5 : fastLava ? 10 : 30};
+}
+
+// 在上传并释放原始顶点之前保留反应产物的模型。旧快照没有对应材质时，
+// 从图集取一个不透明亮点作为底色，仍可离线绘制有方向明暗的色块。
+function coolingModels(model,cubes,pixels) {
+  const models={};
+  let uv;
+  function fallback(color) {
+    if (!uv) {
+      let best=-1, at=0;
+      for (let i=0;i<pixels.length;i+=4) {
+        if (pixels[i+3]!==255) continue;
+        const value=Math.min(pixels[i],pixels[i+1],pixels[i+2]);
+        if (value>best) {best=value;at=i/4;}
+        if (best===255) break;
+      }
+      const {w,h}=model.atlas;
+      uv=[(at%w+.5)/w,(Math.floor(at/w)+.5)/h];
+    }
+    const q=[];
+    for (let d=0; d<6; d++) {
+      const axis=d>>1, shade=[.6,.6,.5,1,.8,.8][d];
+      for (const k of [0,1,3,2]) {
+        const p=[0,0,0];
+        p[axis]=d&1;
+        p[(axis+1)%3]=k&1;
+        p[(axis+2)%3]=k>>1;
+        q.push(...p,...uv);
+      }
+      q.push(...color.map(c=>c*shade));
+    }
+    return q;
+  }
+  for (const [name,tint] of Object.entries({stone:[.52,.52,.52],cobblestone:[.42,.42,.42],obsidian:[.11,.08,.17]})) {
+    const state=model.states.find((st,i)=>cubes[i] && st.id?.match(/[\w.-]+:[\w./-]+/)?.[0]==='minecraft:'+name);
+    models[name]=state?.q || fallback(tint);
+  }
+  return models;
+}
+
+function rockGeometry({cells,width,layer},indices,models) {
+  const faces=[];
+  for (const i of indices) {
+    const x=i%width,y=Math.floor(i/layer),z=Math.floor(i%layer/width);
+    const q=models[cells.get(i)];
+    for (let k=0;k<q.length;k+=23) {
+      for (let j=k;j<k+20;j+=5) faces.push(x+q[j],y+q[j+1],z+q[j+2],q[j+3],q[j+4]);
+      faces.push(q[k+20],q[k+21],q[k+22]);
+    }
+  }
+  return faces;
+}
+
+// 视锥外照常推进液位，但只在首次可见或局部变化后生成该区域的面。
+function fluidTiles(field, atlas, extraMeshes, makeMesh, gl, geometry=fluidGeometry) {
+  const {cells, width, layer} = field;
+  const span=16, cols=Math.ceil(width/span), rows=Math.ceil(layer/width/span);
+  const tiles=new Map();
+  function release(tile) {
+    if (!tile.vao) return;
+    gl.deleteVertexArray(tile.vao);
+    for (const buffer of tile.buffers) gl.deleteBuffer(buffer);
+    tile.vao=null;
+    tile.buffers=null;
+    tile.count=0;
+  }
+  function create(x,y,z) {
+    const tile={
+      box:[x,y,z,x+span,y+span,z+span], indices:new Set(), dirty:true,
+      translucent:field.name==='water',
+      ensure() {
+        if (!tile.dirty) return;
+        const faces=geometry(field,atlas,tile.indices);
+        release(tile);
+        if (faces.length) {
+          const buffers=[];
+          const mesh=makeMesh(faces,new Float32Array(3),buffers);
+          tile.vao=mesh.vao;
+          tile.count=mesh.count;
+          tile.type=mesh.type;
+          tile.buffers=buffers;
+        } else tile.count=0;
+        tile.dirty=false;
+      }
+    };
+    extraMeshes.push(tile);
+    return tile;
+  }
+  function update(i,initial=false) {
+    const x=i%width,y=Math.floor(i/layer),z=Math.floor(i%layer/width);
+    const tx=Math.floor(x/span),ty=Math.floor(y/span),tz=Math.floor(z/span);
+    const key=(ty*rows+tz)*cols+tx;
+    let tile=tiles.get(key);
+    if (!tile && cells.has(i)) {
+      tile=create(tx*span,ty*span,tz*span);
+      tiles.set(key,tile);
+    }
+    if (cells.has(i)) tile.indices.add(i);
+    else if (tile?.indices.delete(i) && !tile.indices.size) {
+      release(tile);
+      extraMeshes.splice(extraMeshes.indexOf(tile),1);
+      tiles.delete(key);
+    }
+    if (initial) return;
+    // 液面角高、流向和上下遮挡都可能跨越分区边界。
+    for (let a=Math.max(0,Math.floor((y-1)/span));a<=Math.floor((y+1)/span);a++)
+      for (let b=Math.max(0,Math.floor((z-1)/span));b<=Math.floor((z+1)/span) && b<rows;b++)
+        for (let c=Math.max(0,Math.floor((x-1)/span));c<=Math.floor((x+1)/span) && c<cols;c++) {
+          const other=tiles.get((a*rows+b)*cols+c);
+          if (other) other.dirty=true;
+        }
+  }
+  for (const i of cells.keys()) update(i,true);
+  return update;
 }
 
 // 流体面按当前液位重建。四角、坡面旋转及侧面半幅 UV 对应 LiquidBlockRenderer。
-function fluidGeometry(field, atlas) {
+function fluidGeometry(field, atlas, indices=field.cells.keys()) {
   const {cells,neighbor,amount,solid,flags,width,layer,spec,name} = field;
   const faces = [];
   function height(i) {
@@ -322,12 +530,6 @@ function fluidGeometry(field, atlas) {
     }
     return sum/weight;
   }
-  function slope(i, d) {
-    const j = neighbor(i,d);
-    if (cells.has(j)) return amount(i)-amount(j);
-    if (!solid(j) && cells.has(j-layer)) return amount(i)+8-amount(j-layer);
-    return 0;
-  }
   function vertex(x,y,z,tile,u,v) {
     const [left,top,w,h] = tile;
     faces.push(x,y,z,(left+Math.max(.02,Math.min(w-.02,u*w)))/atlas.w,
@@ -336,16 +538,18 @@ function fluidGeometry(field, atlas) {
   // 角序为西北、西南、东南、东北。各侧面沿外侧观察时从左到右。
   const sides = [[2,3,0],[3,1,2],[4,0,1],[5,2,3]];
   const dx = [0,0,1,1], dz = [0,1,1,0];
-  for (const i of cells.keys()) {
+  for (const i of indices) {
     const x = i%width, y = Math.floor(i/layer), z = Math.floor(i%layer/width);
     const visible = d => {
       const j = neighbor(i,d);
       return !cells.has(j) && !(flags(i)&(1<<d)) && !(flags(j)&(1<<(d^1)));
     };
+    if (cells.has(i+layer) && cells.has(i-layer) && cells.has(neighbor(i,2)) &&
+        cells.has(neighbor(i,3)) && cells.has(neighbor(i,4)) && cells.has(neighbor(i,5))) continue;
     const h = [corner(i,4,2),corner(i,4,3),corner(i,5,3),corner(i,5,2)];
     const bottom = visible(0) ? .001 : 0;
     if (!cells.has(i+layer) && (Math.min(...h)<1 || !(flags(i+layer)&1))) {
-      const vx = slope(i,5)-slope(i,4), vz = slope(i,3)-slope(i,2);
+      const vx = field.gradient(i,5)-field.gradient(i,4), vz = field.gradient(i,3)-field.gradient(i,2);
       const moving = vx!==0 || vz!==0, angle = Math.atan2(vz,vx)-Math.PI/2;
       const c = moving ? Math.cos(angle)/4 : .5, s = moving ? Math.sin(angle)/4 : 0;
       for (let k=0; k<4; k++) {

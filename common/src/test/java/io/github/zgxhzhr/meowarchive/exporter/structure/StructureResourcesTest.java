@@ -7,6 +7,7 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceProvider;
+import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -20,6 +21,52 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StructureResourcesTest {
+    @Test
+    void exportsLightByBlockStateWithoutClientModels() {
+        TemplateSnapshotTest.bootstrap();
+        var furnace = Blocks.FURNACE.defaultBlockState();
+        var blocks = List.of(Blocks.LANTERN.defaultBlockState(), Blocks.SOUL_LANTERN.defaultBlockState(),
+                furnace, furnace.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT, true),
+                Blocks.STONE.defaultBlockState(), Blocks.GLASS.defaultBlockState(), Blocks.OAK_SLAB.defaultBlockState());
+        var data = new StructureData(Identifier.parse("test:lighting"), blocks.size(), 1, 1);
+        for (int i = 0; i < blocks.size(); i++) {
+            data.states.add(blocks.get(i));
+            data.cells[i] = i;
+        }
+        data.nonAirCount = blocks.size();
+        var states = StructureModelBuilder.fromResources(data, id -> Optional.empty()).json.getAsJsonArray("states");
+        for (int i = 0; i < blocks.size(); i++) {
+            var json = states.get(i).getAsJsonObject();
+            assertEquals(blocks.get(i).getLightEmission(), json.get("emission").getAsInt());
+            assertEquals(blocks.get(i).getLightDampening(), json.get("lightBlock").getAsInt());
+        }
+        assertTrue(states.get(6).getAsJsonObject().get("lightFaces").getAsInt() != 0);
+    }
+
+    @Test
+    void cameraUsesBlockCollisionEvenWhenClientModelsAreUnavailable() {
+        TemplateSnapshotTest.bootstrap();
+        var blocks = List.of(Blocks.STONE, Blocks.WHITE_CARPET, Blocks.OAK_STAIRS, Blocks.LADDER,
+                Blocks.GLASS_PANE, Blocks.RED_STAINED_GLASS_PANE, Blocks.OAK_DOOR,
+                Blocks.IRON_TRAPDOOR, Blocks.OAK_FENCE_GATE);
+        var data = new StructureData(Identifier.parse("test:camera"), blocks.size(), 1, 1);
+        for (int i = 0; i < blocks.size(); i++) {
+            data.states.add(blocks.get(i).defaultBlockState());
+            data.cells[i] = i;
+        }
+        data.nonAirCount = blocks.size();
+        var model = StructureModelBuilder.fromResources(data, id -> Optional.empty()).json;
+        var states = model.getAsJsonArray("states");
+        assertTrue(states.get(0).getAsJsonObject().get("collision").getAsBoolean());
+        assertEquals(1.0 / 16, states.get(1).getAsJsonObject().getAsJsonArray("collision").get(4).getAsDouble());
+        assertTrue(states.get(2).getAsJsonObject().getAsJsonArray("collision").size() >= 12);
+        var ladder = states.get(3).getAsJsonObject().getAsJsonArray("collision");
+        assertTrue(ladder.get(5).getAsDouble() - ladder.get(2).getAsDouble() < 0.25);
+        for (int i = 4; i < blocks.size(); i++) {
+            assertEquals(0, states.get(i).getAsJsonObject().getAsJsonArray("collision").size());
+        }
+    }
+
     @Test
     void includesInactiveDefinitionsWithoutDuplicatingRegisteredIds() {
         var registered = Identifier.parse("demo:a");
