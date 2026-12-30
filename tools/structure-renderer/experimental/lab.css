@@ -1,0 +1,31 @@
+#lighting {overflow:auto;min-height:0}
+#packLab {border-top:1px solid #ffffff25;padding:12px 0 0;min-width:0;font-size:13px}
+#packLab div {display:flex;align-items:center;gap:8px}
+#packLab b {margin-right:auto;font-size:15px}
+#packLab small {color:#ffc765;font-weight:400}
+#packLab output {display:block;color:#abc6da;line-height:1.55;margin:8px 0;overflow-wrap:anywhere}
+#packLab summary {cursor:pointer;color:#90caff}
+#packLab pre {white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:23vh;overflow:auto}
+#packLab button:disabled {opacity:.5}
+
+#packOptions {margin-top:10px}
+#packOptions>button {width:100%}
+.packDialog {color:#e3edf9;background:#121e2ef7;width:min(800px,92vw);max-height:88dvh;border:1px solid #42556c;border-radius:18px;padding:18px;box-sizing:border-box;box-shadow:0 12px 42px #0007}
+.packDialog[open] {display:flex;flex-direction:column;gap:12px}
+.packDialog::backdrop {background:#050b1660}
+#drawer .packDialog header {margin:0}
+.packDialog header b {font-size:16px}
+.packDialog section {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;overflow:auto;min-height:0}
+.packDialog section>i {height:7px}
+.packDialog label {display:flex;min-width:0;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;border-radius:9px;background:#203044}
+.packDialog label span {overflow-wrap:anywhere;line-height:1.35}
+.packDialog label.approx span:first-child:before {content:'• ';color:#61c8ff}
+.packDialog .unavailable {opacity:.52}
+.packDialog select,.packDialog input[type=search] {max-width:100%;padding:7px;background:#0c1726;color:#c5e6ff;border:1px solid #526171;border-radius:7px}
+.packDialog label select {max-width:60%}
+.packDialog input[type=range] {width:28%;flex:1;min-width:50px}
+#packLab .packDialog output {margin:0;min-width:28px;text-align:right;color:#9ad7ff}
+#packLab .packDialog small {color:#a0b4cc}
+#drawer .packDialog footer {justify-content:flex-end;gap:6px;flex-wrap:wrap}
+#packOptions #applyPack {background:#196185}
+@media(max-width:640px){.packDialog section{grid-template-columns:1fr}.packDialog section>i{display:none}.packDialog{padding:12px}}
