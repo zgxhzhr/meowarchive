@@ -90,6 +90,13 @@ function zip(files) {
   assert.deepEqual(Array.from(tinted),[.25,.5,1]);
   const sun=ctx.packSource('#define ANGLE vec2(1.,0.)\nvoid main(){vec3 a=vec3(0.,ANGLE * 2.0);}',true);
   assert.doesNotMatch(sun,/float\(ANGLE\)/);
+  const rgb=ctx.packSource([
+    '#define GAIN 2',
+    '#define TINT (vec3(.7,.2,.1))',
+    'vec3 tone(vec3 X){vec3 A, B; A=X + 0.4; B=2.5 * X - 0.3; return B.r * A + TINT * 1.2 + GAIN * 1.0;}'
+  ].join('\n'),false);
+  assert.doesNotMatch(rgb,/float\((X|A|B|TINT)\)/);
+  assert.match(rgb,/float\(GAIN\)/);
   const fog=ctx.orbitAtmosphere('void ApplyAtmosphericFog(inout vec4 c, float viewDistance){} void NormalFog(vec3 v){float len=length(v);} void DoWaterFog(float dist){}');
   assert.match(fog,/viewDistance \*= maAirScale/);
   assert.match(fog,/length\(v\) \* maAirScale/);

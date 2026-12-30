@@ -309,8 +309,15 @@ function orbitAtmosphere(src) {
 
 // Translate compatibility-profile syntax, then let the WebGL compiler process #if and function macros.
 function packSource(source,vertex) {
-  // A macro can expand to a vector. Casting it to float silently drops the other axes.
-  const vectors=new Set(Array.from(source.matchAll(/^[ \t]*#define\s+(\w+)[ \t]+[biu]?vec[234]\s*\(/gm),m=>m[1]));
+  // Uppercase identifiers can be local RGB vectors as well as numeric macros.
+  // float(vec3) compiles successfully but keeps only the red channel.
+  const vectors=new Set();
+  const code=source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,' ');
+  for (const [,id] of code.matchAll(/^[ \t]*#\s*define\s+(\w+)[ \t]+\(*\s*(?:[biu]?vec[234]|mat[234](?:x[234])?)\s*\(/gm))
+    vectors.add(id);
+  for (const [,names] of code.matchAll(/\b(?:[biu]?vec[234]|mat[234](?:x[234])?)\s+(\w+(?:\s*,\s*\w+(?=\s*[,;=]))*)/g))
+    for (const id of names.split(/\s*,\s*/)) vectors.add(id);
+  const scalar=id=>vectors.has(id)?id:'float('+id+')';
   return orbitAtmosphere(deferGlobals(promoteFloatProducts(source)))
     .replace(/^([ \t]*#(?:if|elif)\s+.*)\bANGELICA_VERSION(?=\s*[<>!=])/gm,(_,prefix)=>prefix+'0')
     .replace(/(\bfog\s*\*\s*)(BORDER_FOG_DISTANCE_\w+)(\s*\/\s*)(\d+)(?![\w.])/g,'$1float($2)$3$4.0')
@@ -407,15 +414,15 @@ function packSource(source,vertex) {
     .replace(/(\bfloat\s+\w+[ \t]*=[ \t]*)(-?\d+)([ \t]*;)/g,'$1$2.0$3')
     .replace(/(\bfloat\s+\w+\s*=\s*)(-?\d+)\s*\*\s*([A-Z][A-Z_\d]*)(?=\s*;)/g,'$1$2.0 * float($3)')
     .replace(/\bmix\([ \t]*(\d+)[ \t]*,/g,'mix($1.0,')
-    .replace(/(\b(?:tau|pi)[ \t]*\*[ \t]*)([A-Z]\w*)\b/g,'$1float($2)')
-    .replace(/\b([A-Z][A-Z_\d]+)[ \t]*\*[ \t]*\([ \t]*(pi|tau)\b/g,'float($1) * ($2')
+    .replace(/(\b(?:tau|pi)[ \t]*\*[ \t]*)([A-Z]\w*)\b/g,(_,prefix,id)=>prefix+scalar(id))
+    .replace(/\b([A-Z][A-Z_\d]+)[ \t]*\*[ \t]*\([ \t]*(pi|tau)\b/g,(_,id,angle)=>scalar(id)+' * ('+angle)
     .replace(/(\b\w+[ \t]*=[ \t]*)max\((heldBlockLightValue\w*),[ \t]*(heldBlockLightValue\w*)\)/g,'$1float(max($2,$3))')
     .replace(/(\b(?:heldLight|lViewPos)[ \t]*(?:=|>|<|\*)[ \t]*)(\d+)(?![.\w])/g,'$1$2.0')
     .replace(/(\b\w+Intensity[ \t]*[<>][ \t]*)(\d+)(?![\w.])/g,'$1$2.0')
     .replace(/\b0[ \t]*\+[ \t]*offset\.x\b/g,'offset.x')
     .replace(/\bscale[ \t]*\/[ \t]*textSize\b/g,'scale / float(textSize)')
-    .replace(/(\.[xyzwrgba]{1,4}[ \t]*\*[ \t]*)([A-Z]\w*)\b/g,'$1float($2)')
-    .replace(/\b([A-Z][A-Z_0-9]*)[ \t]*([+-])[ \t]*(?=\d+\.)/g,'float($1)$2')
+    .replace(/(\.[xyzwrgba]{1,4}[ \t]*\*[ \t]*)([A-Z]\w*)\b/g,(_,prefix,id)=>prefix+scalar(id))
+    .replace(/\b([A-Z][A-Z_0-9]*)[ \t]*([+-])[ \t]*(?=\d+\.)/g,(_,id,op)=>scalar(id)+op)
     .replace(/(\bceil\([^;\n]*?\)[ \t]*\+[ \t]*)(\d+)(?![.\w])/g,'$1$2.0')
     .replace(/\bisEyeInWater[ \t]*\*/g,'float(isEyeInWater) *')
     .replace(/^([ \t]*const float \w+ *=.*)$/gm,line=>line.replace(/\bSTAR_BRIGHTNESS\b/g,'float(STAR_BRIGHTNESS)'))
