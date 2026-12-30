@@ -260,11 +260,13 @@ async function openPage(browser, url, timeoutMs = 45000, exercise) {
         rate.value='120';
         rate.dispatchEvent(new Event('change'));
         cycle.click();
-        await wait(260);
+        await wait(850);
+        if (!/^[1-9]\\d* FPS$/.test(get('fps').textContent)) throw Error('连续绘制未更新帧率');
         if (+get('clock').value<10 || get('dayLength').textContent!=='一昼夜 10 秒') throw Error('倍速循环未推进');
         cycle.click();
         const held=get('clock').value;
-        await wait(160);
+        await wait(1550);
+        if (get('fps').textContent!=='— FPS') throw Error('静止后帧率未复位');
         if (get('clock').value!==held) throw Error('关闭循环后时刻仍在变化');
         cycle.click();
         get('hours').lastElementChild.click();

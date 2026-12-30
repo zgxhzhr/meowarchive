@@ -1111,6 +1111,7 @@ function renderStructure(model, pixels) {
     drawMarks(vp);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+    countFrame(performance.now());
   }
 
   const planes=new Float32Array(24);
@@ -1894,7 +1895,7 @@ function renderStructure(model, pixels) {
     const actual = model.blockCount;
     const plan = size[0] * size[1] * size[2];
     document.getElementById('hud').innerHTML =
-      '<b>' + escapeHtml(model.id) + '</b><br>' +
+      '<b>' + escapeHtml(model.id) + '</b> <span id="fps" title="实际绘制帧率，静止时按需刷新" style="display:inline-block;min-width:6em;text-align:center;font:12px monospace;color:#95dfc4">— FPS</span><br>' +
       '<span class="meta">尺寸 ' + size[0] + ' × ' + size[1] + ' × ' + size[2] +
       ' · 方块 ' + actual + ' / ' + plan + ' · 状态 ' + model.states.length + '</span>';
     document.getElementById('stat').textContent = '';
@@ -1930,6 +1931,43 @@ function renderStructure(model, pixels) {
       document.getElementById('hud').innerHTML += extra;
     }
   })();
+
+  // 只统计真正画完的帧。静止时停止计时，不额外请求动画帧。
+  const fpsLabel=document.getElementById('fps');
+  let fpsStart=null,fpsLast=0,fpsFrames=0,fpsTimer=0;
+  function idleFps() {
+    fpsTimer=0;
+    const wait=1200-(performance.now()-fpsLast);
+    if (!document.hidden && wait>0) {
+      fpsTimer=setTimeout(idleFps,Math.ceil(wait));
+      return;
+    }
+    fpsStart=null;
+    fpsLabel.textContent='— FPS';
+  }
+  function countFrame(now) {
+    if (document.hidden) return;
+    if (fpsStart===null || now-fpsLast>=1200) {
+      fpsStart=now;
+      fpsFrames=0;
+    } else {
+      fpsFrames++;
+      const elapsed=now-fpsStart;
+      if (elapsed>=500) {
+        fpsLabel.textContent=Math.round(fpsFrames*1000/elapsed)+' FPS';
+        fpsStart=now;
+        fpsFrames=0;
+      }
+    }
+    fpsLast=now;
+    if (!fpsTimer) fpsTimer=setTimeout(idleFps,1200);
+  }
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden) {
+      clearTimeout(fpsTimer);
+      idleFps();
+    }
+  });
 
   // 统计按注册名归并状态。第五字段隐藏的格子也计入，不能仅统计可见面。
   const byId=new Map(), mobs=new Map(), rowsByState=[];
