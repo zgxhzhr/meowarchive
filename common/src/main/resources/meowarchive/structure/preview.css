@@ -55,15 +55,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
        border: 1px solid #44505e; border-radius: 3px; background: #18212a;
        color: #9fb0c0; font-size: 10px; font-weight: 400; line-height: 1.5;
        vertical-align: 1px; white-space: nowrap; }
-#ent { position: fixed; right: 16px; bottom: 20px; max-width: 300px; padding: 8px 12px;
-       background: rgba(20, 24, 29, .9); border: 1px solid #2a323b; border-radius: 8px;
-       font-size: 11px; color: #9fb0c0; line-height: 1.6; display: none; }
-#ent summary { cursor: pointer; color: #8ec2ff; font-weight: 600;
-               list-style: none; outline: none; }
-#ent summary::-webkit-details-marker { display: none; }
-#ent summary::after { content: ' ▸'; color: #78828d; }
-#ent[open] summary::after { content: ' ▾'; }
-#ent #entList { margin-top: 4px; max-height: 150px; overflow: auto; }
 #stick { position: fixed; left: 20px; bottom: calc(24px + env(safe-area-inset-bottom));
          width: 112px; height: 112px; border-radius: 50%; display: none;
          background: rgba(20, 24, 29, .5); border: 2px solid rgba(142, 194, 255, .35);
@@ -78,9 +69,6 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
   #hud b { font-size: 13px; }
   #panel { left: 8px; right: 8px; top: auto; width: auto; padding: 10px 12px;
            bottom: calc(108px + env(safe-area-inset-bottom)); max-height: 40%; }
-  #ent { left: auto; right: 8px; bottom: calc(108px + env(safe-area-inset-bottom));
-         max-width: 58%; max-height: 34%; overflow: auto; }
-  #ent #entList { max-height: 20vh; }
   #bar { left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom));
          transform: none; flex-wrap: wrap; justify-content: center; gap: 6px 10px;
          padding: 8px 10px; border-radius: 16px; max-height: 38%; overflow: auto; }
@@ -88,7 +76,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
   #bar button { min-height: 34px; padding: 6px 12px; font-size: 13px;
                 border-radius: 17px; }
   #stick { left: 12px; bottom: calc(108px + env(safe-area-inset-bottom)); }
-  #hud, #panel, #ent { touch-action: auto; -webkit-overflow-scrolling: touch; }
+  #hud, #panel { touch-action: auto; -webkit-overflow-scrolling: touch; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
   #hud { max-width: 42%; max-height: 34%; font-size: 11px; line-height: 1.45;
@@ -101,10 +89,117 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
   #bar button { min-height: 32px; padding: 5px 10px; font-size: 12px; }
   #panel { left: auto; right: 8px; top: 8px; bottom: auto;
            width: min(300px, 42%); max-height: 42%; }
-  #ent { left: auto; right: 8px; top: auto;
-         bottom: calc(58px + env(safe-area-inset-bottom));
-         max-width: 44%; max-height: 32%; }
   #stick { left: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
            width: 100px; height: 100px; }
   #knob { width: 42px; height: 42px; margin: -21px 0 0 -21px; }
+}
+
+/* 工具栏和统计窗口共用触控尺寸，避免遮住底部的剖切滑杆。 */
+:root { --rail: 56px; --gap: 14px; --accent: #96dbff; --ink: #e7eff8; }
+#tools,#drawer { position:fixed; top:calc(var(--gap) + env(safe-area-inset-top));
+  z-index:4; color:var(--ink); font-size:13px; box-sizing:border-box; }
+#tools { right:calc(var(--gap) + env(safe-area-inset-right)); display:grid; gap:6px;
+  max-height:calc(100% - 2 * var(--gap)); overflow:auto; scrollbar-width:none; }
+#tools button,#drawer button { color:inherit; font:inherit; border:1px solid #ffffff20; cursor:pointer;
+  background:#253344; border-radius:9px; touch-action:manipulation; }
+#tools button { position:relative; display:grid; align-content:center; justify-items:center;
+  width:var(--rail); height:var(--rail); background:#131f2fea; gap:3px; font-size:12px; border-radius:15px; }
+#tools svg { width:22px; height:22px; stroke:var(--accent); stroke-width:1.7; fill:none; stroke-linejoin:round; stroke-linecap:round; }
+#tools button.hasMarks::after { content:""; position:absolute; right:7px; top:7px; width:6px; height:6px; background:#ffcc56; border-radius:50%; }
+#tools [data-tool=entities].hasMarks::after { background:#23ffde; }
+#tools [aria-expanded=true],#tools [aria-pressed=true],#drawer [aria-pressed=true] { background:#194a67; border-color:#72d3ff; color:white; }
+#tools button:hover,#drawer button:hover { border-color:var(--accent); }
+#drawer,#panel { right:calc(var(--gap) + var(--rail) + 10px + env(safe-area-inset-right)); }
+#panel { max-width:calc(100% - var(--rail) - 70px); }
+.inspecting #panel { display:none !important; }
+#drawer { display:flex; flex-direction:column; width:min(374px,calc(100% - var(--rail) - 2 * var(--gap) - 10px - env(safe-area-inset-right)));
+  padding:14px; background:#101a28f7; border:1px solid #364557; border-radius:18px;
+  box-shadow:0 12px 32px #050a1244; max-height:calc(100% - 110px - env(safe-area-inset-top)); overflow:auto; }
+#drawer[hidden],#drawer [hidden] { display:none; }
+#drawer header,#drawer footer,#resultHead,#lighting label { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+#drawer header { font-size:16px; margin-bottom:10px; }
+#drawer button { padding:6px 10px; min-height:32px; }
+#drawer #closeTool { font-size:21px; padding:0; width:32px; }
+#catalog { display:flex; flex-direction:column; min-height:0; gap:10px; }
+#lookup { background:#0b131f; color:white; border:1px solid #334860; padding:10px; border-radius:10px; width:100%; font:inherit; user-select:text; }
+#lookup:focus { outline:1px solid var(--accent); }
+#categories,#hours { display:flex; gap:6px; }
+#categories button,#hours button { flex:1; padding:5px 2px; }
+#resultHead,#drawer small { color:#a3b6ca; font-size:12px; line-height:1.5; }
+#results { min-height:48px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#415672 transparent; }
+#results label { display:grid; grid-template-columns:minmax(0,1fr) auto 22px; gap:10px; align-items:center; cursor:pointer;
+  border-top:1px solid #ffffff12; min-height:42px; padding:2px 5px; }
+#results label:hover { background:#ffffff09; }
+#results span { font:12px/1.5 Consolas,monospace; overflow-wrap:anywhere; }
+#results b { color:var(--accent); font-variant-numeric:tabular-nums; }
+#drawer input { accent-color:#83d8ff; }
+#drawer input[type=checkbox] { width:19px; height:19px; cursor:pointer; margin:0; }
+#drawer input:disabled,#drawer button:disabled { opacity:.43; cursor:not-allowed; }
+#results label:has(:checked) { color:#ffdb77; background:#ffc85812; }
+#drawer footer { padding-top:10px; border-top:1px solid #354459; font-size:12px; }
+#lighting,#dayControls,#fluidControls { display:grid; gap:12px; }
+#lighting { overflow:auto; min-height:0; }
+#fluidControls { border-block:1px solid #354459; padding:10px 0; gap:6px; }
+#fluidControls>div { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+#restartFluid { flex:none; padding:5px 9px; font-size:12px; }
+#lighting select { color:var(--ink); background:#253344; border:1px solid #415672; border-radius:9px;
+  min-height:34px; min-width:92px; font:inherit; padding:4px 8px; cursor:pointer; }
+.touch #bar .key,.touch #bar #escHint,.touch #bar button::after,.touch #hud button::after { display:none; }
+.touch #lighting label { min-height:34px; cursor:pointer; }
+.touch #clock { min-height:26px; }
+#sky { background:linear-gradient(100deg,#152047,#a56471 24%,#75bded 50%,#c17864 75%,#17224b);
+  border-radius:12px; padding:14px; text-align:center; }
+#clock { display:block; width:100%; margin:12px 0 0; }
+#celestial { width:64px; height:64px; vertical-align:middle; margin:-14px 0 -14px -16px; image-rendering:pixelated; mix-blend-mode:screen; }
+#timeLabel { vertical-align:middle; color:white; font:bold 30px/1.2 Consolas,monospace; text-shadow:0 2px 8px #0007; }
+#bar { white-space:nowrap; max-width:calc(100% - 130px); }
+#hud { max-width:min(380px,calc(100% - var(--rail) - 66px)); overflow-wrap:anywhere; }
+@media(max-width:720px),(max-height:520px) {
+  :root { --gap:8px; --rail:46px; }
+  #tools button { font-size:11px; border-radius:12px; gap:1px; }
+  #tools svg { width:19px; height:19px; }
+  #drawer { padding:10px; max-height:calc(100% - 116px - env(safe-area-inset-top)); }
+  #lookup { font-size:16px; }
+  #bar { max-width:calc(100% - 36px); }
+  #hud { max-height:22%; }
+}
+@media(max-height:540px) {
+  #drawer { max-height:calc(100% - 16px); }
+  #bar { right:70px; }
+  #catalog { min-height:265px; }
+}
+
+#finder:not([hidden]) { position:fixed; display:flex; align-items:center; gap:5px; left:50%; transform:translateX(-50%); bottom:calc(90px + env(safe-area-inset-bottom)); background:#101a28f2; color:#ffdb77; font-size:12px; border:1px solid #ffffff26; padding:6px 8px; border-radius:14px; max-width:calc(100% - 100px); width:max-content; }
+#finder button { white-space:nowrap; font:inherit; color:white; padding:6px 9px; border-radius:9px; background:#30445c; border:1px solid #ffffff24; min-height:32px; cursor:pointer; }
+#finder #locate { color:#102334; background:#96dbff; font-weight:bold; }
+#focusLabel { overflow-wrap:anywhere; margin:0 6px; }
+@media(max-width:720px) { #finder:not([hidden]) { bottom:calc(120px + env(safe-area-inset-bottom)); max-width:calc(100% - 56px); } }
+@media(max-height:520px) { #finder:not([hidden]) { bottom:72px; } }
+
+/* 左手移动，右手升降。短屏将飞行控件放到工具栏左侧。 */
+#flight { position:fixed; z-index:2; right:calc(14px + env(safe-area-inset-right));
+  bottom:calc(108px + env(safe-area-inset-bottom)); touch-action:none; }
+#flight[hidden],.inspecting #flight,.inspecting #stick { display:none !important; }
+#lift,#throttle { display:flex; justify-content:space-between; }
+#flight button { display:grid; place-items:center; color:#eaf6ff; font:600 22px/1 system-ui;
+  border:0; background:transparent; padding:0; min-width:44px; min-height:44px;
+  border-radius:24px; touch-action:none; -webkit-touch-callout:none; user-select:none; }
+#lift button,#throttle { background:#101a28df; border:1px solid #86bde575; box-shadow:0 2px 8px #0003; }
+#lift { gap:8px; margin-bottom:8px; }
+#lift button { flex:1; height:60px; padding:5px 0; border-radius:20px; color:#96dbff; }
+#lift span { color:white; font-size:12px; }
+#throttle { border-radius:24px; }
+#flight #resetSpeed { color:#96dbff; font-size:14px; min-width:56px; font-variant-numeric:tabular-nums; }
+#flight button:active,#flight button.held { background:#22638a; border-color:#96dbff; }
+#flight button:disabled { opacity:.38; }
+.flying #stick { bottom:calc(108px + env(safe-area-inset-bottom)); left:calc(14px + env(safe-area-inset-left)); }
+.flying #finder:not([hidden]) { bottom:calc(242px + env(safe-area-inset-bottom)); }
+@media(max-height:560px) {
+  #flight { right:calc(68px + env(safe-area-inset-right)); bottom:calc(74px + env(safe-area-inset-bottom)); }
+  .flying #stick { bottom:calc(20px + env(safe-area-inset-bottom)); }
+  .flying #finder:not([hidden]) { bottom:calc(76px + env(safe-area-inset-bottom)); max-width:calc(100% - 400px); }
+}
+@media(max-width:580px) and (max-height:560px) {
+  .flying #stick { bottom:calc(85px + env(safe-area-inset-bottom)); width:86px; height:86px; }
+  .flying #finder:not([hidden]) { bottom:calc(202px + env(safe-area-inset-bottom)); max-width:calc(100% - 96px); }
 }
