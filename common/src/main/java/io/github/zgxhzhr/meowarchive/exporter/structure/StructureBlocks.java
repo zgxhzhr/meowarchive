@@ -7,8 +7,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 
-/** 方块流沿用两种已有编码。位置与状态打包到 long，排序时无需装箱或复制下标表。 */
+/** 普通结构用层序或列序编码。大地貌由 TerrainTiles 独立生成分区流。 */
 record StructureBlocks(int count, boolean hasFifth, byte encoding, byte[] bytes) {
+    static final byte TERRAIN = 13; // 分区游程，长度与状态独立存储
     static final byte LAYERS = 0;
     static final byte COLUMNS = 12; // 26.1.2 的稀疏 x/z/y 编码
 
