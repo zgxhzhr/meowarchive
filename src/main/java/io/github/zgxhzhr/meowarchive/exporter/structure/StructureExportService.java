@@ -274,11 +274,9 @@ public final class StructureExportService {
 
     private void writeSnapshot(StructureData snapshot) throws Exception {
         Path dir = output.resolve(namespace).resolve(job.folder);
-        Files.createDirectories(dir);
         String rel = snapshot.id.getPath().replace('/', '_') + ".html";
         String name = rel.substring(0, rel.length() - ".html".length());
         Path html = dir.resolve(rel);
-        Files.createDirectories(html.getParent());
         StructureModelBuilder.Result result = StructureModelBuilder.build(snapshot, null);
         StructureHtmlWriter.write(html, dir.resolve(name + ".json"), result);
         writeSummaryLine(snapshot, result);
@@ -416,12 +414,9 @@ public final class StructureExportService {
             ExporterLog.LOG.error(text, e);
         }
         summary = null;
-        if (ok && !written.isEmpty()) {
+        if (ok) {
             try {
-                Path dir = output.resolve(namespace).resolve(job.folder);
-                Files.createDirectories(dir);
-                StructureHtmlWriter.writeIndex(dir.resolve("index.html"), namespace,
-                        job.label, written);
+                StructureHtmlWriter.updateIndex(output, namespace, job, written);
             } catch (Exception e) {
                 ok = false;
                 text = job.label + "索引页写入失败：" + rootMessage(e);
