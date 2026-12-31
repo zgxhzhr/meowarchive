@@ -106,6 +106,17 @@ public final class ForgeClientEvents {
                                     .Component.literal("已开始结构导出：" + ns), false);
                             return 1;
                         })))
+                // 指定单个群系 / 维度导出：/meowarchive biome|dimension <namespace:path>
+                .then(Commands.literal("biome")
+                        .then(Commands.argument("id", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                                .executes(context -> exportTarget(context.getSource(),
+                                        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job.BIOME,
+                                        net.minecraft.commands.arguments.ResourceLocationArgument.getId(context, "id")))))
+                .then(Commands.literal("dimension")
+                        .then(Commands.argument("id", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                                .executes(context -> exportTarget(context.getSource(),
+                                        io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job.DIMENSION,
+                                        net.minecraft.commands.arguments.ResourceLocationArgument.getId(context, "id")))))
                 .then(Commands.literal("selection").executes(context -> {
                     io.github.zgxhzhr.meowarchive.exporter.SelectionMode.begin();
                     return 1;
@@ -125,6 +136,20 @@ public final class ForgeClientEvents {
                             }
                             return 1;
                         }))));
+    }
+
+    private static int exportTarget(net.minecraft.commands.CommandSourceStack source,
+                                    io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job job,
+                                    net.minecraft.resources.ResourceLocation id) {
+        String err = io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                .startTarget(job, id);
+        if (err != null) {
+            source.sendFailure(net.minecraft.network.chat.Component.literal(err));
+            return 0;
+        }
+        source.sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                "已开始" + job.label + "导出：" + id), false);
+        return 1;
     }
 
     // ------------------------------------------------------------ 配方导出
