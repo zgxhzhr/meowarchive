@@ -437,6 +437,20 @@ public final class StructureCapture {
                     + level.getMinY() + "~" + level.getMaxY() + "）");
         }
         BoundingBox box = new BoundingBox(raw.minX(), minY, raw.minZ(), raw.maxX(), maxY, raw.maxZ());
+        // 跨上百区块的超大结构整座体积会爆掉内存预算。以前直接抛异常，调用方便退回
+        // 通用生成环境重新展开出另一套布局，丢掉原维度的真实地形和地下部分。
+        // 改为按部件密度聚焦到预算内的窗口，保留原维度生成环境继续走地形重建。
+        boolean focused = (long) box.getXSpan() * box.getYSpan() * box.getZSpan() > MAX_VOLUME;
+        if (focused) {
+            var parts = new java.util.ArrayList<BoundingBox>(start.getPieces().size());
+            for (var piece : start.getPieces()) parts.add(piece.getBoundingBox());
+            var window = StructureBounds.focusWindow(box, MAX_VOLUME, parts);
+            if (window == null) {
+                throw new IllegalStateException("结构过大且无法聚焦（" + box.getXSpan() + "x"
+                        + box.getYSpan() + "x" + box.getZSpan() + "），跳过");
+            }
+            box = window;
+        }
         // 放置区域要留余量：沙漠神殿、女巫小屋这类部件会在 postProcess 里
         // 按地表低点重新定位自己，贴出来的方块会超出结构包围盒。
         BoundingBox placeBox = new BoundingBox(
@@ -459,9 +473,6 @@ public final class StructureCapture {
         }
         if (sy > MAX_HEIGHT) {
             throw new IllegalStateException("结构高 " + sy + " 超过虚空维度可用高度，跳过");
-        }
-        if ((long) sx * sy > MAX_VOLUME / sz) {
-            throw new IllegalStateException("结构过大（" + sx + "x" + sy + "x" + sz + "），跳过");
         }
 
         StructureTerrain terrain = null;
@@ -554,6 +565,8 @@ public final class StructureCapture {
                         }
                     }
                     if (clipped) data.generation.addProperty("possiblyIncomplete", true);
+                    // 超大结构按预算聚焦过水平范围，明确标注以免把局部当成整座建筑。
+                    if (focused) data.generation.addProperty("focusedWindow", true);
                     if (data.tintOrigin.getY() < placeBox.minY() || data.tintOrigin.getY()+data.sizeY-1 > placeBox.maxY()) {
                         data.generation.addProperty("expandedHeight", true);
                     }
@@ -574,7 +587,7 @@ public final class StructureCapture {
             trimOpenFluid(data);
             if (placed < start.getPieces().size()) data.generation.addProperty("partialPlacement", true);
             if (suspicious(box, data.nonAirCount) || placed < start.getPieces().size()
-                    || raw.minY() < minY || raw.maxY() > maxY) {
+                    || raw.minY() < minY || raw.maxY() > maxY || focused) {
                 data.generation.addProperty("possiblyIncomplete", true);
                 ExporterLog.LOG.warn("结构 {} 可能不完整，范围 {}x{}x{}，实际 {} 格，部件调用 {}/{}",
                         id, sx, sy, sz, data.nonAirCount, placed, start.getPieces().size());
@@ -694,9 +707,10 @@ public final class StructureCapture {
             if (entry.getValue().step() == structure.step()) index++;
         }
         var random = new WorldgenRandom(new XoroshiroRandomSource(0L));
-        var box = start.getBoundingBox();
-        for (int x = box.minX() >> 4; x <= box.maxX() >> 4; x++) {
-            for (int z = box.minZ() >> 4; z <= box.maxZ() >> 4; z++) {
+        // 只调用裁剪窗口覆盖的区块。超大结构的包围盒可能横跨上百个区块，
+        // 逐个调用既浪费又会在窗口外重复触发部件的装饰种子。
+        for (int x = bounds.minX() >> 4; x <= bounds.maxX() >> 4; x++) {
+            for (int z = bounds.minZ() >> 4; z <= bounds.maxZ() >> 4; z++) {
                 var pos = new ChunkPos(x, z);
                 var clip = new BoundingBox(Math.max(bounds.minX(), pos.getMinBlockX()), bounds.minY(),
                         Math.max(bounds.minZ(), pos.getMinBlockZ()), Math.min(bounds.maxX(), pos.getMaxBlockX()),

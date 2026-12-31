@@ -25,6 +25,7 @@ final class TerrainSurvey {
     private final int side;
     private final ResourceKey<Biome> target;
     private final int focus;
+    private final int sampleY, surface;
     private final boolean cave;
     private TerrainBiomes biomes;
     private final int originX, originZ;
@@ -56,6 +57,7 @@ final class TerrainSurvey {
         target = dimension ? null : ResourceKey.create(Registries.BIOME, small.id);
         var sourceMeta = small.meta.getAsJsonObject("terrainSource");
         int sampleY = sourceMeta.has("sampleY") ? sourceMeta.get("sampleY").getAsInt() : level.getSeaLevel();
+        this.sampleY = sampleY;
         var pos = new BlockPos.MutableBlockPos();
         int surface = level.getMinBuildHeight(), surfaceHits = 0;
         // 远离玩家时 Level.getHeight 可能因 hasChunk 为假直接返回世界底部。
@@ -89,6 +91,7 @@ final class TerrainSurvey {
         // 零星地表命中可能来自洞口。还需在目标层找到有顶盖且属于目标群系的空气列。
         cave=best>0;
         if (!cave && surface<=level.getMinBuildHeight()) throw new IllegalStateException("中心区没有地表");
+        this.surface=surface;
         focus=cave ? middleY : surface;
         originX=x+16-side*8;
         originZ=z+16-side*8;
@@ -147,6 +150,16 @@ final class TerrainSurvey {
         return ceiling || (!dimension && !surfaceCandidate && surfaceHits<=12 && sampleY<surface-16);
     }
 
+    /**
+     * 目标群系抽样高度。地下群系（如洞穴群系）在 WORLD_SURFACE 高度上根本不出现，
+     * 固定按地表列高采样会让覆盖率恒为 0，即使采集窗口里满是该群系的地形。
+     * 选址点明显低于实际地表时改在选址高度抽样，并夹到实际采集窗口内。
+     */
+    static int probeY(boolean cave, int focus, int sampleY, int surface, int columnTop, int lowY, int highY) {
+        int y = cave ? focus : (sampleY < surface - 16 ? sampleY : columnTop);
+        return Math.max(lowY, Math.min(highY, y));
+    }
+
     private static int surfaceHeight(LevelChunk chunk, int x, int z, int min) {
         int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE,x&15,z&15)+1;
         if (top>min) return top;
@@ -163,7 +176,8 @@ final class TerrainSurvey {
         var pos=new BlockPos.MutableBlockPos();
         boolean central = Math.abs(2*cx+1-side)<4 && Math.abs(2*cz+1-side)<4;
         for(int x=2;x<16;x+=4) for(int z=2;z<16;z+=4) {
-            int y=cave ? focus : chunk.getHeight(Heightmap.Types.WORLD_SURFACE,x,z);
+            int y=probeY(cave,focus,sampleY,surface,chunk.getHeight(Heightmap.Types.WORLD_SURFACE,x,z),
+                    region.tintOrigin.getY(),region.tintOrigin.getY()+region.sizeY-1);
             if(y<level.getMinBuildHeight()) continue;
             pos.set(region.tintOrigin.getX()+cx*16+x,y,region.tintOrigin.getZ()+cz*16+z);
             boolean hit=chunk.getNoiseBiome(pos.getX()>>2,y>>2,pos.getZ()>>2).is(target);

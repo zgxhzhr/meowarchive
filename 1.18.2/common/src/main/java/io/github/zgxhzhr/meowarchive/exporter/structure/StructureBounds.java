@@ -36,6 +36,45 @@ final class StructureBounds {
         return area(box) <= 40_000 && area(box) * box.getYSpan() <= limit;
     }
 
+    /**
+     * 超大结构（跨上百个区块的城堡群）整座体积远超内存预算，直接抛异常会让调用方
+     * 退回通用生成环境，生成另一套布局并丢掉原维度的真实地形与地下部分。
+     * 这里按部件分布挑一段预算内覆盖实物最多的区块对齐窗口，只缩小水平范围，
+     * 保留原维度生成环境，后续仍可重建真实地形；窗口不足一个区块时返回 null。
+     */
+    static BoundingBox focusWindow(BoundingBox padded, long limit, java.util.List<BoundingBox> pieces) {
+        int span = padded.getYSpan();
+        if (span <= 0 || pieces.isEmpty()) return null;
+        long budget = Math.min(40_000L, limit / span);
+        int chunks = (int) Math.max(1, Math.floor(Math.sqrt(budget / 256.0)));
+        while (chunks > 1 && (long) (chunks * 16) * (chunks * 16) > budget) chunks--;
+        int width = chunks * 16;
+        if ((long) width * width > budget) return null;
+        int lowX = padded.minX(), highX = padded.maxX() - width + 1;
+        int lowZ = padded.minZ(), highZ = padded.maxZ() - width + 1;
+        if (lowX > highX || lowZ > highZ) return null;
+        BoundingBox best = null;
+        long bestScore = -1;
+        for (BoundingBox piece : pieces) {
+            // 以每个部件中心为候选，窗口左下角按区块对齐，避免切开部件。
+            int minX = Math.max(lowX, Math.min(highX, (((piece.minX() + piece.maxX()) / 2 - width / 2) >> 4) << 4));
+            int minZ = Math.max(lowZ, Math.min(highZ, (((piece.minZ() + piece.maxZ()) / 2 - width / 2) >> 4) << 4));
+            long score = 0;
+            for (BoundingBox other : pieces) {
+                int ox = Math.min(minX + width - 1, other.maxX()) - Math.max(minX, other.minX()) + 1;
+                int oz = Math.min(minZ + width - 1, other.maxZ()) - Math.max(minZ, other.minZ()) + 1;
+                int oy = Math.min(padded.maxY(), other.maxY()) - Math.max(padded.minY(), other.minY()) + 1;
+                if (ox > 0 && oz > 0 && oy > 0) score += (long) ox * oz * Math.min(oy, 16);
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = new BoundingBox(minX, padded.minY(), minZ,
+                        minX + width - 1, padded.maxY(), minZ + width - 1);
+            }
+        }
+        return best;
+    }
+
     // 非地表结构不能用头顶山峰决定放置高度。普通噪声生成器最多查询 5×5 个点，不加载存档区块。
     // 1.18.2 没有 RandomState 与 Structure.step()，无法按 1.19+ 的方式预查询地表高度。
     // 保留窗口裁剪与体积预算，测高路径留待结构放置侧的适配。
