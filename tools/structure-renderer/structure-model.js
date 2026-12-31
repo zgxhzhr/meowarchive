@@ -59,7 +59,7 @@
    * 纯逻辑：把导出的 `structure` JSON 转成现代 viewer 的 model 形状（不处理贴图）。
    * 同步、无 DOM/WebGL 依赖，可在 Node 测试里直接对照 `decodeStructure` 的输出。
    */
-  function modelFromStructure(structure) {
+  function modelFromStructure(structure, decodeBlob) {
     if (!structure || typeof structure !== 'object' || Array.isArray(structure)) {
       throw new TypeError('结构数据必须是一个 JSON 对象');
     }
@@ -116,7 +116,15 @@
 
     // blocks → grid / instances / hidden，与 codec.js 的 decodeStructure 输出同形。
     var blocks = Array.isArray(structure.blocks) ? structure.blocks : [];
-    var grid = new Int32Array(layer * h).fill(-1);
+    if (structure.terrainTiles) {
+      var decoder = decodeBlob || global.decodeStructure;
+      if (!decoder || !decoder.readTerrainJson) throw new Error('地貌 JSON 需要新版 assets/codec.js');
+      model.terrainCounts = decoder.readTerrainJson(model);
+      normalizeEntitySprites(model);
+      return model;
+    }
+    var Grid = states.length <= 16384 ? Int16Array : Int32Array;
+    var grid = new Grid(layer * h).fill(-1);
     var hidden = [];
     for (var b = 0; b < blocks.length; b++) {
       var block = blocks[b];
@@ -367,7 +375,7 @@
       normalizeEntitySprites(result.model);
       return result;
     }
-    var model = modelFromStructure(structure);
+    var model = modelFromStructure(structure, decodeBlob);
     if (!structure.atlasImage) throw new Error('结构数据缺少 atlasImage（贴图 data URL）');
     var texture = await decodeAtlasImage(structure.atlasImage, model.atlas.w, model.atlas.h);
     return { model: model, texture: texture };

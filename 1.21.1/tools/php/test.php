@@ -40,6 +40,12 @@ try {
             throw new RuntimeException('Corrupt model accepted');
         } catch (UnexpectedValueException $expected) {}
     }
+    // Two identical 16 x 256 x 16 sections, one full-length run and one reference.
+    $terrain = ['encoding'=>'meowarchive-v1','data'=>base64_decode('XEAgwoAgCMKEDmM+OCtgJWVHAkRaUgVCaQvNphMuSmNQAnFCEMOrKnB5Lhs7JUxZdic/ESYPMAx1MB9gGgpBfw4Tw6MqemRhJXZhBX5GIHFSLWQ7bxUDcyJcW0QtXUV5I39PQEgjCWZTBH9oWlgFJg57IkQlP0cMZRlXJSp7CRInGis+dGJ6DiA7dnxKDxvIn2dtP38HRzNeaRoSCUFmQGRjFCF8bytMSDhESBBpYD1OD8WdFsKA', true)];
+    $decoded = MeowArchiveDecoder::decode($terrain);
+    checkMeowArchive(MeowArchiveDecoder::metadata($terrain)['blockCount'] === 131072, 'terrain metadata');
+    checkMeowArchive($decoded['terrainTiles']['count'] === 131072 && !isset($decoded['blocks']), 'terrain tiles');
+    checkMeowArchive(MeowArchiveDecoder::metadata($decoded)['blockCount'] === 131072, 'terrain JSON');
     echo "OK\n";
 } finally {
     unlink($file);

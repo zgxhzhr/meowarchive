@@ -227,6 +227,32 @@ function structureFromDecodedModel(model, texture, filterStart = 0) {
   }
   const [w, h, d] = model.size;
   const layer = w * d;
+  if (model.terrainCounts) {
+    // 重建分区 JSON，避免把大型地貌反推成数千万个独立数组。
+    const lengths=[], values=[];
+    function put(bytes,n) {
+      while(n>=128) { bytes.push((n&127)|128); n>>>=7; }
+      bytes.push(n);
+    }
+    for(let z=0;z<d;z+=16) for(let x=0;x<w;x+=16) {
+      let previous=0, run=0;
+      for(let y=0;y<h;y++) for(let b=0;b<16;b++) for(let a=0;a<16;a++) {
+        const id=model.grid[y*layer+(z+b)*w+x+a];
+        const code=id<model.states.length ? 2*(id+1) : 2*(id-model.states.length+1)+1;
+        if(run && code!==previous) {
+          put(lengths,run); put(values,previous); run=0;
+        }
+        previous=code;
+        run++;
+      }
+      put(lengths,run); put(values,previous);
+    }
+    delete structure.terrainCounts;
+    structure.terrainTiles={version:1,count:model.blockCount,hidden:!!model.hidden.length,
+      lengths:Buffer.from(lengths).toString('base64'),values:Buffer.from(values).toString('base64')};
+    structure.atlasImage=pngDataUrl(texture,model.atlas.w,model.atlas.h,filterStart);
+    return structure;
+  }
   const hidden = new Set(model.hidden);
   const blocks = [];
   for (let index = 0; index < model.grid.length; index++) {

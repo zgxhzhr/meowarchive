@@ -99,7 +99,7 @@
 
   function loadAssets() {
     if (state.assets) return Promise.resolve(state.assets);
-    var names = ['preview.html', 'preview.css', 'codec.js', 'motion.js', 'viewer.js'];
+    var names = ['preview.html', 'preview.css', 'codec.js', 'motion.js', 'terrain.js', 'viewer.js'];
     var fetches = names.map(function (name) {
       return fetch('assets/' + name).then(function (response) {
         if (!response.ok) throw new Error('读取 assets/' + name + ' 失败（HTTP ' + response.status + '）');
@@ -112,8 +112,8 @@
     }));
     return Promise.all(fetches).then(function (texts) {
       state.assets = {
-        preview: texts[0], css: texts[1], codec: texts[2], motion: texts[3], viewer: texts[4],
-        model: texts[5]
+        preview: texts[0], css: texts[1], codec: texts[2], motion: texts[3], viewer: texts[4] + '\n' + texts[5],
+        model: texts[names.length]
       };
       return state.assets;
     });

@@ -68,6 +68,8 @@ function buildFixtures() {
     kind: '', kindName: '', exporterVersion: '2.6.0', structure: {}
   };
   const fixtures = {
+    '/terrain.json': JSON.stringify({...modern,id:'example:terrain',size:[32,4,16],blocks:undefined,
+      terrainTiles:{version:1,count:2048,lengths:'gAgA',values:'AgA='}}),
     '/tools-smoke.html': fs.readFileSync(path.join(REPO, '1.7.10/src/main/resources/assets/meowarchive/structure-preview.html'), 'utf8')
         .replace('__DATA__', () => JSON.stringify(old4)),
     '/sample-modern.jsonl': [modernRow, emptyRow].map((row) => JSON.stringify(row)).join('\n') + '\n',
@@ -395,14 +397,23 @@ if (require.main === module) (async () => {
   const fixtures = buildFixtures();
   const blob = fs.readFileSync(path.join(__dirname, 'fixtures/the_retreat.blob.txt'), 'utf8');
   fixtures['/packed.jsonl'] = JSON.stringify({encoding:'meowarchive-v1',data:blob});
+  const cavePath=path.join(REPO,'previews','terrain-deep-dark.html');
+  if (fs.existsSync(cavePath)) {
+    const cave=decodeLocalBlob(fs.readFileSync(cavePath,'utf8'));
+    fixtures['/cave.jsonl']=JSON.stringify({encoding:'meowarchive-v1',kind:'biome',data:cave.blob});
+  }
   const { server, port } = await startServer(fixtures);
   const base = `http://127.0.0.1:${port}/index.html`;
   const cases = [
+    { name:'地貌分区 JSON',url:`${base}?url=/terrain.json`,expect:'渲染完成 · example:terrain',render:'ok' },
     { name:'旧版单文件方块与实体多选、定位、手动调时、透视及层切',url:`http://127.0.0.1:${port}/tools-smoke.html`,expect:'交互通过' },
     { name: '压缩 JSONL 维度', url: `${base}?url=/packed.jsonl`, expect: '渲染完成 · touhou_little_maid_spell:the_retreat', render:'ok' },
     { name: 'JSONL 现代结构（额外几何/实体贴片/画作）', url: `${base}?url=/sample-modern.jsonl&row=0`, expect: '渲染完成 · example:synthetic', render: 'ok' },
     { name: 'JSONL 旧四版结构（translucent→qAlpha、旧 9 项贴片）', url: `${base}?url=/sample-old4.jsonl&row=0`, expect: '渲染完成 · example:old4', render: 'ok' }
   ];
+  if (fixtures['/cave.jsonl']) {
+    cases.push({name:'压缩分区群系与地下漫游',url:`${base}?url=/cave.jsonl`,expect:'渲染完成 · minecraft:deep_dark',render:'ok'});
+  }
   if (fixtures['/real.jsonl']) {
     cases.push({ name: 'JSONL 真实导出样本（the_retreat，含 motion/大量方块）', url: `${base}?url=/real.jsonl&row=0`, expect: '渲染完成 · touhou_little_maid_spell:the_retreat', render: 'ok' });
     cases.push({ name: '导出 HTML 使用统一渲染器', url: `${base}?url=/exported.html`, expect: '渲染完成 · touhou_little_maid_spell:the_retreat', render: 'ok' });

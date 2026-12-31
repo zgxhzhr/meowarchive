@@ -95,6 +95,8 @@ function renderStructure(model, pixels) {
   }
   for (const st of model.states) {inset(st.q);inset(st.qAlpha)}
   for (const q of [model.extra,model.extraAlpha,model.entityExtra,model.entityAlpha]) inset(q);
+  if(model.terrainTiles) model.terrainCounts=readTerrainJson(model);
+  const terrainCounts=model.terrainCounts;
   const {grid} = model;
 
   const canvas = document.getElementById('view');
@@ -117,7 +119,7 @@ function renderStructure(model, pixels) {
   const center = [size[0] / 2, size[1] / 2, size[2] / 2];
 
   // 仅完整、六面不透明的单位立方体可遮挡相邻面。镂空材质和自定义几何保留原模型。
-  function cubeFaces(st, transparent=false) {
+  function cubeFaces(st, transparent=false, cutout=false) {
     const q=transparent ? st.qAlpha : st.q, {w,h}=model.atlas;
     // 双层透明立方体的内壁略微内缩，朝向与外壁相反。仅接受六组完整配对。
     const paired=transparent && q?.length===12*23;
@@ -165,7 +167,7 @@ function renderStructure(model, pixels) {
       }
       if (!(covered & (1<<dir))) {
         let solid=true;
-        if (!transparent) for (let y=top; solid && y<=bottom; y++) for (let x=left; x<=right; x++) {
+        if (!transparent && !cutout) for (let y=top; solid && y<=bottom; y++) for (let x=left; x<=right; x++) {
           if (pixels[(y*w+x)*4+3]!==255) { solid=false; break; }
         }
         if (solid) covered|=1<<dir;
@@ -206,6 +208,7 @@ function renderStructure(model, pixels) {
   uniform int uEnvironment, uSkyMode;
   uniform vec3 uCamera;
   uniform float uFogRange;
+  uniform bool uCave;
   uniform sampler2D uBody;
   uniform float uBodyRadius;
   uniform vec3 uAmbient, uDirect, uSky; uniform mat3 uRays;
@@ -233,7 +236,9 @@ function renderStructure(model, pixels) {
   uniform sampler2D uTex; uniform float uCut; uniform float uAlpha;
   out vec4 fragColor;
   void main() {
+    const vec3 caveFog=vec3(.082,.075,.103);
     if (vLayer < -1.5) {
+      if(uCave) {fragColor=vec4(caveFog,1.);return;}
       vec3 ray=normalize(uRays*vec3(vWorld.xy,1.));
       if (uSkyMode==1) {
         // 顶部在近地平线处转暗，洞内保留暖色散射光，不向结构添加遮挡物。
@@ -302,6 +307,7 @@ function renderStructure(model, pixels) {
         rgb=mix(rgb,vec3(.36,.108,.062),.48*distanceFog);
       }
     }
+    if(uCave) rgb=mix(rgb,caveFog,smoothstep(24.,112.,length(vWorld-uCamera)));
     fragColor = vec4(rgb, c.a * uAlpha);
   }`;
 
@@ -337,6 +343,7 @@ function renderStructure(model, pixels) {
     skyMode: gl.getUniformLocation(program,'uSkyMode'),
     camera: gl.getUniformLocation(program,'uCamera'),
     fogRange: gl.getUniformLocation(program,'uFogRange'),
+    cave: gl.getUniformLocation(program,'uCave'),
     body: gl.getUniformLocation(program,'uBody'),
     radius: gl.getUniformLocation(program,'uBodyRadius'),
     ambient: gl.getUniformLocation(program,'uAmbient'),
@@ -691,7 +698,7 @@ function renderStructure(model, pixels) {
   const section=meshes.concat(exterior);
   const through=section.concat(interfaces);
   surface.push(...exterior);
-  const amounts=model.instances.map(a=>a.length/3);
+  const amounts=terrainCounts || model.instances.map(a=>a.length/3);
   for (const i of model.hidden) amounts[grid[i]-model.states.length]++;
   model.instances=null;
   // 额外几何不按方块分层，仍按顶点位置裁切。
@@ -767,6 +774,7 @@ function renderStructure(model, pixels) {
   const recorded = new Set(model.hidden);
   for (let i of model.hidden) grid[i]-=model.states.length;
   model.hidden=null;
+  const region=terrainCounts ? terrainRenderer(model,cubes,cubeFaces,recorded,names,makeMesh,gl,outside) : null;
 
   // 只在切层变化时扫描切面一层。补上被上层遮住的顶面，复用每种材料的 VAO。
   const caps=new Map();
@@ -820,6 +828,25 @@ function renderStructure(model, pixels) {
       / (canvas.clientHeight || window.innerHeight || 1);
   let yaw = -0.7, pitch = 0.6, dist = maxDim * Math.max(1.9, 1.25 / initAspect);
   const target = center.slice();
+  if(region) {
+    const start=terrainView(model);
+    if(start) {
+      target.splice(0,3,...start.target);
+      dist=start.dist; yaw=start.yaw; pitch=start.pitch;
+    } else {
+      pitch=.68;
+      const src=model.meta?.terrainSource;
+      // 开放地表始终以俯视沙盘打开，狭长群系将镜头收至目标区域，周边地貌仍可拉远查看。
+      if(src?.coverage!=null && src.coverage<60) {
+        target[1]=Math.min(size[1]-1,src.focusY??target[1]);
+        dist=maxDim*Math.max(.7,Math.sqrt(src.coverage/60)*1.4)*Math.max(1,.85/initAspect);
+        pitch=.88;
+      } else {
+        target[1]=size[1]*.33;
+        dist=maxDim*Math.max(1.96,1.45/initAspect);
+      }
+    }
+  }
 
   // 自由视角：眼睛坐标 + 朝向角，与轨道相机来回切换
   let mode = 'orbit';
@@ -924,7 +951,7 @@ function renderStructure(model, pixels) {
   }
 
   function moveFree(dt) {
-    let speed = maxDim * 0.55 * flySpeed * dt;
+    let speed = (region ? 12 : maxDim * 0.55) * flySpeed * dt;
     const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
     const moving = keys.has('KeyW') || keys.has('KeyA') || keys.has('KeyS') || keys.has('KeyD');
     if (shift && moving) speed *= 3;
@@ -1080,6 +1107,9 @@ function renderStructure(model, pixels) {
     const proj = perspective(mat4(), Math.PI / 4, cw / ch, 0.1, maxDim * 12);
     const cam = camera();
     gl.uniform3fv(loc.camera,cam.eye);
+    const underground=region && model.meta?.terrainSource?.view==='cave' && mode==='free'
+        && dimension===0 && sunlight.checked && cam.eye.every((v,i)=>v>=0 && v<size[i]) && cam.eye[1]<cutLayer;
+    gl.uniform1i(loc.cave,underground?1:0);
     if (dimension===1) {
       // 远距离总览时降低雾的密度，避免整座结构沉入雾中。
       const [x,y,z]=cam.eye;
@@ -1127,8 +1157,9 @@ function renderStructure(model, pixels) {
     } else {
       gl.uniform1f(loc.alpha, 1.0);
     }
-    updateCaps();
-    const batch = xray ? through : cutLayer<size[1] ? section : surface;
+    if(!region) updateCaps();
+    const base = xray ? through : cutLayer<size[1] ? section : surface;
+    const batch = region ? base.concat(region(cutLayer,xray,isTouch)) : base;
     const insideSolid=!xray && insideCube(cam.eye);
     drawPass(false,batch,cam.eye,insideSolid);
     // 半透明：最后画，关掉深度写入；透视模式下也要一起变淡，别留一层实心壳
@@ -1367,7 +1398,7 @@ function renderStructure(model, pixels) {
       updateSpeedLabel();
       return;
     }
-    dist = Math.max(savedView ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * Math.exp(e.deltaY * 0.0012)));
+    dist = Math.max((savedView || region) ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * Math.exp(e.deltaY * 0.0012)));
     motion();
   }, {passive: false});
 
@@ -1440,7 +1471,7 @@ function renderStructure(model, pixels) {
     } else if (own.length >= 2 && mode === 'orbit') {
       const p = pinchInfo(own);
       if (tPinchDist > 0) {
-        dist = Math.max(savedView ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * (tPinchDist / p.dist)));
+        dist = Math.max((savedView || region) ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * (tPinchDist / p.dist)));
       }
       const dx = p.mx - tMidX, dy = p.my - tMidY;
       tPinchDist = p.dist; tMidX = p.mx; tMidY = p.my;
@@ -1978,8 +2009,16 @@ function renderStructure(model, pixels) {
       extra += '<div class="kv"><span>地形</span><b>没有取到切片，只有定义</b></div>';
     } else if (terrainSource && terrainSource.label) {
       const dimension = terrainSource.dimension ? ' · ' + terrainSource.dimension : '';
-      extra += '<div class="kv"><span>切片来源</span><b>' +
+      extra += '<div class="kv"><span>' + (region ? '地貌来源' : '切片来源') + '</span><b>' +
           escapeHtml(terrainSource.label + dimension) + '</b></div>';
+      if(Number.isFinite(terrainSource.coverage)) {
+        extra+='<div class="kv"><span>目标群系抽样</span><b>中心 64×64 占 '+Number(terrainSource.centerCoverage)+
+          '% · 全区占 '+terrainSource.coverage+'%</b></div>';
+      }
+      if(terrainSource.lowerSurfaceClipped)
+        extra+='<div class="kv"><span>地形范围</span><b>高差过大，部分低谷超出下界</b></div>';
+      if(terrainSource.previewEntities>0)
+        extra+='<div class="kv"><span>生物展示</span><b>另含 '+Number(terrainSource.previewEntities)+' 只模拟生物</b></div>';
     }
     if (model.meta) {
       extra += '<hr>';
@@ -2300,7 +2339,11 @@ function renderStructure(model, pixels) {
   const environment=$('environment'), skyMode=$('skyMode');
   const dimensions=['overworld','the_nether','the_end'];
   let dimension=0, skyType=0;
-  if (environment) environment.value='overworld';
+  if (environment) {
+    const source=region && model.meta?.terrainSource?.dimension;
+    environment.value=source==='minecraft:the_nether' ? 'the_nether'
+        : source==='minecraft:the_end' ? 'the_end' : 'overworld';
+  }
   if (skyMode) skyMode.value='follow';
   const cycle=$('cycle'), cycleRate=$('cycleRate');
   let heightMap=null, minutes=720, previousMinute=-1, previousLight=false;
@@ -2478,7 +2521,10 @@ function renderStructure(model, pixels) {
     scheduleClock();
     displayTime();
   }
-  if (environment && skyMode) environment.onchange=skyMode.onchange=updateEnvironment;
+  if (environment && skyMode) {
+    environment.onchange=skyMode.onchange=updateEnvironment;
+    if(region && environment.value!=='overworld') updateEnvironment();
+  }
   cycle.onchange=()=>{
     if (cycle.checked) sunlight.checked=true;
     scheduleClock();
@@ -2528,6 +2574,13 @@ function renderStructure(model, pixels) {
   },true);
   document.addEventListener('touchstart',()=>setTouchInput(true),{capture:true,passive:true});
   window.addEventListener('resize', draw);
+  if(region && model.entities?.length) toggleShowEntities();
+  if(region && model.meta?.terrainSource?.view==='cave') {
+    setMode('free');
+    mouseReleased=!isTouch;
+    updateModeLabel();
+    updateModeTitle();
+  }
   updateStick();
   draw();
 }

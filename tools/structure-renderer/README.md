@@ -12,7 +12,9 @@
 
 ## 升级与操作
 
-本次前端更新需要同时部署 `assets/preview.html`、`assets/preview.css` 和 `assets/viewer.js`。如果站内自行拼接 DOM，请同步模板中的按钮、统计窗口、光照和定位控件。缓存使用同一版本号，避免旧页面加载新脚本。JSON、JSONL、压缩数据段和 PHP 解码协议均未改变。已生成的单文件仍内嵌原脚本，可用演示页载入带 #blob 的 HTML 重绘，或重新导出。
+群系与维度支持地表沙盘和地下漫游。站点请同时更新 `structure-model.js`、`assets/` 和后端 `MeowArchiveDecoder.php`，并刷新缓存。先加载 `codec.js`、`motion.js`、`terrain.js`，再加载 `viewer.js`。已有单文件 HTML 仍可独立打开。
+
+JSONL 外层沿用 `meowarchive-v1`。内部编码 0 和 12 保持兼容，13 用于分区地貌。分区 JSON 使用 `terrainTiles`，保留方块位置、隐藏标记和状态。PHP 提取名称和数量时优先调用 `metadata`，保存时保留原始字符串。解码后的地貌模型使用 `grid` 和 `terrainCounts`，各状态的 `instances` 为空，预览器按视野生成网格。普通结构继续使用 `blocks`。
 
 - 右上角的方块和实体列表按注册名合并状态，按数量降序排列。搜索支持部分注册名，完整匹配或唯一匹配时可用回车切换勾选。方块按占用格统计，包括只记录额外模型的格子。容器根据常见注册名及物品栏、战利品表字段推断，模组自定义存储可能无法识别。
 - 勾选方块显示金色框，勾选实体显示青色框。两者可以同时穿墙显示，独立于透视开关。触摸设备共用 512 个标记，其他设备共用 2048 个。超出剩余额度的条目仍显示数量。定位逐个切换目标，必要时显示全部楼层。返回可恢复原取景和层切高度。
@@ -30,11 +32,12 @@
 
 ```
 tools/structure-renderer/
-├─ assets/                 # 现代统一渲染器（与 1.21.1 逐字节一致，1.15.2–26.4 同源）
+├─ assets/                 # 现代统一渲染器（基础资源与 1.21.1 一致，terrain.js 与 1.20.1 一致）
 │  ├─ preview.html         # 页面模板（{{STYLE}}/{{CODEC}}/{{VIEWER}}/{{DATA}}）
 │  ├─ preview.css
 │  ├─ codec.js             # decodeStructure(#blob) → { model, texture }
 │  ├─ motion.js            # 动态预览（贴图帧/流体/刷怪笼）；没有 motion 的结构不会调用
+│  ├─ terrain.js           # 地貌分区、取景和可见网格
 │  └─ viewer.js            # renderStructure(model, texture)
 ├─ structure-model.js      # JSONL/JSON → 统一模型/贴图的适配层（浏览器 + Node 通用）
 ├─ index.html              # 本地演示/调试页（选择 JSONL/JSON/HTML，或 ?url=...&row=N 深链）
@@ -59,7 +62,7 @@ const html = previewTemplate
   .replace('{{DATA}}', blobText); // 只有 blob 路径需要；数据首尾空白是数据，不能 trim()
 ```
 
-如果你已有自己的站点，也可以保留 `preview.html` 的 DOM 结构 / `preview.css` / `viewer.js` 即可；`viewer.js` 依赖的控件 ID 见 `assets/preview.html`。
+如果你已有自己的站点，请使用 `preview.html` 的 DOM 结构和 `preview.css`，按上述顺序加载脚本；`viewer.js` 依赖的控件 ID 见 `assets/preview.html`。
 
 ### 压缩 JSONL 与旧数据共存
 
@@ -74,7 +77,7 @@ const html = previewTemplate
 ```html
 <script src="structure-model.js"></script>
 <script>
-  // 假设 DOM 已按 assets/preview.html 搭好，且 codec.js/motion.js/viewer.js 已加载
+  // 假设 DOM 已按 assets/preview.html 搭好，且 codec.js/motion.js/terrain.js/viewer.js 已加载
   const rows = MeowArchiveStructure.rowsFromText(jsonlText);   // 也支持单个 structure .json
   const row = rows.find((item) => MeowArchiveStructure.hasStructureData(item)); // 跳过失败/空占位行
   const payload = MeowArchiveStructure.structureOfRow(row);
@@ -131,7 +134,7 @@ python -m http.server 8000
 
 - 选择/拖入 `_structures.jsonl`、单个结构 `.json` 或导出 HTML；JSONL 列表自动跳过失败/空占位行。
 - 深链：`index.html?url=/path/to/file.jsonl&row=0`（`row` 是可预览条目的下标），供脚本/测试自动加载；路径可为同源相对 URL。
-- JSON 条目通过 `assets/preview.html` 模板 + 内联 `viewer.js`/`motion.js`/`structure-model.js` 在 `iframe` 里渲染；带 #blob 的现代 HTML 也走统一渲染器。渲染结果通过 `postMessage` 回报到 `#status`。
+- JSON 条目通过 `assets/preview.html` 模板 + 内联 `codec.js`/`motion.js`/`terrain.js`/`viewer.js`/`structure-model.js` 在 `iframe` 里渲染；带 #blob 的现代 HTML 也走统一渲染器。渲染结果通过 `postMessage` 回报到 `#status`。
 
 ## 测试
 
@@ -141,7 +144,7 @@ node tools/structure-renderer/test/browser-test.cjs
 ```
 
 - `run-tests.cjs`（Node 18+，离线）：
-  - `assets/` 与 `1.21.1`、`26.4` 参考资源逐字节一致（漂移会失败，提醒重新复制）；
+  - `assets/` 基础资源与 `1.21.1`、`26.4` 逐字节一致，`terrain.js` 与 `1.20.1` 一致（漂移会失败，提醒重新复制）；
   - 真实 `#blob` 样本（`fixtures/the_retreat.blob.txt`）`decodeStructure` ↔ `modelFromStructure(反推 JSON)` 模型逐字段一致、PNG 贴图逐字节一致；
   - 若本地存在 `previews/*.html`，额外对所有带 `#blob` 的真实样本（含额外几何、实体、motion）做同样往返；
   - 合成现代 fixture（额外几何/实体贴片/画作/隐藏格/半透明）与 1.14.4 形态（现代 `q`/`qAlpha` 不迁移、旧 9 项贴片补 `[9]`）；
@@ -156,7 +159,7 @@ node tools/structure-renderer/test/browser-test.cjs
 
 ## 限制与说明
 
-- 本目录是**消费方参考实现 + 演示**，不参与各 MC 版本导出器的构建；`assets/` 从 `1.21.1/common/src/main/resources/meowarchive/structure/` 复制（1.15.2–26.4 同 hash）。上游若更新 `viewer.js`/`codec.js`/模板，需要重新复制并重跑测试（`run-tests.cjs` 会提示不一致）。
+- 本目录是**消费方参考实现 + 演示**，不参与各 MC 版本导出器的构建；基础资源来自 `1.21.1/common/src/main/resources/meowarchive/structure/`。`assets/terrain.js` 来自 `1.20.1` 同一路径，更新时需单独同步。上游若更新 `viewer.js`/`codec.js`/模板，需要重新复制并重跑测试（`run-tests.cjs` 会提示不一致）。
 - 1.14.4 的旧 `viewer.js`（独立贴片 VAO + 旧 9 项 `decorationKeys` 兜底）未合并进统一 `viewer.js`；统一用现代 `viewer.js`。本适配层已把旧 9 项画作贴片补成 `[9]=true`，覆盖该差异；1.14.4 旧导出数据若 `box` 来自旧的方块尺寸、画作未带 `[9]`，拾取/常显以导出数据为准，重新导出即一致。
 - 旧四版旧数据的 `entitySprites`/`box` 语义由适配层归一化；仓库测试用合成旧格式样本，另已用 1.7.10 的选区、群系及维度 JSONL 在浏览器中验证。
 - 未在游戏客户端做端到端导出→渲染验收；异步/GL/驱动差异以离线单测与无头浏览器冒烟为准。

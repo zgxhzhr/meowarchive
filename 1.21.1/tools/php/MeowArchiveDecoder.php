@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * MeowArchive 1.21.1 JSONL and HTML #blob reader. PHP 7.3+, 64 bit, JSON + zlib.
+ * MeowArchive JSONL and HTML #blob reader. PHP 7.3+, 64 bit, JSON + zlib.
  * Keep the original row for storage. Never trim a decoded payload string.
  * Models are arrays at the top level. Nested JSON objects remain stdClass so {} survives re-encoding.
  */
@@ -79,7 +79,11 @@ final class MeowArchiveDecoder
         } else {
             $meta = $value;
             if (isset($meta['blocks'])) $meta['blockCount'] = count($meta['blocks']);
-            unset($meta['blocks'], $meta['atlasImage']);
+            if (isset($meta['terrainTiles'])) {
+                $tiles = (array) $meta['terrainTiles'];
+                $meta['blockCount'] = $tiles['count'] ?? 0;
+            }
+            unset($meta['blocks'], $meta['atlasImage'], $meta['terrainTiles']);
         }
         if (isset($meta['states'])) $meta['stateCount'] = count($meta['states']);
         unset($meta['states'], $meta['qvals'], $meta['qB'], $meta['hasFifth']);
@@ -200,12 +204,62 @@ final class MeowArchiveDecoder
                 $m[$alpha] = $m[$alpha] ?? [];
             }
         }
-        $m['blocks'] = $this->blocks($m);
+        if (ord($this->bytes[1]) === 13) {
+            $m['terrainTiles'] = $this->terrainTiles($m);
+        } else {
+            $m['blocks'] = $this->blocks($m);
+        }
         $m['atlasImage'] = $this->atlas($m['atlas'] ?? null);
         if ($this->cursor !== strlen($this->bytes)) throw new UnexpectedValueException('Unexpected trailing model bytes');
         unset($m['blockCount'], $m['hasFifth'], $m['qB'], $m['qvals'], $m['atlasBytes'], $m['atlasRaw']);
         return $m;
     }
+    /** Restore the compact standalone JSON without allocating millions of PHP block arrays. */
+    private function terrainTiles(array $meta): array
+    {
+        [$w, $h, $d] = $meta['size'];
+        self::countField($w, 512);
+        self::countField($d, 512);
+        self::countField($h, 256);
+        if (!$w || !$h || !$d || $w % 16 || $d % 16 || $w * $h * $d > 33554432) throw new UnexpectedValueException('Invalid terrain size');
+        $n = $this->varint();
+        $p = $this->reserve($n);
+        $end = $this->cursor;
+        $states = count($meta['states']);
+        $totals = [];
+        $count = 0;
+        $hasHidden = false;
+        for ($i = 0; $i < intdiv($w * $d, 256); $i++) {
+            $used = 0;
+            for ($at = 0; $at < $h * 256; $at += $run) {
+                $run = 0;
+                for ($shift = 0; ; $shift += 7) {
+                    if ($p >= $end || $shift > 14) throw new UnexpectedValueException('Invalid terrain length');
+                    $b = ord($this->bytes[$p++]);
+                    $run |= ($b & 127) << $shift;
+                    if ($b < 128) break;
+                }
+                $code = $this->varint();
+                if (!$run) {
+                    if ($at || $code >= $i) throw new UnexpectedValueException('Invalid terrain reference');
+                    $used = $totals[$code];
+                    break;
+                }
+                if ($at + $run > $h * 256 || $code === 1 || ($code >> 1) > $states) {
+                    throw new UnexpectedValueException('Invalid terrain run');
+                }
+                if ($code) $used += $run;
+                if ($code & 1) $hasHidden = true;
+            }
+            $totals[] = $used;
+            $count += $used;
+        }
+        if ($p !== $end || $count !== $meta['blockCount']) throw new UnexpectedValueException('Invalid terrain count');
+        return ['version' => 1, 'count' => $count, 'hidden' => $hasHidden,
+                'lengths' => base64_encode(substr($this->bytes, $end - $n, $n)),
+                'values' => base64_encode(substr($this->bytes, $end, $this->cursor - $end))];
+    }
+
     private function blocks(array $meta): array
     {
         foreach ($meta['size'] as $dimension) self::countField($dimension, 2147483647);
@@ -485,7 +539,7 @@ final class MeowArchiveLzma
                 $out .= $chunk;
             }
             if ($target === 7 && strlen($out) >= 7) {
-                if ($out[0] !== "\1" || !in_array(ord($out[1]), [0, 12], true) || $out[2] !== "\0") {
+                if ($out[0] !== "\1" || !in_array(ord($out[1]), [0, 12, 13], true) || $out[2] !== "\0") {
                     throw new UnexpectedValueException('Unknown structure container');
                 }
                 $end = 7 + unpack('V', $out, 3)[1];

@@ -281,6 +281,7 @@ test('统一预览器与全部现代版本资源逐字节一致，1.14.4 保留�
     '1.21.5', '1.21.8', '1.21.10', '1.21.11', '26.1.2', '26.2', '26.3', '26.4'
   ];
   const read = (version, name) => fs.readFileSync(path.join(REPO, version, 'common', 'src', 'main', 'resources', 'meowarchive', 'structure', name));
+  assert.deepEqual(read('1.20.1','terrain.js'),fs.readFileSync(path.join(ASSETS,'terrain.js')));
   for (const name of ASSET_NAMES) {
     const bundled = fs.readFileSync(path.join(ASSETS, name));
     for (const version of unifiedVersions) {
@@ -351,14 +352,36 @@ test('本地 previews 里的真实导出样本（含额外几何/实体/motion�
     if (blob === null) continue;
     const reference = decodeStructure(blob);
     const structure = helpers.structureFromDecodedModel(reference.model, reference.texture, checked % 5);
-    const model = adapter.modelFromStructure(structure);
+    const model = adapter.modelFromStructure(structure,decodeStructure);
     assertSameModel(model, reference.model, file);
-    const decoded = await adapter.decodeStructureJson(structure);
+    const decoded = await adapter.decodeStructureJson(structure,decodeStructure);
     assertSameBytes(decoded.texture, reference.texture, file);
     checked++;
     console.log(`  ✓ ${file}（states=${reference.model.states.length}，entities=${reference.model.entities?.length || 0}）`);
   }
   if (checked === 0) console.log('  （previews/ 里没有带 #blob 的样本，跳过）');
+});
+
+test('结构索引容量包含隐藏格，分区 JSON 保留跨区块引用和计数', () => {
+  const sample=helpers.makeModernSynthetic().structure;
+  sample.size=[1,1,1];
+  for(const n of [16384,16385]) {
+    sample.states=Array(n).fill({id:'test:stone'});
+    sample.blocks=[[0,0,0,n-1,1]];
+    const {grid}=adapter.modelFromStructure(sample);
+    assert.equal(grid[0],2*n-1);
+    assert.equal(grid.BYTES_PER_ELEMENT,n===16384?2:4);
+  }
+  const decode=loadCodec();
+  const terrain={size:[32,256,16],atlas:{w:16,h:16},states:[{id:'test:stone'}],
+    terrainTiles:{version:1,count:131072,lengths:'gIAEAA==',values:'AgA='}};
+  const m=adapter.modelFromStructure(terrain,decode);
+  assert.equal(m.blockCount,131072);
+  assert.equal(m.terrainCounts[0],131072);
+  assert.ok(m.grid.every(x=>x===0));
+  assert.equal(m.instances[0].length,0);
+  terrain.terrainTiles.values='AgE=';
+  assert.throws(()=>adapter.modelFromStructure(terrain,decode),/区块引用/);
 });
 
 test('合成现代 fixture：blocks→grid/instances/hidden、额外几何、实体贴片、贴图解码', async () => {

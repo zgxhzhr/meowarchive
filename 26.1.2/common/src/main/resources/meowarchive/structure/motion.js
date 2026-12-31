@@ -149,7 +149,10 @@ function createFluidSimulation(model,dimension='overworld',blocks=new Map()) {
   blocks.clear();
   const {fluids}=model.motion;
   const mixed=fluids.water && fluids.lava;
-  const occupied=mixed ? new Set() : null;
+  // 大地貌共用一张字节表，避免深海每格同时进入多个 Map 和 Set。
+  const terrain=!!model.terrainCounts;
+  const dense=terrain ? new Uint8Array(model.grid.length) : null;
+  const occupied=terrain ? {has:i=>!!dense[i],add(){},delete(){},dense} : mixed ? new Set() : null;
   const fields=['water','lava'].filter(name=>fluids[name]).map(name=>
     createFluidField(model,name,fluids[name],occupied,dimension,blocks));
   const water=fields.find(f=>f.name==='water'), lava=fields.find(f=>f.name==='lava');
@@ -160,6 +163,12 @@ function createFluidSimulation(model,dimension='overworld',blocks=new Map()) {
   const falling=new Set();
   function collect(field,i) {
     field.invalidate?.(i);
+    if(terrain && !field.cells.has(i)) {
+      for(let d=0;d<6;d++) {
+        const j=field.neighbor(i,d);
+        if(field.cells.has(j)) field.invalidate?.(j);
+      }
+    }
     if (!mixed) return;
     if (field===lava) contacts.add(i);
     else for (const d of [0,2,3,4,5]) {
@@ -220,8 +229,27 @@ function createFluidField(model, name, spec, occupied, dimension='overworld', bl
   const water = name === 'water';
   const fastLava = name==='lava' && dimension==='the_nether';
   const drop = water || fastLava ? 1 : 2, search = water || fastLava ? 4 : 2;
-  const cells = new Map(), cleared = new Set(), fixed = new Set();
+  const dense=occupied?.dense;
+  const tag=water?16:32;
+  const cells = !dense ? new Map() : {
+    has:i=>(dense[i]&48)===tag,
+    get:i=>(dense[i]&48)===tag ? (dense[i]&15)-2 : undefined,
+    set(i,value){dense[i]=tag+value+2},
+    delete(i){if(this.has(i)) dense[i]=0},
+    *keys(){
+      // 内部静止源无外露面，仍可通过字节表参与邻接判断。
+      for(let i=0;i<dense.length;i++){
+        if(!this.has(i)) continue;
+        if(dense[i]===tag+2 && this.has(i-layer) && this.has(i+layer)
+            && this.has(neighbor(i,2)) && this.has(neighbor(i,3))
+            && this.has(neighbor(i,4)) && this.has(neighbor(i,5))) continue;
+        yield i;
+      }
+    }
+  };
+  const cleared = new Set(), fixed = new Set();
   const shape = model.motion.shapes || [], states = model.states || [];
+  const pure=states.map(state=>!state.id || /^(?:Block\{)?minecraft:(?:flowing_)?(?:water|lava)(?:[}\[]|$)/.test(state.id));
   for (let i=0; i<grid.length; i++) {
     if (grid[i]<0) continue;
     const level = spec.levels[grid[i]];
@@ -229,9 +257,7 @@ function createFluidField(model, name, spec, occupied, dimension='overworld', bl
     cells.set(i, level);
     if (occupied) occupied.add(i);
     // 气泡柱、含水方块等不是纯水/岩浆方块：游戏里不会主动向外流动，仅作为固定水体参与高度和邻接判断。
-    const id = states[grid[i]]?.id || '';
-    const pure = /^(?:Block\{)?minecraft:(?:flowing_)?(?:water|lava)(?:[}\[]|$)/.test(id);
-    if (level<0 || (id && !pure)) fixed.add(i);
+    if (level<0 || pure[grid[i]]===false) fixed.add(i);
   }
   const horizontal = [2,3,4,5];
   const offset = [-layer,layer,-width,width,-1,1];
@@ -320,7 +346,14 @@ function createFluidField(model, name, spec, occupied, dimension='overworld', bl
     }
     return Infinity;
   }
-  let active = new Set(cells.keys());
+  let active = new Set();
+  for(const i of cells.keys()) {
+    if(fixed.has(i)) continue;
+    if(!dense || !source(i) || [0,2,3,4,5].some(d=>{
+      const j=neighbor(i,d);
+      return j>=0 && !cells.has(j) && (canHold(j) || (!water && occupied.has(j)));
+    })) active.add(i);
+  }
   function wake(i) {
     if (cells.has(i)) active.add(i);
     for (let d=0; d<6; d++) {
@@ -392,7 +425,15 @@ function createFluidField(model, name, spec, occupied, dimension='overworld', bl
     }
     return changes.size>0;
   }
-  return {cells, fixed, neighbor, amount, gradient, solid, flags, width, layer, spec, name, step, wake, delay:water ? 5 : fastLava ? 10 : 30};
+  let colorAt;
+  if(water && spec.biomeColors?.length) {
+    const offset=(model.meta?.terrainSource?.y || 0)&3;
+    const stride=layer/16, runs=spec.biomeColors;
+    const colors=new Uint32Array(stride*Math.ceil((model.size[1]+offset)/4));
+    for(let k=0;k<runs.length;k+=2) colors.fill(runs[k+1],runs[k],runs[k+2]??colors.length);
+    colorAt=(x,y,z)=>colors[((y+offset)>>2)*stride+(z>>2)*(width>>2)+(x>>2)];
+  }
+  return {colorAt, cells, fixed, neighbor, amount, gradient, solid, flags, width, layer, spec, name, step, wake, delay:water ? 5 : fastLava ? 10 : 30};
 }
 
 // 在上传并释放原始顶点之前保留反应产物的模型。旧快照没有对应材质时，
@@ -538,8 +579,13 @@ function fluidGeometry(field, atlas, indices=field.cells.keys()) {
   // 角序为西北、西南、东南、东北。各侧面沿外侧观察时从左到右。
   const sides = [[2,3,0],[3,1,2],[4,0,1],[5,2,3]];
   const dx = [0,0,1,1], dz = [0,1,1,0];
+  let red=1,green=1,blue=1;
   for (const i of indices) {
     const x = i%width, y = Math.floor(i/layer), z = Math.floor(i%layer/width);
+    if(field.colorAt) {
+      const rgb=field.colorAt(x,y,z);
+      red=(rgb>>16&255)/255; green=(rgb>>8&255)/255; blue=(rgb&255)/255;
+    }
     const visible = d => {
       const j = neighbor(i,d);
       return !cells.has(j) && !(flags(i)&(1<<d)) && !(flags(j)&(1<<(d^1)));
@@ -557,12 +603,12 @@ function fluidGeometry(field, atlas, indices=field.cells.keys()) {
         const u = dx[k]*2-1, v = dz[k]*2-1;
         vertex(x+dx[k], y+h[k], z+dz[k], moving ? spec.flow : spec.still, .5+u*c+v*s, .5+v*c-u*s);
       }
-      faces.push(1,1,1);
+      faces.push(red,green,blue);
     }
     if (bottom) {
       for (const k of [1,0,3,2]) vertex(x+dx[k], y+bottom, z+dz[k], spec.still, dx[k], 1-dz[k]);
       const glow = name==='lava' ? 1 : .5;
-      faces.push(glow,glow,glow);
+      faces.push(glow*red,glow*green,glow*blue);
     }
     for (const [dir,a,b] of sides) {
       if (!visible(dir)) continue;
@@ -574,7 +620,7 @@ function fluidGeometry(field, atlas, indices=field.cells.keys()) {
       vertex(px+dx[b], y+h[b], pz+dz[b], side, 0, (1-h[b])*.5);
       vertex(px+dx[a], y+h[a], pz+dz[a], side, .5, (1-h[a])*.5);
       const shade = name==='lava' ? 1 : dir<4 ? .8 : .6;
-      faces.push(shade,shade,shade);
+      faces.push(shade*red,shade*green,shade*blue);
     }
   }
   return faces;

@@ -25,7 +25,7 @@ function build(source) {
        "  const packs=createPackLab({gl,VS,program,loc,draw,maxDim,size,model,cubes,atlas:model.atlas,mat4,multiply,lookAt,hasWater:!!model.motion?.fluids?.water});\n  window.addEventListener('resize', draw);");
   return asset('preview.html').replace('{{STYLE}}',()=>asset('preview.css')+'\n'+read('lab.css'))
     .replace('{{CODEC}}',()=>asset('codec.js'))
-    .replace('{{VIEWER}}',()=>[asset('motion.js').replace('simulation=createFluidSimulation','simulation=model.packFluids=createFluidSimulation').replace("button.textContent = running", "button.dataset.paused=String(!running);button.textContent = running"),read('world.js'),read('uniforms.js'),read('pack.js'),read('options.js'),read('lab.js'),viewer].join('\n'))
+    .replace('{{VIEWER}}',()=>[asset('motion.js').replace('simulation=createFluidSimulation','simulation=model.packFluids=createFluidSimulation').replace("button.textContent = running", "button.dataset.paused=String(!running);button.textContent = running"),read('world.js'),read('uniforms.js'),read('pack.js'),read('options.js'),read('lab.js'),asset('terrain.js'),viewer].join('\n'))
     .replace('{{DATA}}',()=>blob);
 }
 module.exports={build};
