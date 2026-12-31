@@ -119,13 +119,26 @@ function renderStructure(model, pixels) {
   // 仅完整、六面不透明的单位立方体可遮挡相邻面。镂空材质和自定义几何保留原模型。
   function cubeFaces(st, transparent=false) {
     const q=transparent ? st.qAlpha : st.q, {w,h}=model.atlas;
-    if (!q || q.length<138 || (transparent ? q.length!==138 || st.q?.length : st.translucent || st.qAlpha?.length)) return null;
+    // 双层透明立方体的内壁略微内缩，朝向与外壁相反。仅接受六组完整配对。
+    const paired=transparent && q?.length===12*23;
+    if (!q || q.length<138 || (transparent ? (!paired && q.length!==138) || st.q?.length : st.translucent || st.qAlpha?.length)) return null;
     const dirs = [];
-    let covered=0;
+    let covered=0, inside=0;
     for (let i=0; i<q.length; i+=23) {
+      let insetAxis=-1;
+      if (paired) {
+        for (let axis=0; axis<3; axis++) {
+          const j=i+axis, p=q[j];
+          if (p>0 && p<1 && Math.min(p,1-p)<=0.0005 &&
+              q[j+5]===p && q[j+10]===p && q[j+15]===p) insetAxis=axis;
+        }
+      }
       let mask=0, first, left=w, top=h, right=0, bottom=0;
       for (let j=i; j<i+20; j+=5) {
-        const x=q[j], y=q[j+1], z=q[j+2];
+        // 仅在判断接触边界时取整，保留原始顶点、内外纹理和光照。
+        const x=insetAxis===0 ? Math.round(q[j]) : q[j];
+        const y=insetAxis===1 ? Math.round(q[j+1]) : q[j+1];
+        const z=insetAxis===2 ? Math.round(q[j+2]) : q[j+2];
         if ((x!==0 && x!==1) || (y!==0 && y!==1) || (z!==0 && z!==1)) return null;
         const corner=x+2*y+4*z;
         if (j===i) first=corner;
@@ -141,7 +154,14 @@ function renderStructure(model, pixels) {
       if (q.length>138) {
         const axis=dir>>1, u=i+(axis+1)%3, v=i+(axis+2)%3;
         const winding=(q[u+5]-q[u])*(q[v+10]-q[v])-(q[v+5]-q[v])*(q[u+10]-q[u]);
-        if (winding*(dir%2 ? 1 : -1)<=0) return null;
+        const facing=winding*(dir%2 ? 1 : -1);
+        if (insetAxis>=0) {
+          if (axis!==insetAxis || facing>=0 || (inside & (1<<dir))) return null;
+          inside|=1<<dir;
+          dirs.push(dir);
+          continue;
+        }
+        if (facing<=0) return null;
       }
       if (!(covered & (1<<dir))) {
         let solid=true;
@@ -152,7 +172,7 @@ function renderStructure(model, pixels) {
       }
       dirs.push(dir);
     }
-    return covered===63 ? dirs : null;
+    return covered===63 && (!paired || inside===63) ? dirs : null;
   }
 
   const VS = `#version 300 es
@@ -274,6 +294,8 @@ function renderStructure(model, pixels) {
       vec3 skyLight=uAmbient*(1.-.24*shade)+uDirect*direct;
       float light=localLight(normal);
       vec3 warm=vec3(1.28,1.12,.92)*light*light;
+      // 半透明表面会逐层混合，避免日照先把浅色纹理截成纯白。
+      if (c.a<1.) skyLight=min(skyLight,vec3(1.));
       rgb*=max(skyLight,warm)+.23*min(skyLight,warm);
       if (uEnvironment==1) {
         float distanceFog=smoothstep(.24,1.,length(vWorld-uCamera)/uFogRange);
@@ -467,6 +489,15 @@ function renderStructure(model, pixels) {
   function transparentShell(state, q, a, dirs, pane) {
     if (pane) {
       for (const {face,dir,alpha,patch} of pane.groups.values()) shellFace(state,face,a,dir,alpha,patch);
+    } else if (dirs.length===12) {
+      const first=meshes.length;
+      // 先画内壁，再画外壁。两层共用邻接剔除和剖切补面规则。
+      for (const inner of [true,false]) dirs.forEach((dir,j) => {
+        const start=j*23;
+        if ((q[start+(dir>>1)]!==dir%2)===inner)
+          shellFace(state,q.slice(start,start+23),a,dir,true);
+      });
+      for (let k=first;k<meshes.length;k++) meshes[k].pairedShell=true;
     } else {
       dirs.forEach((dir,j) => shellFace(state,q.slice(j*23,j*23+23),a,dir,true));
     }
@@ -1170,7 +1201,7 @@ function renderStructure(model, pixels) {
   }
   function drawPass(translucent,batch,eye,insideSolid=false) {
     gl.uniform1f(loc.blockMode, 1.0);
-    let culling=false;
+    let culling=false, shellDepth=false;
     for (const m of batch) {
       if (!cutLayer || (m.capLayer && m.capLayer!==cutLayer)) continue;
       if (m.counts && (m.box[1]>cutLayer || (m.box[1]===cutLayer && m.dir!==3))) continue;
@@ -1184,6 +1215,12 @@ function renderStructure(model, pixels) {
       // 向上的面按高度升序排列，截到切面即可，避免提交已切掉的屋顶。
       if (m.dir===3 && cutLayer<size[1]) count=Math.min(count,m.counts[cutLayer-1]);
       if (!count) continue;
+      // 双层壳的近壁遮住远壁，防止另一侧的阶梯穿过表面。透视模式仍可看穿。
+      const depth=!!m.pairedShell && !xray;
+      if (depth!==shellDepth) {
+        gl.depthMask(depth);
+        shellDepth=depth;
+      }
       const cull=!!m.cull;
       if (cull!==culling) {
         if (cull) gl.enable(gl.CULL_FACE);
@@ -1194,6 +1231,7 @@ function renderStructure(model, pixels) {
       if (m.ranges) drawRanges(m);
       else gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.type, 0, count);
     }
+    if (shellDepth) gl.depthMask(false);
     if (culling) gl.disable(gl.CULL_FACE);
     if (displays.length) {
       gl.uniform1f(loc.blockMode, 2.0);
