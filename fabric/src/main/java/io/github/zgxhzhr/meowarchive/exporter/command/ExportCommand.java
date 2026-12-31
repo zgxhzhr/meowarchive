@@ -36,6 +36,39 @@ public final class ExportCommand {
                                         Component.literal("已开始结构导出：" + ns));
                                 return 1;
                             })));
+            // 指定单个群系 / 维度导出：/meowarchive biome|dimension <namespace:path>
+            root.then(ClientCommands.literal("biome")
+                    .then(ClientCommands.argument("id", StringArgumentType.word())
+                            .executes(context -> {
+                                String raw = StringArgumentType.getString(context, "id");
+                                String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                        .StructureExportService.get().startTarget(
+                                                io.github.zgxhzhr.meowarchive.exporter.structure
+                                                        .StructureExportService.Job.BIOME, raw);
+                                if (err != null) {
+                                    context.getSource().sendError(Component.literal(err));
+                                    return 0;
+                                }
+                                context.getSource().sendFeedback(
+                                        Component.literal("已开始群系导出：" + raw));
+                                return 1;
+                            })));
+            root.then(ClientCommands.literal("dimension")
+                    .then(ClientCommands.argument("id", StringArgumentType.word())
+                            .executes(context -> {
+                                String raw = StringArgumentType.getString(context, "id");
+                                String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                        .StructureExportService.get().startTarget(
+                                                io.github.zgxhzhr.meowarchive.exporter.structure
+                                                        .StructureExportService.Job.DIMENSION, raw);
+                                if (err != null) {
+                                    context.getSource().sendError(Component.literal(err));
+                                    return 0;
+                                }
+                                context.getSource().sendFeedback(
+                                        Component.literal("已开始维度导出：" + raw));
+                                return 1;
+                            })));
             dispatcher.register(root);
         });
     }
