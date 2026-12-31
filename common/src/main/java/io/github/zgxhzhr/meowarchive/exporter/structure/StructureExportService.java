@@ -69,6 +69,9 @@ public final class StructureExportService {
     private String namespace = "";
     private CompletableFuture<Listing> listFuture;
     private CompletableFuture<StructureData> captureFuture;
+    private CompletableFuture<TerrainSurvey> surveyFuture;
+    private TerrainSurvey survey;
+    private StructureData terrainFallback;
     private List<Identifier> ids = new ArrayList<>();
     /** true = 整体结构（worldgen/structure 展开），false = 裸模板（structures/*.nbt）。 */
     private boolean wholeStructure = true;
@@ -167,6 +170,9 @@ public final class StructureExportService {
         phase = Phase.LIST;
         listFuture = null;
         captureFuture = null;
+        surveyFuture = null;
+        survey = null;
+        terrainFallback = null;
         ids = new ArrayList<>();
         wholeStructure = true;
         fallbackTried = false;
@@ -186,6 +192,90 @@ public final class StructureExportService {
         output = ExporterConfig.get().outputPath();
         ExporterLog.LOG.info("{}导出开始：{}", job.label, namespace);
         return null;
+    }
+
+    /**
+     * 只导出指定的单个群系或维度（对应游戏内指令 /meowarchive biome|dimension &lt;id&gt;）。
+     * 不经过命名空间枚举，直接把目标放进抓取队列；其余抓取、地貌扩展、建模与落盘流程与批量导出完全相同。
+     * 目标是否存在按与批量导出相同的枚举结果判断（群系注册表 / 维度表与已加载维度）。
+     */
+    public synchronized String startTarget(Job type, Identifier target) {
+        if (running) {
+            return "已有导出任务在运行";
+        }
+        if (type == Job.STRUCTURE) {
+            return "指定单个结构请使用 /meowarchive structure <namespace>";
+        }
+        if (target == null) {
+            return "请指定要导出的" + type.label + " ID";
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) {
+            return "请先进入一个世界";
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return "导出需要单人游戏（借助集成服务器采样地貌）";
+        }
+        try {
+            if (type == Job.BIOME
+                    && !WorldCapture.listBiomes(server, target.getNamespace()).contains(target)) {
+                return "群系不存在：" + target;
+            }
+            if (type == Job.DIMENSION
+                    && !WorldCapture.listDimensions(server, target.getNamespace()).contains(target)) {
+                return "维度不存在：" + target;
+            }
+        } catch (RuntimeException failure) {
+            return "无法读取注册表：" + failure.getMessage();
+        }
+        job = type;
+        namespace = target.getNamespace();
+        running = true;
+        cancelRequested = false;
+        // 跳过 LIST：目标已确定，直接进入抓取阶段。
+        phase = Phase.CAPTURE;
+        listFuture = null;
+        captureFuture = null;
+        surveyFuture = null;
+        survey = null;
+        terrainFallback = null;
+        direct = List.of();
+        build = null;
+        buildData = null;
+        closeSummary();
+        ids = new ArrayList<>();
+        ids.add(target);
+        wholeStructure = true;
+        fallbackTried = false;
+        parts = LinkedParts.Plan.EMPTY;
+        partMode = false;
+        partsTried = false;
+        written.clear();
+        failures.clear();
+        index = 0;
+        doneCount = 0;
+        current = target.toString();
+        message = "正在导出" + job.label + "：" + target;
+        startedAt = System.currentTimeMillis();
+        output = ExporterConfig.get().outputPath();
+        ExporterLog.LOG.info("{}导出开始：{}", job.label, target);
+        return null;
+    }
+
+    /** 指令入口：接受 命名空间:路径 形式的字符串，解析失败时返回错误提示。 */
+    public synchronized String startTarget(Job type, String raw) {
+        if (type == Job.STRUCTURE) {
+            return "指定单个结构请使用 /meowarchive structure <namespace>";
+        }
+        if (raw == null || raw.trim().isEmpty()) {
+            return "请指定要导出的" + type.label + " ID";
+        }
+        Identifier target = Identifier.tryParse(raw.trim());
+        if (target == null) {
+            return "无效的 ID，格式应为 命名空间:路径";
+        }
+        return startTarget(type, target);
     }
 
     /** 排队：图标导出结束后，按 jobs 的顺序把这些命名空间排成任务依次执行。 */
@@ -348,6 +438,21 @@ public final class StructureExportService {
             finish(job.label + "导出完成：" + doneCount + " 个 → " + output, true);
             return;
         }
+        if (surveyFuture != null) {
+            if (!surveyFuture.isDone()) return;
+            survey = surveyFuture.join();
+            if (survey != null) terrainFallback = data;
+            surveyFuture = null;
+            if (survey == null) {
+                phase = Phase.BUILD;
+                return;
+            }
+        }
+        if (survey != null && captureFuture == null) {
+            message = survey.progress();
+            captureFuture = server.submit(survey::step);
+            return;
+        }
         if (captureFuture == null) {
             current = ids.get(index).toString();
             Identifier id = ids.get(index);
@@ -379,9 +484,27 @@ public final class StructureExportService {
         try {
             data = captureFuture.join();
             captureFuture = null;
+            if (survey != null) {
+                if (data == null) return;
+                survey = null;
+            } else if (job != Job.STRUCTURE && !data.terrainMissing) {
+                StructureData small = data;
+                boolean dimension = job == Job.DIMENSION;
+                surveyFuture = server.submit(() -> {
+                    try {
+                        return TerrainSurvey.begin(server, small, dimension);
+                    } catch (RuntimeException | LinkageError failure) {
+                        ExporterLog.LOG.warn("地貌扩展失败 {}，保留中心切片", small.id, failure);
+                        return null;
+                    }
+                });
+                return;
+            }
             phase = Phase.BUILD;
         } catch (Throwable t) {
             captureFuture = null;
+            survey = null;
+            terrainFallback = null;
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}抓取失败 {}: {}", job.label, current, rootMessage(t));
             if (job == Job.STRUCTURE) {
@@ -640,6 +763,10 @@ public final class StructureExportService {
         captureFuture = null;
         parts = LinkedParts.Plan.EMPTY;
         direct = List.of();
+
+        surveyFuture = null;
+        survey = null;
+        terrainFallback = null;
         ids = new ArrayList<>();
         index = 0;
         ExporterLog.LOG.info("{}导出结束：{}，失败 {} 个，耗时 {} ms", job.label, text,
@@ -664,7 +791,8 @@ public final class StructureExportService {
     /** 进度 0~1，供界面状态栏与 HUD 共用。 */
     public synchronized double progressFraction() {
         int total = ids.size();
-        return total <= 0 ? 0 : Math.min(1.0, (double) index / total);
+        double partial = survey != null ? survey.fraction() : terrainFallback != null ? 0.9 : 0.0;
+        return total <= 0 ? 0 : Math.min(1.0, (index + partial) / total);
     }
 
     public synchronized int done() {
