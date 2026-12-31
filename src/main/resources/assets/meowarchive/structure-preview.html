@@ -355,7 +355,7 @@ body:not(.touch) #tools [aria-keyshortcuts] svg { transform:translateX(3px); }
    * 纯逻辑：把导出的 `structure` JSON 转成现代 viewer 的 model 形状（不处理贴图）。
    * 同步、无 DOM/WebGL 依赖，可在 Node 测试里直接对照 `decodeStructure` 的输出。
    */
-  function modelFromStructure(structure) {
+  function modelFromStructure(structure, decodeBlob) {
     if (!structure || typeof structure !== 'object' || Array.isArray(structure)) {
       throw new TypeError('结构数据必须是一个 JSON 对象');
     }
@@ -412,7 +412,15 @@ body:not(.touch) #tools [aria-keyshortcuts] svg { transform:translateX(3px); }
 
     // blocks → grid / instances / hidden，与 codec.js 的 decodeStructure 输出同形。
     var blocks = Array.isArray(structure.blocks) ? structure.blocks : [];
-    var grid = new Int32Array(layer * h).fill(-1);
+    if (structure.terrainTiles) {
+      var decoder = decodeBlob || global.decodeStructure;
+      if (!decoder || !decoder.readTerrainJson) throw new Error('地貌 JSON 需要新版 assets/codec.js');
+      model.terrainCounts = decoder.readTerrainJson(model);
+      normalizeEntitySprites(model);
+      return model;
+    }
+    var Grid = states.length <= 16384 ? Int16Array : Int32Array;
+    var grid = new Grid(layer * h).fill(-1);
     var hidden = [];
     for (var b = 0; b < blocks.length; b++) {
       var block = blocks[b];
@@ -663,7 +671,7 @@ body:not(.touch) #tools [aria-keyshortcuts] svg { transform:translateX(3px); }
       normalizeEntitySprites(result.model);
       return result;
     }
-    var model = modelFromStructure(structure);
+    var model = modelFromStructure(structure, decodeBlob);
     if (!structure.atlasImage) throw new Error('结构数据缺少 atlasImage（贴图 data URL）');
     var texture = await decodeAtlasImage(structure.atlasImage, model.atlas.w, model.atlas.h);
     return { model: model, texture: texture };
@@ -857,6 +865,8 @@ function renderStructure(model, pixels) {
   }
   for (const st of model.states) {inset(st.q);inset(st.qAlpha)}
   for (const q of [model.extra,model.extraAlpha,model.entityExtra,model.entityAlpha]) inset(q);
+  if(model.terrainTiles) model.terrainCounts=readTerrainJson(model);
+  const terrainCounts=model.terrainCounts;
   const {grid} = model;
 
   const canvas = document.getElementById('view');
@@ -879,7 +889,7 @@ function renderStructure(model, pixels) {
   const center = [size[0] / 2, size[1] / 2, size[2] / 2];
 
   // 仅完整、六面不透明的单位立方体可遮挡相邻面。镂空材质和自定义几何保留原模型。
-  function cubeFaces(st, transparent=false) {
+  function cubeFaces(st, transparent=false, cutout=false) {
     const q=transparent ? st.qAlpha : st.q, {w,h}=model.atlas;
     // 双层透明立方体的内壁略微内缩，朝向与外壁相反。仅接受六组完整配对。
     const paired=transparent && q?.length===12*23;
@@ -927,7 +937,7 @@ function renderStructure(model, pixels) {
       }
       if (!(covered & (1<<dir))) {
         let solid=true;
-        if (!transparent) for (let y=top; solid && y<=bottom; y++) for (let x=left; x<=right; x++) {
+        if (!transparent && !cutout) for (let y=top; solid && y<=bottom; y++) for (let x=left; x<=right; x++) {
           if (pixels[(y*w+x)*4+3]!==255) { solid=false; break; }
         }
         if (solid) covered|=1<<dir;
@@ -974,6 +984,7 @@ function renderStructure(model, pixels) {
   uniform int uEnvironment, uSkyMode;
   uniform vec3 uCamera;
   uniform float uFogRange;
+  uniform bool uCave;
   uniform sampler2D uBody;
   uniform float uBodyRadius;
   uniform vec3 uAmbient, uDirect, uSky; uniform mat3 uRays;
@@ -1001,7 +1012,9 @@ function renderStructure(model, pixels) {
   uniform sampler2D uTex; uniform float uCut; uniform float uAlpha;
   out vec4 fragColor;
   void main() {
+    const vec3 caveFog=vec3(.082,.075,.103);
     if (vLayer < -1.5) {
+      if(uCave) {fragColor=vec4(caveFog,1.);return;}
       vec3 ray=normalize(uRays*vec3(vWorld.xy,1.));
       if (uSkyMode==1) {
         // 顶部在近地平线处转暗，洞内保留暖色散射光，不向结构添加遮挡物。
@@ -1070,6 +1083,7 @@ function renderStructure(model, pixels) {
         rgb=mix(rgb,vec3(.36,.108,.062),.48*distanceFog);
       }
     }
+    if(uCave) rgb=mix(rgb,caveFog,smoothstep(24.,112.,length(vWorld-uCamera)));
     fragColor = vec4(rgb, c.a * uAlpha);
   }`;
 
@@ -1105,6 +1119,7 @@ function renderStructure(model, pixels) {
     skyMode: gl.getUniformLocation(program,'uSkyMode'),
     camera: gl.getUniformLocation(program,'uCamera'),
     fogRange: gl.getUniformLocation(program,'uFogRange'),
+    cave: gl.getUniformLocation(program,'uCave'),
     body: gl.getUniformLocation(program,'uBody'),
     radius: gl.getUniformLocation(program,'uBodyRadius'),
     ambient: gl.getUniformLocation(program,'uAmbient'),
@@ -1124,7 +1139,10 @@ function renderStructure(model, pixels) {
     }
     return b;
   }
-  function makeMesh(q, offsets, buffers) {
+  // perVertex 为真时 offsets 按面片逐顶点重复存储（divisor=0），顶点位置仍是局部坐标，
+  // 由顶点着色器加上 aOff。这样合并批次与实例化批次的 aOff.y（方块层号）完全一致，
+  // 剖切、透视和包围盒剔除无需额外分支。
+  function makeMesh(q, offsets, buffers, perVertex) {
     const n=q.length/23, vertices=new Float32Array(n*32);
     const index=n<16384 ? new Uint16Array(n*6) : new Uint32Array(n*6);
     for (let k=0; k<n; k++) {
@@ -1140,7 +1158,7 @@ function renderStructure(model, pixels) {
       index[i+2]=index[i+4]=a+2;
       index[i+5]=a+3;
     }
-    const mesh={count:n*6,vao:gl.createVertexArray(),offsets:offsets.length/3,translucent:false};
+    const mesh={count:n*6,vao:gl.createVertexArray(),offsets:perVertex ? 1 : offsets.length/3,translucent:false};
     const box=bounds(vertices,8);
     mesh.box=bounds(offsets,3).map((v,i)=>v+box[i]);
     mesh.type=index.BYTES_PER_ELEMENT===2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
@@ -1161,9 +1179,20 @@ function renderStructure(model, pixels) {
     attr(loc.uv,2,12);
     attr(loc.col,3,20);
     upload(gl.ELEMENT_ARRAY_BUFFER,index);
-    mesh.offsetBuffer=upload(gl.ARRAY_BUFFER,offsets);
-    attr(loc.off,3,0,0,offsets instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.FLOAT);
-    gl.vertexAttribDivisor(loc.off,1);
+    if (perVertex) {
+      // 每个面片的四个顶点复制同一份偏移，一次实例化绘制整批（drawElementsInstanced 的 count=1）。
+      const expanded=new Float32Array(n*12);
+      for (let k=0; k<n; k++) for (let v=0; v<4; v++) {
+        const j=k*12+v*3, o=k*3;
+        expanded[j]=offsets[o]; expanded[j+1]=offsets[o+1]; expanded[j+2]=offsets[o+2];
+      }
+      mesh.offsetBuffer=upload(gl.ARRAY_BUFFER,expanded);
+      attr(loc.off,3,0,0,gl.FLOAT);
+    } else {
+      mesh.offsetBuffer=upload(gl.ARRAY_BUFFER,offsets);
+      attr(loc.off,3,0,0,offsets instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.FLOAT);
+      gl.vertexAttribDivisor(loc.off,1);
+    }
     gl.bindVertexArray(null);
     return mesh;
   }
@@ -1188,6 +1217,53 @@ function renderStructure(model, pixels) {
       }
       used+=q.length;
     }
+    return true;
+  }
+  // 着色渐变等按坐标变色的方块会把状态拆成大量变体，每个变体的实例数很少。
+  // 逐变体、逐朝向建立实例化批次会让 draw call 达到数万次；这里把实例数不超过
+  // CUBE_MERGE_LIMIT 的可见面批次展开合并进共享缓冲，用一次绘制提交整批。
+  // 合并只改变提交方式，几何、UV、颜色、aOff.y（方块层号）都与实例化路径相同。
+  const CUBE_MERGE_LIMIT=64;       // 单批实例数上限，超过仍走实例化，避免无谓展开显存
+  const CUBE_MERGE_CHUNK=32768;    // 每个合并网格最多展开的面数，控制单个网格的显存
+  const CUBE_MERGE_BUDGET=262144;  // 全部合并展开的面数预算，超出后回退到实例化批次
+  const cubePools=new Map();
+  let cubeMerged=0;
+  function flushCubePool(pool,batch) {
+    if (!pool.count) return;
+    const m=makeMesh(pool.quads.subarray(0,pool.count*23),pool.offsets.subarray(0,pool.count*3),null,true);
+    m.merged=true;
+    batch.push(m);
+    pool.quads=pool.offsets=null;
+    pool.count=0;
+  }
+  function mergeCubeBatch(face,out,batch) {
+    const copies=out.length/3, per=face.length/23, total=copies*per;
+    if (copies>CUBE_MERGE_LIMIT || cubeMerged+total>CUBE_MERGE_BUDGET) return false;
+    let pool=cubePools.get(batch);
+    if (!pool) cubePools.set(batch,pool={quads:null,offsets:null,count:0});
+    if (pool.count+total>CUBE_MERGE_CHUNK) {
+      flushCubePool(pool,batch);
+      if (total>CUBE_MERGE_CHUNK) return false;
+    }
+    if (!pool.quads || (pool.count+total)*23>pool.quads.length) {
+      let size=pool.quads ? pool.quads.length : 1024*23;
+      while (size<(pool.count+total)*23) size*=2;
+      const quads=new Float32Array(size), offsets=new Float32Array(size/23*3);
+      if (pool.quads) {
+        quads.set(pool.quads.subarray(0,pool.count*23));
+        offsets.set(pool.offsets.subarray(0,pool.count*3));
+      }
+      pool.quads=quads; pool.offsets=offsets;
+    }
+    for (let i=0; i<out.length; i+=3) {
+      pool.quads.set(face,pool.count*23);
+      for (let k=0; k<per; k++) {
+        const o=(pool.count+k)*3;
+        pool.offsets[o]=out[i]; pool.offsets[o+1]=out[i+1]; pool.offsets[o+2]=out[i+2];
+      }
+      pool.count+=per;
+    }
+    cubeMerged+=total;
     return true;
   }
   // 同一平面两侧的明暗和 UV 可能不同。将成对的反向面与真正的单面几何分开绘制。
@@ -1375,6 +1451,7 @@ function renderStructure(model, pixels) {
     spatialBatches(out,face.length/23,part=>uploadFaces(face,part,dir,batch));
   }
   function uploadFaces(face,out,dir,batch) {
+    if (mergeCubeBatch(face,out,batch)) return;
     const n=out.length, axis=dir>>1;
     // 依外法线方向分桶。相机移动后按坐标截取朝向相机的实例前缀，无需重传。
     const edgeCount=size[axis], counts=new Uint32Array(edgeCount+1);
@@ -1456,10 +1533,12 @@ function renderStructure(model, pixels) {
     }
     st.q=st.qAlpha=null;
   }
+  for (const [batch,pool] of cubePools) flushCubePool(pool,batch);
+  cubePools.clear();
   const section=meshes.concat(exterior);
   const through=section.concat(interfaces);
   surface.push(...exterior);
-  const amounts=model.instances.map(a=>a.length/3);
+  const amounts=terrainCounts || model.instances.map(a=>a.length/3);
   for (const i of model.hidden) amounts[grid[i]-model.states.length]++;
   model.instances=null;
   // 额外几何不按方块分层，仍按顶点位置裁切。
@@ -1526,6 +1605,7 @@ function renderStructure(model, pixels) {
   const recorded = new Set(model.hidden);
   for (let i of model.hidden) grid[i]-=model.states.length;
   model.hidden=null;
+  const region=terrainCounts ? terrainRenderer(model,cubes,cubeFaces,recorded,names,makeMesh,gl,outside) : null;
 
   // 只在切层变化时扫描切面一层。补上被上层遮住的顶面，复用每种材料的 VAO。
   const caps=new Map();
@@ -1579,6 +1659,25 @@ function renderStructure(model, pixels) {
       / (canvas.clientHeight || window.innerHeight || 1);
   let yaw = -0.7, pitch = 0.6, dist = maxDim * Math.max(1.9, 1.25 / initAspect);
   const target = center.slice();
+  if(region) {
+    const start=terrainView(model);
+    if(start) {
+      target.splice(0,3,...start.target);
+      dist=start.dist; yaw=start.yaw; pitch=start.pitch;
+    } else {
+      pitch=.68;
+      const src=model.meta?.terrainSource;
+      // 开放地表始终以俯视沙盘打开，狭长群系将镜头收至目标区域，周边地貌仍可拉远查看。
+      if(src?.coverage!=null && src.coverage<60) {
+        target[1]=Math.min(size[1]-1,src.focusY??target[1]);
+        dist=maxDim*Math.max(.7,Math.sqrt(src.coverage/60)*1.4)*Math.max(1,.85/initAspect);
+        pitch=.88;
+      } else {
+        target[1]=size[1]*.33;
+        dist=maxDim*Math.max(1.96,1.45/initAspect);
+      }
+    }
+  }
 
   // 自由视角：眼睛坐标 + 朝向角，与轨道相机来回切换
   let mode = 'orbit';
@@ -1683,7 +1782,7 @@ function renderStructure(model, pixels) {
   }
 
   function moveFree(dt) {
-    let speed = maxDim * 0.55 * flySpeed * dt;
+    let speed = (region ? 12 : maxDim * 0.55) * flySpeed * dt;
     const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
     const moving = keys.has('KeyW') || keys.has('KeyA') || keys.has('KeyS') || keys.has('KeyD');
     if (shift && moving) speed *= 3;
@@ -1839,6 +1938,9 @@ function renderStructure(model, pixels) {
     const proj = perspective(mat4(), Math.PI / 4, cw / ch, 0.1, maxDim * 12);
     const cam = camera();
     gl.uniform3fv(loc.camera,cam.eye);
+    const underground=region && model.meta?.terrainSource?.view==='cave' && mode==='free'
+        && dimension===0 && sunlight.checked && cam.eye.every((v,i)=>v>=0 && v<size[i]) && cam.eye[1]<cutLayer;
+    gl.uniform1i(loc.cave,underground?1:0);
     if (dimension===1) {
       // 远距离总览时降低雾的密度，避免整座结构沉入雾中。
       const [x,y,z]=cam.eye;
@@ -1891,8 +1993,9 @@ function renderStructure(model, pixels) {
     } else {
       gl.uniform1f(loc.alpha, 1.0);
     }
-    updateCaps();
-    const batch = xray ? through : cutLayer<size[1] ? section : surface;
+    if(!region) updateCaps();
+    const base = xray ? through : cutLayer<size[1] ? section : surface;
+    const batch = region ? base.concat(region(cutLayer,xray,isTouch)) : base;
     const insideSolid=!xray && insideCube(cam.eye);
     drawPass(false,batch,cam.eye,insideSolid);
     // 半透明：最后画，关掉深度写入；透视模式下也要一起变淡，别留一层实心壳
@@ -2109,7 +2212,7 @@ function renderStructure(model, pixels) {
       updateSpeedLabel();
       return;
     }
-    dist = Math.max(savedView ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * Math.exp(e.deltaY * 0.0012)));
+    dist = Math.max((savedView || region) ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * Math.exp(e.deltaY * 0.0012)));
     motion();
   }, {passive: false});
 
@@ -2182,7 +2285,7 @@ function renderStructure(model, pixels) {
     } else if (own.length >= 2 && mode === 'orbit') {
       const p = pinchInfo(own);
       if (tPinchDist > 0) {
-        dist = Math.max(savedView ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * (tPinchDist / p.dist)));
+        dist = Math.max((savedView || region) ? 1 : maxDim * 0.25, Math.min(maxDim * 8, dist * (tPinchDist / p.dist)));
       }
       const dx = p.mx - tMidX, dy = p.my - tMidY;
       tPinchDist = p.dist; tMidX = p.mx; tMidY = p.my;
@@ -2718,8 +2821,16 @@ function renderStructure(model, pixels) {
       extra += '<div class="kv"><span>地形</span><b>没有取到切片，只有定义</b></div>';
     } else if (terrainSource && terrainSource.label) {
       const dimension = terrainSource.dimension ? ' · ' + terrainSource.dimension : '';
-      extra += '<div class="kv"><span>切片来源</span><b>' +
+      extra += '<div class="kv"><span>' + (region ? '地貌来源' : '切片来源') + '</span><b>' +
           escapeHtml(terrainSource.label + dimension) + '</b></div>';
+      if(Number.isFinite(terrainSource.coverage)) {
+        extra+='<div class="kv"><span>目标群系抽样</span><b>中心 64×64 占 '+Number(terrainSource.centerCoverage)+
+          '% · 全区占 '+terrainSource.coverage+'%</b></div>';
+      }
+      if(terrainSource.lowerSurfaceClipped)
+        extra+='<div class="kv"><span>地形范围</span><b>高差过大，部分低谷超出下界</b></div>';
+      if(terrainSource.previewEntities>0)
+        extra+='<div class="kv"><span>生物展示</span><b>另含 '+Number(terrainSource.previewEntities)+' 只模拟生物</b></div>';
     }
     if (model.meta) {
       extra += '<hr>';
@@ -3040,7 +3151,11 @@ function renderStructure(model, pixels) {
   const environment=$('environment'), skyMode=$('skyMode');
   const dimensions=['overworld','the_nether','the_end'];
   let dimension=0, skyType=0;
-  if (environment) environment.value='overworld';
+  if (environment) {
+    const source=region && model.meta?.terrainSource?.dimension;
+    environment.value=source==='minecraft:the_nether' ? 'the_nether'
+        : source==='minecraft:the_end' ? 'the_end' : 'overworld';
+  }
   if (skyMode) skyMode.value='follow';
   const cycle=$('cycle'), cycleRate=$('cycleRate');
   let heightMap=null, minutes=720, previousMinute=-1, previousLight=false;
@@ -3218,7 +3333,10 @@ function renderStructure(model, pixels) {
     scheduleClock();
     displayTime();
   }
-  if (environment && skyMode) environment.onchange=skyMode.onchange=updateEnvironment;
+  if (environment && skyMode) {
+    environment.onchange=skyMode.onchange=updateEnvironment;
+    if(region && environment.value!=='overworld') updateEnvironment();
+  }
   cycle.onchange=()=>{
     if (cycle.checked) sunlight.checked=true;
     scheduleClock();
@@ -3268,6 +3386,13 @@ function renderStructure(model, pixels) {
   },true);
   document.addEventListener('touchstart',()=>setTouchInput(true),{capture:true,passive:true});
   window.addEventListener('resize', draw);
+  if(region && model.entities?.length) toggleShowEntities();
+  if(region && model.meta?.terrainSource?.view==='cave') {
+    setMode('free');
+    mouseReleased=!isTouch;
+    updateModeLabel();
+    updateModeTitle();
+  }
   updateStick();
   draw();
 }
