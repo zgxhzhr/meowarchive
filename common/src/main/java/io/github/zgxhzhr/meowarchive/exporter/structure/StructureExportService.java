@@ -411,7 +411,6 @@ public final class StructureExportService {
         try {
             Path dir = output.resolve(namespace).resolve(job.folder);
             Path html = dir.resolve(rel + ".html");
-            Files.createDirectories(html.getParent());
             payload = StructureHtmlWriter.writePacked(html, dir.resolve(rel + ".json"), result);
             if (result.json.has("missingModels")) {
                 ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
@@ -436,6 +435,7 @@ public final class StructureExportService {
         if (snapshot.generation != null && snapshot.generation.has("possiblyIncomplete")) {
             source += " · 可能不完整";
         }
+        if (snapshot.templateSource != null && snapshot.templateSource.has("marker")) source += " · 标记触发，按主体模板预览";
         if (snapshot.templateSource != null && snapshot.templateSource.has("missingBlocks")) {
             source += " · 缺失方块 " + snapshot.templateSource.getAsJsonObject("missingBlocks").size() + " 格";
         }
@@ -567,12 +567,9 @@ public final class StructureExportService {
             ExporterLog.LOG.error(text, e);
         }
         summary = null;
-        if (completed && (!written.isEmpty() || job == Job.STRUCTURE)) {
+        if (completed) {
             try {
-                Path dir = output.resolve(namespace).resolve(job.folder);
-                Files.createDirectories(dir);
-                StructureHtmlWriter.writeIndex(dir.resolve("index.html"), namespace,
-                        job.label, written);
+                StructureHtmlWriter.updateIndex(output, namespace, job, written);
             } catch (Exception e) {
                 completed = false;
                 text = job.label + "索引页写入失败：" + rootMessage(e);
