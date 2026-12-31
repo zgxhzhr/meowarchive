@@ -11,11 +11,58 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class StructureHtmlWriterTest {
     private final BufferedImage atlas = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+
+    @Test
+    void noEmptyIndexOrDirectoryAndOnlyRemoveOurOwnEmptyPage(@TempDir Path dir) throws IOException {
+        for (var job : StructureExportService.Job.values()) {
+            Path parent = dir.resolve(job.folder + "_demo");
+            String ns = parent.getFileName().toString();
+            Path index = parent.resolve(job.folder).resolve("index.html");
+            StructureHtmlWriter.updateIndex(dir, ns, job, List.of());
+            assertFalse(Files.exists(parent));
+            assertTrue(Files.isDirectory(dir));
+            Files.createDirectories(index.getParent());
+            Files.writeString(index, StructureHtmlWriter.indexHtml(ns, job.label, List.of()));
+            StructureHtmlWriter.updateIndex(dir, ns, job, List.of());
+            assertFalse(Files.exists(parent));
+            assertTrue(Files.isDirectory(dir));
+            Files.createDirectories(index.getParent());
+            Path summary = Files.writeString(parent.resolve(ns + job.suffix + ".jsonl"), "failed");
+            StructureHtmlWriter.updateIndex(dir, ns, job, List.of());
+            assertFalse(Files.exists(index.getParent()));
+            assertEquals("failed", Files.readString(summary));
+            Files.createDirectories(index.getParent());
+            Files.writeString(index, "custom");
+            StructureHtmlWriter.updateIndex(dir, ns, job, List.of());
+            assertEquals("custom", Files.readString(index));
+            StructureHtmlWriter.updateIndex(dir, ns, job,
+                    List.<String[]>of(new String[]{"tower.html", "demo:tower", "1 × 2 × 3"}));
+            String previous = Files.readString(index);
+            assertTrue(previous.contains("tower.html"));
+            StructureHtmlWriter.updateIndex(dir, ns, job, List.of());
+            assertEquals(previous, Files.readString(index));
+        }
+    }
+
+    @Test
+    void cleanupNeverEscapesOutputOrRecursesIntoOtherFolders(@TempDir Path dir) throws IOException {
+        var job = StructureExportService.Job.STRUCTURE;
+        Path output = Files.createDirectory(dir.resolve("out"));
+        Path outside = Files.createDirectory(dir.resolve("structures"));
+        StructureHtmlWriter.updateIndex(output, "..", job, List.of());
+        StructureHtmlWriter.updateIndex(output, ".", job, List.of());
+        assertTrue(Files.isDirectory(outside));
+        assertTrue(Files.isDirectory(output));
+        Path child = Files.createDirectories(output.resolve("demo/structures/keep"));
+        StructureHtmlWriter.updateIndex(output, "demo", job, List.of());
+        assertTrue(Files.isDirectory(child));
+    }
 
     private JsonObject sample(String blocks) {
         return JsonParser.parseString("""
