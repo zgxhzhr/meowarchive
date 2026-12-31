@@ -81,6 +81,20 @@ class StructureResourcesTest {
         assertTrue(data.nonAirCount > 100);
     }
 
+    @Test
+    void emptyDoorwayDoesNotNeedAParticleCube() throws Exception {
+        var variant = JsonParser.parseString("""
+                {"model":"demo:block/doorway"}
+                """).getAsJsonObject();
+        var directions = net.minecraft.core.Direction.values();
+        var faces = StructureCubeResources.resolve(id -> json("{}"), variant, directions);
+        assertEquals(0, faces.length);
+        assertTrue(StructureCubeResources.resolve(id -> json("{\"loader\":\"demo:custom\"}"),
+                variant, directions) == null);
+        assertFalse(StructureFallbackMesh.usableParticle(ResourceLocation.parse("minecraft:missingno")));
+        assertTrue(StructureFallbackMesh.usableParticle(ResourceLocation.parse("demo:block/stone")));
+    }
+
     private static Optional<Resource> json(String text) {
         return Optional.of(new Resource(null, () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))));
     }

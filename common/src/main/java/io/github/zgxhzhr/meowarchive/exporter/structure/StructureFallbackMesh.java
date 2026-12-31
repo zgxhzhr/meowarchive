@@ -5,6 +5,7 @@ import io.github.zgxhzhr.meowarchive.exporter.render.BlockIconRenderer;
 import io.github.zgxhzhr.meowarchive.exporter.structure.StructureMesh.Quad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -286,10 +287,14 @@ final class StructureFallbackMesh {
                 || state.getBlock() instanceof AbstractSkullBlock;
     }
 
+    static boolean usableParticle(ResourceLocation id) {
+        return !ResourceLocation.withDefaultNamespace("missingno").equals(id) && !StructureFluids.waterTexture(id);
+    }
+
     /** 模型没有面片时的兜底立方体：用粒子图标把六个面贴上。 */
     private static void appendFallbackCube(List<Quad> out, TextureAtlasSprite sprite, StructureAtlas atlas) {
-        // 粒子图标是水时，不能把它当成方块外壳。
-        if (sprite == null || StructureFluids.waterTexture(sprite.contents().name())) {
+        // 水和缺失纹理都不能充当方块外壳。
+        if (sprite == null || !usableParticle(sprite.contents().name())) {
             return;
         }
         int spriteIndex = atlas.indexOf(sprite);
