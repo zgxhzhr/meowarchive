@@ -150,6 +150,7 @@ public final class StructureModelBuilder {
             previews.capture(data, worldOrigin, extraQuads, entityQuads);
         }
         JsonArray statesJson = new JsonArray();
+        Map<String, Integer> terrainFluids = new HashMap<>();
         for (int si = 0; si < data.states.size(); si++) {
             BlockState state = data.states.get(si);
             List<Quad> quads = new ArrayList<>();
@@ -159,11 +160,18 @@ public final class StructureModelBuilder {
             }
             // 气泡柱也由流体渲染器负责。给空模型补粒子贴图会把灰色水立方体叠到水面上。
             boolean fluidOnly = StructureFluids.fluidOnly(state);
-            if (resourcesOnly) {
+            if (data.terrainRegion && fluidOnly && !fluid.isEmpty()
+                    && !fluid.getType().isSame(Fluids.WATER) && !fluid.getType().isSame(Fluids.LAVA)) {
+                // 未接入流体模拟的模组液体保留原始液位和动画纹理。
+                int tile = StructureFluidMesh.terrainSprite(fluid.getType(), atlas, terrainFluids);
+                if (tile >= 0) {
+                    for (int face = 0; face < 6; face++) appendCubeFace(quads, face, tile, StructureMesh.CUBE_SHADES[face]);
+                } else missingModels.add(si);
+            } else if (resourcesOnly) {
                 if (!appendResourceCube(quads, state, atlas, resources, resourceModels)) missingModels.add(si);
             } else {
                 BakedModel model = null;
-                boolean skipRest = false;
+                boolean skipRest = fluidOnly;
                 try {
                     model = fluidOnly ? null : dispatcher.getBlockModel(state);
                     if (model != null && model == mc.getModelManager().getMissingModel()
@@ -212,7 +220,7 @@ public final class StructureModelBuilder {
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", state.toString());
-            // 纯水面保存在 extraAlpha。状态仍需标明可穿过，避免自由视角撞上空气墙。
+            // 浏览器按液位重建水面。状态仍需标明可穿过，避免自由视角撞上空气墙。
             boolean translucent = fluidOnly && fluid.getType().isSame(Fluids.WATER);
             for (Quad quad : quads) {
                 Sprite sprite = atlas.sprites.get(quad.sprite);
@@ -297,6 +305,7 @@ public final class StructureModelBuilder {
         FluidView snapshotView = new FluidView(data);
         boolean[] sampledProperties = new boolean[data.states.size()];
         JsonArray blocksJson = new JsonArray();
+        TerrainTiles tiles = data.terrainRegion ? new TerrainTiles(data.sizeX, data.sizeY, data.sizeZ) : null;
         for (int y = 0; y < data.sizeY; y++) {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
@@ -310,14 +319,20 @@ public final class StructureModelBuilder {
                         addStateProperties(statesJson.get(state).getAsJsonObject(), data.states.get(state),
                                 snapshotView, new BlockPos(x, y, z));
                     }
+                    if (tints[state] != null) {
+                        sample.setWithOffset(tintOrigin, x, y, z);
+                        int baseState = state;
+                        state = tints[state].at(tintView, sample);
+                        if (state != baseState) atlas.motion.alias(baseState, state);
+                    }
+                    if (tiles != null) {
+                        tiles.add(x, y, z, state, !hiddenCells.isEmpty() && hiddenCells.contains(cell));
+                        continue;
+                    }
                     JsonArray block = new JsonArray();
                     block.add(x);
                     block.add(y);
                     block.add(z);
-                    if (tints[state] != null) {
-                        sample.setWithOffset(tintOrigin, x, y, z);
-                        state = tints[state].at(tintView, sample);
-                    }
                     block.add(state);
                     if (hiddenCells.contains(cell)) {
                         // 真实方块实体或相邻主格已经绘制完整模型。保留本格的状态、拾取和碰撞。
@@ -358,7 +373,8 @@ public final class StructureModelBuilder {
             return tile;
         });
         root.add("states", statesJson);
-        root.add("blocks", blocksJson);
+        if (tiles != null) root.add("terrainTiles", tiles.finish());
+        else root.add("blocks", blocksJson);
         if (!extraJson.isEmpty() || !extraAlphaJson.isEmpty()) {
             root.add("extra", extraJson);
             root.add("extraAlpha", extraAlphaJson);
@@ -382,6 +398,11 @@ public final class StructureModelBuilder {
         for (StructureData.EntitySnap snap : data.entities) {
             JsonObject entity = new JsonObject();
             entity.addProperty("type", snap.type.toString());
+            if (data.terrainRegion) {
+                var source = data.meta.getAsJsonObject("terrainSource");
+                if (source.has("previewEntityStart") && entities.size() >= source.get("previewEntityStart").getAsInt())
+                    entity.addProperty("preview", true);
+            }
             JsonArray pos = new JsonArray();
             pos.add(round((float) snap.x));
             pos.add(round((float) snap.y));
