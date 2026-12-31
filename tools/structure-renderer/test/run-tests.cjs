@@ -748,6 +748,44 @@ test('多层立方体保留覆盖层，缺底面、反面和镂空底面不遮�
   assert.equal(cube({q:base.slice(1).flat().concat(side(0,true),overlay)}),null);
 });
 
+test('小批量立方体面合并进共享缓冲：偏移展开与实例化等价，超限与超预算回退', () => {
+  const viewer = fs.readFileSync(path.join(ASSETS, 'viewer.js'), 'utf8');
+  // 只取合并池一段源码，注入轻量 makeMesh 捕获生成的网格数据。
+  const code = viewer.slice(viewer.indexOf('  const CUBE_MERGE_LIMIT=64;'),
+    viewer.indexOf('  // 同一平面两侧的明暗和 UV 可能不同'));
+  const face = Float32Array.from({ length: 23 }, (_, i) => i + 1);
+  const makeMesh = (q, offsets, buffers, perVertex) =>
+    ({ q: Array.from(q), offsets: Array.from(offsets), perVertex, buffers });
+  const r = vm.runInNewContext(code + `
+    const batch = [];
+    const okA = mergeCubeBatch(face, Float32Array.of(1, 2, 3, 4, 5, 6), batch);
+    const okB = mergeCubeBatch(face, Float32Array.of(7, 8, 9), batch);
+    const tooMany = mergeCubeBatch(face, new Float32Array(65 * 3), batch);
+    for (const [b, pool] of cubePools) flushCubePool(pool, b);
+    ({ okA, okB, tooMany, pooled: batch.slice() });
+  `, { face, makeMesh });
+  assert.equal(r.okA, true);
+  assert.equal(r.okB, true);
+  assert.equal(r.tooMany, false); // 实例数 65 超过 CUBE_MERGE_LIMIT，保留原实例化路径
+  assert.equal(r.pooled.length, 1); // 两个小批次合成一个网格
+  const m = r.pooled[0];
+  assert.equal(m.q.length, 3 * 23);
+  assert.equal(m.perVertex, true); // 顶点位置保持局部坐标，偏移按顶点展开
+  assert.deepEqual(m.offsets, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  for (let k = 0; k < 3; k++) assert.deepEqual(m.q.slice(k * 23, (k + 1) * 23), [...face]);
+  // 单独一份上下文测总预算：单批 256 面 × 64 个实例 = 16384 面，16 次正好用完 262144 面预算。
+  const budget = vm.runInNewContext(code + `
+    const batch = [], big = new Float32Array(256 * 23), out = new Float32Array(64 * 3);
+    let merged;
+    for (let i = 0; i < 17; i++) merged = mergeCubeBatch(big, out, batch);
+    for (const [b, pool] of cubePools) flushCubePool(pool, b);
+    ({ merged, meshes: batch.length, total: cubeMerged });
+  `, { face, makeMesh });
+  assert.equal(budget.merged, false); // 第 17 次超出 CUBE_MERGE_BUDGET，回退实例化
+  assert.equal(budget.total, 262144);
+  assert.equal(budget.meshes, 8); // 每块 32768 面，8 块共 262144 面
+});
+
 test('透视只保留异种交界，剖切只补被上层遮挡的顶面', () => {
   const viewer = fs.readFileSync(path.join(ASSETS, 'viewer.js'), 'utf8');
   const visibility = viewer.slice(viewer.indexOf('  const registryName='), viewer.indexOf('  for (let i=0; i<model.states.length;', viewer.indexOf('  function bucketFaces')));
@@ -757,6 +795,8 @@ test('透视只保留异种交界，剖切只补被上层遮挡的顶面', () =>
       model:{states:[{id:'Block{minecraft:stone}[a=1]'},{id:top}]},
       grid:[0,1], cubes:[true,true], size:[1,2,1], cutLayer:1, xray,
       gl:{bindBuffer(){},bufferData(){}}, origin:new Float32Array(3), recorded:new Set(),
+      // 该用例只验证剖切/透视面筛选，不含合并批次定义，这里直接走实例化路径。
+      mergeCubeBatch:()=>false,
       section:[],through:[],makeMesh:(_,a)=>({offsets:a.length/3})
     };
     return vm.runInNewContext(visibility+caps+`

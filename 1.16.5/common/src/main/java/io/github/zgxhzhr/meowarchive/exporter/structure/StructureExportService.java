@@ -194,6 +194,84 @@ public final class StructureExportService {
         return null;
     }
 
+    /**
+     * 只导出指定的单个群系或维度（对应游戏内指令 /meowarchive biome|dimension &lt;id&gt;）。
+     * 不经过命名空间枚举，直接把目标放进抓取队列；其余抓取、地貌扩展、建模与落盘流程与批量导出完全相同。
+     * 目标是否存在按与批量导出相同的枚举结果判断（群系注册表 / 维度表与已加载维度）。
+     */
+    public synchronized String startTarget(Job type, ResourceLocation target) {
+        if (running) {
+            return "已有导出任务在运行";
+        }
+        if (type == Job.STRUCTURE) {
+            return "指定单个结构请使用 /meowarchive structure <namespace>";
+        }
+        if (target == null) {
+            return "请指定要导出的" + type.label + " ID";
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) {
+            return "请先进入一个世界";
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return "导出需要单人游戏（借助集成服务器采样地貌）";
+        }
+        try {
+            if (type == Job.BIOME
+                    && !WorldCapture.listBiomes(server, target.getNamespace()).contains(target)) {
+                return "群系不存在：" + target;
+            }
+            if (type == Job.DIMENSION
+                    && !WorldCapture.listDimensions(server, target.getNamespace()).contains(target)) {
+                return "维度不存在：" + target;
+            }
+        } catch (RuntimeException failure) {
+            return "无法读取注册表：" + failure.getMessage();
+        }
+        job = type;
+        namespace = target.getNamespace();
+        running = true;
+        cancelRequested = false;
+        // 跳过 LIST：目标已确定，直接进入抓取阶段。
+        phase = Phase.CAPTURE;
+        listFuture = null;
+        captureFuture = null;
+        ids = new ArrayList<>();
+        ids.add(target);
+        wholeStructure = true;
+        fallbackTried = false;
+        parts = LinkedParts.Plan.EMPTY;
+        partMode = false;
+        partsTried = false;
+        written.clear();
+        failures.clear();
+        index = 0;
+        doneCount = 0;
+        current = target.toString();
+        message = "正在导出" + job.label + "：" + target;
+        startedAt = System.currentTimeMillis();
+        output = ExporterConfig.get().outputPath();
+        summary = new StructureSummary(output.resolve(namespace).resolve(namespace + job.suffix + ".jsonl"));
+        ExporterLog.LOG.info("{}导出开始：{}", job.label, target);
+        return null;
+    }
+
+    /** 指令入口：接受 命名空间:路径 形式的字符串，解析失败时返回错误提示。 */
+    public synchronized String startTarget(Job type, String raw) {
+        if (type == Job.STRUCTURE) {
+            return "指定单个结构请使用 /meowarchive structure <namespace>";
+        }
+        if (raw == null || raw.trim().isEmpty()) {
+            return "请指定要导出的" + type.label + " ID";
+        }
+        ResourceLocation target = ResourceLocation.tryParse(raw.trim());
+        if (target == null) {
+            return "无效的 ID，格式应为 命名空间:路径";
+        }
+        return startTarget(type, target);
+    }
+
     /** 排队：图标导出结束后，按 jobs 的顺序把这些命名空间排成任务依次执行。 */
     public synchronized void queueAfterIcons(Collection<String> namespaces, Collection<Job> jobs) {
         pending.clear();

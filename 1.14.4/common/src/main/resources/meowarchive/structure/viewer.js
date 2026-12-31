@@ -363,7 +363,10 @@ function renderStructure(model, pixels) {
     }
     return b;
   }
-  function makeMesh(q, offsets, buffers) {
+  // perVertex 为真时 offsets 按面片逐顶点重复存储（divisor=0），顶点位置仍是局部坐标，
+  // 由顶点着色器加上 aOff。这样合并批次与实例化批次的 aOff.y（方块层号）完全一致，
+  // 剖切、透视和包围盒剔除无需额外分支。
+  function makeMesh(q, offsets, buffers, perVertex) {
     const n=q.length/23, vertices=new Float32Array(n*32);
     const index=n<16384 ? new Uint16Array(n*6) : new Uint32Array(n*6);
     for (let k=0; k<n; k++) {
@@ -379,7 +382,7 @@ function renderStructure(model, pixels) {
       index[i+2]=index[i+4]=a+2;
       index[i+5]=a+3;
     }
-    const mesh={count:n*6,vao:gl.createVertexArray(),offsets:offsets.length/3,translucent:false};
+    const mesh={count:n*6,vao:gl.createVertexArray(),offsets:perVertex ? 1 : offsets.length/3,translucent:false};
     const box=bounds(vertices,8);
     mesh.box=bounds(offsets,3).map((v,i)=>v+box[i]);
     mesh.type=index.BYTES_PER_ELEMENT===2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
@@ -400,9 +403,20 @@ function renderStructure(model, pixels) {
     attr(loc.uv,2,12);
     attr(loc.col,3,20);
     upload(gl.ELEMENT_ARRAY_BUFFER,index);
-    mesh.offsetBuffer=upload(gl.ARRAY_BUFFER,offsets);
-    attr(loc.off,3,0,0,offsets instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.FLOAT);
-    gl.vertexAttribDivisor(loc.off,1);
+    if (perVertex) {
+      // 每个面片的四个顶点复制同一份偏移，一次实例化绘制整批（drawElementsInstanced 的 count=1）。
+      const expanded=new Float32Array(n*12);
+      for (let k=0; k<n; k++) for (let v=0; v<4; v++) {
+        const j=k*12+v*3, o=k*3;
+        expanded[j]=offsets[o]; expanded[j+1]=offsets[o+1]; expanded[j+2]=offsets[o+2];
+      }
+      mesh.offsetBuffer=upload(gl.ARRAY_BUFFER,expanded);
+      attr(loc.off,3,0,0,gl.FLOAT);
+    } else {
+      mesh.offsetBuffer=upload(gl.ARRAY_BUFFER,offsets);
+      attr(loc.off,3,0,0,offsets instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.FLOAT);
+      gl.vertexAttribDivisor(loc.off,1);
+    }
     gl.bindVertexArray(null);
     return mesh;
   }
@@ -427,6 +441,53 @@ function renderStructure(model, pixels) {
       }
       used+=q.length;
     }
+    return true;
+  }
+  // 着色渐变等按坐标变色的方块会把状态拆成大量变体，每个变体的实例数很少。
+  // 逐变体、逐朝向建立实例化批次会让 draw call 达到数万次；这里把实例数不超过
+  // CUBE_MERGE_LIMIT 的可见面批次展开合并进共享缓冲，用一次绘制提交整批。
+  // 合并只改变提交方式，几何、UV、颜色、aOff.y（方块层号）都与实例化路径相同。
+  const CUBE_MERGE_LIMIT=64;       // 单批实例数上限，超过仍走实例化，避免无谓展开显存
+  const CUBE_MERGE_CHUNK=32768;    // 每个合并网格最多展开的面数，控制单个网格的显存
+  const CUBE_MERGE_BUDGET=262144;  // 全部合并展开的面数预算，超出后回退到实例化批次
+  const cubePools=new Map();
+  let cubeMerged=0;
+  function flushCubePool(pool,batch) {
+    if (!pool.count) return;
+    const m=makeMesh(pool.quads.subarray(0,pool.count*23),pool.offsets.subarray(0,pool.count*3),null,true);
+    m.merged=true;
+    batch.push(m);
+    pool.quads=pool.offsets=null;
+    pool.count=0;
+  }
+  function mergeCubeBatch(face,out,batch) {
+    const copies=out.length/3, per=face.length/23, total=copies*per;
+    if (copies>CUBE_MERGE_LIMIT || cubeMerged+total>CUBE_MERGE_BUDGET) return false;
+    let pool=cubePools.get(batch);
+    if (!pool) cubePools.set(batch,pool={quads:null,offsets:null,count:0});
+    if (pool.count+total>CUBE_MERGE_CHUNK) {
+      flushCubePool(pool,batch);
+      if (total>CUBE_MERGE_CHUNK) return false;
+    }
+    if (!pool.quads || (pool.count+total)*23>pool.quads.length) {
+      let size=pool.quads ? pool.quads.length : 1024*23;
+      while (size<(pool.count+total)*23) size*=2;
+      const quads=new Float32Array(size), offsets=new Float32Array(size/23*3);
+      if (pool.quads) {
+        quads.set(pool.quads.subarray(0,pool.count*23));
+        offsets.set(pool.offsets.subarray(0,pool.count*3));
+      }
+      pool.quads=quads; pool.offsets=offsets;
+    }
+    for (let i=0; i<out.length; i+=3) {
+      pool.quads.set(face,pool.count*23);
+      for (let k=0; k<per; k++) {
+        const o=(pool.count+k)*3;
+        pool.offsets[o]=out[i]; pool.offsets[o+1]=out[i+1]; pool.offsets[o+2]=out[i+2];
+      }
+      pool.count+=per;
+    }
+    cubeMerged+=total;
     return true;
   }
   // 同一平面两侧的明暗和 UV 可能不同。将成对的反向面与真正的单面几何分开绘制。
@@ -614,6 +675,7 @@ function renderStructure(model, pixels) {
     spatialBatches(out,face.length/23,part=>uploadFaces(face,part,dir,batch));
   }
   function uploadFaces(face,out,dir,batch) {
+    if (mergeCubeBatch(face,out,batch)) return;
     const n=out.length, axis=dir>>1;
     // 依外法线方向分桶。相机移动后按坐标截取朝向相机的实例前缀，无需重传。
     const edgeCount=size[axis], counts=new Uint32Array(edgeCount+1);
@@ -695,6 +757,8 @@ function renderStructure(model, pixels) {
     }
     st.q=st.qAlpha=null;
   }
+  for (const [batch,pool] of cubePools) flushCubePool(pool,batch);
+  cubePools.clear();
   const section=meshes.concat(exterior);
   const through=section.concat(interfaces);
   surface.push(...exterior);

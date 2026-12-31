@@ -7,6 +7,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -21,6 +22,8 @@ import java.util.IdentityHashMap;
 final class TerrainSurvey {
     private final StructureData fallback;
     private final ServerLevel level;
+    // 只读邻居视图：采样时按邻居重新结算连接/形状属性，又不改动存档。
+    private final LevelAccessor neighborView;
     private final IdentityHashMap<BlockState, Integer> palette = new IdentityHashMap<>();
     private final int side;
     private final ResourceKey<Biome> target;
@@ -53,6 +56,7 @@ final class TerrainSurvey {
     private TerrainSurvey(StructureData small, ServerLevel level, int x, int z, boolean dimension, long available) {
         fallback = small;
         this.level = level;
+        neighborView = NeighborStates.readOnly(level);
         side = dimension && available > (768L << 20) ? 32 : 16;
         target = dimension ? null : ResourceKey.create(Registries.BIOME, small.id);
         var sourceMeta = small.meta.getAsJsonObject("terrainSource");
@@ -253,7 +257,8 @@ final class TerrainSurvey {
             if (chunk.getSection(chunk.getSectionIndex(base.getY() + y)).hasOnlyAir()) continue;
             for (int z = cz * 16; z < cz * 16 + 16; z++) for (int x = cx * 16; x < cx * 16 + 16; x++) {
                 pos.setWithOffset(base, x, y, z);
-                var state = chunk.getBlockState(pos);
+                // 存档里的连接/形状属性可能是世界生成时跳过的旧值，按真实邻居重新结算后再入调色板。
+                var state = NeighborStates.settle(neighborView, pos, chunk.getBlockState(pos));
                 if (state.isAir() || state.is(Blocks.STRUCTURE_VOID) || state.is(Blocks.BARRIER)
                         || state.is(Blocks.LIGHT) || state.is(Blocks.JIGSAW) || state.is(Blocks.STRUCTURE_BLOCK)) continue;
                 Integer id = palette.get(state);

@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter;
 
+import com.mojang.brigadier.arguments.StringArgumentType;
 import io.github.zgxhzhr.meowarchive.exporter.config.ExporterConfig;
 import io.github.zgxhzhr.meowarchive.exporter.core.AutoExport;
 import io.github.zgxhzhr.meowarchive.exporter.core.ExportService;
@@ -112,6 +113,37 @@ public final class MeowArchiveExporterNeoForge {
                             }
                             context.getSource().sendSuccess(() -> net.minecraft.network.chat
                                     .Component.literal("已开始结构导出：" + ns), false);
+                            return 1;
+                        })));
+        // 指定单个群系 / 维度导出：/meowarchive biome|dimension <namespace:path>
+        root.then(Commands.literal("biome")
+                .then(Commands.argument("id", StringArgumentType.word())
+                        .executes(context -> {
+                            String raw = StringArgumentType.getString(context, "id");
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().startTarget(
+                                            io.github.zgxhzhr.meowarchive.exporter.structure
+                                                    .StructureExportService.Job.BIOME, raw);
+                            if (err != null) {
+                                context.getSource().sendFailure(net.minecraft.network.chat.Component.literal(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal("已开始群系导出：" + raw), false);
+                            return 1;
+                        })));
+        root.then(Commands.literal("dimension")
+                .then(Commands.argument("id", StringArgumentType.word())
+                        .executes(context -> {
+                            String raw = StringArgumentType.getString(context, "id");
+                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                    .StructureExportService.get().startTarget(
+                                            io.github.zgxhzhr.meowarchive.exporter.structure
+                                                    .StructureExportService.Job.DIMENSION, raw);
+                            if (err != null) {
+                                context.getSource().sendFailure(net.minecraft.network.chat.Component.literal(err));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal("已开始维度导出：" + raw), false);
                             return 1;
                         })));
         event.getDispatcher().register(root);

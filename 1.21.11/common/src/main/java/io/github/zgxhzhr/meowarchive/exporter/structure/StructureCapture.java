@@ -1125,6 +1125,18 @@ public final class StructureCapture {
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities,
                            boolean includeEntities) {
+        readRegion(level, origin, sx, sy, sz, data, placedEntities, includeEntities, false);
+    }
+
+    /**
+     * @param settle 是否按邻居重新结算连接/形状属性。地貌采样读的是存档里的原始世界：
+     *               世界生成跳过邻居更新，荆棘/力场/栅栏等会停在未连接状态；结构预览在
+     *               临时维度里放置时已触发更新，不需要再结算。真实世界的采样只读不写。
+     */
+    static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                           StructureData data, List<Entity> placedEntities,
+                           boolean includeEntities, boolean settle) {
+        net.minecraft.world.level.LevelAccessor neighborView = settle ? NeighborStates.readOnly(level) : null;
         boolean generated = level.dimension().equals(VOID_KEY);
         java.util.Map<BlockState, Integer> palette = new java.util.IdentityHashMap<>();
         for (int y = 0; y < sy; y++) {
@@ -1137,6 +1149,12 @@ public final class StructureCapture {
                     }
                     if (generated && state.getBlock() instanceof net.minecraft.world.level.block.IronBarsBlock bars) {
                         state = connectBars(level, pos, state, bars);
+                    }
+                    if (neighborView != null) {
+                        state = NeighborStates.settle(neighborView, pos, state);
+                        if (StructureBounds.ignored(state)) {
+                            continue;
+                        }
                     }
                     int stateIndex = palette.computeIfAbsent(state, s -> {
                         data.states.add(s);

@@ -1065,6 +1065,18 @@ public final class StructureCapture {
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities,
                            boolean includeEntities, boolean connectBars) {
+        readRegion(level, origin, sx, sy, sz, data, placedEntities, includeEntities, connectBars, false);
+    }
+
+    /**
+     * @param settle 是否按邻居重新结算连接/形状属性。地貌采样读的是存档里的原始世界：
+     *               世界生成跳过邻居更新，荆棘/力场/栅栏等会停在未连接状态；结构预览在
+     *               临时维度里放置时已触发更新，不需要再结算。真实世界的采样只读不写。
+     */
+    static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                           StructureData data, List<Entity> placedEntities,
+                           boolean includeEntities, boolean connectBars, boolean settle) {
+        net.minecraft.world.level.LevelAccessor neighborView = settle ? NeighborStates.readOnly(level) : null;
         java.util.Map<BlockState, Integer> palette = new java.util.IdentityHashMap<>();
         for (int y = 0; y < sy; y++) {
             for (int z = 0; z < sz; z++) {
@@ -1082,6 +1094,17 @@ public final class StructureCapture {
                     if (connectBars && state.getBlock() instanceof IronBarsBlock) {
                         // 仅修正快照里的连接状态，不触发世界邻居更新，并保留含水等其它属性。
                         state = connectBars(level, pos, state, (IronBarsBlock) state.getBlock());
+                    }
+                    if (neighborView != null) {
+                        state = NeighborStates.settle(neighborView, pos, state);
+                        if (state.isAir()) {
+                            continue;
+                        }
+                        Block settled = state.getBlock();
+                        if (settled == Blocks.STRUCTURE_VOID || settled == Blocks.BARRIER
+                                || settled == Blocks.JIGSAW || settled == Blocks.STRUCTURE_BLOCK) {
+                            continue;
+                        }
                     }
                     int stateIndex = palette.computeIfAbsent(state, s -> {
                         data.states.add(s);

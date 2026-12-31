@@ -235,5 +235,24 @@ public final class ForgeClientEvents {
             }
             return;
         }
+        if (message.startsWith("/meowarchive biome ") || message.startsWith("/meowarchive dimension ")) {
+            // 指定单个群系 / 维度导出：/meowarchive biome|dimension <namespace:path>（旧版 Forge 无命令注册事件）
+            event.setCanceled(true);
+            boolean biome = message.startsWith("/meowarchive biome ");
+            String raw = message.substring((biome ? "/meowarchive biome " : "/meowarchive dimension ").length()).trim();
+            if (raw.isEmpty()) {
+                return;
+            }
+            String err = io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.get()
+                    .startTarget(biome
+                                    ? io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job.BIOME
+                                    : io.github.zgxhzhr.meowarchive.exporter.structure.StructureExportService.Job.DIMENSION,
+                            raw);
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) {
+                mc.player.displayClientMessage(new StringTextComponent(err != null ? err : "已开始" + (biome ? "群系" : "维度") + "导出：" + raw), false);
+            }
+            return;
+        }
     }
 }

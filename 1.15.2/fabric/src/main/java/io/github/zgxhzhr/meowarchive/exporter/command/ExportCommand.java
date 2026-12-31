@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.command;
 
+import com.mojang.brigadier.arguments.StringArgumentType;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import io.github.zgxhzhr.meowarchive.exporter.SelectionMode;
 import io.github.zgxhzhr.meowarchive.exporter.SingleEntityPicker;
@@ -52,6 +53,37 @@ public final class ExportCommand {
                                             });
                                             context.getSource().sendSuccess(
                                                     new TextComponent("已开始结构导出：" + ns), false);
+                                            return 1;
+                                        })))
+                        // 指定单个群系 / 维度导出：/meowarchive biome|dimension <namespace:path>
+                        .then(Commands.literal("biome")
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                        .executes(context -> {
+                                            String raw = StringArgumentType.getString(context, "id");
+                                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                                    .StructureExportService.get().startTarget(
+                                                            io.github.zgxhzhr.meowarchive.exporter.structure
+                                                                    .StructureExportService.Job.BIOME, raw);
+                                            if (err != null) {
+                                                context.getSource().sendFailure(new TextComponent(err));
+                                                return 0;
+                                            }
+                                            context.getSource().sendSuccess(new TextComponent("已开始群系导出：" + raw), false);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("dimension")
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                        .executes(context -> {
+                                            String raw = StringArgumentType.getString(context, "id");
+                                            String err = io.github.zgxhzhr.meowarchive.exporter.structure
+                                                    .StructureExportService.get().startTarget(
+                                                            io.github.zgxhzhr.meowarchive.exporter.structure
+                                                                    .StructureExportService.Job.DIMENSION, raw);
+                                            if (err != null) {
+                                                context.getSource().sendFailure(new TextComponent(err));
+                                                return 0;
+                                            }
+                                            context.getSource().sendSuccess(new TextComponent("已开始维度导出：" + raw), false);
                                             return 1;
                                         })))
                         .then(Commands.literal("selection").executes(context -> {

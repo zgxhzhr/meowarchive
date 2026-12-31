@@ -444,8 +444,9 @@ public final class WorldCapture {
         int maxY = Math.min(level.getMaxBuildHeight() - 1, top + ABOVE_SURFACE);
         int height = Math.max(1, maxY - minY + 1);
         StructureData data = new StructureData(id, span, height, span);
+        // 地貌/群系采样读真实存档：按邻居重新结算连接属性，避免世界生成跳过的旧状态。
         StructureCapture.readRegion(level, new BlockPos(blockX, minY, blockZ), span, height, span,
-                data, new ArrayList<>());
+                data, new ArrayList<>(), true, true);
         return StructureVolume.compact(data);
     }
 
