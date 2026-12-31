@@ -16,6 +16,17 @@ class TerrainSurveyTest {
         assertTrue(TerrainSurvey.searchCave(true,true,false,0,60,128));
     }
 
+    @Test void undergroundBiomeSamplesItsOwnLayerInsteadOfTheSurface() {
+        // 地表群系：选址点不低于地表，仍按列高抽样。
+        assertEquals(120,TerrainSurvey.probeY(false,150,95,100,120,23,230));
+        // twilightforest:underground 的实测值：sampleY=-5、地表 32、窗口 -9..86。
+        // 旧逻辑固定按列高 40 抽样，目标群系在地表层不出现，覆盖率恒为 0。
+        assertEquals(-5,TerrainSurvey.probeY(false,32,-5,32,40,-9,86));
+        // 洞穴视角用洞穴中心；越界的选址高度夹到采集窗口。
+        assertEquals(20,TerrainSurvey.probeY(true,20,-5,32,40,-9,86));
+        assertEquals(-9,TerrainSurvey.probeY(false,32,-100,32,40,-9,86));
+    }
+
     @Test void protectsForestCanopiesAndRootsAcrossValleys() {
         var forest=TerrainSurvey.surfaceWindow(-64,320,60,152,256);
         assertTrue(forest.bottom()<=60 && forest.bottom()+forest.height()>=152);
