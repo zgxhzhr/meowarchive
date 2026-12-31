@@ -701,6 +701,21 @@ test('多层立方体保留覆盖层，缺底面、反面和镂空底面不遮�
     }
     return data.concat(1,1,1);
   }
+  const dirs=[0,1,2,3,4,5];
+  function inner(dir,depth=.0001) {
+    const face=side(dir^1,true);
+    for(let j=dir>>1;j<20;j+=5) face[j]=dir%2 ? 1-depth : depth;
+    return face;
+  }
+  const shell=dirs.flatMap(d=>side(d,true));
+  const paired=dirs.flatMap(d=>inner(d)).concat(shell);
+  assert.deepEqual([...cube({qAlpha:paired},true)],dirs.concat(dirs));
+  assert.deepEqual([...cube({qAlpha:shell},true)],dirs);
+  assert.equal(cube({qAlpha:paired.slice(23)},true),null);
+  assert.equal(cube({qAlpha:inner(1).concat(paired.slice(23))},true),null);
+  assert.equal(cube({qAlpha:inner(0,.01).concat(paired.slice(23))},true),null);
+  assert.equal(cube({qAlpha:shell.concat(shell)},true),null);
+  assert.equal(cube({qAlpha:paired,q:side(0)},true),null);
   const base=[0,1,2,3,4,5].map(dir=>side(dir));
   const overlay=side(3,true);
   const q=base.flat().concat(overlay);
