@@ -63,7 +63,7 @@ class StructureTerrainTest {
         var center = new ChunkPos(-15, 10);
         var target = new ChunkPos(center.x + 1, center.z - radius);
         var seen = new java.util.HashSet<ChunkPos>();
-        var structure = new Structure(new Structure.StructureSettings(HolderSet.direct(biome), Map.of(), net.minecraft.world.level.levelgen.GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE)) {
+        var structure = new Structure(new Structure.StructureSettings(HolderSet.direct(biome), java.util.Map.of(), net.minecraft.world.level.levelgen.GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE)) {
             @Override public net.minecraft.world.level.levelgen.structure.StructureType<?> type() {
                 return net.minecraft.world.level.levelgen.structure.StructureType.BURIED_TREASURE;
             }
@@ -107,7 +107,7 @@ class StructureTerrainTest {
         var random = RandomState.create(settings.value(), access.registryOrThrow(Registry.NOISE_REGISTRY), env.seed());
         var center = new ChunkPos(1024, 1024);
         var attempts = new java.util.ArrayList<ChunkPos>();
-        var structure = new Structure(new Structure.StructureSettings(HolderSet.direct(peaks), Map.of(), net.minecraft.world.level.levelgen.GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE)) {
+        var structure = new Structure(new Structure.StructureSettings(HolderSet.direct(peaks), java.util.Map.of(), net.minecraft.world.level.levelgen.GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE)) {
             @Override public net.minecraft.world.level.levelgen.structure.StructureType<?> type() {
                 return net.minecraft.world.level.levelgen.structure.StructureType.BURIED_TREASURE;
             }
@@ -147,6 +147,9 @@ class StructureTerrainTest {
 
     @BeforeAll static void bootstrap() { TemplateSnapshotTest.bootstrap(); }
 
+    // 1.19.2 的 NoiseBasedChunkGenerator 需要结构集与噪声注册表，无法只替换群系源复查；
+    // StructureGeneration.retrySparse 明确返回首次放置结果，因此这里不移植该专属测试。
+
     @Test void vanillaFortressUsesItsOwnBiomeAndSourceChunk() {
         var access = TestRegistries.vanilla();
         var settings = access.registryOrThrow(Registry.NOISE_GENERATOR_SETTINGS_REGISTRY)
@@ -159,8 +162,8 @@ class StructureTerrainTest {
         var noise = new NoiseBasedChunkGenerator(structureSets, noises, source, settings);
         var random = RandomState.create(settings.value(), noises, 9876L);
         // 离线注册表没有经过服务端标签绑定，显式提供允许的群系。
-        var fortress = new NetherFortressStructure(new Structure.StructureSettings(HolderSet.direct(wastes), Map.of(),
-                GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE));
+        var fortress = new NetherFortressStructure(new Structure.StructureSettings(HolderSet.direct(wastes), java.util.Map.of(),
+                net.minecraft.world.level.levelgen.GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE));
         // 要塞使用代码生成件，无需模板管理器或真实存档。
         var environment = new StructureGeneration.Environment(access, null, Level.NETHER.location(), 9876L,
                 LevelHeightAccessor.create(0, 256));
@@ -326,10 +329,10 @@ class StructureTerrainTest {
         var noises = access.registryOrThrow(Registry.NOISE_REGISTRY);
         var plains = biomes.getHolderOrThrow(Biomes.PLAINS);
         var swamp = biomes.getHolderOrThrow(Biomes.SWAMP);
-        var buried = new NetherFortressStructure(new Structure.StructureSettings(HolderSet.direct(swamp), Map.of(),
-                GenerationStep.Decoration.UNDERGROUND_STRUCTURES, TerrainAdjustment.BURY));
-        var supported = new NetherFortressStructure(new Structure.StructureSettings(HolderSet.direct(swamp), Map.of(),
-                GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.BEARD_BOX));
+        var buried = new NetherFortressStructure(new Structure.StructureSettings(HolderSet.direct(swamp), java.util.Map.of(),
+                net.minecraft.world.level.levelgen.GenerationStep.Decoration.UNDERGROUND_STRUCTURES, TerrainAdjustment.BURY));
+        var supported = new NetherFortressStructure(new Structure.StructureSettings(HolderSet.direct(swamp), java.util.Map.of(),
+                net.minecraft.world.level.levelgen.GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.BEARD_BOX));
         var fallback = new NoiseBasedChunkGenerator(structureSets, noises, new FixedBiomeSource(plains), settings);
         assertFalse(StructureTerrain.useBurial(buried, fallback));
         assertTrue(StructureTerrain.useBurial(buried,
