@@ -48,7 +48,7 @@ final class StructureCubeResources {
             }
             for (JsonElement candidate : variant.getAsJsonArray()) {
                 ResourceLocation[] textures = resolve(resources, candidate.getAsJsonObject(), directions);
-                if (textures != null) {
+                if (textures != null && textures.length > 0) {
                     return textures;
                 }
             }
@@ -77,7 +77,8 @@ final class StructureCubeResources {
         return property.getName(state.getValue(property)).equals(value);
     }
 
-    private static ResourceLocation[] resolve(ResourceManager resources, JsonObject variant,
+    // null 表示无法还原，零面表示资源明确指定了空模型，不能再补粒子方块。
+    static ResourceLocation[] resolve(ResourceManager resources, JsonObject variant,
                                               Direction[] directions) throws IOException {
         if (!variant.has("model") || variant.has("x") && variant.get("x").getAsInt() != 0
                 || variant.has("y") && variant.get("y").getAsInt() != 0) {
@@ -94,6 +95,7 @@ final class StructureCubeResources {
                 return null;
             }
             JsonObject obj = json(resources, file(model, "models/" + model.getPath() + ".json"));
+            if (obj.size() == 0 && visited.size() == 1) return new ResourceLocation[0];
             if (obj.has("elements") || !obj.has("parent") || obj.has("loader")) {
                 return null;
             }

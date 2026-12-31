@@ -294,7 +294,8 @@ public final class StructureModelBuilder {
                 if (sprite < 0) {
                     sprite = atlas.indexOf("synthetic-missing", checkerImage());
                 }
-                for (int side = 0; side < 6 && sprite >= 0; side++) {
+                // 图集保底占位仍保留，游戏缺失精灵不能凭空给无几何的格子补出六面外壳。
+                for (int side = 0; side < 6 && sprite >= 0 && usableParticle(missing, missing); side++) {
                     Quad quad = new Quad();
                     quad.sprite = sprite;
                     quad.r = SHADE[side];
@@ -517,6 +518,10 @@ public final class StructureModelBuilder {
         if (cubeSprite == null) {
             return;
         }
+        // 流体静置贴图与有效粒子都保留，但缺失精灵不能充当方块外壳。
+        if (!usableParticle(cubeSprite, missingSprite(mc))) {
+            return;
+        }
         int sprite = atlas.indexOf(spriteName(cubeSprite), spriteImage(cubeSprite));
         if (sprite < 0) {
             return;
@@ -724,6 +729,11 @@ public final class StructureModelBuilder {
             name = "sprite-" + System.identityHashCode(sprite);
         }
         return name;
+    }
+
+    /** 只拦截用粒子/占位造外壳的最后一步：空精灵与游戏缺失精灵都不能当方块外壳。 */
+    static boolean usableParticle(TextureAtlasSprite icon, TextureAtlasSprite missing) {
+        return icon != null && icon != missing;
     }
 
     private static TextureAtlasSprite missingSprite(Minecraft mc) {

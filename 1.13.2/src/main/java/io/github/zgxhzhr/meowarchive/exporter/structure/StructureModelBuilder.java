@@ -405,6 +405,10 @@ public final class StructureModelBuilder {
     }
 
     private static void appendFallbackCube(List<Quad> out, TextureAtlasSprite icon, Atlas atlas) {
+        // 缺失精灵只做图集保底占位，不能用它给没有任何几何的格子补出六面外壳。
+        if (!usableParticle(icon, Minecraft.getInstance().getTextureMap().getAtlasSprite("missingno"))) {
+            return;
+        }
         int sprite = atlas.indexOf(icon);
         if (sprite < 0) {
             return;
@@ -731,6 +735,11 @@ public final class StructureModelBuilder {
             root.addProperty("terrainMissing", true);
         }
         return new Result(root, atlasImage);
+    }
+
+    /** 只拦截用粒子/占位造外壳的最后一步：空精灵与游戏缺失精灵都不能当方块外壳。 */
+    static boolean usableParticle(TextureAtlasSprite icon, TextureAtlasSprite missing) {
+        return icon != null && icon != missing;
     }
 
     private static TextureAtlasSprite particleIcon(IBakedModel model, IBlockState state) {

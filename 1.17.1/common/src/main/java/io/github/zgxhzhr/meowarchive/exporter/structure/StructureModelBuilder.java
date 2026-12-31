@@ -728,6 +728,7 @@ public final class StructureModelBuilder {
         try {
             ResourceLocation[] files = StructureCubeResources.faces(resources, state, StructureMesh.CUBE_DIRECTIONS);
             if (files == null) return false;
+            if (files.length == 0) return out.isEmpty();
             int[] indices = new int[files.length];
             for (int i = 0; i < files.length; i++) {
                 int index = atlas.resourceTexture(files[i], resources);

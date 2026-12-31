@@ -469,6 +469,7 @@ public final class StructureModelBuilder {
                 if (files == null) {
                     return false;
                 }
+                if (files.length == 0) return out.isEmpty();
                 int[] indices = new int[files.length];
                 for (int i = 0; i < files.length; i++) {
                     int index = atlas.resourceTexture(files[i], resources);
@@ -1293,7 +1294,7 @@ public final class StructureModelBuilder {
 
     /** 模型没有面片时的兜底立方体：用粒子图标把六个面贴上。 */
     private static void appendFallbackCube(List<Quad> out, TextureAtlasSprite sprite, StructureAtlas atlas) {
-        if (sprite == null) {
+        if (sprite == null || !StructureFallbackMesh.usableParticle(sprite.contents().name())) {
             return;
         }
         int spriteIndex = atlas.indexOf(sprite);
