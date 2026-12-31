@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -14,6 +15,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.packs.resources.ResourceProvider;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -32,6 +34,7 @@ import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -49,6 +52,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * 服务端结构抓取。
@@ -389,12 +393,51 @@ public final class StructureCapture {
                         server.registryAccess().lookupOrThrow(Registries.BLOCK));
                 if (snapshot != null) {
                     ExporterLog.LOG.warn("结构 {} 放置失败，已按模板布局合成 {}：{}", id, snapshot.templateSource, failure.toString());
-                    return snapshot;
+                    return resolveMarker(server, start, snapshot);
                 }
             } catch (RuntimeException fallbackFailure) {
                 failure.addSuppressed(fallbackFailure);
             }
             throw failure;
+        }
+    }
+
+    private static StructureData resolveMarker(MinecraftServer server, StructureStart start, StructureData captured) {
+        if (captured.cellCount() != 1) return captured;
+        return resolveMarker(captured, start.getPieces(), server.getStructureManager()::get,
+                server.registryAccess().lookupOrThrow(Registries.BLOCK), server.getResourceManager());
+    }
+
+    /** 有些拼图只放置一个触发器，玩家靠近才由方块实体放置主体。不执行模组 tick。 */
+    static StructureData resolveMarker(StructureData captured, List<StructurePiece> pieces,
+                                       Function<ResourceLocation, Optional<StructureTemplate>> load,
+                                       HolderLookup<Block> lookup, ResourceProvider resources) {
+        if (captured.cellCount() != 1 || captured.nonAirCount != 1 || !captured.entities.isEmpty()
+                || pieces.size() != 1 || !(pieces.getFirst() instanceof PoolElementStructurePiece piece)
+                || !(piece.getElement() instanceof SinglePoolElement single)) return captured;
+        var box = piece.getBoundingBox();
+        if (box.getXSpan() != 1 || box.getYSpan() != 1 || box.getZSpan() != 1) return captured;
+        var id = captured.id;
+        try {
+            var state = captured.states.get(captured.cells[0]);
+            if (!state.hasBlockEntity()) return captured;
+            var marker = TemplateSnapshot.templateLocation(single);
+            if (!id.withSuffix("_marker").equals(marker) && !id.withSuffix("_trigger").equals(marker)) return captured;
+            var template = load.apply(id);
+            if (template.isEmpty()) return captured;
+            var body = directTemplate(id, template.get(), lookup, "deferredMarker");
+            if (body.nonAirCount <= captured.nonAirCount) return captured;
+            body.templateSource.addProperty("template", id.toString());
+            body.templateSource.addProperty("marker", marker.toString());
+            body.templateSource.addProperty("markerBlock", BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());
+            body.tintOrigin = captured.tintOrigin;
+            body.tintBiomes = captured.tintBiomes;
+            MissingTemplateBlocks.annotate(resources, id, body);
+            ExporterLog.LOG.info("结构 {} 仅生成单格标记 {}，按同名模板预览 {} 格", id, marker, body.nonAirCount);
+            return body;
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.warn("结构 {} 的标记或主体模板读取失败，保留实际抓取结果", id, failure);
+            return captured;
         }
     }
 
@@ -558,7 +601,8 @@ public final class StructureCapture {
         }
         ExporterLog.LOG.info("结构 {} 放置调用 {}/{}，失败尝试 {}，读回 {} 格，生成环境 {}",
                 id, placed, start.getPieces().size(), failed, data.nonAirCount, data.generation);
-        return data;
+        // 原维度、邻近地形和平台路径均在此返回。清完临时世界后再直读主体。
+        return resolveMarker(level.getServer(), start, data);
     }
 
     static boolean suspicious(BoundingBox bounds, int blocks) {

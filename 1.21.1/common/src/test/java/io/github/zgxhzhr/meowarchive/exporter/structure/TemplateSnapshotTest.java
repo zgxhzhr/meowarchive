@@ -17,6 +17,10 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
+import net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement;
+import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
+import net.minecraft.world.level.levelgen.structure.templatesystem.LiquidSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
@@ -75,6 +79,59 @@ class TemplateSnapshotTest {
 
     private static StructureData compose(TemplateSnapshot.Part... parts) {
         return TemplateSnapshot.compose(ID, List.of(parts), BuiltInRegistries.BLOCK.asLookup(), "pieces");
+    }
+
+    private static PoolElementStructurePiece markerPiece(String name) {
+        var element = StructurePoolElement.single(name).apply(StructureTemplatePool.Projection.RIGID);
+        return new PoolElementStructurePiece(null, element, BlockPos.ZERO, 0, Rotation.NONE,
+                new BoundingBox(0, 0, 0, 0, 0, 0), LiquidSettings.APPLY_WATERLOGGING);
+    }
+
+    @Test
+    void resolvesOnlyAnIsolatedMarkerWithALargerMatchingTemplate() throws Exception {
+        var marker = new StructureData(ID, 1, 1, 1);
+        marker.states.add(Blocks.CHEST.defaultBlockState());
+        marker.cells[0] = 0;
+        marker.nonAirCount = 1;
+        var piece = markerPiece("test:assembly_marker");
+        var lookup = BuiltInRegistries.BLOCK.asLookup();
+        ResourceProvider resources = key -> Optional.empty();
+        var template = new Fixture();
+        try (var in = getClass().getResourceAsStream("/data/minecraft/structure/shipwreck/with_mast.nbt")) {
+            assertNotNull(in);
+            template.load(lookup, NbtIo.readCompressed(in, NbtAccounter.unlimitedHeap()));
+        }
+        var full = StructureCapture.resolveMarker(marker, List.of(piece), key -> {
+            assertEquals(ID, key);
+            return Optional.of(template);
+        }, lookup, resources);
+        assertTrue(full.nonAirCount > 100);
+        assertEquals(ID, full.id);
+        assertEquals("deferredMarker", full.templateSource.get("mode").getAsString());
+        assertEquals("test:assembly_marker", full.templateSource.get("marker").getAsString());
+        assertNull(full.generation);
+        assertEquals(1, marker.nonAirCount);
+        assertSame(marker, StructureCapture.resolveMarker(marker, List.of(piece), key -> Optional.empty(), lookup, resources));
+        assertSame(marker, StructureCapture.resolveMarker(marker, List.of(piece), key -> Optional.of(new Fixture()), lookup, resources));
+        for (String name : List.of("other:assembly_marker", "test:unrelated_marker", "test:assembly")) {
+            assertSame(marker, StructureCapture.resolveMarker(marker, List.of(markerPiece(name)),
+                    key -> fail("unexpected template lookup"), lookup, resources));
+        }
+        assertSame(marker, StructureCapture.resolveMarker(marker, List.of(piece, piece),
+                key -> fail("multiple pieces"), lookup, resources));
+        var existing = new StructureData(ID, 2, 1, 1);
+        existing.nonAirCount = 1;
+        existing.states.add(Blocks.CHEST.defaultBlockState());
+        existing.cells[0] = 0;
+        assertSame(existing, StructureCapture.resolveMarker(existing, List.of(piece),
+                key -> fail("already larger than one cell"), lookup, resources));
+        marker.entities.add(new StructureData.EntitySnap(ResourceLocation.parse("minecraft:pig"), 0, 0, 0, "{}"));
+        assertSame(marker, StructureCapture.resolveMarker(marker, List.of(piece),
+                key -> fail("has an entity"), lookup, resources));
+        marker.entities.clear();
+        marker.states.set(0, Blocks.STONE.defaultBlockState());
+        assertSame(marker, StructureCapture.resolveMarker(marker, List.of(piece),
+                key -> fail("not a block entity"), lookup, resources));
     }
 
     @Test

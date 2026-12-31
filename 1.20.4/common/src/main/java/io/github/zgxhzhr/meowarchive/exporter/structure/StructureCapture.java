@@ -2,6 +2,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.Vec3i;
@@ -554,7 +555,48 @@ public final class StructureCapture {
         }
         ExporterLog.LOG.info("结构 {} 放置调用 {}/{}，失败尝试 {}，读回 {} 格，生成环境 {}",
                 id, placed, start.getPieces().size(), failed, data.nonAirCount, data.generation);
-        return data;
+        return resolveMarker(level.getServer(), start.getPieces(), data);
+    }
+
+
+    private static StructureData resolveMarker(MinecraftServer server, java.util.List<? extends net.minecraft.world.level.levelgen.structure.StructurePiece> pieces, StructureData captured) {
+        if (!DeferredMarker.candidate(captured.cellCount(), captured.nonAirCount, captured.entities.size(), pieces.size())
+                || !(pieces.get(0) instanceof PoolElementStructurePiece)) return captured;
+        PoolElementStructurePiece piece = (PoolElementStructurePiece) pieces.get(0);
+        if (!(piece.getElement() instanceof SinglePoolElement)) return captured;
+        SinglePoolElement single = (SinglePoolElement) piece.getElement();
+        var box = piece.getBoundingBox();
+        if (!DeferredMarker.unitBox(box.getXSpan(), box.getYSpan(), box.getZSpan())) return captured;
+        var id = captured.id;
+        try {
+            var state = captured.states.get(captured.cells[0]);
+            if (!state.hasBlockEntity()) return captured;
+            var marker = TemplateSnapshot.templateLocation(single);
+            if (marker == null || !DeferredMarker.matches(id.getNamespace(), id.getPath(),
+                    marker.getNamespace(), marker.getPath())) return captured;
+            var loaded = server.getStructureManager().get(id);
+            if (loaded.isEmpty()) {
+                ExporterLog.LOG.debug("结构 {} 缺少同名主体模板，保留抓取结果", id);
+                return captured;
+            }
+            var template = loaded.get();
+            var body = directTemplate(id, template, server.registryAccess().lookupOrThrow(Registries.BLOCK), "deferredMarker");
+            if (body.nonAirCount <= captured.nonAirCount) {
+                ExporterLog.LOG.debug("结构 {} 的主体模板为空或过小，保留抓取结果", id);
+                return captured;
+            }
+            body.templateSource.addProperty("template", id.toString());
+            body.templateSource.addProperty("marker", marker.toString());
+            body.templateSource.addProperty("markerBlock", net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());
+            body.tintOrigin = captured.tintOrigin;
+            body.tintBiomes = captured.tintBiomes;
+            MissingTemplateBlocks.annotate(server.getResourceManager(), id, body);
+            ExporterLog.LOG.info("结构 {} 仅生成标记 {}，按同名模板预览", id, marker);
+            return body;
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.warn("结构 {} 的主体模板读取失败，保留抓取结果", id, failure);
+            return captured;
+        }
     }
 
     static boolean suspicious(BoundingBox bounds, int blocks) {

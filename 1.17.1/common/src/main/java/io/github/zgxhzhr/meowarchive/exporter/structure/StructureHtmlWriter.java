@@ -11,6 +11,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.LinkOption;
+import java.nio.file.Files;
 import java.util.Base64;
 import java.util.List;
 
@@ -88,6 +92,47 @@ public final class StructureHtmlWriter {
     /** 命名空间下的索引页。条目为 {文件名, 显示名, 尺寸说明}。 */
     public static void writeIndex(Path file, String namespace, String label,
                                   List<String[]> entries) throws IOException {
+        if (entries.isEmpty()) return;
+        String html = indexHtml(namespace, label, entries);
+        ExportFiles.writeText(file, writer -> writer.write(html));
+    }
+
+    static void updateIndex(Path output, String namespace, StructureExportService.Job job,
+                            List<String[]> entries) throws IOException {
+        if (!namespace.matches("[a-z0-9_.-]+") || namespace.equals(".") || namespace.equals("..")) {
+            if (entries.isEmpty()) return;
+            throw new IOException("非法命名空间");
+        }
+        Path parent = output.resolve(namespace);
+        Path dir = parent.resolve(job.folder);
+        Path file = dir.resolve("index.html");
+        if (!entries.isEmpty()) {
+            writeIndex(file, namespace, job.label, entries);
+            return;
+        }
+        if (!Files.isDirectory(output, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) return;
+        if (Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] empty = indexHtml(namespace, job.label, entries).getBytes(StandardCharsets.UTF_8);
+                if (Files.size(file) == empty.length && Arrays.equals(Files.readAllBytes(file), empty)) {
+                    Files.deleteIfExists(file);
+                }
+            }
+            removeEmptyDirectory(dir);
+        }
+        removeEmptyDirectory(parent);
+    }
+
+    private static void removeEmptyDirectory(Path dir) throws IOException {
+        try {
+            Files.deleteIfExists(dir);
+        } catch (DirectoryNotEmptyException ignored) {
+            // 保留非空目录。
+        }
+    }
+
+    static String indexHtml(String namespace, String label, List<String[]> entries) throws IOException {
         StringBuilder rows = new StringBuilder();
         for (String[] entry : entries) {
             rows.append("<a class=\"card\" href=\"").append(entry[0]).append("\">")
@@ -95,12 +140,11 @@ public final class StructureHtmlWriter {
                     .append("<span>").append(escape(entry[2])).append("</span>")
                     .append("</a>\n");
         }
-        String html = INDEX_TEMPLATE
+        return INDEX_TEMPLATE
                 .replace("__NS__", escape(namespace))
                 .replace("__LABEL__", escape(label))
                 .replace("__COUNT__", String.valueOf(entries.size()))
                 .replace("__ROWS__", rows.toString());
-        ExportFiles.writeText(file, writer -> writer.write(html));
     }
 
     private static String dataUrl(java.awt.image.BufferedImage image) {
