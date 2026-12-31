@@ -6,7 +6,7 @@ function decodeStructure(text) {
   const bytes = decompressStructure(text);
   const view = new DataView(bytes.buffer);
   // 容器头为三个编码标识和小端 uint32 元数据长度。布局见 StructureHtmlPacker。
-  if (bytes[0] !== 1 || ![0, 12].includes(bytes[1]) || bytes[2] !== 0) {
+  if (bytes[0] !== 1 || ![0, 12, 13].includes(bytes[1]) || bytes[2] !== 0) {
     throw new Error('不支持的结构编码');
   }
   let cursor = 7 + view.getUint32(3, true);
@@ -63,11 +63,24 @@ function decodeStructure(text) {
   // 两种存储顺序都还原为按层排列的体素表。切层依赖实例按 y 升序排列。
   const [width, height, depth] = meta.size;
   const layer = width * depth;
-  const grid = new Int32Array(layer * height).fill(-1);
+  const terrain=bytes[1]===13;
+  if(terrain) checkTerrainSize(meta.size);
+  // -1 为空气，额外绘制的格使用 id + 状态总数，最大值为 2N-1。
+  const Grid=states.length<=16384 ? Int16Array : Int32Array;
+  const grid = new Grid(layer * height).fill(-1);
+  const hidden = [];
+  let terrainCounts;
   const counts = new Uint32Array(states.length);
   let position = -1;
   let positions;
-  if (bytes[1] === 12) {
+  if (terrain) {
+    const n=readVarInt();
+    if(n<=0 || cursor+n>=bytes.length) throw Error('地貌分区长度无效');
+    const lengths=bytes.subarray(cursor,cursor+n);
+    cursor+=n;
+    terrainCounts=readTerrainTiles({size:meta.size,states,grid,hidden},meta.blockCount,lengths,readVarInt);
+    positions=[];
+  } else if (bytes[1] === 12) {
     // x/z/y 稀疏列。0 对应间距表中的一段空气，非零值为状态编号加一。
     let gap = cursor + 4;
     cursor = gap + 4 * view.getUint32(cursor, true);
@@ -97,7 +110,6 @@ function decodeStructure(text) {
       if (state < states.length) counts[state]++;
     }
   }
-  const hidden = [];
   const instances = states.map((_, i) => new Float32Array(3 * counts[i]));
   counts.fill(0);
   const length = positions ? positions.length : grid.length;
@@ -149,6 +161,7 @@ function decodeStructure(text) {
   }
 
   const model = { ...meta, states, grid, instances, hidden };
+  if (terrain) model.terrainCounts=terrainCounts;
   for (const key of ['qvals', 'hasFifth', 'atlasBytes', 'qB', 'atlasRaw']) delete model[key];
   return { model, texture };
 }
@@ -320,3 +333,91 @@ function decompressStructure(text) {
   }
   return output;
 }
+
+// 编码 13。16×16 区块按 z/x 排列，区块内按 y/z/x 还原，保留每格的状态和隐藏标记。
+function checkTerrainSize(size) {
+  const [w,h,d]=size;
+  if (size.length!==3 || !size.every(n=>Number.isInteger(n)&&n>0) || w%16 || d%16 || w>512 || d>512 || h>256 || w*h*d>33554432)
+    throw Error('地貌分区尺寸无效');
+}
+
+function readTerrainTiles({grid,states,hidden,size},expected,lengths,readValue) {
+  checkTerrainSize(size);
+  const [w,h,d]=size, stride=w*d, amounts=states.map(()=>0);
+  const start=i=>(i%(w/16))*16+Math.floor(i/(w/16))*16*w;
+  let count=0,p=0;
+  for(let tile=0;tile<stride/256;tile++) {
+    const base=start(tile);
+    let at=0;
+    while(at<h*256) {
+      let length=0;
+      for(let shift=0;;shift+=7) {
+        if(p>=lengths.length || shift>14) throw Error('地貌游程长度损坏');
+        const b=lengths[p++];
+        length|=(b&127)<<shift;
+        if(b<128) break;
+      }
+      const code=readValue();
+      if(!length) {
+        if(at || code<0 || code>=tile) throw Error('地貌区块引用无效');
+        const source=start(code);
+        for(let row=0;row<h*16;row++) {
+          const j=(row>>4)*stride+(row&15)*w;
+          grid.copyWithin(base+j,source+j,source+j+16);
+          for(let i=base+j;i<base+j+16;i++) {
+            const id=grid[i];
+            if(id<0) continue;
+            count++;
+            if(id>=states.length) hidden.push(i);
+            else amounts[id]++;
+          }
+        }
+        break;
+      }
+      const end=at+length,id=Math.floor(code/2)-1;
+      if(end>h*256 || code<0 || code===1 || id>=states.length) throw Error('地貌分区游程无效');
+      if(!code) {at=end;continue}
+      count+=length;
+      const skip=code&1;
+      if(!skip) amounts[id]+=length;
+      while(at<end) {
+        const offset=base+(at>>8)*stride+((at>>4)&15)*w+(at&15);
+        const n=Math.min(16-(at&15),end-at);
+        grid.fill(id+(skip?states.length:0),offset,offset+n);
+        if(skip) for(let k=0;k<n;k++) hidden.push(offset+k);
+        at+=n;
+      }
+    }
+  }
+  if(p!==lengths.length || count!==expected) throw Error('地貌方块数不符');
+  return amounts;
+}
+
+function readTerrainJson(model) {
+  checkTerrainSize(model.size);
+  const [w,h,d]=model.size;
+  const Grid=model.states.length<=16384 ? Int16Array : Int32Array;
+  model.grid=new Grid(w*h*d).fill(-1);
+  model.hidden=[];
+  model.instances=model.states.map(()=>new Float32Array(0));
+  const t=model.terrainTiles;
+  if(t.version!==1) throw Error('未知地貌版本');
+  const lengths=Uint8Array.from(atob(t.lengths),c=>c.charCodeAt(0)),values=atob(t.values);
+  let p=0;
+  const counts=readTerrainTiles(model,t.count,lengths,()=>{
+    let value=0;
+    for(let shift=0;shift<=28 && p<values.length;shift+=7) {
+      const b=values.charCodeAt(p++);
+      value+=(b&127)*2**shift;
+      if(b<128) return value;
+    }
+    throw Error('地貌状态损坏');
+  });
+  if(p!==values.length) throw Error('多余地貌状态');
+  model.blockCount=t.count;
+  delete model.terrainTiles;
+  return counts;
+}
+
+// Node 或 iframe 传入解码函数时，也能使用相同的分区校验与还原逻辑。
+decodeStructure.readTerrainJson=readTerrainJson;
