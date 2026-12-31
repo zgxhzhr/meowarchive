@@ -11,6 +11,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 import java.util.List;
@@ -49,6 +50,19 @@ final class StructureRegion extends WorldGenRegion {
     @Override public int getSeaLevel() { return source.getSeaLevel(); }
     @Override public int getMinBuildHeight() { return source.getMinBuildHeight(); }
     @Override public int getHeight() { return source.getHeight(); }
+
+    // 临时维度的 LevelChunk 只持续更新正式高度图，生成阶段的 _WG 图可能还指向上次放置。
+    static Heightmap.Types liveHeightmap(Heightmap.Types type) {
+        return switch (type) {
+            case WORLD_SURFACE_WG -> Heightmap.Types.WORLD_SURFACE;
+            case OCEAN_FLOOR_WG -> Heightmap.Types.OCEAN_FLOOR;
+            default -> type;
+        };
+    }
+
+    @Override public int getHeight(Heightmap.Types type, int x, int z) {
+        return super.getHeight(bounds == null ? type : liveHeightmap(type), x, z);
+    }
 
     @Override public boolean hasChunk(int x, int z) {
         return bounds == null ? super.hasChunk(x, z) : bounds.intersects(x << 4, z << 4, (x << 4) + 15, (z << 4) + 15);

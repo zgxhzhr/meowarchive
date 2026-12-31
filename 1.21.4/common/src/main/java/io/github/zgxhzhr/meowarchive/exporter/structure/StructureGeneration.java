@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Random;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** 只借用匹配维度的生成参数。展开不访问存档区块，放置仍在专用临时维度。 */
@@ -167,6 +168,44 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator, Rando
             }
         }
         return null;
+    }
+
+    /** 群系边界可能让代码生成的长结构只剩起点。保持种子和区块，最多额外放置一次。 */
+    StructureData retrySparse(Environment env, StructureData original, Function<StructureGeneration, StructureData> place) {
+        if (fixedBiome || !(generator instanceof NoiseBasedChunkGenerator noise)) return original;
+        var structure = env.registries().lookupOrThrow(Registries.STRUCTURE).wrapAsHolder(start.getStructure());
+        int pieces = start.getPieces().size();
+        int attempts = 0;
+        // 辅助维度可能根本不包含目标模组群系，不能再按 possibleBiomes 过滤。
+        for (var biome : structure.value().biomes()) {
+            if (++attempts > 3) break;
+            var fixed = new NoiseBasedChunkGenerator(new FixedBiomeSource(biome), noise.generatorSettings());
+            StructureGeneration candidate;
+            try {
+                candidate = generate(env, structure, fixed, random, start.getChunkPos(), true, structure.value().biomes()::contains);
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.debug("结构 {} 在指定群系重新展开失败", original.id, failure);
+                continue;
+            }
+            if (candidate == null || candidate.start().getPieces().size() <= pieces) continue;
+            StructureData replacement = place.apply(candidate);
+            // 地下结构的包围盒可能总是触及高度边界。要求部件、实物和水平跨度均有增长。
+            if (replacement.generation == null || replacement.generation.has("partialPlacement")
+                    || replacement.nonAirCount < Math.max(16, 2 * original.nonAirCount)
+                    || Math.max(replacement.sizeX, replacement.sizeZ) <= Math.max(original.sizeX, original.sizeZ)) {
+                return original;
+            }
+            var info = new com.google.gson.JsonObject();
+            biome.unwrapKey().ifPresent(key -> info.addProperty("biome", key.location().toString()));
+            info.addProperty("originalBlocks", original.nonAirCount);
+            info.addProperty("originalPieces", pieces);
+            info.addProperty("pieces", candidate.start().getPieces().size());
+            replacement.generation.add("biomeRetry", info);
+            ExporterLog.LOG.info("结构 {} 指定群系复查后采用新布局，{} 格变为 {} 格，{}", original.id,
+                    original.nonAirCount, replacement.nonAirCount, info);
+            return replacement;
+        }
+        return original;
     }
 
     private static final int BIOME_SEARCH_RADIUS = 64;

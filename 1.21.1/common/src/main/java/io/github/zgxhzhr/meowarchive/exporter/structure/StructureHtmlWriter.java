@@ -37,7 +37,7 @@ public final class StructureHtmlWriter {
     static String writePacked(Path html, Path jsonFile, StructureModelBuilder.Result result) throws IOException {
         String blobText = StructureHtmlPacker.pack(result.json, result.atlas);
         // 静态资源只读取一次，按原文内联。只有模型和图集进入压缩数据段。
-        Page page = page(result.json.has("motion"));
+        Page page = page(result.json.has("motion"), result.json.has("terrainTiles"));
         ExportFiles.writeText(html, writer -> {
             writer.write(page.beforeData());
             writer.write(blobText);
@@ -57,24 +57,24 @@ public final class StructureHtmlWriter {
     private record Page(String beforeData, String afterData) {
     }
 
-    private static Page cachedPage;
-    private static Page motionPage;
+    private static final Page[] pages = new Page[4];
 
-    private static synchronized Page page(boolean motion) throws IOException {
-        Page page = motion ? motionPage : cachedPage;
+    private static synchronized Page page(boolean motion, boolean terrain) throws IOException {
+        int key = (motion ? 1 : 0) + (terrain ? 2 : 0);
+        Page page = pages[key];
         if (page == null) {
             String template = resource("preview.html")
                     .replace("{{STYLE}}", resource("preview.css"))
                     .replace("{{CODEC}}", resource("codec.js"))
-                    .replace("{{VIEWER}}", (motion ? resource("motion.js") + "\n" : "") + resource("viewer.js"));
+                    .replace("{{VIEWER}}", (motion ? resource("motion.js") + "\n" : "")
+                            + (terrain ? resource("terrain.js") + "\n" : "") + resource("viewer.js"));
             String marker = "{{DATA}}";
             int index = template.indexOf(marker);
             if (index < 0 || index != template.lastIndexOf(marker)) {
                 throw new IOException("结构预览模板需要一个 " + marker + " 数据占位符");
             }
             page = new Page(template.substring(0, index), template.substring(index + marker.length()));
-            if (motion) motionPage = page;
-            else cachedPage = page;
+            pages[key] = page;
         }
         return page;
     }

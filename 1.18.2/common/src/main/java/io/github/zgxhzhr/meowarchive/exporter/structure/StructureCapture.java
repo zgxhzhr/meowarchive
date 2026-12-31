@@ -1244,9 +1244,12 @@ public final class StructureCapture {
                 }
             }
         }
-        if (!includeEntities) {
-            return;
-        }
+        if (includeEntities) readEntities(level, origin, sx, sy, sz, data, placedEntities);
+    }
+
+    /** 只把范围内的实体读回快照，供分批地貌采集复用；不触碰方块。 */
+    static void readEntities(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                              StructureData data, List<Entity> placedEntities) {
         AABB box = new AABB(origin.getX(), origin.getY(), origin.getZ(),
                 origin.getX() + sx, origin.getY() + sy, origin.getZ() + sz);
         for (Entity entity : level.getEntities((Entity) null, box,

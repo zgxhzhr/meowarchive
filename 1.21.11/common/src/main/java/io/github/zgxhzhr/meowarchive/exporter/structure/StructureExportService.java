@@ -68,6 +68,9 @@ public final class StructureExportService {
     private String namespace = "";
     private CompletableFuture<Listing> listFuture;
     private CompletableFuture<StructureData> captureFuture;
+    private CompletableFuture<TerrainSurvey> surveyFuture;
+    private TerrainSurvey survey;
+    private StructureData terrainFallback;
     private List<Identifier> ids = new ArrayList<>();
     /** true = 整体结构（worldgen/structure 展开），false = 裸模板（structures/*.nbt）。 */
     private boolean wholeStructure = true;
@@ -164,6 +167,10 @@ public final class StructureExportService {
         building = false;
         buildSnapshot = null;
         data = null;
+
+        surveyFuture = null;
+        survey = null;
+        terrainFallback = null;
         ids = new ArrayList<>();
         wholeStructure = true;
         fallbackTried = false;
@@ -343,6 +350,21 @@ public final class StructureExportService {
             finish(job.label + "导出完成：" + doneCount + " 个 → " + output, true);
             return;
         }
+        if (surveyFuture != null) {
+            if (!surveyFuture.isDone()) return;
+            survey = surveyFuture.join();
+            if (survey != null) terrainFallback = data;
+            surveyFuture = null;
+            if (survey == null) {
+                phase = Phase.BUILD;
+                return;
+            }
+        }
+        if (survey != null && captureFuture == null) {
+            message = survey.progress();
+            captureFuture = server.submit(survey::step);
+            return;
+        }
         if (captureFuture == null) {
             current = ids.get(index).toString();
             Identifier id = ids.get(index);
@@ -373,9 +395,27 @@ public final class StructureExportService {
         try {
             data = captureFuture.join();
             captureFuture = null;
+            if (survey != null) {
+                if (data == null) return;
+                survey = null;
+            } else if (job != Job.STRUCTURE && !data.terrainMissing) {
+                StructureData small = data;
+                boolean dimension = job == Job.DIMENSION;
+                surveyFuture = server.submit(() -> {
+                    try {
+                        return TerrainSurvey.begin(server, small, dimension);
+                    } catch (RuntimeException | LinkageError failure) {
+                        ExporterLog.LOG.warn("地貌扩展失败 {}，保留中心切片", small.id, failure);
+                        return null;
+                    }
+                });
+                return;
+            }
             phase = Phase.BUILD;
         } catch (Throwable t) {
             captureFuture = null;
+            survey = null;
+            terrainFallback = null;
             failures.add(current + "：" + rootMessage(t));
             ExporterLog.LOG.warn("{}抓取失败 {}: {}", job.label, current, rootMessage(t));
             if (job == Job.STRUCTURE) {
@@ -395,6 +435,8 @@ public final class StructureExportService {
             return;
         }
         StructureData snapshot = data;
+        StructureData small = terrainFallback;
+        terrainFallback = null;
         data = null;
         String rel = (partMode ? "parts/" + snapshot.id.getNamespace() + "/" : "")
                 + snapshot.id.getPath().replace('/', '_');
@@ -663,6 +705,10 @@ public final class StructureExportService {
         captureFuture = null;
         building = false;
         buildSnapshot = null;
+
+        surveyFuture = null;
+        survey = null;
+        terrainFallback = null;
         ids = new ArrayList<>();
         index = 0;
         ExporterLog.LOG.info("{}导出结束：{}，失败 {} 个，耗时 {} ms", job.label, text,
@@ -687,7 +733,8 @@ public final class StructureExportService {
     /** 进度 0~1，供界面状态栏与 HUD 共用。 */
     public synchronized double progressFraction() {
         int total = ids.size();
-        return total <= 0 ? 0 : Math.min(1.0, (double) index / total);
+        double partial = survey != null ? survey.fraction() : terrainFallback != null ? 0.9 : 0.0;
+        return total <= 0 ? 0 : Math.min(1.0, (index + partial) / total);
     }
 
     public synchronized int done() {

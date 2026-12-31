@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Random;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** 只借用匹配维度的生成参数。展开不访问存档区块，放置仍在专用临时维度。 */
@@ -166,6 +167,11 @@ record StructureGeneration(StructureStart start, ChunkGenerator generator, Rando
         return null;
     }
 
+    /** 群系边界可能让代码生成的长结构只剩起点。保持种子和区块，最多额外放置一次。 */
+    StructureData retrySparse(Environment env, StructureData original, Function<StructureGeneration, StructureData> place) {
+        // 1.19.2 的 NoiseBasedChunkGenerator 需要结构集与噪声注册表，无法只替换群系源复查。
+        return original;
+    }
     private static final int BIOME_SEARCH_RADIUS = 64;
     private static final long BIOME_SEARCH_NANOS = 2_400_000_000L;
     private static final int DISTANT_RADIUS = 512;

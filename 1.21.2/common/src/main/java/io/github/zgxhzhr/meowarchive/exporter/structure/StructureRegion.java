@@ -12,6 +12,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkSource;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 /** 包装生成器可能从区域查询自己的生成器。方块读写仍只落在内存区块或临时维度。 */
@@ -53,6 +54,19 @@ final class StructureRegion extends WorldGenRegion {
     @Override public int getSeaLevel() { return source.getSeaLevel(); }
     @Override public int getMinY() { return source.getMinY(); }
     @Override public int getHeight() { return source.getHeight(); }
+
+    // 临时维度的 LevelChunk 只持续更新正式高度图，生成阶段的 _WG 图可能还指向上次放置。
+    static Heightmap.Types liveHeightmap(Heightmap.Types type) {
+        return switch (type) {
+            case WORLD_SURFACE_WG -> Heightmap.Types.WORLD_SURFACE;
+            case OCEAN_FLOOR_WG -> Heightmap.Types.OCEAN_FLOOR;
+            default -> type;
+        };
+    }
+
+    @Override public int getHeight(Heightmap.Types type, int x, int z) {
+        return super.getHeight(bounds == null ? type : liveHeightmap(type), x, z);
+    }
 
     @Override public boolean hasChunk(int x, int z) {
         if (bounds == null) return x == centerChunk.getPos().x && z == centerChunk.getPos().z;

@@ -395,6 +395,29 @@ public final class StructureCapture {
     private static StructureData placeStructure(ResourceLocation id, StructureStart start, ServerLevel level,
                                                 net.minecraft.world.level.chunk.ChunkGenerator generator,
                                                 StructureGeneration context) {
+        StructureData original = placeOnce(id, start, level, generator, context);
+        // 只在正常放置、同布局重放和标记解析都结束后，才考虑重新展开。
+        if (context == null || context.fixedBiome() || original.generation == null
+                || !original.generation.has("possiblyIncomplete")
+                || !suspicious(start.getBoundingBox(), original.nonAirCount)) return original;
+        try {
+            var server = level.getServer();
+            var source = server.getLevel(ResourceKey.create(Registries.DIMENSION, context.dimension()));
+            if (source == null) return original;
+            var env = new StructureGeneration.Environment(server.registryAccess(), server.getStructureManager(),
+                    context.dimension(), context.seed(), net.minecraft.world.level.LevelHeightAccessor.create(
+                    source.getMinBuildHeight(), source.getHeight()));
+            return context.retrySparse(env, original, candidate ->
+                    placeOnce(id, candidate.start(), level, candidate.generator(), candidate));
+        } catch (RuntimeException | LinkageError failure) {
+            ExporterLog.LOG.warn("结构 {} 指定群系复查失败，保留首次放置结果", id, failure);
+            return original;
+        }
+    }
+
+    private static StructureData placeOnce(ResourceLocation id, StructureStart start, ServerLevel level,
+                                           net.minecraft.world.level.chunk.ChunkGenerator generator,
+                                           StructureGeneration context) {
         // 兜底搜索可能在别的区块展开，放置阶段必须使用结构实际所在的区块
         ChunkPos chunkPos = start.getChunkPos();
 
@@ -435,24 +458,29 @@ public final class StructureCapture {
             throw new IllegalStateException("结构过大（" + sx + "x" + sy + "x" + sz + "），跳过");
         }
 
-        BlockPos origin = new BlockPos(placeBox.minX(), placeBox.minY(), placeBox.minZ());
-        int px = placeBox.getXSpan();
-        int py = placeBox.getYSpan();
-        int pz = placeBox.getZSpan();
         StructureTerrain terrain = null;
         ServerLevel source = context != null && StructureTerrain.usesRegion(generator)
                 ? level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, context.dimension())) : null;
-        // 地下洞穴和高空建筑可能属于同一起点。自定义生成器按区块计算，限制水平面积与总快照大小。
         long terrainLimit = source == null ? 5_000_000 : 12_000_000;
-        if (context != null && (long) px * py * pz <= terrainLimit && (long) px * pz <= 40_000) {
+        var candidate = context == null ? null : StructureBounds.terrainWindow(box, placeBox, terrainLimit);
+        if (candidate != null) {
             try {
-                terrain = StructureTerrain.generate(level.registryAccess(), context, placeBox, level, source);
+                candidate = StructureBounds.measure(context, box, candidate, level, terrainLimit);
+            } catch (RuntimeException | LinkageError failure) {
+                ExporterLog.LOG.debug("结构 {} 测高失败，沿用原窗口", id, failure);
+            }
+            try {
+                terrain = StructureTerrain.generate(level.registryAccess(), context, candidate, level, source);
             } catch (RuntimeException | LinkageError failure) {
                 ExporterLog.LOG.warn("结构 {} 的地形无法重建，保留原维度布局", id, failure);
             }
         }
+        // 清理范围不因地形预算而缩小。平台重试仍拥有完整的水平余量。
+        BlockPos origin = new BlockPos(placeBox.minX(), placeBox.minY(), placeBox.minZ());
+        int px = placeBox.getXSpan(), pz = placeBox.getZSpan();
         int floor = context == null ? PLATFORM_Y
                 : Math.max(level.getMinBuildHeight(), Math.min(level.getMaxBuildHeight() - 4, generator.getSeaLevel() - 3));
+        var platformBox = StructureBounds.platformWindow(placeBox, level, floor);
         List<Entity> placedEntities = new ArrayList<>();
         int placed = 0;
         int failed = 0;
@@ -469,13 +497,14 @@ public final class StructureCapture {
                 resetWorkspace(level, origin, px, pz);
                 boolean withTerrain = terrain != null && strategy == 0;
                 List<BlockPos> footholds = withTerrain ? List.of() : layPlatform(level, placeBox, start, floor);
+                var bounds = withTerrain ? candidate : platformBox;
                 if (withTerrain) terrain.install(level);
                 discard(placedEntities);
                 placedEntities.clear();
                 try {
                     placed = strategy == 0 && context != null
-                            ? placeChunks(context, level, placeBox, source, withTerrain ? terrain : null)
-                            : placeAll(strategy, start, level, structureManager, generator, placeBox, chunkPos);
+                            ? placeChunks(context, level, bounds, source, withTerrain ? terrain : null)
+                            : placeAll(strategy, start, level, structureManager, generator, bounds, chunkPos);
                 } catch (Throwable t) {
                     failed++;
                     placed = 0;
@@ -483,38 +512,27 @@ public final class StructureCapture {
                 }
                 removeFootholds(level, footholds);
                 if (placed == 0) continue;
-                StructureData attempt = new StructureData(id, px, py, pz);
-                readRegion(level, origin, px, py, pz, attempt, placedEntities);
-                attempt.tintOrigin = origin;
+                boolean clipped = false;
+                if (!withTerrain) {
+                    var written = scanHeight(level, placeBox);
+                    if (written == null) continue;
+                    clipped = StructureBounds.area(written) * written.getYSpan() > MAX_VOLUME;
+                    bounds = clipped ? placeBox : StructureBounds.readWindow(written, placeBox, level);
+                }
+                var min = new BlockPos(bounds.minX(), bounds.minY(), bounds.minZ());
+                var attempt = new StructureData(id, bounds.getXSpan(), bounds.getYSpan(), bounds.getZSpan());
+                readRegion(level, min, attempt.sizeX, attempt.sizeY, attempt.sizeZ, attempt, placedEntities);
+                attempt.tintOrigin = min;
                 StructureComparison comparison = null;
                 boolean replayed = false;
                 if (withTerrain) {
-                    StructureData reference = comparisonSource(level, context, placeBox, attempt, floor, placedEntities);
+                    StructureData reference = comparisonSource(level, context, bounds, attempt, floor, placedEntities);
                     if (reference != null) comparison = new StructureComparison(attempt, reference);
                     terrain.retainStructure(attempt, start.getStructure().terrainAdaptation(), comparison);
                     if (comparison != null && suspicious(box, attempt.nonAirCount) && comparison.preferReplay(attempt)) {
                         attempt = reference;
                         replayed = true;
                         ExporterLog.LOG.warn("结构 {} 原地形放置近乎为空，改用同布局完整的逐件放置", id);
-                    }
-                }
-                if (attempt.nonAirCount == 0 && strategy == 0 && !withTerrain) {
-                    // 沙漠神殿、女巫小屋这类部件会按「最低地表」把自己挪到很低（甚至世界底部），
-                    // 读回范围兜不住。按放置区的水平范围扫整个高度，找出真实方块范围再读一次。
-                    BoundingBox actual = scanHeight(level, placeBox);
-                    if (actual != null) {
-                        int ax = actual.getXSpan();
-                        int ay = actual.getYSpan();
-                        int az = actual.getZSpan();
-                        if ((long) ax * ay * az <= MAX_VOLUME) {
-                            StructureData deep = new StructureData(id, ax, ay, az);
-                            deep.tintOrigin = new BlockPos(actual.minX(), actual.minY(), actual.minZ());
-                            readRegion(level, new BlockPos(actual.minX(), actual.minY(), actual.minZ()),
-                                    ax, ay, az, deep, placedEntities);
-                            if (deep.nonAirCount > 0) {
-                                attempt = deep;
-                            }
-                        }
                     }
                 }
                 if (attempt.nonAirCount > 0) {
@@ -529,6 +547,13 @@ public final class StructureCapture {
                             data.generation.addProperty("terrainSearch", context.terrainSearch(new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4)));
                         }
                     }
+                    if (clipped) data.generation.addProperty("possiblyIncomplete", true);
+                    if (data.tintOrigin.getY() < placeBox.minY() || data.tintOrigin.getY()+data.sizeY-1 > placeBox.maxY()) {
+                        data.generation.addProperty("expandedHeight", true);
+                    }
+                    if (withTerrain && StructureBounds.area(bounds) < StructureBounds.area(placeBox)) {
+                        data.generation.addProperty("reducedTerrainMargin", true);
+                    }
                     data.generation.addProperty("terrain", withTerrain && !replayed);
                     data.generation.addProperty("strategy", replayed ? 1 : strategy);
                     if (comparison != null) data.generation.add("comparison", comparison.report());
@@ -541,6 +566,7 @@ public final class StructureCapture {
             }
             // 海底神殿会把周围海水一起写进来，那属于环境不是结构，去掉
             StructureVolume.trimOpenFluid(data);
+            if (placed < start.getPieces().size()) data.generation.addProperty("partialPlacement", true);
             if (suspicious(box, data.nonAirCount) || placed < start.getPieces().size()
                     || raw.minY() < minY || raw.maxY() > maxY) {
                 data.generation.addProperty("possiblyIncomplete", true);
@@ -768,42 +794,17 @@ public final class StructureCapture {
 
     /** 按水平范围扫整个建造高度，返回非空气方块的包围盒；没有方块返回 null。 */
     private static BoundingBox scanHeight(ServerLevel level, BoundingBox area) {
-        int minX = Integer.MAX_VALUE;
-        int minY = Integer.MAX_VALUE;
-        int minZ = Integer.MAX_VALUE;
-        int maxX = Integer.MIN_VALUE;
-        int maxY = Integer.MIN_VALUE;
-        int maxZ = Integer.MIN_VALUE;
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        for (int x = area.minX(); x <= area.maxX(); x++) {
-            for (int z = area.minZ(); z <= area.maxZ(); z++) {
-                for (int y = level.getMinBuildHeight(); y < level.getMaxBuildHeight(); y++) {
-                    BlockState state = level.getBlockState(cursor.set(x, y, z));
-                    if (state.isAir() || state.is(Blocks.BARRIER)) {
-                        continue;
-                    }
-                    if (x < minX) {
-                        minX = x;
-                    }
-                    if (x > maxX) {
-                        maxX = x;
-                    }
-                    if (y < minY) {
-                        minY = y;
-                    }
-                    if (y > maxY) {
-                        maxY = y;
-                    }
-                    if (z < minZ) {
-                        minZ = z;
-                    }
-                    if (z > maxZ) {
-                        maxZ = z;
-                    }
+        requireWorkspace(level);
+        var written = new StructureBounds.Written(area);
+        for (int cx = area.minX() >> 4; cx <= area.maxX() >> 4; cx++) {
+            for (int cz = area.minZ() >> 4; cz <= area.maxZ() >> 4; cz++) {
+                var sections = level.getChunk(cx, cz).getSections();
+                for (int i = 0; i < sections.length; i++) {
+                    written.include(sections[i], cx << 4, level.getSectionYFromSectionIndex(i) << 4, cz << 4);
                 }
             }
         }
-        return maxX == Integer.MIN_VALUE ? null : new BoundingBox(minX, minY, minZ, maxX, maxY, maxZ);
+        return written.result();
     }
 
     /** 整座结构无法生成时优先同名模板，再按原结构的起始池尝试可解析的部件。 */
@@ -1037,9 +1038,7 @@ public final class StructureCapture {
                 for (int x = 0; x < sx; x++) {
                     BlockPos pos = origin.offset(x, y, z);
                     BlockState state = level.getBlockState(pos);
-                    if (state.isAir() || state.is(Blocks.STRUCTURE_VOID)
-                            || state.is(Blocks.BARRIER) || state.is(Blocks.LIGHT)
-                            || state.is(Blocks.JIGSAW) || state.is(Blocks.STRUCTURE_BLOCK)) {
+                    if (StructureBounds.ignored(state)) {
                         continue;
                     }
                     if (generated && state.getBlock() instanceof net.minecraft.world.level.block.IronBarsBlock bars) {
@@ -1052,7 +1051,7 @@ public final class StructureCapture {
                     int cell = data.index(x, y, z);
                     data.cells[cell] = stateIndex;
                     data.nonAirCount++;
-                    BlockEntity blockEntity = level.getBlockEntity(pos);
+                    BlockEntity blockEntity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
                     if (blockEntity != null) {
                         try {
                             data.blockEntities.put(cell,
@@ -1064,9 +1063,11 @@ public final class StructureCapture {
                 }
             }
         }
-        if (!includeEntities) {
-            return;
-        }
+        if (includeEntities) readEntities(level, origin, sx, sy, sz, data, placedEntities);
+    }
+
+    static void readEntities(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                             StructureData data, List<Entity> placedEntities) {
         AABB box = new AABB(origin.getX(), origin.getY(), origin.getZ(),
                 origin.getX() + sx, origin.getY() + sy, origin.getZ() + sz);
         for (Entity entity : level.getEntities((Entity) null, box,
