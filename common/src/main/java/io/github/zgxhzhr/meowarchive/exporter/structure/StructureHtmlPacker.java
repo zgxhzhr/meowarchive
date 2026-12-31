@@ -48,7 +48,7 @@ public final class StructureHtmlPacker {
         JsonObject meta = new JsonObject();
         for (Map.Entry<String, JsonElement> e : root.entrySet()) {
             String k = e.getKey();
-            if ("states".equals(k) || "blocks".equals(k) || "atlasImage".equals(k)
+            if ("terrainTiles".equals(k) || "states".equals(k) || "blocks".equals(k) || "atlasImage".equals(k)
                     || "extra".equals(k) || "extraAlpha".equals(k)
                     || "entityExtra".equals(k) || "entityAlpha".equals(k)) {
                 continue;
@@ -100,8 +100,9 @@ public final class StructureHtmlPacker {
             }
         }
 
-        StructureBlocks blocks = StructureBlocks.encode(root.getAsJsonArray("blocks"),
-                root.getAsJsonArray("size"), stateCount);
+        StructureBlocks blocks = root.has("terrainTiles")
+                ? TerrainTiles.pack(root.getAsJsonObject("terrainTiles"))
+                : StructureBlocks.encode(root.getAsJsonArray("blocks"), root.getAsJsonArray("size"), stateCount);
 
         // 四边形数组：量化到 1/10000，坐标按轴差分，4 趟分开存
         boolean anyQuad = false;
