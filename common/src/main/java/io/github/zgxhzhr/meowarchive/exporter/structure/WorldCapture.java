@@ -98,7 +98,56 @@ public final class WorldCapture {
         return SAMPLES.computeIfAbsent(server, ignored -> new Samples());
     }
 
-    private record Spot(int x, int z) {
+    private record Point(int x, int y, int z, boolean surface) {}
+
+    // 每个群系保留分布在整片搜索区的候选点，防止总选在扫描线刚擦过的边缘。
+    private static final class Spot {
+        private final Point[] candidates = new Point[48];
+        private final java.util.Random random = new java.util.Random(1729);
+        private int count;
+
+        void accept(int x, int y, int z) {
+            int slot = count < candidates.length ? count : random.nextInt(count + 1);
+            count++;
+            if (slot < candidates.length) candidates[slot] = new Point(x, y, z, false);
+        }
+
+        Point choose(ServerLevel level, Identifier id) {
+            var generator = level.getChunkSource().getGenerator();
+            var source = generator.getBiomeSource();
+            var randomState = level.getChunkSource().randomState();
+            var key = ResourceKey.create(Registries.BIOME, id);
+            // 26.4 起群系噪声采样改由 NoiseBiomeResolver 提供，不再接受 Climate.Sampler。
+            var resolver = source.createCachingResolver(randomState);
+            Point best = candidates[0];
+            int bestScore = -1;
+            for (int i = 0; i < Math.min(count, candidates.length); i++) {
+                Point point = candidates[i];
+                int x = point.x(), z = point.z(), y = point.y();
+                boolean surface = false;
+                if (!level.dimensionType().hasCeiling()) {
+                    try {
+                        int top = generator.getBaseColumn(x,z,level,randomState).findTopSolidBlockY();
+                        surface = top >= level.getMinY() &&
+                                resolver.getNoiseBiome(x>>2,top>>2,z>>2).is(key);
+                        if (surface) y = top;
+                    } catch (RuntimeException ignored) {
+                        // 不支持高度预查询的生成器仍可按实际噪声选址。
+                    }
+                }
+                int score = surface ? 500 : 0;
+                for (int dx=-4; dx<=4; dx++) for (int dz=-4; dz<=4; dz++) {
+                    if (resolver.getNoiseBiome((x>>2)+dx*7,y>>2,(z>>2)+dz*7).is(key))
+                        score += Math.max(Math.abs(dx),Math.abs(dz)) <= 1 ? 6 : 1;
+                }
+                if (score > bestScore) {
+                    best = new Point(x,y,z,surface);
+                    bestScore = score;
+                }
+                if (score==626) break;
+            }
+            return best;
+        }
     }
 
     private WorldCapture() {
@@ -257,8 +306,16 @@ public final class WorldCapture {
                     }
                     if (spot == null) continue;
                     located = true;
-                    var data = sliceBiomeWithFallback(level, id, spot.x(), spot.z(), meta);
-                    if (data != null) return data;
+                    Point center = spot.choose(level, id);
+                    var data = sliceBiomeWithFallback(level, id, center.x(), center.z(), meta);
+                    if (data != null) {
+                        var terrain = meta.getAsJsonObject("terrainSource");
+                        if (terrain != null) {
+                            terrain.addProperty("sampleY",center.y());
+                            terrain.addProperty("surfaceCandidate",center.surface());
+                        }
+                        return data;
+                    }
                 } catch (RuntimeException failure) {
                     ExporterLog.LOG.warn("群系 {} 在 {} 采样失败，继续尝试", id, key.identifier(), failure);
                 }
@@ -353,7 +410,7 @@ public final class WorldCapture {
         return false;
     }
 
-    /** 扫一遍该采样维度的多噪声采样器，记录每个群系第一次出现的位置。 */
+    /** 扫一遍该采样维度的多噪声采样器，分散保留每个群系的候选位置。 */
     private static void scan(ServerLevel level, int radius, int step,
                              Set<Identifier> scanned, Map<Identifier, Spot> spots, String label) {
         Identifier dimensionId = level.dimension().identifier();
@@ -363,21 +420,25 @@ public final class WorldCapture {
         long startedAt = System.currentTimeMillis();
         ChunkGenerator generator = level.getChunkSource().getGenerator();
         BiomeSource source = generator.getBiomeSource();
-        net.minecraft.world.level.biome.NoiseBiomeResolver resolver =
-                source.createCachingResolver(level.getChunkSource().randomState());
+        var resolver = source.createCachingResolver(level.getChunkSource().randomState());
+        int[] sampleHeights = java.util.stream.IntStream.of(16, -6, 5, 30, (level.getMinY() + level.getHeight()/2) >> 2)
+                .filter(y -> y * 4 >= level.getMinY() && y * 4 <= level.getMaxY()).distinct().limit(radius == WIDE_SCAN_RADIUS ? 2 : 5).toArray();
         int found = 0;
         // 用 quart 坐标采样：正好是群系噪声的分辨率，和区块生成用的是同一套
         try {
             for (int qx = -radius; qx <= radius; qx += step) {
                 for (int qz = -radius; qz <= radius; qz += step) {
-                    Holder<Biome> holder = resolver.getNoiseBiome(qx, 16, qz);
-                    ResourceKey<Biome> key = holder.unwrapKey().orElse(null);
-                    if (key == null) {
-                        continue;
-                    }
-                    if (!spots.containsKey(key.identifier())) {
-                        spots.put(key.identifier(), new Spot(qx << 2, qz << 2));
-                        found++;
+                    for (int qy : sampleHeights) {
+                        Holder<Biome> holder = resolver.getNoiseBiome(qx, qy, qz);
+                        ResourceKey<Biome> key = holder.unwrapKey().orElse(null);
+                        if (key == null) continue;
+                        Spot spot = spots.get(key.identifier());
+                        if (spot == null) {
+                            spot = new Spot();
+                            spots.put(key.identifier(), spot);
+                            found++;
+                        }
+                        spot.accept(qx << 2, qy << 2, qz << 2);
                     }
                 }
             }
@@ -443,29 +504,22 @@ public final class WorldCapture {
     private static StructureData slice(ServerLevel level, Identifier id, BlockPos spot) {
         int chunkX = spot.getX() >> 4;
         int chunkZ = spot.getZ() >> 4;
-        for (int dx = 0; dx < SAMPLE_CHUNKS; dx++) {
-            for (int dz = 0; dz < SAMPLE_CHUNKS; dz++) {
-                level.getChunk(chunkX + dx, chunkZ + dz, ChunkStatus.FULL, true);
-            }
-        }
         int blockX = chunkX << 4;
         int blockZ = chunkZ << 4;
         int span = SAMPLE_CHUNKS * 16;
         int top = level.getMinY();
-        for (int x = 0; x < span; x++) {
-            for (int z = 0; z < span; z++) {
-                int height = level.getHeight(Heightmap.Types.WORLD_SURFACE, blockX + x, blockZ + z);
-                if (height > top) {
-                    top = height;
-                }
-            }
+        for (int dx=0;dx<SAMPLE_CHUNKS;dx++) for (int dz=0;dz<SAMPLE_CHUNKS;dz++) {
+            var chunk = level.getChunk(chunkX+dx,chunkZ+dz);
+            for (int x=0;x<16;x++) for (int z=0;z<16;z++)
+                top=Math.max(top, chunk.getHeight(Heightmap.Types.WORLD_SURFACE,x,z)+1);
         }
         int minY = Math.max(level.getMinY(), top - BELOW_SURFACE);
-        int maxY = Math.min(level.getMaxY() - 1, top + ABOVE_SURFACE);
+        int maxY = Math.min(level.getMaxY(), top + ABOVE_SURFACE);
         int height = Math.max(1, maxY - minY + 1);
         StructureData data = new StructureData(id, span, height, span);
+        // 地貌/群系采样读真实存档：按邻居重新结算连接属性，避免世界生成跳过的旧状态。
         StructureCapture.readRegion(level, new BlockPos(blockX, minY, blockZ), span, height, span,
-                data, new ArrayList<>());
+                data, new ArrayList<>(), true, true);
         return StructureCapture.compact(data);
     }
 

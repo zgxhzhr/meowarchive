@@ -127,6 +127,21 @@ final class StructureMotion {
         fluids.getAsJsonObject(name).getAsJsonObject("levels").addProperty(Integer.toString(state), level);
     }
 
+    void alias(int base, int variant) {
+        if (shapes.isEmpty() || variant < shapes.size()) return;
+        if (variant != shapes.size()) throw new IllegalStateException("非连续染色索引");
+        shapes.add(shapes.get(base));
+        for (var entry : fluids.entrySet()) {
+            var levels=entry.getValue().getAsJsonObject().getAsJsonObject("levels");
+            var value=levels.get(Integer.toString(base));
+            if (value!=null) levels.add(Integer.toString(variant), value);
+        }
+    }
+
+    void waterColors(TerrainBiomes terrain) {
+        if (fluids.has("water")) fluids.getAsJsonObject("water").add("biomeColors",terrain.waterColors());
+    }
+
     void spawner(JsonArray offsets, double speed, long delay, JsonArray q, JsonArray alpha) {
         if (offsets.isEmpty() || (q.isEmpty() && alpha.isEmpty())) return;
         JsonObject display = new JsonObject();
