@@ -143,6 +143,59 @@ class StructureTerrainTest {
 
     @BeforeAll static void bootstrap() { TemplateSnapshotTest.bootstrap(); }
 
+    @Test void sparseBridgeCanGrowInDeclaredBiomeAbsentFromAuxiliarySource() {
+        var access = TestRegistries.vanilla();
+        var settings = access.registryOrThrow(Registries.NOISE_SETTINGS).getHolderOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        var biomes = access.registryOrThrow(Registries.BIOME);
+        var cave = biomes.getHolderOrThrow(Biomes.LUSH_CAVES);
+        var plains = biomes.getHolderOrThrow(Biomes.PLAINS);
+        var noise = new NoiseBasedChunkGenerator(new FixedBiomeSource(plains), settings);
+        var random = RandomState.create(settings.value(), access.registryOrThrow(Registries.NOISE).asLookup(), 73L);
+        var env = new StructureGeneration.Environment(access, null, ID, 73L, LevelHeightAccessor.create(-64, 384));
+        var chunk = new ChunkPos(-4, 3);
+        var origin = new BlockPos(chunk.getMiddleBlockX(), -10, chunk.getMiddleBlockZ());
+        var bridge = new Structure(new Structure.StructureSettings(HolderSet.direct(cave), java.util.Map.of(),
+                net.minecraft.world.level.levelgen.GenerationStep.Decoration.UNDERGROUND_STRUCTURES, TerrainAdjustment.NONE)) {
+            @Override public net.minecraft.world.level.levelgen.structure.StructureType<?> type() {
+                return net.minecraft.world.level.levelgen.structure.StructureType.BURIED_TREASURE;
+            }
+            @Override protected java.util.Optional<GenerationStub> findGenerationPoint(GenerationContext ctx) {
+                assertSame(ctx.biomeSource(), ctx.chunkGenerator().getBiomeSource());
+                assertSame(random, ctx.randomState());
+                assertEquals(env.seed(), ctx.seed());
+                assertEquals(chunk, ctx.chunkPos());
+                assertFalse(ctx.validBiome().test(plains));
+                return java.util.Optional.of(new GenerationStub(origin, builder -> {
+                    for (int i = 0; i < 6; i++) {
+                        if (!ctx.biomeSource().getNoiseBiome(i * 4, -3, 0, random.sampler()).is(Biomes.LUSH_CAVES)) break;
+                        builder.addPiece(new BuriedTreasurePieces.BuriedTreasurePiece(origin.east(i * 6)));
+                    }
+                }));
+            }
+        };
+        var start = new StructureStart(bridge, chunk, 0,
+                new PiecesContainer(List.of(new BuriedTreasurePieces.BuriedTreasurePiece(origin))));
+        var first = new StructureGeneration(start, noise, random, ID, env.seed(), false);
+        var small = new StructureData(ID, 3, 1, 3);
+        small.nonAirCount = 5;
+        var full = new StructureData(ID, 32, 4, 3);
+        full.generation = new JsonObject();
+        full.generation.addProperty("possiblyIncomplete", true); // 同样可能触及世界底部
+        full.nonAirCount = 90;
+        assertSame(full, first.retrySparse(env, small, next -> {
+            assertTrue(next.fixedBiome());
+            assertEquals(6, next.start().getPieces().size());
+            assertSame(full, next.retrySparse(env, full, ignored -> fail("recursive retry")));
+            return full;
+        }));
+        assertEquals("minecraft:lush_caves", full.generation.getAsJsonObject("biomeRetry").get("biome").getAsString());
+        full.generation.addProperty("partialPlacement", true);
+        assertSame(small, first.retrySparse(env, small, next -> full));
+        full.generation.remove("partialPlacement");
+        full.nonAirCount = 6;
+        assertSame(small, first.retrySparse(env, small, next -> full));
+    }
+
     @Test void vanillaFortressUsesItsOwnBiomeAndSourceChunk() {
         var access = TestRegistries.vanilla();
         var settings = access.registryOrThrow(Registries.NOISE_SETTINGS).getHolderOrThrow(NoiseGeneratorSettings.NETHER);
