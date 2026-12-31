@@ -31,9 +31,9 @@ final class StructureFluidMesh {
     }
 
     /** 每种流体只查一次平台纹理与着色。不同液位共享贴图，几何仍逐格计算。 */
-    private static FluidSprites loadFluidSprites(Fluid fluid, StructureAtlas atlas, Map<String, Integer> cache) {
+    private static FluidSprites loadFluidSprites(Fluid fluid, StructureAtlas atlas, Map<String, Integer> cache, boolean localWater) {
         boolean water = fluid.isSame(Fluids.WATER);
-        int tint = StructureFluids.tint(fluid, Services.PLATFORM.fluidTint(fluid));
+        int tint = water && localWater ? -1 : StructureFluids.tint(fluid, Services.PLATFORM.fluidTint(fluid));
         ResourceLocation still = Services.PLATFORM.fluidStillTexture(fluid);
         if (still == null) {
             still = StructureFluids.stillTexture(fluid);
@@ -47,13 +47,19 @@ final class StructureFluidMesh {
         return new FluidSprites(top < 0 ? side : top, side < 0 ? top : side);
     }
 
+    static int terrainSprite(Fluid fluid, StructureAtlas atlas, Map<String, Integer> cache) {
+        var texture = Services.PLATFORM.fluidStillTexture(fluid);
+        return fluidSprite(atlas, cache, texture != null ? texture : StructureFluids.stillTexture(fluid),
+                StructureFluids.tint(fluid, Services.PLATFORM.fluidTint(fluid)));
+    }
+
     static void append(StructureData data, StructureAtlas atlas, FluidState[] fluids, List<Quad> out) {
         Map<Fluid, FluidSprites> byFluid = new IdentityHashMap<>();
         Map<String, Integer> cache = new HashMap<>();
         FluidSprites[] sprites = new FluidSprites[fluids.length];
         for (int i = 0; i < fluids.length; i++) {
             if (fluids[i] != null) {
-                sprites[i] = byFluid.computeIfAbsent(fluids[i].getType(), f -> loadFluidSprites(f, atlas, cache));
+                sprites[i] = byFluid.computeIfAbsent(fluids[i].getType(), f -> loadFluidSprites(f, atlas, cache, data.terrainBiomes != null));
             }
         }
         if (byFluid.isEmpty()) {
@@ -65,7 +71,7 @@ final class StructureFluidMesh {
         if (byFluid.keySet().stream().anyMatch(f -> f.isSame(Fluids.WATER))
                 && data.states.stream().anyMatch(StructureFluids::waterOverlay)) {
             overlay = fluidSprite(atlas, cache, ResourceLocation.withDefaultNamespace("block/water_overlay"),
-                    StructureFluids.tint(Fluids.WATER, Services.PLATFORM.fluidTint(Fluids.WATER)));
+                    data.terrainBiomes != null ? -1 : StructureFluids.tint(Fluids.WATER, Services.PLATFORM.fluidTint(Fluids.WATER)));
         }
         atlas.motion.shapes(view);
         atlas.motion.overlay = overlay;
@@ -82,6 +88,10 @@ final class StructureFluidMesh {
             atlas.motion.fluid(fluid.isSame(Fluids.WATER) ? "water" : "lava", i, level,
                     sprites[i].top(), sprites[i].side());
             sprites[i] = null;
+        }
+        if (data.terrainRegion) {
+            if (data.terrainBiomes != null) atlas.motion.waterColors(data.terrainBiomes);
+            return;
         }
         for (int cell = 0; cell < data.cells.length; cell++) {
             int si = data.cells[cell];
