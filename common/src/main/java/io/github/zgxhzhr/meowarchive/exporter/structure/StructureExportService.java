@@ -420,14 +420,12 @@ public final class StructureExportService {
         buildData = null;
         try {
             Path dir = output.resolve(namespace).resolve(job.folder);
-            Files.createDirectories(dir);
             String rel = partMode
                     ? "parts/" + snapshot.id.getNamespace() + "/"
                             + snapshot.id.getPath().replace('/', '_') + ".html"
                     : snapshot.id.getPath().replace('/', '_') + ".html";
             String name = rel.substring(0, rel.length() - ".html".length());
             Path html = dir.resolve(rel);
-            Files.createDirectories(html.getParent());
             String payload = StructureHtmlWriter.writePacked(html, dir.resolve(name + ".json"), result);
             if (result.json.has("missingModels")) {
                 ExporterLog.LOG.warn("结构 {} 有 {} 个状态缺少几何，已保留坐标和状态数据", snapshot.id,
@@ -443,7 +441,8 @@ public final class StructureExportService {
             if (snapshot.generation != null && snapshot.generation.has("possiblyIncomplete")) {
                 source += " · 可能不完整";
             }
-            if (snapshot.templateSource != null && snapshot.templateSource.has("missingBlocks")) {
+            if (snapshot.templateSource != null && snapshot.templateSource.has("marker")) source += " · 标记触发，按主体模板预览";
+        if (snapshot.templateSource != null && snapshot.templateSource.has("missingBlocks")) {
                 source += " · 缺失方块 " + snapshot.templateSource.getAsJsonObject("missingBlocks").size() + " 格";
             }
             written.add(new String[]{rel, snapshot.id.toString(),
@@ -619,12 +618,9 @@ public final class StructureExportService {
             ExporterLog.LOG.error(text, e);
         }
         summary = null;
-        if (completed && (!written.isEmpty() || job == Job.STRUCTURE)) {
+        if (completed) {
             try {
-                Path dir = output.resolve(namespace).resolve(job.folder);
-                Files.createDirectories(dir);
-                StructureHtmlWriter.writeIndex(dir.resolve("index.html"), namespace,
-                        job.label, written);
+                StructureHtmlWriter.updateIndex(output, namespace, job, written);
             } catch (Exception e) {
                 ExporterLog.LOG.warn("{}索引页写入失败: {}", job.label, e.toString());
             }
