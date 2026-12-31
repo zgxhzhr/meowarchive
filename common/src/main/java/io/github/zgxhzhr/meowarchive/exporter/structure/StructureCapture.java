@@ -417,6 +417,20 @@ public final class StructureCapture {
                     + level.getMinBuildHeight() + "~" + level.getMaxBuildHeight() + "）");
         }
         BoundingBox box = new BoundingBox(raw.minX(), minY, raw.minZ(), raw.maxX(), maxY, raw.maxZ());
+        // 跨上百区块的超大结构整座体积会爆掉内存预算。以前直接抛异常，调用方便退回
+        // 通用生成环境重新展开出另一套布局，丢掉原维度的真实地形和地下部分。
+        // 改为按部件密度聚焦到预算内的窗口，保留原维度生成环境继续走地形重建。
+        boolean focused = (long) box.getXSpan() * box.getYSpan() * box.getZSpan() > MAX_VOLUME;
+        if (focused) {
+            var parts = new java.util.ArrayList<BoundingBox>(start.getPieces().size());
+            for (var piece : start.getPieces()) parts.add(piece.getBoundingBox());
+            var window = StructureBounds.focusWindow(box, MAX_VOLUME, parts);
+            if (window == null) {
+                throw new IllegalStateException("结构过大且无法聚焦（" + box.getXSpan() + "x"
+                        + box.getYSpan() + "x" + box.getZSpan() + "），跳过");
+            }
+            box = window;
+        }
         // 放置区域要留余量：沙漠神殿、女巫小屋这类部件会在 postProcess 里
         // 按地表低点重新定位自己，贴出来的方块会超出结构包围盒。
         BoundingBox placeBox = new BoundingBox(
@@ -439,9 +453,6 @@ public final class StructureCapture {
         }
         if (sy > MAX_HEIGHT) {
             throw new IllegalStateException("结构高 " + sy + " 超过虚空维度可用高度，跳过");
-        }
-        if ((long) sx * sy > MAX_VOLUME / sz) {
-            throw new IllegalStateException("结构过大（" + sx + "x" + sy + "x" + sz + "），跳过");
         }
 
         BlockPos origin = new BlockPos(placeBox.minX(), placeBox.minY(), placeBox.minZ());
@@ -540,6 +551,8 @@ public final class StructureCapture {
                     }
                     data.generation.addProperty("terrain", withTerrain && !replayed);
                     data.generation.addProperty("strategy", replayed ? 1 : strategy);
+                    // 超大结构按预算聚焦过水平范围，明确标注以免把局部当成整座建筑。
+                    if (focused) data.generation.addProperty("focusedWindow", true);
                     if (comparison != null) data.generation.add("comparison", comparison.report());
                 } else {
                     ExporterLog.LOG.warn("结构 {} 用方式 {} 放置后没有任何方块，换下一种", id, strategy);
@@ -551,7 +564,7 @@ public final class StructureCapture {
             // 海底神殿会把周围海水一起写进来，那属于环境不是结构，去掉
             trimOpenFluid(data);
             if (suspicious(box, data.nonAirCount) || placed < start.getPieces().size()
-                    || raw.minY() < minY || raw.maxY() > maxY) {
+                    || raw.minY() < minY || raw.maxY() > maxY || focused) {
                 data.generation.addProperty("possiblyIncomplete", true);
                 ExporterLog.LOG.warn("结构 {} 可能不完整，范围 {}x{}x{}，实际 {} 格，部件调用 {}/{}",
                         id, sx, sy, sz, data.nonAirCount, placed, start.getPieces().size());
@@ -676,9 +689,10 @@ public final class StructureCapture {
         }
         int stepOrdinal = step == null ? 0 : step.ordinal();
         WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
-        BoundingBox box = start.getBoundingBox();
-        for (int x = box.minX() >> 4; x <= box.maxX() >> 4; x++) {
-            for (int z = box.minZ() >> 4; z <= box.maxZ() >> 4; z++) {
+        // 只调用裁剪窗口覆盖的区块。超大结构的包围盒可能横跨上百个区块，
+        // 逐个调用既浪费又会在窗口外重复触发部件的装饰种子。
+        for (int x = bounds.minX() >> 4; x <= bounds.maxX() >> 4; x++) {
+            for (int z = bounds.minZ() >> 4; z <= bounds.maxZ() >> 4; z++) {
                 ChunkPos pos = new ChunkPos(x, z);
                 BoundingBox clip = new BoundingBox(Math.max(bounds.minX(), pos.getMinBlockX()), bounds.minY(),
                         Math.max(bounds.minZ(), pos.getMinBlockZ()), Math.min(bounds.maxX(), pos.getMaxBlockX()),
@@ -1210,6 +1224,18 @@ public final class StructureCapture {
     static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
                            StructureData data, List<Entity> placedEntities,
                            boolean includeEntities) {
+        readRegion(level, origin, sx, sy, sz, data, placedEntities, includeEntities, false);
+    }
+
+    /**
+     * @param settle 是否按邻居重新结算连接/形状属性。地貌采样读的是存档里的原始世界：
+     *               世界生成跳过邻居更新，荆棘/力场/栅栏等会停在未连接状态；结构预览在
+     *               临时维度里放置时已触发更新，不需要再结算。真实世界的采样只读不写。
+     */
+    static void readRegion(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                           StructureData data, List<Entity> placedEntities,
+                           boolean includeEntities, boolean settle) {
+        net.minecraft.world.level.LevelAccessor neighborView = settle ? NeighborStates.readOnly(level) : null;
         boolean generated = level.dimension().equals(VOID_KEY);
         java.util.Map<BlockState, Integer> palette = new java.util.IdentityHashMap<>();
         for (int y = 0; y < sy; y++) {
@@ -1224,6 +1250,12 @@ public final class StructureCapture {
                     }
                     if (generated && state.getBlock() instanceof net.minecraft.world.level.block.IronBarsBlock bars) {
                         state = connectBars(level, pos, state, bars);
+                    }
+                    if (neighborView != null) {
+                        state = NeighborStates.settle(neighborView, pos, state);
+                        if (StructureBounds.ignored(state)) {
+                            continue;
+                        }
                     }
                     int stateIndex = palette.computeIfAbsent(state, s -> {
                         data.states.add(s);
@@ -1244,9 +1276,12 @@ public final class StructureCapture {
                 }
             }
         }
-        if (!includeEntities) {
-            return;
-        }
+        if (includeEntities) readEntities(level, origin, sx, sy, sz, data, placedEntities);
+    }
+
+    /** 只把范围内的实体读回快照，供分批地貌采集复用；不触碰方块。 */
+    static void readEntities(ServerLevel level, BlockPos origin, int sx, int sy, int sz,
+                              StructureData data, List<Entity> placedEntities) {
         AABB box = new AABB(origin.getX(), origin.getY(), origin.getZ(),
                 origin.getX() + sx, origin.getY() + sy, origin.getZ() + sz);
         for (Entity entity : level.getEntities((Entity) null, box,
