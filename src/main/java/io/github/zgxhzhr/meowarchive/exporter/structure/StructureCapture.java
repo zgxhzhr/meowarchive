@@ -433,24 +433,24 @@ public final class StructureCapture {
 
     private static void resolveActualStates(StructureData data) {
         StructureTintView view = new StructureTintView(data, 0, 0, 0, null);
-        int[] resolved = data.cells.clone();
-        for (int y = 0; y < data.sizeY; y++) {
-            for (int z = 0; z < data.sizeZ; z++) {
-                for (int x = 0; x < data.sizeX; x++) {
-                    int cell = data.index(x, y, z);
-                    int id = data.cells[cell];
-                    if (id < 0) continue;
-                    IBlockState state = data.states.get(id);
-                    try {
-                        IBlockState actual = actualState(state, view, new BlockPos(x, y, z));
-                        if (actual != null && actual.getBlock() == state.getBlock()) resolved[cell] = data.stateId(actual);
-                    } catch (Throwable ignored) {
-                        // 部分模组需要真实世界上下文，保留原状态。
-                    }
+        // 稀疏存储下 cells 可能为 null，并且不能在遍历过程中扩容；先取非空气格快照再写回。
+        for (int cell : data.nonAirCells()) {
+            int id = data.cell(cell);
+            if (id < 0) continue;
+            IBlockState state = data.states.get(id);
+            int x = cell % data.sizeX;
+            int rest = cell / data.sizeX;
+            int z = rest % data.sizeZ;
+            int y = rest / data.sizeZ;
+            try {
+                IBlockState actual = actualState(state, view, new BlockPos(x, y, z));
+                if (actual != null && actual.getBlock() == state.getBlock()) {
+                    data.setCell(cell, data.stateId(actual));
                 }
+            } catch (Throwable ignored) {
+                // 部分模组需要真实世界上下文，保留原状态。
             }
         }
-        System.arraycopy(resolved, 0, data.cells, 0, resolved.length);
     }
 
     /** 从当前世界读取一个区域（选区导出）。 */
@@ -503,6 +503,7 @@ public final class StructureCapture {
         if (includeEntities) {
             collectEntities(world, data, origin, sx, sy, sz, 0.0, 0.0, 0.0);
         }
+        DimensionSky.attachRegion(data, world, id, origin.getX() + sx / 2, origin.getY() + sy / 2, origin.getZ() + sz / 2);
         return data;
     }
 
@@ -544,20 +545,18 @@ public final class StructureCapture {
         int sz = src.sizeZ;
         int minX = sx, minY = sy, minZ = sz;
         int maxX = -1, maxY = -1, maxZ = -1;
-        for (int y = 0; y < sy; y++) {
-            for (int z = 0; z < sz; z++) {
-                for (int x = 0; x < sx; x++) {
-                    if (src.cells[src.index(x, y, z)] < 0) {
-                        continue;
-                    }
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-                    if (z < minZ) minZ = z;
-                    if (z > maxZ) maxZ = z;
-                }
-            }
+        int[] occupied = src.nonAirCells();
+        for (int cell : occupied) {
+            int x = cell % sx;
+            int rest = cell / sx;
+            int z = rest % sz;
+            int y = rest / sz;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
         }
         if (maxX < 0) {
             return src;
@@ -576,14 +575,15 @@ public final class StructureCapture {
                     snap.y - minY, snap.z - minZ, snap.nbt));
         }
         dst.meta = src.meta;
+        dst.skyProfile = src.skyProfile;
         dst.colors = src.colors;
         dst.terrainMissing = src.terrainMissing;
-        for (int y = 0; y < ny; y++) {
-            for (int z = 0; z < nz; z++) {
-                for (int x = 0; x < nx; x++) {
-                    dst.cells[dst.index(x, y, z)] = src.cells[src.index(x + minX, y + minY, z + minZ)];
-                }
-            }
+        for (int cell : occupied) {
+            int x = cell % sx;
+            int rest = cell / sx;
+            int z = rest % sz;
+            int y = rest / sz;
+            dst.setCell(dst.index(x - minX, y - minY, z - minZ), src.cell(cell));
         }
         for (Map.Entry<Integer, NBTTagCompound> entry : src.blockEntities.entrySet()) {
             int cell = entry.getKey();
