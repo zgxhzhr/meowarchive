@@ -742,4 +742,10 @@ public final class RegistryScanner {
             this.displayName = displayName;
         }
     }
+
+    /** 结构统计按翻译键取中英文名；缺失的语种返回空串。 */
+    public static String[] localizedKey(String key) {
+        LanguagePair lang = loadLanguages();
+        return new String[]{resolve(lang.zh, key), resolve(lang.en, key)};
+    }
 }

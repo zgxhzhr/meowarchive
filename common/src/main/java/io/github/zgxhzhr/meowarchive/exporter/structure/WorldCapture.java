@@ -230,6 +230,7 @@ public final class WorldCapture {
                 meta.addProperty("terrain", "未取得该维度的地形样本");
             }
         }
+        DimensionSky.attach(data, id, type, dimension, null);
         data.meta = meta;
         return data;
     }

@@ -19,32 +19,18 @@ final class StructureVolume {
         int maxX = -1;
         int maxY = -1;
         int maxZ = -1;
-        for (int y = 0; y < sy; y++) {
-            for (int z = 0; z < sz; z++) {
-                for (int x = 0; x < sx; x++) {
-                    if (src.cells[src.index(x, y, z)] < 0) {
-                        continue;
-                    }
-                    if (x < minX) {
-                        minX = x;
-                    }
-                    if (x > maxX) {
-                        maxX = x;
-                    }
-                    if (y < minY) {
-                        minY = y;
-                    }
-                    if (y > maxY) {
-                        maxY = y;
-                    }
-                    if (z < minZ) {
-                        minZ = z;
-                    }
-                    if (z > maxZ) {
-                        maxZ = z;
-                    }
-                }
-            }
+        int[] occupied = src.nonAirCells();
+        for (int cell : occupied) {
+            int x = cell % sx;
+            int rest = cell / sx;
+            int z = rest % sz;
+            int y = rest / sz;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
         }
         if (maxX < 0) {
             return src;
@@ -74,11 +60,12 @@ final class StructureVolume {
             }
             dst.entities.add(new StructureData.EntitySnap(entity.type, ex, ey, ez, entity.nbt));
         }
-        for (int y = 0; y < ny; y++) {
-            for (int z = 0; z < nz; z++) {
-                System.arraycopy(src.cells, src.index(minX, y + minY, z + minZ),
-                        dst.cells, dst.index(0, y, z), nx);
-            }
+        for (int cell : occupied) {
+            int x = cell % sx;
+            int rest = cell / sx;
+            int z = rest % sz;
+            int y = rest / sz;
+            dst.setCell(dst.index(x - minX, y - minY, z - minZ), src.cell(cell));
         }
         for (java.util.Map.Entry<Integer, net.minecraft.nbt.CompoundTag> entry : src.blockEntities.entrySet()) {
             int cell = entry.getKey();
@@ -95,7 +82,7 @@ final class StructureVolume {
     /** 只移除从六个面可达的液体方块。入队即标为空气，避免分配整份体素访问表。 */
     static void trimOpenFluid(StructureData data) {
         int sx = data.sizeX, sy = data.sizeY, sz = data.sizeZ;
-        if (data.cells.length == 0) return;
+        if (data.cellCount() == 0) return;
         boolean[] liquid = new boolean[data.states.size()];
         boolean any = false;
         for (int i = 0; i < liquid.length; i++) {
@@ -121,14 +108,14 @@ final class StructureVolume {
             if (z > 0) enqueue(data, liquid, queue, i - sx);
             if (z + 1 < sz) enqueue(data, liquid, queue, i + sx);
             if (i >= plane) enqueue(data, liquid, queue, i - plane);
-            if (i + plane < data.cells.length) enqueue(data, liquid, queue, i + plane);
+            if (i + plane < data.cellCount()) enqueue(data, liquid, queue, i + plane);
         }
     }
 
     private static void enqueue(StructureData data, boolean[] liquid, IntArrayFIFOQueue queue, int i) {
-        int state = data.cells[i];
+        int state = data.cell(i);
         if (state < 0 || state >= liquid.length || !liquid[state]) return;
-        data.cells[i] = -1;
+        data.setCell(i, -1);
         if (data.nonAirCount > 0) data.nonAirCount--;
         queue.enqueue(i);
     }

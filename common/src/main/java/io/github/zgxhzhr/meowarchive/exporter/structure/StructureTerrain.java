@@ -290,6 +290,28 @@ final class StructureTerrain {
         return solid;
     }
 
+    static boolean hasTerrainHeight(ChunkGenerator generator, StructureGeneration context) {
+        return generator instanceof NoiseBasedChunkGenerator
+                || (usesRegion(generator) && context != null && context.level() != null);
+    }
+
+    static ProtoChunk terrainChunk(StructureGeneration context, ChunkPos pos,
+                                   ServerLevel workspace, ServerLevel sourceLevel) {
+        ChunkGenerator<?> generator = context.generator();
+        ServerLevel level = sourceLevel != null ? sourceLevel : workspace;
+        ProtoChunk chunk = new ProtoChunk(pos, UpgradeData.EMPTY);
+        generator.createBiomes(chunk);
+        chunk.setStatus(ChunkStatus.BIOMES);
+        LevelAccessor noiseView = view(level, Collections.<ProtoChunk>singletonList(chunk), null, null);
+        generator.fillFromNoise(noiseView, chunk);
+        chunk.setStatus(ChunkStatus.NOISE);
+        if (level != null) {
+            generator.buildSurfaceAndBedrock(region(level, generator, chunk), chunk);
+            chunk.setStatus(ChunkStatus.SURFACE);
+        }
+        return chunk;
+    }
+
     void record(int cell, BlockState base, BlockState shaped) {
         if (!shaped.isAir()) {
             ground[cell] = shaped;
@@ -428,7 +450,7 @@ final class StructureTerrain {
         int plane = width * depth;
         BitSet keep = (BitSet) changed.clone();
         for (int i = 0; i < ground.length; i++) {
-            int state = data.cells[i];
+            int state = data.cell(i);
             if (state >= 0) {
                 if (data.states.get(state) != ground[i] || data.blockEntities.containsKey(i)) {
                     placed.set(i);
@@ -470,8 +492,8 @@ final class StructureTerrain {
             comparison.protect(keep);
         }
         for (int i = 0; i < ground.length; i++) {
-            if (data.cells[i] >= 0 && !keep.get(i)) {
-                data.cells[i] = -1;
+            if (data.cell(i) >= 0 && !keep.get(i)) {
+                data.setCell(i, -1);
                 data.nonAirCount--;
                 if (!data.blockEntities.isEmpty()) {
                     data.blockEntities.remove(i);

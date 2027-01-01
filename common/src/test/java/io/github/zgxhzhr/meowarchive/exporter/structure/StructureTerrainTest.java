@@ -473,4 +473,14 @@ class StructureTerrainTest {
         assertSame(snapshot.generation, compact.generation);
         assertEquals(Blocks.STONE, new StructureTintView(compact).getBlockState(compact.tintOrigin).getBlock());
     }
+
+    @Test void longStructuresNeedAnActualBreakToTriggerAnotherSearch() {
+        BoundingBox left = new BoundingBox(0, 0, 0, 277, 240, 279);
+        BoundingBox right = new BoundingBox(1111, -14, 80, 1254, 70, 150);
+        BoundingBox bridge = new BoundingBox(278, 80, 90, 1110, 84, 100);
+        assertEquals(833, StructureGeneration.gap(java.util.Arrays.asList(right, left)));
+        assertEquals(0, StructureGeneration.gap(java.util.Arrays.asList(right, bridge, left)));
+        assertEquals(220, StructureGeneration.gap(java.util.Arrays.asList(left,
+                new BoundingBox(0, 0, -230, 7, 5, -221))));
+    }
 }

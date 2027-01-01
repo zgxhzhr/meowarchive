@@ -26,6 +26,7 @@ import net.minecraft.world.level.biome.FixedBiomeSourceSettings;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.IronBarsBlock;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -113,6 +114,12 @@ public final class StructureCapture {
             "snowy_taiga", "wooded_mountains"
     };
     static final int MAX_VOLUME = 32_000_000;
+    /**
+     * 结构快照的体素存储上限。超过 32M 后 {@link StructureData} 自动改用区段稀疏存储，
+     * 所以城堡这类横跨上百区块但实际方块稀疏的超大结构可以整座保留，不再裁成局部窗口。
+     * 只有极端到连稀疏存储都会失控的结构（> 4 亿格）才退回按部件密度聚焦。
+     */
+    static final long MAX_STRUCTURE_VOLUME = 400_000_000L;
     private static final int MAX_HEIGHT = 384;
     /** 结构展开搜索上限：避免自定义结构不匹配时遍历数万次组合把服务端线程卡死。 */
     static final long MAX_SEARCH_NANOS = 1_200_000_000L;
@@ -407,15 +414,22 @@ public final class StructureCapture {
         int placed = 0;
         int failed = 0;
         StructureData data = null;
+        ServerLevel source = generation != null && StructureTerrain.usesRegion(generator)
+                && generation.level() instanceof ServerLevel ? (ServerLevel) generation.level() : null;
         try {
             // 放置方式按可靠性依次尝试，哪种真的留下了方块就用哪种：
             // 0 = 整体 postProcess（StructureStart 转发给各部件）
             // 1 = 逐部件 postProcess，每个部件用自己那圈包围盒
             // 2 = 模板件兜底：直接贴它自己的模板
-            for (int strategy = 0; strategy < 3 && data == null; strategy++) {
+            // 过大的窗口无法安装整片地形。先按需查询原地形，失败或空结果再走原平台路径。
+            boolean canBackdrop = generation != null && terrain == null
+                    && StructureTerrain.hasTerrainHeight(generator, generation);
+            for (int pass = canBackdrop ? -1 : 0; pass < 4 && data == null; pass++) {
+                int strategy = Math.max(0, pass);
+                boolean lazyTerrain = pass < 0;
                 resetWorkspace(level, origin, px, pz);
                 boolean withTerrain = terrain != null && strategy == 0;
-                List<BlockPos> footholds = withTerrain
+                List<BlockPos> footholds = withTerrain || lazyTerrain
                         ? java.util.Collections.<BlockPos>emptyList() : layPlatform(level, placeBox, pieces, floor);
                 if (withTerrain) {
                     terrain.install(level);
@@ -423,8 +437,11 @@ public final class StructureCapture {
                 discard(placedEntities);
                 placedEntities.clear();
                 try {
+                    StructureBackdrop backdrop = lazyTerrain
+                            ? new StructureBackdrop(generation, level, source)
+                            : null;
                     placed = strategy == 0 && generation != null
-                            ? placeChunks(generation, level, placeBox, withTerrain ? terrain : null)
+                            ? placeChunks(generation, level, placeBox, withTerrain ? terrain : null, backdrop)
                             : placeAll(strategy, start, pieces, level, generator, placeBox, chunkPos);
                 } catch (Throwable t) {
                     failed++;
@@ -482,7 +499,8 @@ public final class StructureCapture {
                             data.generation.addProperty("terrainSearch", generation.terrainSearch(new ChunkPos(ORIGIN_X >> 4, ORIGIN_Z >> 4)));
                         }
                     }
-                    data.generation.addProperty("terrain", withTerrain && !replayed);
+                    data.generation.addProperty("terrain", lazyTerrain || (withTerrain && !replayed));
+                    if (lazyTerrain) data.generation.addProperty("terrainMode", "on_demand");
                     data.generation.addProperty("strategy", replayed ? 1 : strategy);
                     if (comparison != null) {
                         data.generation.add("comparison", comparison.report());
@@ -521,8 +539,12 @@ public final class StructureCapture {
             }
             // 海底神殿会把周围海水一起写进来，那属于环境不是结构，去掉
             StructureVolume.trimOpenFluid(data);
+            int gap = StructureGeneration.gap(start);
+            if (gap > StructureGeneration.GAP_LIMIT && data.generation != null) {
+                data.generation.addProperty("pieceGap", gap);
+            }
             // 模板兜底路径没有放置阶段的 generation 记录；没有该记录时不写入风险提示。
-            if (data.generation != null && (suspicious(box, data.nonAirCount)
+            if (data.generation != null && (gap > StructureGeneration.GAP_LIMIT || suspicious(box, data.nonAirCount)
                     || placed < start.getPieces().size() || raw.y0 < minY || raw.y1 > maxY)) {
                 data.generation.addProperty("possiblyIncomplete", true);
                 ExporterLog.LOG.warn("结构 {} 可能不完整，范围 {}x{}x{}，实际 {} 格，部件调用 {}/{}",
@@ -534,7 +556,9 @@ public final class StructureCapture {
         }
         ExporterLog.LOG.info("结构 {} 放置调用 {}/{}，失败尝试 {}，读回 {} 格，范围 {}x{}x{}，生成环境 {}",
                 id, placed, totalPieces, failed, data.nonAirCount, sx, sy, sz, data.generation);
-        return resolveMarker(server, start.getPieces(), data);
+        StructureData result = resolveMarker(server, start.getPieces(), data);
+        DimensionSky.attach(server, result, result.generation, null);
+        return result;
     }
 
 
@@ -675,13 +699,14 @@ public final class StructureCapture {
     }
 
     private static int placeChunks(StructureGeneration context, ServerLevel level, BoundingBox bounds,
-                                   StructureTerrain terrain) {
+                                   StructureTerrain terrain, StructureBackdrop backdrop) {
         StructureStart start = context.start();
         StructureFeature<?> feature = start.getFeature();
         int[] placement = featurePlacement(context, feature);
         WorldgenRandom random = new WorldgenRandom();
         BoundingBox box = start.getBoundingBox();
         LevelAccessor target = terrain == null ? level : terrain.recordingView(level);
+        if (backdrop != null) target = backdropView(target, backdrop);
         for (int cx = box.x0 >> 4; cx <= box.x1 >> 4; cx++) {
             for (int cz = box.z0 >> 4; cz <= box.z1 >> 4; cz++) {
                 ChunkPos pos = new ChunkPos(cx, cz);
@@ -695,7 +720,48 @@ public final class StructureCapture {
                 start.postProcess(target, context.generator(), random, clip, pos);
             }
         }
+        if (backdrop != null) {
+            backdrop.retainWalls(bounds, (pos, state) -> {
+                if (level.getBlockState(pos).isAir()) {
+                    level.setBlock(pos, state, 2);
+                }
+            });
+        }
         return start.getPieces().size();
+    }
+
+
+    /**
+     * 按需背景路径的只读/记录代理：结构写入仍落到临时世界，同时把每次写方块通知给背景，
+     * 以便最后只保留紧贴挖空腔体的一层原岩。按方法签名识别写入，兼容 Fabric/Forge 映射差异。
+     */
+    private static LevelAccessor backdropView(final LevelAccessor delegate, final StructureBackdrop backdrop) {
+        return (LevelAccessor) java.lang.reflect.Proxy.newProxyInstance(
+                LevelAccessor.class.getClassLoader(), new Class<?>[]{LevelAccessor.class},
+                (proxy, method, args) -> {
+                    Class<?>[] types = method.getParameterTypes();
+                    if (method.getReturnType() == boolean.class && args != null && args.length >= 3
+                            && types[0] == BlockPos.class && types[1] == net.minecraft.world.level.block.state.BlockState.class
+                            && types[2] == int.class) {
+                        try {
+                            boolean changed = Boolean.TRUE.equals(method.invoke(delegate, args));
+                            BlockPos pos = (BlockPos) args[0];
+                            net.minecraft.world.level.block.state.BlockState state =
+                                    (net.minecraft.world.level.block.state.BlockState) args[1];
+                            if (changed || delegate.getBlockState(pos) == state) {
+                                backdrop.record(pos, state);
+                            }
+                            return changed;
+                        } catch (java.lang.reflect.InvocationTargetException failure) {
+                            throw failure.getCause();
+                        }
+                    }
+                    try {
+                        return method.invoke(delegate, args);
+                    } catch (java.lang.reflect.InvocationTargetException failure) {
+                        throw failure.getCause();
+                    }
+                });
     }
 
     /** 返回 {群系装饰步特征列表中的索引, 装饰步序号}，对应 1.15.2 的 setFeatureSeed。 */
@@ -966,6 +1032,7 @@ public final class StructureCapture {
         List<Entity> present = new ArrayList<>();
         readRegion(level, origin, sx, sy, sz, data, present, includeEntities);
         scanBorder(level, origin, sx, sy, sz, data);
+        DimensionSky.attach(data, level, level.getBiome(origin.offset(sx / 2, sy / 2, sz / 2)));
         return data;
     }
 
