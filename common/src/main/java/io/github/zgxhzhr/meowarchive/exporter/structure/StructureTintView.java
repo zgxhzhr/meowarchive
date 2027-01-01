@@ -34,7 +34,7 @@ final class StructureTintView implements BlockAndTintGetter {
         if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) {
             return Blocks.AIR.defaultBlockState();
         }
-        int i = data.cells[data.index(x, y, z)];
+        int i = data.cellAt(x, y, z);
         return i < 0 ? Blocks.AIR.defaultBlockState() : data.states.get(i);
     }
 

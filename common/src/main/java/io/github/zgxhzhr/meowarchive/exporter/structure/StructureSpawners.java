@@ -56,8 +56,10 @@ final class StructureSpawners {
     static Map<Key, Group> collect(StructureData data, long gameTime) {
         Map<Key, Group> groups = new LinkedHashMap<>();
         data.blockEntities.forEach((cell, tag) -> {
-            if (cell < 0 || cell >= data.cells.length || data.cells[cell] < 0) return;
-            BlockState state = data.states.get(data.cells[cell]);
+            if (cell < 0 || cell >= data.cellCount()) return;
+            int stateIndex = data.cell(cell);
+            if (stateIndex < 0) return;
+            BlockState state = data.states.get(stateIndex);
             if (!handles(state)) return;
             CompoundTag spawn = tag.getCompound("SpawnData");
             if (spawn.isEmpty()) return;

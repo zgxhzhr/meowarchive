@@ -18,6 +18,9 @@ public interface IPlatformHelper {
     Path configDir();
 
     /** 已加载的模组 id 列表。 */
+    /** 可选的客户端极光群系白名单。未声明时不推测。 */
+    default boolean auroraEnabled(String namespace, String biome) { return false; }
+
     List<String> loadedModIds();
 
     /** 模组显示名；取不到时返回 id。 */

@@ -267,6 +267,17 @@ final class StructureTerrain {
         return chunk;
     }
 
+    static boolean hasTerrainHeight(ChunkGenerator generator, StructureGeneration context) {
+        return generator instanceof NoiseBasedChunkGenerator
+                || (usesRegion(generator) && context != null && context.level() != null);
+    }
+
+    static ProtoChunk terrainChunk(RegistryAccess access, StructureGeneration context, ChunkPos pos,
+                                   StructureFeatureManager manager,
+                                   ServerLevel workspace, ServerLevel sourceLevel) {
+        return chunk(access, context, pos, manager, workspace, sourceLevel);
+    }
+
     void record(int cell, BlockState base, BlockState shaped) {
         if (!shaped.isAir()) {
             ground[cell] = shaped;
@@ -299,7 +310,7 @@ final class StructureTerrain {
         int plane = width * depth;
         BitSet keep = (BitSet) changed.clone();
         for (int i = 0; i < ground.length; i++) {
-            int state = data.cells[i];
+            int state = data.cell(i);
             if (state >= 0) {
                 if (data.states.get(state) != ground[i] || data.blockEntities.containsKey(i)) {
                     placed.set(i);
@@ -336,8 +347,8 @@ final class StructureTerrain {
             comparison.protect(keep);
         }
         for (int i = 0; i < ground.length; i++) {
-            if (data.cells[i] >= 0 && !keep.get(i)) {
-                data.cells[i] = -1;
+            if (data.cell(i) >= 0 && !keep.get(i)) {
+                data.setCell(i, -1);
                 data.nonAirCount--;
                 if (!data.blockEntities.isEmpty()) {
                     data.blockEntities.remove(i);

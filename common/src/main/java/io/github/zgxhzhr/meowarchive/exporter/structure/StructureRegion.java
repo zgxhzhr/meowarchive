@@ -2,6 +2,8 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.entity.Entity;
@@ -24,9 +26,10 @@ final class StructureRegion extends WorldGenRegion {
     private final BiomeManager biomes;
     private final BoundingBox bounds;
     private final StructureTerrain terrain;
+    private final StructureBackdrop backdrop;
 
     private StructureRegion(ServerLevel workspace, ServerLevel source, BiomeManager biomes,
-                            ChunkAccess chunk, BoundingBox bounds, StructureTerrain terrain) {
+                            ChunkAccess chunk, BoundingBox bounds, StructureTerrain terrain, StructureBackdrop backdrop) {
         super(workspace, java.util.Collections.<ChunkAccess>singletonList(chunk));
         StructureCapture.requireWorkspace(workspace);
         this.workspace = workspace;
@@ -34,18 +37,27 @@ final class StructureRegion extends WorldGenRegion {
         this.biomes = biomes;
         this.bounds = bounds;
         this.terrain = terrain;
+        this.backdrop = backdrop;
     }
 
     static StructureRegion surface(ServerLevel workspace, ServerLevel source, BiomeManager biomes, ProtoChunk chunk) {
-        return new StructureRegion(workspace, source, biomes, chunk, null, null);
+        return new StructureRegion(workspace, source, biomes, chunk, null, null, null);
     }
 
     static StructureRegion features(ServerLevel workspace, ServerLevel source, BiomeManager biomes,
-                                    ChunkPos center, BoundingBox bounds, StructureTerrain terrain) {
-        return new StructureRegion(workspace, source, biomes, workspace.getChunk(center.x, center.z), bounds, terrain);
+                                    ChunkPos center, BoundingBox bounds, StructureTerrain terrain,
+                                    StructureBackdrop backdrop) {
+        return new StructureRegion(workspace, source, biomes, workspace.getChunk(center.x, center.z), bounds, terrain, backdrop);
     }
 
     @Override public BiomeManager getBiomeManager() { return biomes; }
+    // WorldGenRegion 默认从临时世界的区块和 resolver 取群系，可能让生成器跳过整间房。
+    @Override public Biome getNoiseBiome(int x, int y, int z) {
+        return biomes.getNoiseBiomeAtQuart(x, y, z);
+    }
+    @Override public Biome getUncachedNoiseBiome(int x, int y, int z) {
+        return biomes.getNoiseBiomeAtQuart(x, y, z);
+    }
     @Override public ChunkSource getChunkSource() { return source.getChunkSource(); }
     @Override public RegistryAccess registryAccess() { return source.registryAccess(); }
     @Override public long getSeed() { return source.getSeed(); }
@@ -80,6 +92,9 @@ final class StructureRegion extends WorldGenRegion {
         }
         if (bounds != null) {
             boolean changed = workspace.setBlock(pos, state, flags, depth);
+            if (backdrop != null && (changed || workspace.getBlockState(pos) == state)) {
+                backdrop.record(pos, state);
+            }
             // 原地写入同一状态时 setBlock 可返回 false，模板仍明确包含这一格。
             if (terrain != null && (changed || workspace.getBlockState(pos) == state)) {
                 terrain.recordPlacement(pos, state);

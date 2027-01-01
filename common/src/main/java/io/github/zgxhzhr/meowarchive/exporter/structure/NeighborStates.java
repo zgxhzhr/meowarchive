@@ -58,6 +58,26 @@ final class NeighborStates {
         return reactive(state.getBlock()) ? Block.updateFromNeighbourShapes(state, view, pos) : state;
     }
 
+    /**
+     * 方块是否带上下东西南北六个布尔连接属性。
+     *
+     * <p>不直接引用 {@code PipeBlock/FourWayBlock.PROPERTY_BY_DIRECTION}：1.16.5 Forge 的 MCP
+     * 映射里它是 {@code FourWayBlock} 的 protected 字段，而 Fabric 映射里是 public 字段。
+     * 属性名是运行期字符串，两套映射一致，按名称核对六个方向的布尔属性即可，语义等价且跨加载器可用。</p>
+     */
+    static boolean sixWay(BlockState state) {
+        int directions = 0;
+        for (net.minecraft.world.level.block.state.properties.Property<?> property : state.getProperties()) {
+            if (!(property instanceof net.minecraft.world.level.block.state.properties.BooleanProperty)) continue;
+            String name = property.getName();
+            if ("down".equals(name) || "up".equals(name) || "north".equals(name)
+                    || "south".equals(name) || "east".equals(name) || "west".equals(name)) {
+                directions++;
+            }
+        }
+        return directions == 6;
+    }
+
     static boolean reactive(Block block) {
         Boolean known = REACTIVE.get(block);
         if (known != null) {
