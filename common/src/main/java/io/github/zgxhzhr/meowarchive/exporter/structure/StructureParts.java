@@ -66,8 +66,8 @@ final class StructureParts {
     void hideCopies(StructureData data, java.util.Set<Integer> hidden) {
         if (!hasParts) return;
         hideLateralCopies(data, hidden);
-        for (int cell = 0; cell < data.cells.length; cell++) {
-            int index = data.cells[cell];
+        for (int cell : data.nonAirCells()) {
+            int index = data.cell(cell);
             if (index < 0 || index >= parts.length || parts[index] == null) continue;
             Part owner = parts[index];
             // 左右双格需要沿模型延伸方向整排配对，已在上面的步骤单独处理。
@@ -80,7 +80,7 @@ final class StructureParts {
                 for (int dz = Math.max(b.z0, -z); dz <= Math.min(b.z1, data.sizeZ - z - 1); dz++) {
                     for (int dx = Math.max(b.x0, -x); dx <= Math.min(b.x1, data.sizeX - x - 1); dx++) {
                         int other = data.index(x + dx, y + dy, z + dz);
-                        int state = data.cells[other];
+                        int state = data.cell(other);
                         if (state < 0 || state >= parts.length || state == index || parts[state] == null) continue;
                         Part child = parts[state];
                         // 共享模型已按完整面片内容归并，这里只比较引用。
@@ -100,9 +100,10 @@ final class StructureParts {
      * 相邻的独立双格方块会重新配对，不会把下一张桌子的主格当成副本。
      */
     private void hideLateralCopies(StructureData data, java.util.Set<Integer> hidden) {
-        byte[] paired = new byte[data.cells.length]; // 0 未判定，1 主格，2 副本
-        for (int cell = 0; cell < data.cells.length; cell++) {
-            if (paired[cell] != 0) continue;
+        // 稀疏快照无法按体积分配 byte[]，用两个位图记录已判定与副本格。
+        java.util.BitSet decided = new java.util.BitSet(data.cellCount());
+        for (int cell : data.nonAirCells()) {
+            if (decided.get(cell)) continue;
             var part = lateralPart(data, cell);
             if (part == null) continue;
             var step = lateralStep(part);
@@ -114,18 +115,20 @@ final class StructureParts {
                 if (previous < 0) break;
                 first = previous;
             }
-            byte state = 1;
+            boolean copy = false;
             for (int current = first; current >= 0; ) {
-                paired[current] = state;
-                if (state == 2) hidden.add(current);
+                decided.set(current);
+                if (copy) {
+                    hidden.add(current);
+                }
                 current = lateralNeighbor(data, current, step, 1);
-                state = (byte) (3 - state);
+                copy = !copy;
             }
         }
     }
 
     private Part lateralPart(StructureData data, int cell) {
-        int index = data.cells[cell];
+        int index = data.cell(cell);
         if (index < 0 || index >= parts.length || parts[index] == null) return null;
         var part = parts[index];
         if (!"left".equals(part.role) && !"right".equals(part.role)) return null;
