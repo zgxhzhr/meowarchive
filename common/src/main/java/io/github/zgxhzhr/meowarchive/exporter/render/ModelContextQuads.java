@@ -1,28 +1,36 @@
 package io.github.zgxhzhr.meowarchive.exporter.render;
 
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
-import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 带邻居上下文的模型烘焙（连接纹理、覆盖率、多方块覆盖层）。
- *
- * <p>「按状态取四边形」拿到的永远是孤立方块的样子：连接纹理这类外观由模组在
- * 取模型时按周围方块算出来。26.x 的 {@code BlockDisplayContext} 不携带邻居数据，
- * 模型烘焙统一走 {@code BlockStateModelSet}，这里没有可用的上下文入口，
- * 固定返回 {@code null}，调用方退回按状态共享的几何。
- */
+/** 新版 NeoForge 扩展了模型接口。旧版和 Fabric 没有此入口，保持原版按状态烘焙。 */
 public final class ModelContextQuads {
-    private ModelContextQuads() {
+    private ModelContextQuads() {}
+
+    public static Method collector(BlockStateModel model) {
+        if (model == null) return null;
+        try {
+            var method = model.getClass().getMethod("collectParts", BlockAndTintGetter.class,
+                    BlockPos.class, BlockState.class, RandomSource.class, List.class);
+            // 忽略所有普通模型继承的默认实现，避免逐块调用原版随机模型。
+            return method.getDeclaringClass().isInterface() ? null : method;
+        } catch (NoSuchMethodException | SecurityException | LinkageError ignored) {
+            return null;
+        }
     }
 
-    /**
-     * @return 这一格按真实邻居烘焙出的四边形；26.x 没有上下文入口，固定返回 null
-     */
-    public static List<BakedQuad> capture(BlockStateModel model, BlockState state, BlockPos pos) {
-        return null;
+    public static List<BlockStateModelPart> capture(Method method, BlockStateModel model, BlockAndTintGetter view,
+                                                     BlockState state, BlockPos pos) throws ReflectiveOperationException {
+        List<BlockStateModelPart> parts = new ArrayList<>();
+        method.invoke(model, view, pos, state, RandomSource.create(42L), parts);
+        return parts;
     }
 }
