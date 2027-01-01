@@ -516,6 +516,7 @@ public final class StructureModelBuilder {
             stateQuads.add(currentQuads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", state.toString());
+            StructureNames.apply(stateJson, state);
             // 纯水面保存在 extraAlpha。状态仍需标明可穿过，避免自由视角撞上空气墙。
             boolean translucent = StructureFluids.fluidOnly(state)
                     && state.getFluidState().getType().isSame(Fluids.WATER);
@@ -733,6 +734,7 @@ public final class StructureModelBuilder {
             for (StructureData.EntitySnap snap : data.entities) {
                 JsonObject entity = new JsonObject();
                 entity.addProperty("type", snap.type.toString());
+                StructureNames.applyEntity(entity, snap.type.toString());
                 if (data.terrainRegion) {
                     var source = data.meta.getAsJsonObject("terrainSource");
                     if (source != null && source.has("previewEntityStart")
@@ -1005,6 +1007,7 @@ public final class StructureModelBuilder {
                 // 变体的 statesJson 条目与主循环保持同一套规则
                 JsonObject stateJson = new JsonObject();
                 stateJson.addProperty("id", state.toString());
+                StructureNames.apply(stateJson, state);
                 boolean translucent = false;
                 for (Quad quad : quads) {
                     Sprite sprite = atlas.sprites.get(quad.sprite);

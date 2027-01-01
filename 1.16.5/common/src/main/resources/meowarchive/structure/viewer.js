@@ -688,6 +688,17 @@ function renderStructure(model, pixels) {
     ? {blocks:new Map(),models:coolingModels(model,cubes,pixels)} : null;
   const registryName=id=>String(id || '').match(/[\w.-]+:[\w./-]+/)?.[0] || String(id || '');
   const names=model.states.map(st=>registryName(st.id));
+  // 导出器写入的中文名/英文名；旧导出没有这两个字段时前端仍只显示注册名。
+  const displayNames=new Map();
+  function rememberName(id,zh,en) {
+    if (!id) return;
+    const value=displayNames.get(id) || {zh:'',en:''};
+    if (!value.zh && zh) value.zh=String(zh).trim();
+    if (!value.en && en) value.en=String(en).trim();
+    displayNames.set(id,value);
+  }
+  for (const st of model.states || []) rememberName(registryName(st.id), st.name, st.englishName);
+  for (const e of model.entities || []) rememberName(registryName(e.type), e.name, e.englishName);
   const exterior=[], interfaces=[], tops=new Map();
   function visibleFaces(state,q,a,dirs) {
     const [w,h,d]=size, stride=w*d;
@@ -2053,7 +2064,9 @@ function renderStructure(model, pixels) {
     if (href) detailsLink.href=href;
     else detailsLink.removeAttribute('href');
     panel.querySelector('h2').textContent=hit.missing ? '缺失方块 · 模板记录' : hit.type==='block' ? '方块' : '实体';
-    panelBody.textContent=(hit.state || hit.id)+'\n坐标 ('+hit.pos.join(', ')+')'
+    const label=idText(hit.id), raw=hit.state || hit.id;
+    const head=label===hit.id ? raw : label+(hit.state && hit.state!==hit.id ? '\n'+hit.state : '');
+    panelBody.textContent=head+'\n坐标 ('+hit.pos.join(', ')+')'
       +(hit.missing ? '\n导出时未注册此方块，选框仅示意模板位置。' : '')
       +(hit.nbt ? '\n\nNBT\n'+hit.nbt : '');
     panel.style.display='block';
@@ -2190,8 +2203,27 @@ function renderStructure(model, pixels) {
   let capacity=isTouch ? 512 : 2048;
   const marked=new Set();
   function entry(table,id) {
-    if (!table.has(id)) table.set(id,{id,count:0,container:false,boxes:[]});
+    if (!table.has(id)) {
+      const shown=displayNames.get(id) || {};
+      table.set(id,{id,count:0,container:false,boxes:[],nameZh:shown.zh || '',nameEn:shown.en || ''});
+    }
     return table.get(id);
+  }
+  // 优先中文；无中文只显示英文和注册名；都没有时退回注册名。三种写法都参与搜索。
+  function entryText(row) {
+    const zh=String(row.nameZh || '').trim(), en=String(row.nameEn || '').trim(), id=String(row.id || '');
+    const primary=zh || en || id, rest=[];
+    if (en && en!==primary && !rest.includes(en)) rest.push(en);
+    if (id && id!==primary && !rest.includes(id)) rest.push(id);
+    return {primary,rest,all:[zh,en,id].filter(Boolean).join(' ')};
+  }
+  function idText(id) {
+    const shown=displayNames.get(registryName(id)) || {};
+    const zh=String(shown.zh || '').trim(), en=String(shown.en || '').trim(), raw=String(id || '');
+    const primary=zh || en || raw, rest=[];
+    if (en && en!==primary) rest.push(en);
+    if (raw && raw!==primary) rest.push(raw);
+    return [primary,...rest].join(' · ');
   }
   names.forEach((id,i)=>{
     if (!amounts[i]) return;
@@ -2355,7 +2387,8 @@ function renderStructure(model, pixels) {
         refreshCut();
       }
       if (box) showHit({...row.members[k],box});
-      $('focusLabel').textContent=(focusIndex+1)+' / '+total+' · '+row.id+' ('+center.map(Math.floor).join(', ')+')';
+      const shown=entryText(row);
+      $('focusLabel').textContent=(focusIndex+1)+' / '+total+' · '+[shown.primary,...shown.rest].join(' · ')+' ('+center.map(Math.floor).join(', ')+')';
       $('backToScene').hidden=false;
       draw();
       break;
@@ -2370,7 +2403,8 @@ function renderStructure(model, pixels) {
     for (const input of list.querySelectorAll('input')) {
       input.checked=marked.has(input.row);
       input.disabled=!input.checked && total+input.row.count>capacity;
-      input.closest('label').title=input.disabled?'超过高亮预算，仍计入统计':input.row.id;
+      const shown=entryText(input.row);
+      input.closest('label').title=input.disabled?'超过高亮预算，仍计入统计':[shown.primary,...shown.rest].join(' · ');
     }
     for (const button of toolButtons) {
       button.classList.toggle('hasMarks',catalog[button.dataset.tool]?.some(row=>marked.has(row)) || false);
@@ -2381,15 +2415,25 @@ function renderStructure(model, pixels) {
     if (!rows) return;
     const query=search.value.trim().toLowerCase();
     const filtered=rows.filter(r=>(category==='all'||r.container===(category==='containers')) &&
-      r.id.toLowerCase().includes(query));
+      entryText(r).all.toLowerCase().includes(query));
     const sum=filtered.reduce((n,r)=>n+r.count,0);
     $('summary').textContent=filtered.length+' 种 · '+sum.toLocaleString()+(tool==='blocks'?' 格':' 个');
     list.replaceChildren();
-    if (!filtered.length) list.textContent=query?'没有匹配的注册名':'暂无记录';
+    if (!filtered.length) list.textContent=query?'没有匹配的名称或注册名':'暂无记录';
     for (const row of filtered) {
       const label=document.createElement('label'), name=document.createElement('span');
+      const main=document.createElement('span'), alt=document.createElement('small');
       const count=document.createElement('b'), input=document.createElement('input');
-      name.textContent=row.id;
+      const shown=entryText(row);
+      name.className='entry';
+      main.className='entry-name';
+      main.textContent=shown.primary;
+      name.append(main);
+      if (shown.rest.length) {
+        alt.className='entry-alt';
+        alt.textContent=shown.rest.join(' · ');
+        name.append(alt);
+      }
       count.textContent=row.count.toLocaleString();
       input.type='checkbox';
       input.row=row;
@@ -2441,7 +2485,9 @@ function renderStructure(model, pixels) {
   search.onkeydown=e=>{
     if (e.key==='Enter' && !e.isComposing) {
       const options=Array.from(list.querySelectorAll('input'));
-      const target=options.find(el=>el.row.id.toLowerCase()===search.value.trim().toLowerCase()) ||
+      const query=search.value.trim().toLowerCase();
+      const target=options.find(el=>[el.row.id,el.row.nameZh,el.row.nameEn]
+          .some(v=>String(v || '').trim().toLowerCase()===query)) ||
         (options.length===1?options[0]:null);
       if (target) target.click();
     }

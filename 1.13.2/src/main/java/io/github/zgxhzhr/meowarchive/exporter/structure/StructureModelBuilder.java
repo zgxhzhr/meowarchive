@@ -589,6 +589,7 @@ public final class StructureModelBuilder {
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", String.valueOf(state));
+            StructureNames.apply(stateJson, state);
             try {
                 stateJson.addProperty("emission", state.getLightValue());
             } catch (RuntimeException | LinkageError ignored) {
@@ -708,6 +709,7 @@ public final class StructureModelBuilder {
         for (StructureData.EntitySnap snap : data.entities) {
             JsonObject entity = new JsonObject();
             entity.addProperty("type", snap.type.toString());
+            StructureNames.applyEntity(entity, snap.type.toString());
             JsonArray pos = new JsonArray();
             pos.add(round((float) snap.x));
             pos.add(round((float) snap.y));

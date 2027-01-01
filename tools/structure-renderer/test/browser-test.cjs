@@ -246,10 +246,25 @@ async function openPage(browser, url, timeoutMs = 45000, exercise) {
         open('blocks');
         sendKey(get('lookup'),'N');
         if (get('drawerTitle').textContent!=='方块统计') throw Error('输入注册名误触快捷键');
+        const stoneRow=get('results').querySelector('label');
+        if (!stoneRow || !stoneRow.textContent.includes('石头') || !stoneRow.textContent.includes('Stone')
+            || !stoneRow.textContent.includes('minecraft:stone')) throw Error('方块统计未显示中文、英文和注册名');
+        for (const query of ['石头','Stone']) {
+          get('lookup').value=query;
+          get('lookup').dispatchEvent(new Event('input'));
+          if (get('results').querySelectorAll('label').length!==1) throw Error('按名称搜索失败：'+query);
+        }
         get('lookup').value='minecraft:stone';
         get('lookup').dispatchEvent(new Event('input'));
         get('results').querySelector('input').click();
         open('entities');
+        const entityRows=get('results').querySelectorAll('label');
+        const cowRow=entityRows[0];
+        if (!cowRow || !cowRow.textContent.includes('牛') || !cowRow.textContent.includes('Cow')
+            || !cowRow.textContent.includes('minecraft:cow')) throw Error('实体统计未显示中文、英文和注册名');
+        if (entityRows.length!==2 || !entityRows[1].textContent.trim().startsWith('minecraft:painting')
+            || entityRows[1].querySelector('.entry-alt'))
+          throw Error('缺少译名时未只回退注册名');
         get('results').querySelector('input').click();
         get('locate').click();
         await frame();

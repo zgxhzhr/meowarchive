@@ -308,6 +308,7 @@ public final class StructureModelBuilder {
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", String.valueOf(state));
+            StructureNames.apply(stateJson, state);
             try {
                 stateJson.addProperty("emission", state.getBlock().getLightValue());
                 stateJson.addProperty("lightBlock", Math.min(15, state.getBlock().getLightOpacity()));
@@ -432,6 +433,7 @@ public final class StructureModelBuilder {
         for (StructureData.EntitySnap snap : data.entities) {
             JsonObject entity = new JsonObject();
             entity.addProperty("type", snap.type.toString());
+            StructureNames.applyEntity(entity, snap.type.toString());
             JsonArray pos = new JsonArray();
             pos.add(new JsonPrimitive(round((float) snap.x)));
             pos.add(new JsonPrimitive(round((float) snap.y)));

@@ -131,7 +131,7 @@ function makeModernSynthetic() {
     size: [3, 2, 2],
     atlas: { w: 16, h: 16 },
     states: [
-      { id: 'Block{minecraft:stone}', translucent: false, q: stone },
+      { id: 'Block{minecraft:stone}', name: '石头', englishName: 'Stone', translucent: false, q: stone },
       { id: 'Block{minecraft:water}', translucent: true, q: [], qAlpha: water }
     ],
     blocks: [
@@ -148,7 +148,7 @@ function makeModernSynthetic() {
     entityAlpha: face(0.4, 0.4, 0.4, 0.6, 0.8, 0.6),
     blockEntities: { '0': { id: 'minecraft:chest', x: 0, y: 0, z: 0 } },
     entities: [
-      { type: 'minecraft:cow', pos: [1, 0, 1], nbt: '{}', box: [0.7, 0, 0.7, 1.3, 1.4, 1.3] },
+      { type: 'minecraft:cow', name: '牛', englishName: 'Cow', pos: [1, 0, 1], nbt: '{}', box: [0.7, 0, 0.7, 1.3, 1.4, 1.3] },
       { type: 'minecraft:painting', pos: [2, 0, 1], nbt: '{}', box: [1.6, 0, 0.6, 2.4, 1.2, 1.4] }
     ],
     entitySprites: [
@@ -174,7 +174,7 @@ function makeOld4Synthetic() {
     size: [2, 1, 2],
     atlas: { w: 16, h: 16 },
     states: [
-      { id: 'Block{minecraft:stone}', translucent: false, q: stone },
+      { id: 'Block{minecraft:stone}', name: '石头', englishName: 'Stone', translucent: false, q: stone },
       { id: 'Block{minecraft:water}', translucent: true, q: water }
     ],
     blocks: [
@@ -184,7 +184,7 @@ function makeOld4Synthetic() {
     ],
     blockEntities: {},
     entities: [
-      { type: 'minecraft:cow', pos: [0, 0, 1], nbt: '{}' },
+      { type: 'minecraft:cow', name: '牛', englishName: 'Cow', pos: [0, 0, 1], nbt: '{}' },
       { type: 'minecraft:painting', pos: [1, 0, 0], nbt: '{}' }
     ],
     entitySprites: [

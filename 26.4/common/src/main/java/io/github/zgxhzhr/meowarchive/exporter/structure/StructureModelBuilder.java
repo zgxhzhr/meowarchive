@@ -865,6 +865,7 @@ public final class StructureModelBuilder {
         private void finishState(BlockState state, List<Quad> quads) {
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", state.toString());
+            StructureNames.apply(stateJson, state);
             // 是否走半透明通道只看贴图本身：有半透明像素（玻璃、水、冰）才需要，
             // 树叶这类只有「全透明/不透明」的应该按镂空处理，否则会透视叠色
             boolean translucent = StructureFluids.fluidOnly(state)
@@ -1166,6 +1167,7 @@ public final class StructureModelBuilder {
             for (StructureData.EntitySnap snap : data.entities) {
                 JsonObject entity = new JsonObject();
                 entity.addProperty("type", snap.type.toString());
+                StructureNames.applyEntity(entity, snap.type.toString());
                 if (data.terrainRegion) {
                     var source = data.meta.getAsJsonObject("terrainSource");
                     if (source != null && source.has("previewEntityStart")
