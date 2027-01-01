@@ -20,7 +20,7 @@ final class StructureLiquidPlan {
         if (!found) { data = source; return; }
         data = new StructureData(source.id, source.sizeX, source.sizeY, source.sizeZ);
         data.states.addAll(source.states);
-        System.arraycopy(source.cells, 0, data.cells, 0, source.cells.length);
+        data.copyCellsFrom(source);
         data.blockEntities.putAll(source.blockEntities);
         data.entities.addAll(source.entities);
         data.meta = source.meta;
@@ -36,8 +36,8 @@ final class StructureLiquidPlan {
         data.borderFaces.addAll(source.borderFaces);
         Snapshot view = new Snapshot(source);
         Map<String, Integer> cache = new HashMap<>();
-        for (int cell = 0; cell < source.cells.length; cell++) {
-            int id = source.cells[cell];
+        for (int cell : source.nonAirCells()) {
+            int id = source.cell(cell);
             if (id < 0 || !liquid(source.states.get(id))) continue;
             int x = cell % source.sizeX, y = cell / source.sizeX / source.sizeZ;
             int z = cell / source.sizeX % source.sizeZ;
@@ -64,7 +64,7 @@ final class StructureLiquidPlan {
                 cache.put(key, index);
                 surfaces.put(index, surface);
             }
-            data.cells[cell] = index;
+            data.setCell(cell, index);
         }
     }
 
@@ -74,7 +74,7 @@ final class StructureLiquidPlan {
         IBlockState getBlockState(BlockPos pos) {
             int x = pos.getX(), y = pos.getY(), z = pos.getZ();
             if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) return null;
-            int id = data.cells[data.index(x, y, z)];
+            int id = data.cellAt(x, y, z);
             return id < 0 ? null : data.states.get(id);
         }
     }

@@ -507,20 +507,18 @@ public final class StructureCapture {
         int sz = src.sizeZ;
         int minX = sx, minY = sy, minZ = sz;
         int maxX = -1, maxY = -1, maxZ = -1;
-        for (int y = 0; y < sy; y++) {
-            for (int z = 0; z < sz; z++) {
-                for (int x = 0; x < sx; x++) {
-                    if (src.cells[src.index(x, y, z)] < 0) {
-                        continue;
-                    }
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-                    if (z < minZ) minZ = z;
-                    if (z > maxZ) maxZ = z;
-                }
-            }
+        int[] occupied = src.nonAirCells();
+        for (int cell : occupied) {
+            int x = cell % sx;
+            int rest = cell / sx;
+            int z = rest % sz;
+            int y = rest / sz;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
         }
         if (maxX < 0) {
             return src;
@@ -541,12 +539,12 @@ public final class StructureCapture {
         dst.meta = src.meta;
         dst.colors = src.colors;
         dst.terrainMissing = src.terrainMissing;
-        for (int y = 0; y < ny; y++) {
-            for (int z = 0; z < nz; z++) {
-                for (int x = 0; x < nx; x++) {
-                    dst.cells[dst.index(x, y, z)] = src.cells[src.index(x + minX, y + minY, z + minZ)];
-                }
-            }
+        for (int cell : occupied) {
+            int x = cell % sx;
+            int rest = cell / sx;
+            int z = rest % sz;
+            int y = rest / sz;
+            dst.setCell(dst.index(x - minX, y - minY, z - minZ), src.cell(cell));
         }
         for (Map.Entry<Integer, NBTTagCompound> entry : src.blockEntities.entrySet()) {
             int cell = entry.getKey();

@@ -161,7 +161,7 @@ final class TerrainReference {
             data.states.add(state);
         }
         int cell = data.index(x, y, z);
-        if (data.cells[cell] == -1) data.nonAirCount++;
-        data.cells[cell] = entry;
+        if (data.cell(cell) == -1) data.nonAirCount++;
+        data.setCell(cell, entry);
     }
 }

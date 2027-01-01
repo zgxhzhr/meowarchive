@@ -552,8 +552,8 @@ public final class StructureModelBuilder {
         Map<Integer, NBTTagCompound> stateTags = new HashMap<>();
         for (Map.Entry<Integer, NBTTagCompound> entry : data.blockEntities.entrySet()) {
             int cell = entry.getKey();
-            if (cell >= 0 && cell < data.cells.length) {
-                stateTags.putIfAbsent(data.cells[cell], entry.getValue());
+            if (cell >= 0 && cell < data.cellCount()) {
+                stateTags.putIfAbsent(data.cell(cell), entry.getValue());
             }
         }
 
@@ -655,7 +655,7 @@ public final class StructureModelBuilder {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
                     int cell = data.index(x, y, z);
-                    int state = data.cells[cell];
+                    int state = data.cell(cell);
                     if (state < 0) {
                         continue;
                     }

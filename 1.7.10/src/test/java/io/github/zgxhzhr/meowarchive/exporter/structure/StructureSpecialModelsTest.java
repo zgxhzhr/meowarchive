@@ -51,8 +51,8 @@ public class StructureSpecialModelsTest {
         StructureLiquids models = new StructureLiquids(data, null, 0, 0, 0);
         assertEquals(1, data.states.size());
         assertEquals(9, models.states.size());
-        assertEquals(1 | 2 | 4 | 16, models.surfaces.get(models.cells[0]).faces);
-        StructureLiquids.Surface middle = models.surfaces.get(models.cells[data.index(2, 0, 1)]);
+        assertEquals(1 | 2 | 4 | 16, models.surfaces.get(models.cells.cell(0)).faces);
+        StructureLiquids.Surface middle = models.surfaces.get(models.cells.cell(data.index(2, 0, 1)));
         assertEquals(3, middle.faces);
         for (float h : middle.height) assertEquals(8F / 9, h, 0.0001F);
         List<StructureModelBuilder.Quad> faces = new ArrayList<>();
@@ -68,8 +68,8 @@ public class StructureSpecialModelsTest {
         data.set(2, 0, 0, Blocks.lava, 0);
         data.set(0, 1, 0, Blocks.water, 0);
         StructureLiquids models = new StructureLiquids(data, null, 0, 0, 0);
-        StructureLiquids.Surface left = models.surfaces.get(models.cells[0]);
-        StructureLiquids.Surface right = models.surfaces.get(models.cells[1]);
+        StructureLiquids.Surface left = models.surfaces.get(models.cells.cell(0));
+        StructureLiquids.Surface right = models.surfaces.get(models.cells.cell(1));
         assertEquals(0, left.faces & (2 | 32));
         assertEquals(32, right.faces & (16 | 32));
         assertEquals(1F, right.height[0]);

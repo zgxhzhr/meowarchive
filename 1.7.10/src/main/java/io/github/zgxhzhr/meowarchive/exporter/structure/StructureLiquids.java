@@ -22,7 +22,8 @@ import static io.github.zgxhzhr.meowarchive.exporter.structure.StructureModelBui
 final class StructureLiquids {
     final List<StructureData.StateRef> states;
     final Map<Integer, Surface> surfaces = new HashMap<>();
-    final int[] cells;
+    /** 与快照同尺寸的烘焙体素表（稀疏安全）。 */
+    final StructureData cells;
 
     StructureLiquids(StructureData data, World world, int ox, int oy, int oz) {
         states = new ArrayList<>(data.states);
@@ -33,14 +34,15 @@ final class StructureLiquids {
                     || block.getMaterial() == Material.lava)) variants.put(i, new HashMap<>());
         }
         if (variants.isEmpty()) {
-            cells = data.cells;
+            cells = data;
             return;
         }
-        cells = data.cells.clone();
+        cells = new StructureData(data.id, data.sizeX, data.sizeY, data.sizeZ);
+        cells.copyCellsFrom(data);
         Access access = new Access(data, world, ox, oy, oz);
         try {
-            for (int cell = 0; cell < cells.length; cell++) {
-                int id = cells[cell];
+            for (int cell : data.nonAirCells()) {
+                int id = data.cell(cell);
                 if (id < 0) continue;
                 Map<Long, Integer> cache = variants.get(id);
                 if (cache == null) continue;
@@ -68,7 +70,7 @@ final class StructureLiquids {
                     cache.put(key, index);
                     surfaces.put(index, surface);
                 }
-                cells[cell] = index;
+                cells.setCell(cell, index);
             }
         } catch (RuntimeException | LinkageError e) {
             ExporterLog.LOG.warn("液面采样失败，未处理的格子使用原方块模型", e);
@@ -156,7 +158,7 @@ final class StructureLiquids {
         }
 
         StructureData.StateRef local(int x, int y, int z) {
-            int id = inside(x, y, z) ? data.cells[data.index(x, y, z)] : -1;
+            int id = inside(x, y, z) ? data.cellAt(x, y, z) : -1;
             return id < 0 ? null : data.states.get(id);
         }
 

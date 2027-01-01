@@ -49,7 +49,7 @@ final class StructureTintView implements IWorldReaderBase {
         if (!inside(x, y, z)) {
             return -1;
         }
-        return data.cells[data.index(x, y, z)];
+        return data.cell(data.index(x, y, z));
     }
 
     /** 结构坐标系内的状态；越界或空气返回 null。 */

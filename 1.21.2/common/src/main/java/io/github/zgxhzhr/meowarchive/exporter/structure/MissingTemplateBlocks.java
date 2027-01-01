@@ -60,7 +60,7 @@ final class MissingTemplateBlocks {
             int x = pos.getInt(0), y = pos.getInt(1), z = pos.getInt(2);
             if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) continue;
             int cell = data.index(x, y, z);
-            if (data.cells[cell] < 0) missing.addProperty(Integer.toString(cell), name);
+            if (data.cell(cell) < 0) missing.addProperty(Integer.toString(cell), name);
         }
         if (!missing.isEmpty()) data.templateSource.add("missingBlocks", missing);
     }

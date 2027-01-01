@@ -93,8 +93,8 @@ final class StructureFluidMesh {
             if (data.terrainBiomes != null) atlas.motion.waterColors(data.terrainBiomes);
             return;
         }
-        for (int cell = 0; cell < data.cells.length; cell++) {
-            int si = data.cells[cell];
+        for (int cell = 0; cell < data.cellCount(); cell++) {
+            int si = data.cell(cell);
             if (si < 0 || sprites[si] == null || sprites[si].top() < 0) {
                 continue;
             }
@@ -201,7 +201,7 @@ final class StructureFluidMesh {
         if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) {
             return 0.0F;
         }
-        int si = data.cells[data.index(x, y, z)];
+        int si = data.cellAt(x, y, z);
         if (si < 0 || si >= data.states.size()) {
             return 0.0F;
         }
@@ -247,7 +247,7 @@ final class StructureFluidMesh {
         if (x < 0 || y < 0 || z < 0 || x >= data.sizeX || y >= data.sizeY || z >= data.sizeZ) {
             return false;
         }
-        int si = data.cells[data.index(x, y, z)];
+        int si = data.cellAt(x, y, z);
         if (si < 0 || si >= data.states.size()) {
             return false;
         }

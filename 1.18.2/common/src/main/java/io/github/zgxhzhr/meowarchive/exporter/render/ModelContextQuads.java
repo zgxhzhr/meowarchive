@@ -7,6 +7,7 @@ import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import java.util.Random;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.lang.reflect.Field;
@@ -14,14 +15,13 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Random;
 
 /**
  * 带邻居上下文的模型烘焙（连接纹理、覆盖率、多方块覆盖层）。
  *
  * <p>「按状态取四边形」拿到的永远是孤立方块的样子：连接纹理这类外观由模组在
  * {@code getQuads(state, side, rand, modelData, renderType)} 里按周围方块算出来。
- * 各加载器给上下文的方式不同（旧版 Forge 用 IModelData、新版 Forge/NeoForge 用 ModelData、
+ * 各加载器给上下文的方式不同（NeoForge 用 ModelData、Forge 用 IModelData、
  * Fabric 用 FabricBakedModel），公共模块又只对着原版编译，所以这里全部用反射找入口；
  * 一个都找不到时返回 {@code null}，调用方退回按状态共享的几何。
  */
@@ -46,11 +46,19 @@ public final class ModelContextQuads {
      * @return 这一格按真实邻居烘焙出的四边形；当前加载器不支持或出错时返回 null
      */
     public static List<BakedQuad> capture(BakedModel model, BlockState state, BlockPos pos) {
-        if (model == null || state == null) {
-            return null;
-        }
         var level = Minecraft.getInstance().level;
-        if (level == null) {
+        // 走真实世界上下文；结构导出路径没有实时世界，由调用方传入快照 view。
+        return capture(model, level, state, pos);
+    }
+
+    /**
+     * 在给定视图（实时世界或导出快照）上按邻居烘焙模型。
+     * 快照 view 同样实现 {@link net.minecraft.world.level.BlockAndTintGetter}，
+     * 反射找到的 {@code getModelData}/{@code getQuads} 都能直接接受它。
+     */
+    public static List<BakedQuad> capture(BakedModel model, net.minecraft.world.level.BlockAndTintGetter view,
+                                          BlockState state, BlockPos pos) {
+        if (model == null || state == null || view == null) {
             return null;
         }
         Hook hook = hook();
@@ -60,7 +68,7 @@ public final class ModelContextQuads {
         try {
             Object modelData = hook.emptyData;
             if (hook.modelData != null) {
-                modelData = hook.modelData.invoke(model, level, pos, state, modelData);
+                modelData = hook.modelData.invoke(model, view, pos, state, modelData);
             }
             // 与按状态构建几何时使用同一随机种子，静态模型才能被判定为几何一致，
             // 不被误搬到逐格附加几何里（那样既撑大输出，又会失去按层剖切和双面剔除）。
@@ -120,9 +128,7 @@ public final class ModelContextQuads {
             return HOOK;
         }
         HOOK.resolved = true;
-        // 1.19+ 的 Forge / NeoForge 用 ModelData，1.18.2 的 Forge 用 IModelData
-        Class<?> dataClass = findClass(
-                "net.neoforged.neoforge.client.model.data.ModelData",
+        Class<?> dataClass = findClass("net.neoforged.neoforge.client.model.data.ModelData",
                 "net.minecraftforge.client.model.data.ModelData",
                 "net.minecraftforge.client.model.data.IModelData");
         if (dataClass != null) {

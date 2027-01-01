@@ -192,14 +192,14 @@ final class TemplateSnapshot {
                 int x = rel.getX() + offset.getX(), y = rel.getY() + offset.getY(), z = rel.getZ() + offset.getZ();
                 if (x < 0 || x >= data.sizeX || y < 0 || y >= data.sizeY || z < 0 || z >= data.sizeZ) continue;
                 int cell = data.index(x, y, z);
-                int previous = data.cells[cell];
+                int previous = data.cell(cell);
                 if (previous >= 0) {
                     if (rejectOverlap) throw new IllegalArgumentException("拼图部件方块重叠：" + id);
                     data.nonAirCount--;
                     if (!data.blockEntities.isEmpty()) data.blockEntities.remove(cell);
                 }
                 if (state.isAir()) {
-                    data.cells[cell] = -1;
+                    data.setCell(cell, -1);
                     continue;
                 }
                 Integer index = transformed.get(state);
@@ -211,7 +211,7 @@ final class TemplateSnapshot {
                     });
                     transformed.put(state, index);
                 }
-                data.cells[cell] = index;
+                data.setCell(cell, index);
                 data.nonAirCount++;
                 if (!comparison && nbt != null) {
                     CompoundTag copy = nbt.copy();

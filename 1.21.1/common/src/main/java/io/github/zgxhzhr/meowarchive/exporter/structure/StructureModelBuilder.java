@@ -128,8 +128,8 @@ public final class StructureModelBuilder {
         Map<Integer, CompoundTag> stateTags = new HashMap<>();
         for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
             int cell = entry.getKey();
-            if (cell >= 0 && cell < data.cells.length) {
-                stateTags.putIfAbsent(data.cells[cell], entry.getValue());
+            if (cell >= 0 && cell < data.cellCount()) {
+                stateTags.putIfAbsent(data.cell(cell), entry.getValue());
             }
         }
 
@@ -237,8 +237,12 @@ public final class StructureModelBuilder {
         }
 
         // 连接纹理/覆盖率这类外观取决于邻居，按状态共享的几何画不出来，逐格补录
+        Map<Integer, Integer> contextual = Map.of();
         if (worldOrigin != null) {
             captureWorldModels(data, worldOrigin, atlas, blockColors, stateQuads, extraQuads, hiddenCells);
+        } else if (!resourcesOnly) {
+            // 结构导出没有实时世界：用快照视图按邻居烘焙，再按几何去重成调色板变体
+            contextual = contextualModels(mc, dispatcher, blockColors, data, atlas, stateQuads, statesJson, hiddenCells);
         }
         if (!resourcesOnly) {
             StructureFluidMesh.append(data, atlas, fluids, extraQuads);
@@ -274,7 +278,8 @@ public final class StructureModelBuilder {
                 }
                 if (quad.tintIndex >= 0 && tintView != null) {
                     if (tints[i] == null) {
-                        tints[i] = new StructureTints(data.states.get(i), i, statesJson, blockColors::getColor);
+                        tints[i] = new StructureTints(data.states.get(Math.min(i, data.states.size() - 1)),
+                                i, statesJson, blockColors::getColor);
                     }
                     int offset = (sprite.semiTransparent ? alphaJson : quadsJson).size() + 20;
                     tints[i].add(quad.tintIndex, sprite.semiTransparent, offset, quad.shade, quad.whiteFallback);
@@ -303,20 +308,22 @@ public final class StructureModelBuilder {
         var tintOrigin = worldOrigin != null ? worldOrigin : data.tintOrigin;
         var sample = new BlockPos.MutableBlockPos();
         FluidView snapshotView = new FluidView(data);
-        boolean[] sampledProperties = new boolean[data.states.size()];
+        boolean[] sampledProperties = new boolean[statesJson.size()];
         JsonArray blocksJson = new JsonArray();
         TerrainTiles tiles = data.terrainRegion ? new TerrainTiles(data.sizeX, data.sizeY, data.sizeZ) : null;
         for (int y = 0; y < data.sizeY; y++) {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
                     int cell = data.index(x, y, z);
-                    int state = data.cells[cell];
+                    int state = contextual.getOrDefault(cell, data.cell(cell));
                     if (state < 0) {
                         continue;
                     }
                     if (!sampledProperties[state]) {
                         sampledProperties[state] = true;
-                        addStateProperties(statesJson.get(state).getAsJsonObject(), data.states.get(state),
+                        // 变体与原状态是同一个 BlockState：属性采样借用原状态索引
+                        int probe = state < data.states.size() ? state : data.cell(cell);
+                        addStateProperties(statesJson.get(state).getAsJsonObject(), data.states.get(probe),
                                 snapshotView, new BlockPos(x, y, z));
                     }
                     if (tints[state] != null) {
@@ -475,11 +482,11 @@ public final class StructureModelBuilder {
         int empty = 0;
         for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
             int cell = entry.getKey();
-            if (cell < 0 || cell >= data.cells.length || hidden.contains(cell)) {
+            if (cell < 0 || cell >= data.cellCount() || hidden.contains(cell)) {
                 continue;
             }
             // 刷怪笼的渲染器只输出内部生物。隐藏整格会连静止的笼体一起丢失。
-            int si = data.cells[cell];
+            int si = data.cell(cell);
             if (si >= 0 && StructureSpawners.handles(data.states.get(si))) continue;
             int x = cell % data.sizeX;
             int z = (cell / data.sizeX) % data.sizeZ;
@@ -529,8 +536,8 @@ public final class StructureModelBuilder {
             // 纯流体不交给连接纹理采集，避免选区导出时再次补画。
             cellsByState.add(StructureFluids.fluidOnly(data.states.get(i)) ? null : new ArrayList<>());
         }
-        for (int cell = 0; cell < data.cells.length; cell++) {
-            int state = data.cells[cell];
+        for (int cell = 0; cell < data.cellCount(); cell++) {
+            int state = data.cell(cell);
             if (state >= 0 && cellsByState.get(state) != null && !hidden.contains(cell)) {
                 cellsByState.get(state).add(cell);
             }
@@ -586,9 +593,83 @@ public final class StructureModelBuilder {
     }
 
     /** @return 这一格的局部坐标四边形；取不到模型时返回 null */
+    /**
+     * 结构导出没有实时世界：用快照视图按邻居烘焙，按基础状态、顶点、UV、贴图复用相同几何，
+     * 不同拐角新增调色板变体，避免为每格重复烘焙。
+     */
+    private static Map<Integer, Integer> contextualModels(Minecraft mc, BlockRenderDispatcher dispatcher,
+                                                           BlockColors blockColors, StructureData data,
+                                                           StructureAtlas atlas, List<List<Quad>> stateQuads,
+                                                           JsonArray statesJson, java.util.Set<Integer> hidden) {
+        if (mc == null || dispatcher == null) {
+            return Map.of();
+        }
+        var view = new StructureTintView(data);
+        var origin = data.tintOrigin;
+        var variants = new HashMap<Integer, List<Integer>>();
+        var result = new HashMap<Integer, Integer>();
+        int expanded = 0;
+        for (int cell : data.nonAirCells()) {
+            int base = data.cell(cell);
+            if (base < 0 || hidden.contains(cell)) {
+                continue;
+            }
+            var state = data.states.get(base);
+            if (StructureFluids.fluidOnly(state) || !state.getFluidState().isEmpty()) {
+                continue;
+            }
+            List<Quad> quads = captureCell(mc, dispatcher, blockColors, data, view, origin, state, cell, atlas);
+            if (quads == null || quads.isEmpty() || sameGeometry(stateQuads.get(base), quads)) {
+                continue;
+            }
+            var indices = variants.computeIfAbsent(base, k -> new ArrayList<>());
+            int index = -1;
+            for (int variant : indices) {
+                if (sameGeometry(stateQuads.get(variant), quads)) {
+                    index = variant;
+                    break;
+                }
+            }
+            if (index < 0) {
+                index = stateQuads.size();
+                indices.add(index);
+                stateQuads.add(quads);
+                // 变体的 statesJson 条目与主循环保持同一套规则
+                JsonObject stateJson = new JsonObject();
+                stateJson.addProperty("id", state.toString());
+                boolean translucent = false;
+                for (Quad quad : quads) {
+                    Sprite sprite = atlas.sprites.get(quad.sprite);
+                    if (sprite != null && sprite.semiTransparent) {
+                        translucent = true;
+                        break;
+                    }
+                }
+                stateJson.addProperty("translucent", translucent);
+                if (!translucent && isCutoutLeafShell(state, quads, atlas.sprites)) {
+                    stateJson.addProperty("cullBackFaces", true);
+                }
+                statesJson.add(stateJson);
+                expanded++;
+            }
+            result.put(cell, index);
+        }
+        if (!result.isEmpty()) {
+            ExporterLog.LOG.info("结构连接纹理：按邻居烘焙 {} 格，新增 {} 种几何", result.size(), expanded);
+        }
+        return result;
+    }
+
     private static List<Quad> captureCell(Minecraft mc, BlockRenderDispatcher dispatcher,
                                           BlockColors blockColors, StructureData data, BlockPos origin,
                                           BlockState state, int cell, StructureAtlas atlas) {
+        return captureCell(mc, dispatcher, blockColors, data, mc.level, origin, state, cell, atlas);
+    }
+
+    private static List<Quad> captureCell(Minecraft mc, BlockRenderDispatcher dispatcher,
+                                          BlockColors blockColors, StructureData data,
+                                          net.minecraft.world.level.BlockAndTintGetter view,
+                                          BlockPos origin, BlockState state, int cell, StructureAtlas atlas) {
         int x = cell % data.sizeX;
         int z = (cell / data.sizeX) % data.sizeZ;
         int y = cell / (data.sizeX * data.sizeZ);
@@ -596,7 +677,11 @@ public final class StructureModelBuilder {
         List<Quad> quads = new ArrayList<>();
         try {
             BakedModel model = dispatcher.getBlockModel(state);
-            List<BakedQuad> all = ModelContextQuads.capture(model, state, pos);
+            List<BakedQuad> all = ModelContextQuads.capture(model, view, state, pos);
+            if (all == null) {
+                // 这个加载器没有邻居上下文入口，交给调用方按状态共享
+                return null;
+            }
             if (all == null) {
                 // 这个加载器没有邻居上下文入口，交给调用方按状态共享
                 return null;

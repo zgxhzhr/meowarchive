@@ -40,7 +40,7 @@ final class StructureTintView implements IBlockAccess {
         if (!inside(x, y, z)) {
             return null;
         }
-        int index = data.cells[data.index(x, y, z)];
+        int index = data.cell(data.index(x, y, z));
         return index < 0 ? null : data.states.get(index);
     }
 

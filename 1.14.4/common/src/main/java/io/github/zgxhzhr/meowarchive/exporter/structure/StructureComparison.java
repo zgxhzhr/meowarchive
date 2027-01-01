@@ -21,8 +21,8 @@ final class StructureComparison {
         unresolved = replay || !reference.templateSource.has("unresolvedPieces")
                 ? 0 : reference.templateSource.get("unresolvedPieces").getAsInt();
         net.minecraft.core.BlockPos offset = reference.tintOrigin.subtract(actual.tintOrigin);
-        for (int i = 0; i < reference.cells.length; i++) {
-            int state = reference.cells[i];
+        for (int i : reference.nonAirCells()) {
+            int state = reference.cell(i);
             if (state < 0) continue;
             int x = offset.getX() + i % reference.sizeX;
             int z = offset.getZ() + i / reference.sizeX % reference.sizeZ;
@@ -32,7 +32,7 @@ final class StructureComparison {
                 continue;
             }
             int cell = actual.index(x, y, z);
-            int current = actual.cells[cell];
+            int current = actual.cell(cell);
             if (current < 0) continue;
             occupied++;
             // 朝向、含水、连接等以现场为准。处理器换掉的方块不能凭模板恢复。

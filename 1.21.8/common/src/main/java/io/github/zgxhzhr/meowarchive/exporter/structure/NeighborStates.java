@@ -58,6 +58,13 @@ final class NeighborStates {
         return reactive(state.getBlock()) ? Block.updateFromNeighbourShapes(state, view, pos) : state;
     }
 
+    static boolean sixWay(BlockState state) {
+        var sides = net.minecraft.world.level.block.PipeBlock.PROPERTY_BY_DIRECTION;
+        if (!state.hasProperty(sides.get(Direction.DOWN))) return false;
+        for (var side : sides.values()) if (!state.hasProperty(side)) return false;
+        return true;
+    }
+
     static boolean reactive(Block block) {
         Boolean known = REACTIVE.get(block);
         if (known != null) {

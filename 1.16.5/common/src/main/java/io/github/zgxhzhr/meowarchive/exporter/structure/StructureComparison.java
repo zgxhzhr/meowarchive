@@ -22,8 +22,8 @@ final class StructureComparison {
         unresolved = replay || !reference.templateSource.has("unresolvedPieces")
                 ? 0 : reference.templateSource.get("unresolvedPieces").getAsInt();
         BlockPos offset = reference.tintOrigin.subtract(actual.tintOrigin);
-        for (int i = 0; i < reference.cells.length; i++) {
-            int state = reference.cells[i];
+        for (int i : reference.nonAirCells()) {
+            int state = reference.cell(i);
             if (state < 0) {
                 continue;
             }
@@ -35,7 +35,7 @@ final class StructureComparison {
                 continue;
             }
             int cell = actual.index(x, y, z);
-            int current = actual.cells[cell];
+            int current = actual.cell(cell);
             if (current < 0) {
                 continue;
             }

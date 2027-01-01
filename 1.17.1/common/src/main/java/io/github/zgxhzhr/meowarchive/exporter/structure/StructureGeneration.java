@@ -26,6 +26,7 @@ import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.feature.ConfiguredStructureFeature;
 import net.minecraft.world.level.levelgen.feature.StructureFeature;
 import net.minecraft.world.level.levelgen.feature.configurations.StructureFeatureConfiguration;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureManager;
 
@@ -35,6 +36,9 @@ import java.util.Random;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Supplier;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * 只借用匹配维度的生成参数。1.17.1 没有 {@code Structure} 类，结构由
@@ -130,35 +134,130 @@ record StructureGeneration(StructureStart<?> start, ChunkGenerator generator,
         StructureFeatureManager manager = StructureTerrain.manager(null);
         BiomeSource source = generator.getBiomeSource();
         StructureFeatureConfiguration config = configuration(generator, structure);
+        Function<ChunkPos, StructureGeneration> at = pos -> {
+            ProtoChunk chunk = new ProtoChunk(pos, UpgradeData.EMPTY, environment.height);
+            generator.createStructures(access, manager, chunk, environment.templates, environment.seed);
+            StructureStart<?> start = chunk.getStartForFeature(structure.feature);
+            if (start == null || !start.isValid() || start.getPieces().isEmpty()) return null;
+            return new StructureGeneration(start, generator, structure, environment.dimension,
+                    environment.seed, false, source, environment.zoomer, environment.level, environment.height);
+        };
+        BiPredicate<Integer, Integer> validSite = (x, z) -> structure.feature.getPotentialFeatureChunk(
+                config, environment.seed, new WorldgenRandom(), x, z).equals(new ChunkPos(x, z));
         int probes = 0, placementProbes = 0;
+        var layouts = new Layouts();
+        search:
         for (int r = 0; r <= 192; r++) {
             for (int dx = -r; dx <= r; dx++) {
                 // 每圈只看边界，避免固定步长跳过合法起点。
                 int step = Math.abs(dx) == r ? 1 : 2 * r;
                 for (int dz = -r; dz <= r; dz += step) {
-                    ChunkPos pos = new ChunkPos(center.x + dx, center.z + dz);
-                    boolean candidate = structure.feature.getPotentialFeatureChunk(config, environment.seed,
-                            new WorldgenRandom(), pos.x, pos.z).equals(pos);
+                    int x = center.x + dx, z = center.z + dz;
+                    boolean candidate = validSite.test(x, z);
                     if (candidate ? placementProbes >= 512 : probes >= 4096) continue;
                     if (!candidate) {
-                        Biome biome = source.getNoiseBiome(pos.getMiddleBlockX() >> 2, generator.getSeaLevel() >> 2,
-                                pos.getMiddleBlockZ() >> 2);
+                        Biome biome = source.getNoiseBiome((x << 2) + 2, generator.getSeaLevel() >> 2,
+                                (z << 2) + 2);
                         if (!valid(structure, biome)) continue;
                     }
                     if (candidate) placementProbes++;
                     else probes++;
-                    ProtoChunk chunk = new ProtoChunk(pos, UpgradeData.EMPTY, environment.height);
-                    generator.createStructures(access, manager, chunk, environment.templates, environment.seed);
-                    StructureStart<?> start = chunk.getStartForFeature(structure.feature);
-                    if (start != null && start.isValid() && !start.getPieces().isEmpty()) {
-                        return new StructureGeneration(start, generator, structure, environment.dimension,
-                                environment.seed, false, source, environment.zoomer, environment.level, environment.height);
+                    try {
+                        var result = at.apply(new ChunkPos(x, z));
+                        if (result != null) {
+                            if (layouts.accept(result)) break search;
+                            if (layouts.count == 1 && axisOverlap(result.start)) {
+                                if (layouts.checkNearbyAxes(center, pos -> validSite.test(pos.x, pos.z)
+                                        && valid(structure, source.getNoiseBiome((pos.x << 2) + 2,
+                                        generator.getSeaLevel() >> 2, (pos.z << 2) + 2)), at)) break search;
+                            }
+                        }
+                    } catch (RuntimeException | LinkageError failure) {
+                        if (layouts.best == null) throw failure;
+                        ExporterLog.LOG.debug("复查结构起点失败，保留已找到的布局", failure);
+                        break search;
                     }
-                    if (probes >= 4096 && placementProbes >= 512) return null;
+                    if (probes >= 4096 && placementProbes >= 512) break search;
                 }
             }
         }
-        return null;
+        return layouts.best;
+    }
+
+    // 只有部件投影之间空出超过八个区块才复查。按完整布局选择，不搬移、截断或拼接部件。
+    static final int GAP_LIMIT = 128;
+
+    static int gap(StructureStart<?> start) {
+        return gap(start.getPieces().stream().map(p -> p.getBoundingBox()).collect(java.util.stream.Collectors.toList()));
+    }
+
+    static int gap(List<BoundingBox> boxes) {
+        var sorted = new ArrayList<>(boxes);
+        int widest = 0;
+        for (boolean x : new boolean[]{true, false}) {
+            sorted.sort(Comparator.comparingInt(b -> x ? b.minX() : b.minZ()));
+            int end = Integer.MIN_VALUE;
+            for (var box : sorted) {
+                if (end != Integer.MIN_VALUE) widest = Math.max(widest, (x ? box.minX() : box.minZ()) - end - 1);
+                end = Math.max(end, x ? box.maxX() : box.maxZ());
+            }
+        }
+        return widest;
+    }
+
+    // 若远离主体的部件恰好落在 X≈Z 上，可能有生成器将同一轴用作两个坐标。
+    // 不改模组坐标，只优先复查两轴相近的合法起点。近似条件本身不能决定选用哪座建筑。
+    private static boolean axisOverlap(StructureStart<?> start) {
+        var origin = start.getChunkPos();
+        if (Math.abs(origin.x - origin.z) <= 8) return false;
+        for (Object piece : start.getPieces()) {
+            var p = (net.minecraft.world.level.levelgen.structure.StructurePiece) piece;
+            var box = p.getBoundingBox();
+            if (box.minX() > box.maxZ() + 16 || box.minZ() > box.maxX() + 16) continue;
+            var pos = box.getCenter();
+            boolean alongX = Math.abs(pos.getX() - origin.getMiddleBlockX()) > GAP_LIMIT;
+            boolean alongZ = Math.abs(pos.getZ() - origin.getMiddleBlockZ()) > GAP_LIMIT;
+            if (alongX != alongZ) return true;
+        }
+        return false;
+    }
+
+    private static final class Layouts {
+        StructureGeneration best;
+        int bestGap, minimumPieces, count;
+
+        boolean accept(StructureGeneration result) {
+            int pieces = result.start.getPieces().size();
+            if (best == null) minimumPieces = Math.max(2, (pieces + 1) / 2);
+            int distance = gap(result.start);
+            if (best == null || (pieces >= minimumPieces && distance < bestGap)) {
+                best = result;
+                bestGap = distance;
+            }
+            count++;
+            if (distance > GAP_LIMIT || count > 1) {
+                ExporterLog.LOG.debug("结构起点复查 {}，{} 件，水平间隔 {}，当前选择 {}",
+                        result.start.getChunkPos(), pieces, distance, best.start.getChunkPos());
+            }
+            return bestGap == 0 || (count == 1 && bestGap <= GAP_LIMIT) || count >= 8;
+        }
+
+        boolean checkNearbyAxes(ChunkPos center, Predicate<ChunkPos> eligible,
+                                Function<ChunkPos, StructureGeneration> at) {
+            int probes = 0;
+            int mid = (center.x + center.z) / 2;
+            for (int i = 0; i <= 2048; i++) {
+                int x = mid + (i % 2 == 0 ? i / 2 : -(i + 1) / 2);
+                for (int z = x - 6; z <= x + 6; z++) {
+                    var pos = new ChunkPos(x, z);
+                    if (!eligible.test(pos)) continue;
+                    var result = at.apply(pos);
+                    if (result != null && accept(result)) return true;
+                    if (++probes >= 16) return false;
+                }
+            }
+            return false;
+        }
     }
 
     static StructureGeneration findIn(Environment environment, ConfiguredStructureFeature<?, ?> structure,
@@ -166,6 +265,7 @@ record StructureGeneration(StructureStart<?> start, ChunkGenerator generator,
         BiomeSource source = generator.getBiomeSource();
         StructureFeatureConfiguration config = configuration(generator, structure);
         int attempts = 0;
+        var layouts = new Layouts();
         // 按群系预筛，避免对每个候选都运行完整的结构展开。
         for (int r = 0; r <= 10 && attempts < 8; r++) {
             for (int dx = -r; dx <= r && attempts < 8; dx++) {
@@ -178,11 +278,31 @@ record StructureGeneration(StructureStart<?> start, ChunkGenerator generator,
                             generator.getSeaLevel() >> 2, pos.getMiddleBlockZ() >> 2);
                     if (!valid(structure, biome)) continue;
                     attempts++;
-                    StructureGeneration result = generate(environment, structure, generator, pos, biome, false);
-                    if (result != null) return result;
+                    try {
+                        StructureGeneration result = generate(environment, structure, generator, pos, biome, false);
+                        if (result == null) continue;
+                        if (layouts.accept(result)) return layouts.best;
+                        if (layouts.count == 1 && axisOverlap(result.start)) {
+                            if (layouts.checkNearbyAxes(center, p -> {
+                                ChunkPos candidate = structure.feature.getPotentialFeatureChunk(config,
+                                        environment.seed, new WorldgenRandom(), p.x, p.z);
+                                if (!candidate.equals(p)) return false;
+                                return valid(structure, source.getNoiseBiome(p.getMiddleBlockX() >> 2,
+                                        generator.getSeaLevel() >> 2, p.getMiddleBlockZ() >> 2));
+                            }, p -> generate(environment, structure, generator, p,
+                                    source.getNoiseBiome(p.getMiddleBlockX() >> 2,
+                                            generator.getSeaLevel() >> 2, p.getMiddleBlockZ() >> 2), false))) {
+                                return layouts.best;
+                            }
+                        }
+                    } catch (RuntimeException | LinkageError failure) {
+                        if (layouts.best == null) throw failure;
+                        return layouts.best;
+                    }
                 }
             }
         }
+        if (layouts.best != null) return layouts.best;
         // 有些结构直接从 generator 取群系。只替换传入的 biomeSource 参数无效，另建固定群系生成器。
         if (generator instanceof NoiseBasedChunkGenerator && environment.noiseSettings != null) {
             int tries = 0;
@@ -199,7 +319,6 @@ record StructureGeneration(StructureStart<?> start, ChunkGenerator generator,
         }
         return null;
     }
-
 
     String terrainSearch(ChunkPos center) {
 
@@ -303,7 +422,7 @@ record StructureGeneration(StructureStart<?> start, ChunkGenerator generator,
         }
     }
 
-    private static Supplier<NoiseGeneratorSettings> settingsOf(ChunkGenerator generator) {
+    static Supplier<NoiseGeneratorSettings> settingsOf(ChunkGenerator generator) {
         if (generator instanceof NoiseBasedChunkGenerator
                 && (Object) generator instanceof NoiseBasedChunkGeneratorAccess access) {
             try {

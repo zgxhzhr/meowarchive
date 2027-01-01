@@ -459,4 +459,13 @@ class StructureTerrainTest {
         assertEquals(new BlockPos(103, -35, -88), compact.tintOrigin);
         assertTrue(new StructureTintView(compact).getBlockState(compact.tintOrigin).is(Blocks.STONE));
     }
+
+    @Test void longStructuresNeedAnActualBreakToTriggerAnotherSearch() {
+        var left = new BoundingBox(0, 0, 0, 277, 240, 279);
+        var right = new BoundingBox(1111, -14, 80, 1254, 70, 150);
+        var bridge = new BoundingBox(278, 80, 90, 1110, 84, 100);
+        assertEquals(833, StructureGeneration.gap(List.of(right, left)));
+        assertEquals(0, StructureGeneration.gap(List.of(right, bridge, left)));
+        assertEquals(220, StructureGeneration.gap(List.of(left, new BoundingBox(0, 0, -230, 7, 5, -221))));
+    }
 }

@@ -11,6 +11,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
+import java.lang.reflect.Method;
 import java.util.List;
 
 /**
@@ -24,20 +25,46 @@ public final class ModelContextQuads {
     private ModelContextQuads() {
     }
 
+    /** NeoForge 1.21.5 扩展的带邻居入口；公共接口没有就返回 null，退回按状态烘焙。 */
+    private static final Method COLLECT_PARTS = resolveCollector();
+
+    private static Method resolveCollector() {
+        try {
+            var method = BlockStateModel.class.getMethod("collectParts", net.minecraft.world.level.BlockAndTintGetter.class,
+                    BlockPos.class, BlockState.class, RandomSource.class, List.class);
+            // 忽略所有普通模型继承的默认实现，避免逐块调用原版随机模型。
+            return method.getDeclaringClass().isInterface() ? null : method;
+        } catch (NoSuchMethodException | SecurityException | LinkageError ignored) {
+            return null;
+        }
+    }
+
     /**
      * @return 这一格按真实邻居烘焙出的四边形；取不到时返回 null
      */
     public static List<BakedQuad> capture(BlockStateModel model, BlockState state, BlockPos pos) {
-        if (model == null || state == null) {
-            return null;
-        }
-        if (Minecraft.getInstance().level == null) {
+        return capture(model, Minecraft.getInstance().level, state, pos);
+    }
+
+    /**
+     * 在给定视图（实时世界或导出快照）上按邻居烘焙模型。
+     * NeoForge 扩展入口能直接接受快照 view；公共接口退回按状态烘焙。
+     */
+    public static List<BakedQuad> capture(BlockStateModel model, net.minecraft.world.level.BlockAndTintGetter view,
+                                          BlockState state, BlockPos pos) {
+        if (model == null || state == null || view == null) {
             return null;
         }
         try {
             RandomSource random = RandomSource.create(42L);
+            List<BlockModelPart> parts = new ArrayList<>();
+            if (COLLECT_PARTS != null) {
+                COLLECT_PARTS.invoke(model, view, pos, state, random, parts);
+            } else {
+                parts.addAll(model.collectParts(random));
+            }
             List<BakedQuad> out = new ArrayList<>();
-            for (BlockModelPart part : model.collectParts(random)) {
+            for (BlockModelPart part : parts) {
                 addAll(out, part.getQuads(null));
                 for (Direction direction : Direction.values()) {
                     addAll(out, part.getQuads(direction));

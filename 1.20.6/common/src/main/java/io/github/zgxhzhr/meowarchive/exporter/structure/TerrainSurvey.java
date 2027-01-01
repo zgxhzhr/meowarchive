@@ -268,7 +268,7 @@ final class TerrainSurvey {
                     region.states.add(state);
                 }
                 int cell = region.index(x, y, z);
-                region.cells[cell] = id;
+                region.setCell(cell, id);
                 region.nonAirCount++;
                 if (state.hasBlockEntity()) {
                     var entity = chunk.getBlockEntity(pos);

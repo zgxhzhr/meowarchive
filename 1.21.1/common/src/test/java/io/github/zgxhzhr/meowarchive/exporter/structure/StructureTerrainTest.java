@@ -23,6 +23,7 @@ import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
@@ -387,6 +388,15 @@ class StructureTerrainTest {
         assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.NORTH));
         assertFalse(result.getValue(net.minecraft.world.level.block.PipeBlock.SOUTH));
         assertTrue(result.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED));
+    }
+
+    @Test void longStructuresNeedAnActualBreakToTriggerAnotherSearch() {
+        var left = new BoundingBox(0, 0, 0, 277, 240, 279);
+        var right = new BoundingBox(1111, -14, 80, 1254, 70, 150);
+        var bridge = new BoundingBox(278, 80, 90, 1110, 84, 100);
+        assertEquals(833, StructureGeneration.gap(List.of(right, left)));
+        assertEquals(0, StructureGeneration.gap(List.of(right, bridge, left)));
+        assertEquals(220, StructureGeneration.gap(List.of(left, new BoundingBox(0, 0, -230, 7, 5, -221))));
     }
 
     @Test void surfaceAndNoiseCanRunWithoutWorldOrStoredChunks() {

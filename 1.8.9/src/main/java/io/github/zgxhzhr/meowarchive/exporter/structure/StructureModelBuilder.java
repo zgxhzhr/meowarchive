@@ -376,7 +376,7 @@ public final class StructureModelBuilder {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
                     int cell = data.index(x, y, z);
-                    int state = data.cells[cell];
+                    int state = data.cell(cell);
                     if (state < 0) {
                         continue;
                     }

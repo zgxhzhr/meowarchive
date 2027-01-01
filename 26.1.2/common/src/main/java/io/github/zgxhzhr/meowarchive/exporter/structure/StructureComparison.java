@@ -21,8 +21,8 @@ final class StructureComparison {
         unresolved = replay || !reference.templateSource.has("unresolvedPieces")
                 ? 0 : reference.templateSource.get("unresolvedPieces").getAsInt();
         var offset = reference.tintOrigin.subtract(actual.tintOrigin);
-        for (int i = 0; i < reference.cells.length; i++) {
-            int state = reference.cells[i];
+        for (int i : reference.nonAirCells()) {
+            int state = reference.cell(i);
             if (state < 0) continue;
             int x = offset.getX() + i % reference.sizeX;
             int z = offset.getZ() + i / reference.sizeX % reference.sizeZ;
@@ -32,7 +32,7 @@ final class StructureComparison {
                 continue;
             }
             int cell = actual.index(x, y, z);
-            int current = actual.cells[cell];
+            int current = actual.cell(cell);
             if (current < 0) continue;
             occupied++;
             // 朝向、含水、连接等以现场为准。处理器换掉的方块不能凭模板恢复。
@@ -56,8 +56,8 @@ final class StructureComparison {
         // 仅用于大包围盒中几乎为空的结果。纯模板没有运行处理器，不能替换成功的放置。
         if (!replay || outside != 0 || expected < 64 || actual.nonAirCount > 8
                 || !actual.blockEntities.isEmpty() || !actual.entities.isEmpty()) return false;
-        for (int i = 0; i < actual.cells.length; i++) {
-            if (actual.cells[i] >= 0 && !matches.get(i)) return false;
+        for (int i : actual.nonAirCells()) {
+            if (!matches.get(i)) return false;
         }
         return true;
     }

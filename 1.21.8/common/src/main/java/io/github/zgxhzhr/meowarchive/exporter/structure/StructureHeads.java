@@ -212,10 +212,10 @@ final class StructureHeads {
         int captured = 0;
         for (Map.Entry<Integer, CompoundTag> entry : data.blockEntities.entrySet()) {
             int cell = entry.getKey();
-            if (cell < 0 || cell >= data.cells.length) {
+            if (cell < 0 || cell >= data.cellCount()) {
                 continue;
             }
-            int stateIndex = data.cells[cell];
+            int stateIndex = data.cell(cell);
             if (stateIndex < 0 || stateIndex >= data.states.size()) {
                 continue;
             }

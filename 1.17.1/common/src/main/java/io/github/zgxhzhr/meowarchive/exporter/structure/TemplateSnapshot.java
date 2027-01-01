@@ -214,7 +214,7 @@ final class TemplateSnapshot {
                     });
                     transformed.put(state, index);
                 }
-                data.cells[cell] = index;
+                data.setCell(cell, index);
                 data.nonAirCount++;
                 if (!comparison && nbt != null) {
                     CompoundTag copy = nbt.copy();

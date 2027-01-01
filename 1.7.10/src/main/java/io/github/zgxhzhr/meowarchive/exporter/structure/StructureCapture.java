@@ -252,14 +252,15 @@ public final class StructureCapture {
     // 模板中的格子不一定按高度排序，读完再关联上下半截。
     private static void resolvePlantTops(StructureData data) {
         int layer = data.sizeX * data.sizeZ;
-        for (int i = layer; i < data.cells.length; i++) {
-            int upper = data.cells[i], lower = data.cells[i - layer];
+        for (int i : data.nonAirCells()) {
+            if (i < layer) continue;
+            int upper = data.cell(i), lower = data.cell(i - layer);
             if (upper < 0 || lower < 0) continue;
             StructureData.StateRef top = data.states.get(upper);
             if (!(top.block instanceof BlockDoublePlant) || (top.meta & 8) == 0) continue;
             StructureData.StateRef bottom = data.states.get(lower);
             if (bottom.block == top.block && (bottom.meta & 8) == 0) {
-                data.cells[i] = data.stateId(new StructureData.StateRef(top.block, top.meta, bottom.meta));
+                data.setCell(i, data.stateId(new StructureData.StateRef(top.block, top.meta, bottom.meta)));
             }
         }
     }
@@ -707,19 +708,18 @@ public final class StructureCapture {
         int maxX = -1;
         int maxY = -1;
         int maxZ = -1;
-        for (int y = 0; y < src.sizeY; y++) {
-            for (int z = 0; z < src.sizeZ; z++) {
-                for (int x = 0; x < src.sizeX; x++) {
-                    if (src.cells[src.index(x, y, z)] >= 0) {
-                        minX = Math.min(minX, x);
-                        minY = Math.min(minY, y);
-                        minZ = Math.min(minZ, z);
-                        maxX = Math.max(maxX, x);
-                        maxY = Math.max(maxY, y);
-                        maxZ = Math.max(maxZ, z);
-                    }
-                }
-            }
+        int[] occupied = src.nonAirCells();
+        for (int cell : occupied) {
+            int x = cell % src.sizeX;
+            int rest = cell / src.sizeX;
+            int z = rest % src.sizeZ;
+            int y = rest / src.sizeZ;
+            minX = Math.min(minX, x);
+            minY = Math.min(minY, y);
+            minZ = Math.min(minZ, z);
+            maxX = Math.max(maxX, x);
+            maxY = Math.max(maxY, y);
+            maxZ = Math.max(maxZ, z);
         }
         if (maxX < 0) {
             StructureData empty = new StructureData(src.id, 1, 1, 1);
@@ -735,16 +735,12 @@ public final class StructureCapture {
         out.offsetX = minX;
         out.offsetY = minY;
         out.offsetZ = minZ;
-        for (int y = 0; y < sy; y++) {
-            for (int z = 0; z < sz; z++) {
-                for (int x = 0; x < sx; x++) {
-                    int state = src.cells[src.index(x + minX, y + minY, z + minZ)];
-                    if (state < 0) {
-                        continue;
-                    }
-                    out.set(x, y, z, src.states.get(state));
-                }
-            }
+        for (int cell : occupied) {
+            int x = cell % src.sizeX;
+            int rest = cell / src.sizeX;
+            int z = rest % src.sizeZ;
+            int y = rest / src.sizeZ;
+            out.set(x - minX, y - minY, z - minZ, src.states.get(src.cell(cell)));
         }
         for (Map.Entry<Integer, NBTTagCompound> entry : src.blockEntities.entrySet()) {
             int cell = entry.getKey();

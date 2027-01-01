@@ -228,6 +228,31 @@ final class StructureTerrain {
         return chunk;
     }
 
+    static LevelHeightAccessor terrainHeight(ChunkGenerator generator, LevelHeightAccessor source) {
+        if (generator instanceof NoiseBasedChunkGenerator) {
+            var settings = StructureGeneration.settingsOf(generator);
+            if (settings != null && settings.get() != null) {
+                var noiseSettings = settings.get().noiseSettings();
+                return new LevelHeightAccessor() {
+                    @Override public int getMinBuildHeight() { return noiseSettings.minY(); }
+                    @Override public int getHeight() { return noiseSettings.height(); }
+                };
+            }
+        }
+        if (!usesRegion(generator) || source == null) return null;
+        int minY = source.getMinBuildHeight(), height = source.getHeight();
+        return new LevelHeightAccessor() {
+            @Override public int getMinBuildHeight() { return minY; }
+            @Override public int getHeight() { return height; }
+        };
+    }
+
+    static ProtoChunk terrainChunk(RegistryAccess access, StructureGeneration context, LevelHeightAccessor height,
+                                   ChunkPos pos, StructureFeatureManager manager,
+                                   ServerLevel workspace, ServerLevel sourceLevel) {
+        return chunk(access, context, height, pos, manager, workspace, sourceLevel);
+    }
+
     void record(int cell, BlockState base, BlockState shaped) {
         if (!shaped.isAir()) ground[cell] = shaped;
         if (base != shaped && !(base.isAir() && shaped.isAir())) changed.set(cell);
@@ -252,7 +277,7 @@ final class StructureTerrain {
         int plane = width * depth;
         BitSet keep = (BitSet) changed.clone();
         for (int i = 0; i < ground.length; i++) {
-            int state = data.cells[i];
+            int state = data.cell(i);
             if (state >= 0) {
                 if (data.states.get(state) != ground[i] || data.blockEntities.containsKey(i)) placed.set(i);
             } else if (changed.get(i) || (ground[i] != null && !surfaceFill.get(i))) {
@@ -266,13 +291,13 @@ final class StructureTerrain {
         }
         keep.or(placed);
         for (int i = keep.nextSetBit(0); i >= 0; i = keep.nextSetBit(i + 1)) {
-            if (data.cells[i] < 0 || (surfaceFill.get(i) && !changed.get(i) && !placed.get(i))) keep.clear(i);
+            if (data.cell(i) < 0 || (surfaceFill.get(i) && !changed.get(i) && !placed.get(i))) keep.clear(i);
         }
         // 最后再保护重合格，不能让一格同材质地板把整片相邻环境层也带回来。
         if (comparison != null) comparison.protect(keep);
         for (int i = 0; i < ground.length; i++) {
-            if (data.cells[i] >= 0 && !keep.get(i)) {
-                data.cells[i] = -1;
+            if (data.cell(i) >= 0 && !keep.get(i)) {
+                data.setCell(i, -1);
                 data.nonAirCount--;
                 if (!data.blockEntities.isEmpty()) data.blockEntities.remove(i);
             }

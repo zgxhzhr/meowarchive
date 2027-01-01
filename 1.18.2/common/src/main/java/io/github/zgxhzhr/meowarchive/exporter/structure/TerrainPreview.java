@@ -202,8 +202,8 @@ final class TerrainPreview {
                     data.states.add(block);
                     return data.states.size() - 1;
                 });
-                data.cells[data.index(x0 + x - chunks[0].getPos().getMinBlockX(), y - bottom,
-                        z0 + z - chunks[0].getPos().getMinBlockZ())] = index;
+                data.setCell(data.index(x0 + x - chunks[0].getPos().getMinBlockX(), y - bottom,
+                        z0 + z - chunks[0].getPos().getMinBlockZ()), index);
                 data.nonAirCount++;
             }
         }

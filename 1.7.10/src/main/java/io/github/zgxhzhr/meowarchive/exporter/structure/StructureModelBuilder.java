@@ -295,7 +295,7 @@ public final class StructureModelBuilder {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
                     int cell = data.index(x, y, z);
-                    int state = models.cells[cell];
+                    int state = models.cells.cell(cell);
                     if (state < 0) {
                         continue;
                     }
@@ -384,8 +384,8 @@ public final class StructureModelBuilder {
         int[] samples = new int[data.states.size()];
         java.util.Arrays.fill(samples, -1);
         int remaining = samples.length;
-        for (int i = 0; remaining > 0 && i < data.cells.length; i++) {
-            int state = data.cells[i];
+        for (int i : data.nonAirCells()) {
+            int state = data.cell(i);
             if (state >= 0 && samples[state] < 0) {
                 samples[state] = i;
                 remaining--;

@@ -21,7 +21,7 @@ record FluidView(StructureData data) implements BlockGetter {
     public BlockState getBlockState(BlockPos pos) {
         int x = pos.getX(), y = pos.getY(), z = pos.getZ();
         if (x >= 0 && x < data.sizeX && y >= 0 && y < data.sizeY && z >= 0 && z < data.sizeZ) {
-            int state = data.cells[data.index(x, y, z)];
+            int state = data.cellAt(x, y, z);
             if (state >= 0) return data.states.get(state);
         }
         return Blocks.AIR.defaultBlockState();
