@@ -133,8 +133,8 @@ final class StructureParts {
     void hideCopies(StructureData data, Set<Integer> hidden) {
         if (!hasParts) return;
         List<Integer> lateral = new ArrayList<Integer>();
-        for (int cell = 0; cell < data.cells.length; cell++) {
-            int index = data.cells[cell];
+        for (int cell = 0; cell < data.cellCount(); cell++) {
+            int index = data.cell(cell);
             if (index < 0 || index >= parts.length || parts[index] == null) continue;
             Part owner = parts[index];
             if ("left".equals(owner.role) || "right".equals(owner.role)) {
@@ -148,8 +148,8 @@ final class StructureParts {
         Collections.sort(lateral, new Comparator<Integer>() {
             @Override
             public int compare(Integer a, Integer b) {
-                Part pa = parts[data.cells[a]];
-                Part pb = parts[data.cells[b]];
+                Part pa = parts[data.cell(a)];
+                Part pb = parts[data.cell(b)];
                 int da = extensionDirection(pa), db = extensionDirection(pb);
                 if (da != db) return da - db;
                 int ka = extensionKey(data, a, da), kb = extensionKey(data, b, db);
@@ -163,7 +163,7 @@ final class StructureParts {
     }
 
     private void hideFrom(StructureData data, int cell, Set<Integer> hidden) {
-        int index = data.cells[cell];
+        int index = data.cell(cell);
         if (index < 0 || index >= parts.length || parts[index] == null) return;
         Part owner = parts[index];
         boolean hasEntity = data.blockEntities.containsKey(cell);
@@ -174,7 +174,7 @@ final class StructureParts {
             for (int dz = Math.max(b.z0, -z); dz <= Math.min(b.z1, data.sizeZ - z - 1); dz++) {
                 for (int dx = Math.max(b.x0, -x); dx <= Math.min(b.x1, data.sizeX - x - 1); dx++) {
                     int other = data.index(x + dx, y + dy, z + dz);
-                    int state = data.cells[other];
+                    int state = data.cell(other);
                     if (state < 0 || state >= parts.length || state == index || parts[state] == null) continue;
                     Part child = parts[state];
                     // 共享模型已按完整面片内容归并，这里只比较引用。
