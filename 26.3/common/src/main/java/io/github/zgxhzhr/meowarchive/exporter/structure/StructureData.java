@@ -45,6 +45,7 @@ public final class StructureData {
     net.minecraft.core.BlockPos tintOrigin = net.minecraft.core.BlockPos.ZERO;
     net.minecraft.world.level.biome.BiomeManager tintBiomes;
     com.google.gson.JsonObject generation;
+    com.google.gson.JsonObject skyProfile;
     /** 仅模板直读或降级时写出，便于区分完整生成与部件合成。 */
     public com.google.gson.JsonObject templateSource;
     /** 群系/维度的定义 JSON，普通结构为 null。 */

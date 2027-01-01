@@ -55,6 +55,9 @@ function buildFixtures() {
     sun: helpers.pngDataUrl(new Uint8Array([234, 201, 122, 255]), 1, 1),
     moon: helpers.pngDataUrl(phases, 4, 2)
   };
+  // 合成非原版固定天空，随消费端 JSONL 路径进入真实 WebGL 渲染。
+  modern.sky={profile:{dimension:'example:twilight',skybox:'overworld',skylight:true,
+    periodTicks:0,frames:[{sky:0x20224a,fog:0x666688,light:0xa5a5ff,factor:.35,stars:1,sun:0,moon:0}]}};
   const modernRow = {
     name: '合成现代结构', Englishname: 'synthetic', registerName: 'example:synthetic',
     kind: 'structure', kindName: '结构', exporterVersion: '2.6.0', structure: modern

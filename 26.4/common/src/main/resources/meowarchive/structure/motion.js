@@ -48,7 +48,9 @@ function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, c
       gl.deleteVertexArray(m.vao);
       for (const buffer of m.buffers) gl.deleteBuffer(buffer);
     }
-    simulation=createFluidSimulation(model,environment?.value,cooling?.blocks);
+    const mode=environment?.value==='source'
+      ? (model.sky?.profile?.fastLava?'the_nether':'overworld') : environment?.value;
+    simulation=createFluidSimulation(model,mode,cooling?.blocks);
     const {fields,water}=simulation;
     for (const field of fields)
       field.invalidate=fluidTiles(field,model.atlas,extraMeshes,makeMesh,gl);

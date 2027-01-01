@@ -212,6 +212,9 @@ function renderStructure(model, pixels) {
   in vec3 vWorld; uniform float uCutLayer;
   uniform vec4 uSun;
   uniform int uEnvironment, uSkyMode;
+  uniform bool uSourceSky, uSourceLight;
+  uniform vec3 uSkyColor, uFogColor;
+  uniform float uStars;
   uniform vec3 uCamera;
   uniform float uFogRange;
   uniform bool uCave;
@@ -251,7 +254,8 @@ function renderStructure(model, pixels) {
         float ceiling=smoothstep(.01,.40,ray.y);
         float floorFade=smoothstep(0.,.85,-ray.y);
         vec3 fog=mix(vec3(.36,.108,.062),vec3(.115,.035,.028),floorFade);
-        fragColor=vec4(mix(fog,vec3(.069,.024,.022),ceiling),1.);
+        if (uSourceSky) fog=uFogColor*(1.-.5*floorFade);
+        fragColor=vec4(mix(fog,uSourceSky ? uFogColor*.25 : vec3(.069,.024,.022),ceiling),1.);
         return;
       }
       if (uSkyMode==2) {
@@ -261,7 +265,7 @@ function renderStructure(model, pixels) {
         vec3 p=fract(cell*vec3(.1031,.11369,.13787));
         p+=dot(p,p.yzx+19.19);
         float grain=fract((p.x+p.y)*p.z);
-        fragColor=vec4(vec3(.059,.045,.080)*(.88+.24*grain),1.);
+        fragColor=vec4((uSourceSky ? uFogColor*.62 : vec3(.059,.045,.080))*(.88+.24*grain),1.);
         return;
       }
       vec3 axis=normalize(uSun.xyz);
@@ -269,11 +273,21 @@ function renderStructure(model, pixels) {
       vec3 horizon=mix(vec3(.08,.13,.24),vec3(.77,.88,.98),uSky.x);
       horizon=mix(horizon,vec3(1.,.57,.32),uSky.y*(.62+.38*sun));
       vec3 zenith=mix(vec3(.013,.027,.09),vec3(.18,.48,.84),uSky.x);
+      if (uSourceSky) {
+        horizon=uFogColor;
+        zenith=uSkyColor;
+      }
       vec3 sky=mix(horizon,zenith,smoothstep(0.,.86,ray.y));
       sky*=1.-.56*smoothstep(0.,1.,-ray.y);
       vec3 glow=mix(vec3(1.,.86,.54),vec3(.58,.75,1.),uSky.z);
       // 以天体方向为中心投影方形贴图。黑底用加色混合，透明像素不影响天空。
-      if (sun>.9) {
+      if (uSourceSky && uStars>0. && ray.y>0.) {
+        vec3 p=fract(floor(ray*175.)*vec3(.1031,.11369,.13787));
+        p+=dot(p,p.yzx+19.19);
+        float star=smoothstep(.998,1.,fract((p.x+p.y)*p.z));
+        sky+=vec3(star*uStars*.78*smoothstep(0.,.2,ray.y));
+      }
+      if (sun>.9 && uBodyRadius>=0.) {
         vec3 right=normalize(cross(axis,vec3(0.,1.,0.)));
         vec3 up=cross(right,axis);
         vec2 offset=vec2(dot(ray,right),-dot(ray,up))/sun;
@@ -310,7 +324,7 @@ function renderStructure(model, pixels) {
       rgb*=max(skyLight,warm)+.23*min(skyLight,warm);
       if (uEnvironment==1) {
         float distanceFog=smoothstep(.24,1.,length(vWorld-uCamera)/uFogRange);
-        rgb=mix(rgb,vec3(.36,.108,.062),.48*distanceFog);
+        rgb=mix(rgb,uSourceLight ? uFogColor : vec3(.36,.108,.062),.48*distanceFog);
       }
     }
     if(uCave) rgb=mix(rgb,caveFog,smoothstep(24.,112.,length(vWorld-uCamera)));
@@ -347,6 +361,11 @@ function renderStructure(model, pixels) {
     sun: gl.getUniformLocation(program,'uSun'),
     environment: gl.getUniformLocation(program,'uEnvironment'),
     skyMode: gl.getUniformLocation(program,'uSkyMode'),
+    sourceSky: gl.getUniformLocation(program,'uSourceSky'),
+    sourceLight: gl.getUniformLocation(program,'uSourceLight'),
+    skyColor: gl.getUniformLocation(program,'uSkyColor'),
+    fogColor: gl.getUniformLocation(program,'uFogColor'),
+    stars: gl.getUniformLocation(program,'uStars'),
     camera: gl.getUniformLocation(program,'uCamera'),
     fogRange: gl.getUniformLocation(program,'uFogRange'),
     cave: gl.getUniformLocation(program,'uCave'),
@@ -2380,11 +2399,38 @@ function renderStructure(model, pixels) {
   const clock=$('clock'), sunlight=$('sunlight');
   const environment=$('environment'), skyMode=$('skyMode');
   const dimensions=['overworld','the_nether','the_end'];
-  let dimension=0, skyType=0;
+  let dimension=0, skyType=0, useSource=false, followSource=false;
+  const profile=model.sky?.profile;
+  const validProfile=Array.isArray(profile?.frames) && profile.frames.length>0
+      && Number.isFinite(profile.periodTicks) && profile.periodTicks>=0
+      && profile.frames.every(f=>f && ['sky','fog','light','stars','factor','sun','moon'].every(k=>Number.isFinite(f[k])));
   if (environment) {
     const source=region && model.meta?.terrainSource?.dimension;
-    environment.value=source==='minecraft:the_nether' ? 'the_nether'
-        : source==='minecraft:the_end' ? 'the_end' : 'overworld';
+    if (validProfile) {
+      const option=new Option('来源 · '+profile.dimension+(!profile.periodTicks?'（固定）':''),'source');
+      environment.style.maxWidth='70%';
+      environment.add(option,0);
+      environment.value='source';
+    } else {
+      environment.value=source==='minecraft:the_nether' ? 'the_nether'
+          : source==='minecraft:the_end' ? 'the_end' : 'overworld';
+    }
+  }
+  // 时间轴从游戏刻 0（06:00）起算，颜色分通道插值，角度沿最短方向跨越 360°。
+  let cachedTime, cachedSky;
+  function sampleSky(time) {
+    if (cachedTime===time) return cachedSky;
+    cachedTime=time;
+    const frames=profile.frames, step=((time+1080)%1440)*frames.length/1440;
+    const i=Math.floor(step), a=frames[i], b=frames[(i+1)%frames.length], t=step-i;
+    const mix=(x,y)=>x+(y-x)*t;
+    const color=k=>[16,8,0].map(n=>mix((a[k]>>n)&255,(b[k]>>n)&255)/255);
+    const angle=k=>(a[k]+((b[k]-a[k]+540)%360-180)*t)*Math.PI/180;
+    return cachedSky={sky:color('sky'),fog:color('fog'),light:color('light'),stars:mix(a.stars,b.stars),
+      factor:mix(a.factor,b.factor),sun:angle('sun'),moon:angle('moon')};
+  }
+  function cycleSeconds() {
+    return useSource && profile.periodTicks>0 ? profile.periodTicks/20 : 1200;
   }
   if (skyMode) skyMode.value='follow';
   const cycle=$('cycle'), cycleRate=$('cycleRate');
@@ -2480,18 +2526,29 @@ function renderStructure(model, pixels) {
   function applyLighting() {
     gl.uniform1i(loc.environment,dimension);
     gl.uniform1i(loc.skyMode,skyType);
+    gl.uniform1i(loc.sourceSky,followSource?1:0);
+    gl.uniform1i(loc.sourceLight,useSource?1:0);
     if (!sunlight.checked) {
       gl.clearColor(.078,.094,.113,1);
       gl.uniform4f(loc.sun,0,0,0,0);
       return;
     }
     prepareSky();
-    const angle=(minutes-360)*Math.PI/720;
+    const frame=useSource ? sampleSky(minutes) : null;
+    if (frame) {
+      gl.uniform3fv(loc.skyColor,frame.sky);
+      gl.uniform3fv(loc.fogColor,frame.fog);
+      gl.uniform1f(loc.stars,frame.stars);
+    }
+    const angle=followSource ? Math.PI/2+frame.sun : (minutes-360)*Math.PI/720;
     const altitude=Math.sin(angle), sun=Math.max(0,altitude), moon=Math.max(0,-altitude);
     const day=Math.min(1,Math.max(0,altitude*3+.5)), dusk=Math.exp(-24*altitude*altitude);
-    const night=isNight(), x=Math.cos(angle)*(night?-1:1), y=Math.abs(altitude);
+    const night=followSource ? Math.cos(frame.moon)>altitude : isNight();
+    const x=followSource && night ? -Math.sin(frame.moon) : Math.cos(angle)*(night?-1:1);
+    const y=followSource && night ? Math.cos(frame.moon) : Math.abs(altitude);
     const body=bodies[night?'moon':'sun'];
-    gl.uniform1f(loc.radius,body ? (night ? .2 : .3) : 0);
+    const hideBody=followSource && (!profile.skylight || (profile.periodTicks===0 && frame.sun===frame.moon));
+    gl.uniform1f(loc.radius,hideBody ? -1 : body ? (night ? .2 : .3) : 0);
     gl.uniform1i(loc.body,body?2:0);
     if (body) {
       gl.activeTexture(gl.TEXTURE2);
@@ -2502,7 +2559,13 @@ function renderStructure(model, pixels) {
     gl.uniform3f(loc.ambient,.31+.46*day+.14*dusk,.39+.42*day,.59+.26*day);
     gl.uniform3f(loc.direct,.54*Math.sqrt(sun)+.11*moon+.46*dusk,.47*sun+.16*moon+.2*dusk,.38*sun+.29*moon+.08*dusk);
     gl.uniform3f(loc.sky,day,dusk,moon);
-    if (dimension!==0) {
+    if (frame) {
+      const floor=Math.max(0,Math.min(1,Number(profile.ambient)||0));
+      const brightness=profile.skylight ? frame.factor : 0;
+      const base=dimension===1 ? [.73,.61,.56] : dimension===2 ? [.64,.58,.70] : [.29,.32,.39];
+      gl.uniform3fv(loc.ambient,base.map((v,i)=>Math.min(1,v+floor*.35+brightness*frame.light[i]*.46)));
+      gl.uniform3fv(loc.direct,frame.light.map(c=>brightness*c*.46));
+    } else if (dimension!==0) {
       if (dimension===1) gl.uniform3f(loc.ambient,.86,.71,.62);
       else gl.uniform3f(loc.ambient,.71,.67,.79);
       gl.uniform3f(loc.direct,0,0,0);
@@ -2522,16 +2585,17 @@ function renderStructure(model, pixels) {
     }
     draw();
   }
-  // 1× 时一昼夜 20 分钟。独立于材质动画，按可见时间推进，静止时不占用逐帧循环。
+  // 来源维度按周期刻数计时，缺省一昼夜 20 分钟。独立于材质动画，按可见时间推进，静止时不占用逐帧循环。
   function advanceClock() {
     const now=performance.now();
-    minutes=(minutes+(now-lastClock)*rate*1.2/1000)%1440;
+    minutes=(minutes+(now-lastClock)*rate*1440/(1000*cycleSeconds()))%1440;
     lastClock=now;
     displayTime();
   }
   function scheduleClock() {
     clearTimeout(cycleTimer);
-    if (!cycle.checked || !sunlight.checked || document.hidden || (dimension && skyType)) return;
+    lastClock=0;
+    if (!cycle.checked || !sunlight.checked || document.hidden || $('dayControls').hidden) return;
     lastClock=performance.now();
     const delay=Math.max(isTouch ? 100 : 50,Math.min(500,250/rate));
     function tick() {
@@ -2548,24 +2612,30 @@ function renderStructure(model, pixels) {
     displayTime();
   }
   function changeRate() {
-    if (cycle.checked && lastClock && !document.hidden) advanceClock();
+    if (cycle.checked && lastClock && !document.hidden && sunlight.checked) advanceClock();
     rate=Number(cycleRate.value);
-    const seconds=1200/rate;
-    $('dayLength').textContent='一昼夜 '+(seconds>=60 ? seconds/60+' 分钟' : seconds+' 秒');
+    const seconds=cycleSeconds()/rate;
+    $('dayLength').textContent='一昼夜 '+(seconds>=60 ? +((seconds/60).toFixed(2))+' 分钟' : +seconds.toFixed(2)+' 秒');
     scheduleClock();
   }
   cycleRate.onchange=changeRate;
   function updateEnvironment() {
-    dimension=dimensions.indexOf(environment.value);
+    useSource=validProfile && environment.value==='source';
+    followSource=useSource && skyMode.value==='follow';
+    dimension=useSource ? (profile.skybox==='none'?1:profile.skybox==='end'?2:0)
+        : dimensions.indexOf(environment.value);
     skyType=skyMode.value==='follow'?dimension:dimensions.indexOf(skyMode.value);
-    $('dayControls').hidden=dimension!==0 && skyType!==0;
+    $('dayControls').hidden=useSource ? !profile.periodTicks && (followSource || skyType!==0)
+        : dimension!==0 && skyType!==0;
+    if ($('dayControls').hidden) cycle.checked=false;
+    lastClock=0;
     sunlight.checked=true;
-    scheduleClock();
+    changeRate();
     displayTime();
   }
   if (environment && skyMode) {
     environment.onchange=skyMode.onchange=updateEnvironment;
-    if(region && environment.value!=='overworld') updateEnvironment();
+    if(environment.value!=='overworld') updateEnvironment();
   }
   cycle.onchange=()=>{
     if (cycle.checked) sunlight.checked=true;
