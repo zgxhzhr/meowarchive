@@ -225,6 +225,7 @@ public final class StructureModelBuilder {
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", state.id());
+            StructureNames.apply(stateJson, state.block);
             try {
                 stateJson.addProperty("emission", state.block.getLightValue());
                 stateJson.addProperty("lightBlock", Math.min(15, state.block.getLightOpacity()));
@@ -295,7 +296,7 @@ public final class StructureModelBuilder {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
                     int cell = data.index(x, y, z);
-                    int state = models.cells[cell];
+                    int state = models.cells.cell(cell);
                     if (state < 0) {
                         continue;
                     }
@@ -330,6 +331,7 @@ public final class StructureModelBuilder {
         atlasJson.addProperty("h", atlasImage.getHeight());
         root.add("atlas", atlasJson);
         JsonObject sky = new JsonObject();
+        if (data.skyProfile != null) sky.add("profile", data.skyProfile);
         addSkyTexture(sky, mc, "sun", "sun.png");
         addSkyTexture(sky, mc, "moon", "moon_phases.png");
         if (sky.entrySet().size() != 0) root.add("sky", sky);
@@ -350,6 +352,7 @@ public final class StructureModelBuilder {
         for (StructureData.EntitySnap snap : data.entities) {
             JsonObject entity = new JsonObject();
             entity.addProperty("type", snap.type.toString());
+            StructureNames.applyEntity(entity, snap.type.toString());
             JsonArray pos = new JsonArray();
             pos.add(new JsonPrimitive(round((float) snap.x)));
             pos.add(new JsonPrimitive(round((float) snap.y)));
@@ -384,8 +387,8 @@ public final class StructureModelBuilder {
         int[] samples = new int[data.states.size()];
         java.util.Arrays.fill(samples, -1);
         int remaining = samples.length;
-        for (int i = 0; remaining > 0 && i < data.cells.length; i++) {
-            int state = data.cells[i];
+        for (int i : data.nonAirCells()) {
+            int state = data.cell(i);
             if (state >= 0 && samples[state] < 0) {
                 samples[state] = i;
                 remaining--;

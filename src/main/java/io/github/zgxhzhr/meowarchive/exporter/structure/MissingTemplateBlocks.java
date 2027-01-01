@@ -109,7 +109,7 @@ final class MissingTemplateBlocks {
             }
             int cell = data.index(x, y, z);
             // 最终格必须为空：已注册方块、处理器输出、合法空气都不会命中这里。
-            if (data.cells[cell] < 0) {
+            if (data.cell(cell) < 0) {
                 missing.addProperty(Integer.toString(cell), name);
             }
         }
