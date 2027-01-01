@@ -306,7 +306,9 @@ public final class StructureCapture {
                     id, server.registryAccess().lookupOrThrow(Registries.BLOCK));
         }
         try {
-            return generate(server, id, structure);
+            var data = generate(server, id, structure);
+            DimensionSky.attach(server, data, data.generation, null);
+            return data;
         } catch (RuntimeException failure) {
             // 展开失败或没有临时维度时仍可读取同名模板或起始池。输出沿用结构 ID。
             try {
@@ -1079,6 +1081,8 @@ public final class StructureCapture {
         List<Entity> present = new ArrayList<>();
         readRegion(level, origin, sx, sy, sz, data, present, includeEntities);
         scanBorder(level, origin, sx, sy, sz, data);
+        DimensionSky.attach(data, level.dimension().identifier(), level.dimensionType(),
+                level.getBiome(origin.offset(sx / 2, sy / 2, sz / 2)));
         return data;
     }
 

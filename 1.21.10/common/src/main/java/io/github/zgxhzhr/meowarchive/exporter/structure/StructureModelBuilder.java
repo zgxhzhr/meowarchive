@@ -162,6 +162,9 @@ public final class StructureModelBuilder {
         private final StructureAtlas atlas = new StructureAtlas();
         private final Map<Integer, CompoundTag> stateTags = new HashMap<>();
         private final List<List<Quad>> stateQuads = new ArrayList<>();
+        // 与 stateQuads / statesJson 逐项对齐的状态表：contextualModels 追加几何变体时同步扩容，
+        // 不能直接用 data.states.get(i)，否则变体索引会越过原始状态表。
+        private final List<BlockState> palette;
         private final List<Quad> extraQuads = new ArrayList<>();
         private final List<Quad> entityQuads = new ArrayList<>();
         private StructureEntities previews;
@@ -197,6 +200,7 @@ public final class StructureModelBuilder {
             this.resourcesOnly = resourcesOnly;
             this.resources = resources;
             this.fluids = data == null || resourcesOnly ? new FluidState[0] : new FluidState[data.states.size()];
+            this.palette = new ArrayList<>(data.states);
             if (resourcesOnly) {
                 this.mc = null;
                 this.dispatcher = null;
@@ -524,6 +528,10 @@ public final class StructureModelBuilder {
         }
 
         private void finish() {
+            // 先初始化形状表，再让 contextualModels 新增的变体按序 alias
+            if (!resourcesOnly) {
+                StructureFluidMesh.append(data, atlas, fluids, extraQuads);
+            }
             // 连接纹理/覆盖率这类外观取决于邻居，按状态共享的几何画不出来，逐格补录
             Map<Integer, Integer> contextual = Map.of();
             if (worldOrigin != null) {
@@ -531,11 +539,8 @@ public final class StructureModelBuilder {
                         hiddenCells);
             } else if (!resourcesOnly) {
                 // 结构导出没有实时世界：用快照视图按邻居烘焙，再按几何去重成调色板变体
-                contextual = contextualModels(mc, dispatcher, blockColors, data, atlas, stateQuads, statesJson,
+                contextual = contextualModels(mc, dispatcher, blockColors, data, atlas, stateQuads, statesJson, palette,
                         hiddenCells);
-            }
-            if (!resourcesOnly) {
-                StructureFluidMesh.append(data, atlas, fluids, extraQuads);
             }
 
             var spawners = resourcesOnly ? Map.<StructureSpawners.Key, StructureSpawners.Group>of()
@@ -558,6 +563,19 @@ public final class StructureModelBuilder {
                     atlas.failed > 0 ? "，读取失败 " + atlas.failed + " 张" : "");
             var tints = new StructureTints[stateQuads.size()];
             var tintView = mc == null ? null : data.tintBiomes == null ? mc.level : new StructureTintView(data);
+            // 方块注册了 BlockColor 但模型没有 tintIndex 时（自定义加载器、资源兜底立方体），
+            // 仍要按真实坐标染色，否则灰度纹理会原样输出成灰块。
+            boolean[] stateTinted = new boolean[palette.size()];
+            if (tintView != null && blockColors != null) {
+                BlockPos tintProbe = data.tintOrigin;
+                for (int i = 0; i < stateTinted.length && i < palette.size(); i++) {
+                    try {
+                        stateTinted[i] = blockColors.getColor(palette.get(i), tintView, tintProbe, 0) != -1;
+                    } catch (Throwable ignored) {
+                        // 染色源依赖真实世界上下文时保持按 quad 的旧判定。
+                    }
+                }
+            }
             for (int i = 0; i < stateQuads.size(); i++) {
                 JsonArray quadsJson = new JsonArray();
                 JsonArray alphaJson = new JsonArray();
@@ -566,12 +584,17 @@ public final class StructureModelBuilder {
                     if (sprite == null) {
                         continue;
                     }
-                    if (quad.tintIndex >= 0 && tintView != null) {
+                    // 自定义模型加载器/资源兜底几何不带 tintIndex，染色改由方块状态注册决定。
+                    int tintSlot = quad.tintIndex;
+                    if (tintSlot < 0 && tintView != null && blockColors != null && i < palette.size() && stateTinted[i]) {
+                        tintSlot = 0;
+                    }
+                    if (tintSlot >= 0 && tintView != null) {
                         if (tints[i] == null) {
-                            tints[i] = new StructureTints(data.states.get(i), i, statesJson, blockColors::getColor);
+                            tints[i] = new StructureTints(palette.get(i), i, statesJson, blockColors::getColor);
                         }
                         int offset = (sprite.semiTransparent ? alphaJson : quadsJson).size() + 20;
-                        tints[i].add(quad.tintIndex, sprite.semiTransparent, offset, quad.shade, quad.whiteFallback);
+                        tints[i].add(tintSlot, sprite.semiTransparent, offset, quad.shade, quad.whiteFallback);
                     }
                     if (sprite.semiTransparent) {
                         appendQuadJson(alphaJson, quad, sprite, atlasImage);
@@ -665,6 +688,7 @@ public final class StructureModelBuilder {
             atlasJson.addProperty("h", atlasImage.getHeight());
             root.add("atlas", atlasJson);
             JsonObject sky = new JsonObject();
+            if (data.skyProfile != null) sky.add("profile", SkyEffects.resolve(data.skyProfile, resources));
             addSkyTexture(sky, resources, "sun", "sun.png");
             addSkyTexture(sky, resources, "moon", "moon_phases.png");
             if (sky.entrySet().size() != 0) root.add("sky", sky);
@@ -938,7 +962,8 @@ public final class StructureModelBuilder {
     private static Map<Integer, Integer> contextualModels(Minecraft mc, BlockRenderDispatcher dispatcher,
                                                           BlockColors blockColors, StructureData data,
                                                           StructureAtlas atlas, List<List<Quad>> stateQuads,
-                                                          JsonArray statesJson, java.util.Set<Integer> hidden) {
+                                                          JsonArray statesJson, List<BlockState> palette,
+                                                          java.util.Set<Integer> hidden) {
         if (mc == null || dispatcher == null) {
             return Map.of();
         }
@@ -970,6 +995,7 @@ public final class StructureModelBuilder {
             }
             if (index < 0) {
                 index = stateQuads.size();
+                palette.add(state);
                 indices.add(index);
                 stateQuads.add(quads);
                 // 变体的 statesJson 条目与主循环保持同一套规则
@@ -989,6 +1015,7 @@ public final class StructureModelBuilder {
                 }
                 statesJson.add(stateJson);
                 expanded++;
+                atlas.motion.alias(base, index);
             }
             result.put(cell, index);
         }

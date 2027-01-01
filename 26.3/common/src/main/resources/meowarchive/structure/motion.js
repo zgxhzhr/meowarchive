@@ -1,6 +1,6 @@
 // 含动态内容的页面自动播放。以游戏刻为单位推进，暂停和后台标签页不积累欠下的刻。
-function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, cooling}) {
-  const {clips, fluids, spawners = []} = model.motion;
+function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, cooling, skyTick}) {
+  const {clips, fluids, spawners = []} = model.motion || {clips:[], fluids:{}};
   const tracks = clips.map(clip => {
     const pixels = Uint8Array.from(atob(clip.rgba), c => c.charCodeAt(0));
     delete clip.rgba;
@@ -106,6 +106,7 @@ function startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, c
       changed = true;
     }
     if (bubbles && tick>before && bubbles(camera(), tick-before)) changed = true;
+    if (tick>before && skyTick?.(tick)) changed=true;
     if (changed) draw();
     timer = setTimeout(advance, Math.max(1, last+50-performance.now()));
   }

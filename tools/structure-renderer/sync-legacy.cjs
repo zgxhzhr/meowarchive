@@ -11,7 +11,7 @@ if (end < 0) throw new Error('找不到预览模板数据段');
 const html = source.slice(0, end)
   .replace('{{STYLE}}', () => read('assets/preview.css'))
   .replace('{{CODEC}}', () => read('structure-model.js'))
-  .replace('{{VIEWER}}', () => read('assets/viewer.js')) +
+  .replace('{{VIEWER}}', () => read('assets/motion.js') + '\n' + read('assets/viewer.js')) +
 `<!-- 由 tools/structure-renderer/sync-legacy.cjs 生成 -->
 <script>
   {

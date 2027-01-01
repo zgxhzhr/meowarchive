@@ -30,6 +30,23 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     }
 
     @Override
+    public boolean auroraEnabled(String namespace, String biome) {
+        if (!ModList.get().isLoaded(namespace)) return false;
+        Path file = configDir().resolve(namespace + "-client.toml");
+        if (!java.nio.file.Files.isRegularFile(file)) return false;
+        try (var reader = java.nio.file.Files.newBufferedReader(file)) {
+            var config = new com.electronwill.nightconfig.toml.TomlParser().parse(reader);
+            for (String key : List.of("auroraBiomes", "aurora_biomes", "aurora.biomes")) {
+                Object values = config.get(key);
+                if (values instanceof List<?> list) return list.contains(biome);
+            }
+        } catch (java.io.IOException | RuntimeException ignored) {
+            // 配置不兼容时保留已采样的天空。
+        }
+        return false;
+    }
+
+    @Override
     public List<String> loadedModIds() {
         return ModList.get().getMods().stream()
                 .map(IModInfo::getModId)

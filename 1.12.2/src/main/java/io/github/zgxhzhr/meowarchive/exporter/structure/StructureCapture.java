@@ -503,6 +503,7 @@ public final class StructureCapture {
         if (includeEntities) {
             collectEntities(world, data, origin, sx, sy, sz, 0.0, 0.0, 0.0);
         }
+        DimensionSky.attachRegion(data, world, id, origin.getX() + sx / 2, origin.getY() + sy / 2, origin.getZ() + sz / 2);
         return data;
     }
 
@@ -574,6 +575,7 @@ public final class StructureCapture {
                     snap.y - minY, snap.z - minZ, snap.nbt));
         }
         dst.meta = src.meta;
+        dst.skyProfile = src.skyProfile;
         dst.colors = src.colors;
         dst.terrainMissing = src.terrainMissing;
         for (int cell : occupied) {

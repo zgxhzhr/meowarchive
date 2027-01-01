@@ -3,6 +3,7 @@ package io.github.zgxhzhr.meowarchive.exporter.structure;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -20,7 +21,7 @@ import static net.minecraft.world.attribute.EnvironmentAttributes.*;
 final class DimensionSky {
     private DimensionSky() {}
 
-    static void attach(MinecraftServer server, StructureData data, JsonObject source, Biome biome) {
+    static void attach(MinecraftServer server, StructureData data, JsonObject source, Holder<Biome> biome) {
         if (source == null || !source.has("dimension")) return;
         try {
             var id = Identifier.parse(source.get("dimension").getAsString());
@@ -32,13 +33,15 @@ final class DimensionSky {
         }
     }
 
-    static void attach(StructureData data, Identifier id, DimensionType type, Biome biome) {
+    static void attach(StructureData data, Identifier id, DimensionType type, Holder<Biome> biome) {
         try {
             if (biome == null && data.tintBiomes != null) {
                 var pos = data.tintOrigin.offset(data.sizeX / 2, data.sizeY / 2, data.sizeZ / 2);
-                biome = data.tintBiomes.getBiome(pos.getX(), pos.getY(), pos.getZ()).value();
+                biome = data.tintBiomes.getBiome(pos.getX(), pos.getY(), pos.getZ());
             }
-            data.skyProfile = sample(id, type, biome);
+            data.skyProfile = sample(id, type, biome == null ? null : biome.value());
+            if (biome != null) biome.unwrapKey().ifPresent(key ->
+                    data.skyProfile.addProperty("biome", key.identifier().toString()));
         } catch (RuntimeException | LinkageError e) {
             ExporterLog.LOG.debug("维度 {} 天空采样失败，保留默认预览", id, e);
         }

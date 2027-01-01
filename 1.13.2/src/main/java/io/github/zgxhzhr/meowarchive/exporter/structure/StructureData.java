@@ -48,6 +48,8 @@ public final class StructureData {
     public final Map<Integer, NBTTagCompound> blockEntities = new LinkedHashMap<>();
     public final List<EntitySnap> entities = new ArrayList<>();
     public JsonObject meta;
+    /** 来源维度与代表群系的天空/昼夜采样，缺省保持旧预览预设。 */
+    public JsonObject skyProfile;
     /** 模板来源信息；单模板缺失方块记录在 {@code missingBlocks} 中。 */
     public JsonObject templateSource;
     public JsonObject colors;

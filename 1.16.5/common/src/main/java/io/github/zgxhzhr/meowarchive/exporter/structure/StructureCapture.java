@@ -611,7 +611,9 @@ public final class StructureCapture {
         }
         ExporterLog.LOG.info("结构 {} 放置调用 {}/{}，失败尝试 {}，读回 {} 格，生成环境 {}", id,
                 placed, start.getPieces().size(), failed, data.nonAirCount, data.generation);
-        return resolveMarker(level.getServer(), start.getPieces(), data);
+        StructureData result = resolveMarker(level.getServer(), start.getPieces(), data);
+        DimensionSky.attach(level.getServer(), result, result.generation, null);
+        return result;
     }
 
 

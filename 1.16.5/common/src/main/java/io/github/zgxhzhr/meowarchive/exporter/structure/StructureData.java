@@ -45,6 +45,7 @@ public final class StructureData {
     net.minecraft.core.BlockPos tintOrigin = net.minecraft.core.BlockPos.ZERO;
     net.minecraft.world.level.biome.BiomeManager tintBiomes;
     com.google.gson.JsonObject generation;
+    com.google.gson.JsonObject skyProfile;
     /** 群系/维度的定义 JSON，普通结构为 null。 */
     public com.google.gson.JsonObject meta;
     /** 群系色卡（名称 → #RRGGBB），普通结构为 null。 */

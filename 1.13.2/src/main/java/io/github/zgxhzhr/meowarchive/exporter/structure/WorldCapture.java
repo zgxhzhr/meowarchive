@@ -109,6 +109,7 @@ public final class WorldCapture {
         }
         data.colors = biomeColors(biome, probe, temperature);
         data.meta = biomeMeta(biome, probe, temperature, downfall);
+        DimensionSky.attachBiome(data, id, biome);
         return StructureCapture.compact(data);
     }
 
@@ -195,6 +196,7 @@ public final class WorldCapture {
             data.colors = syntheticDimensionColors(path);
             data.terrainMissing = false;
         }
+        if (data.skyProfile == null) DimensionSky.attachDimension(data, id);
         return data;
     }
 

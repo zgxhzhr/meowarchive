@@ -801,11 +801,14 @@ public final class StructureCapture {
         }
         if (!trim) {
             scanBorder(world, raw, x0, y0, z0, sx, sy, sz);
+            DimensionSky.attachRegion(raw, world, id, x0 + sx / 2, y0 + sy / 2, z0 + sz / 2);
             return raw;
         }
         StructureData compacted = compact(raw);
         scanBorder(world, compacted, x0 + compacted.offsetX, y0 + compacted.offsetY,
                 z0 + compacted.offsetZ, compacted.sizeX, compacted.sizeY, compacted.sizeZ);
+        DimensionSky.attachRegion(compacted, world, id, x0 + compacted.offsetX + compacted.sizeX / 2,
+                y0 + compacted.offsetY + compacted.sizeY / 2, z0 + compacted.offsetZ + compacted.sizeZ / 2);
         return compacted;
     }
 
@@ -936,6 +939,7 @@ public final class StructureCapture {
         if (src.meta != null) {
             out.meta = src.meta;
         }
+        out.skyProfile = src.skyProfile;
         return out;
     }
 }

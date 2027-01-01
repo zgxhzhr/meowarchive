@@ -223,7 +223,7 @@ function renderStructure(model, pixels) {
   uniform int uEnvironment, uSkyMode;
   uniform bool uSourceSky, uSourceLight;
   uniform vec3 uSkyColor, uFogColor;
-  uniform float uStars;
+  uniform float uStars, uAurora;
   uniform vec3 uCamera;
   uniform float uFogRange;
   uniform bool uCave;
@@ -253,6 +253,29 @@ function renderStructure(model, pixels) {
   centroid in vec2 vUV; in vec3 vCol; in float vY; in float vLayer;
   uniform sampler2D uTex; uniform float uCut; uniform float uAlpha;
   out vec4 fragColor;
+  // 对球面方位求连续光带。主带下缘较锐、上侧漫散，低空两层随距离收窄。
+  vec4 auroraLight(vec3 ray, float t) {
+    vec2 d=ray.xz/max(length(ray.xz),.001);
+    float a=t*.025;
+    vec2 axis=vec2(cos(a+.68),sin(a+.68));
+    float x=dot(d,axis), z=dot(d,vec2(axis.y,-axis.x));
+    float fold=sin(3.1*x-1.8*z+t*.061);
+    float arc=.28+.105*fold+.054*sin(2.4*z+t*.1)+.016*sin(6.*x+z+t*.086);
+    float teal=smoothstep(-.85,.91,x+.23*sin(z*4.+t*.075));
+    float width=.095+.105*teal+.024*sin(3.*z+t*.09);
+    float h=(ray.y-arc)/width;
+    float mainBand=exp(-h*h*mix(6.,.62,smoothstep(-.42,.36,h)));
+    float edge=exp(-26.*h*h);
+    float back=ray.y-(.095-.029*sin(x*3.+t*.056)+.012*fold);
+    float low=ray.y-(.038+.012*sin(z*6.+t*.09));
+    float thin=.26*exp(-abs(back)*175.)+.20*exp(-abs(low)*230.);
+    float veil=.15*exp(-abs(back-.045)*14.)+.048*exp(-abs(low-.024)*19.);
+    float alpha=(.25+.49*teal)*mainBand+.055*edge;
+    vec3 color=mix(vec3(.006,.44,.66),vec3(.0,.96,.72),teal);
+    vec3 light=color*alpha+mix(vec3(.01,.32,.8),vec3(.0,.54,.58),.5+.5*sin(4.*x+t*.1))*(thin+veil);
+    float fade=smoothstep(-.02,.025,ray.y)*(1.-smoothstep(.76,.98,ray.y));
+    return vec4(light,min(.91,alpha+thin+veil))*fade;
+  }
   void main() {
     const vec3 caveFog=vec3(.082,.075,.103);
     if (vLayer < -2.5) {
@@ -260,7 +283,9 @@ function renderStructure(model, pixels) {
       vec2 span=max(fwidth(vUV),vec2(.001));
       vec2 hi=min(vUV+.5*span,vec2(1.)), lo=max(vUV-.5*span,vec2(-1.));
       vec2 coverage=max(hi-lo,vec2(0.))/span;
-      fragColor=vec4(vec3(coverage.x*coverage.y*uStars),0.);
+      float transmission=1.;
+      if (uAurora>0.) transmission-=auroraLight(normalize(vWorld),uAurora).a;
+      fragColor=vec4(vec3(coverage.x*coverage.y*uStars*transmission),0.);
       return;
     }
     if (vLayer < -1.5) {
@@ -295,7 +320,12 @@ function renderStructure(model, pixels) {
         zenith=uSkyColor;
       }
       vec3 sky=mix(horizon,zenith,smoothstep(0.,.86,ray.y));
+      if (uAurora>0.) sky=mix(horizon,zenith,smoothstep(.0,.45,ray.y));
       sky*=1.-.56*smoothstep(0.,1.,-ray.y);
+      if (uAurora>0. && ray.y>-.02) {
+        vec4 light=auroraLight(ray,uAurora);
+        sky=sky*(1.-light.a)+light.rgb;
+      }
       vec3 glow=mix(vec3(1.,.86,.54),vec3(.58,.75,1.),uSky.z);
       // 以天体方向为中心投影方形贴图。黑底用加色混合，透明像素不影响天空。
       if (sun>.9 && uBodyRadius>=0.) {
@@ -377,6 +407,7 @@ function renderStructure(model, pixels) {
     skyColor: gl.getUniformLocation(program,'uSkyColor'),
     fogColor: gl.getUniformLocation(program,'uFogColor'),
     starRotation: gl.getUniformLocation(program,'uStarRotation'),
+    aurora: gl.getUniformLocation(program,'uAurora'),
     stars: gl.getUniformLocation(program,'uStars'),
     camera: gl.getUniformLocation(program,'uCamera'),
     fogRange: gl.getUniformLocation(program,'uFogRange'),
@@ -919,6 +950,13 @@ function renderStructure(model, pixels) {
   const initAspect = (canvas.clientWidth || window.innerWidth || 1)
       / (canvas.clientHeight || window.innerHeight || 1);
   let yaw = -0.7, pitch = 0.6, dist = maxDim * Math.max(1.9, 1.25 / initAspect);
+  // 带极光的结构从略低的视角打开，让光幕和主体同时入镜。地形仍使用原有取景。
+  const scenicView=!region && model.sky?.profile?.aurora===true;
+  const fieldOfView=scenicView ? 70*Math.PI/180 : Math.PI/4;
+  if (scenicView) {
+    pitch=-.22;
+    dist*=.68;
+  }
   const target = center.slice();
   if(region) {
     const start=terrainView(model);
@@ -1196,7 +1234,7 @@ function renderStructure(model, pixels) {
     gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.CULL_FACE);
 
-    const proj = perspective(mat4(), Math.PI / 4, cw / ch, 0.1, maxDim * 12);
+    const proj = perspective(mat4(), fieldOfView, cw / ch, 0.1, maxDim * 12);
     const cam = camera();
     gl.uniform3fv(loc.camera,cam.eye);
     const underground=region && model.meta?.terrainSource?.view==='cave' && mode==='free'
@@ -1941,7 +1979,7 @@ function renderStructure(model, pixels) {
     const rect=canvas.getBoundingClientRect();
     const nx=2*(e.clientX-rect.left)/rect.width-1, ny=1-2*(e.clientY-rect.top)/rect.height;
     const {eye,at}=camera(), view=lookAt(mat4(),eye,at,[0,1,0]);
-    const f=Math.tan(Math.PI/8);
+    const f=Math.tan(fieldOfView/2);
     const dir=[0,4,8].map(i=>f*(nx*rect.width/rect.height*view[i]+ny*view[i+1])-view[i+2]);
     let hit=null, far=maxDim*12;
     for (const entity of entities) {
@@ -2542,17 +2580,20 @@ function renderStructure(model, pixels) {
   let starField;
   function drawStarField(angle) {
     if (!starField) {
-      let seed=10842;
-      function random() {
-        seed=(Math.imul(1664525,seed)+1013904223)>>>0;
-        return seed/4294967296;
+      // 使用游戏采用的 48 位随机序列，星空只在第一次显示时生成。
+      let seed=10842n^25214903917n;
+      function bits(n) {
+        seed=BigInt.asUintN(48,seed*25214903917n+11n);
+        return Number(seed>>BigInt(48-n));
       }
+      const random=()=>bits(24)/16777216;
       const vertices=[];
-      for (let i=0;i<1500;i++) {
+      const attempts=hasAurora ? 3000 : 1500;
+      for (let i=0;i<attempts;i++) {
         const x=random()*2-1, y=random()*2-1, z=random()*2-1;
         const length=Math.hypot(x,y,z), radius=.0015+.001*random();
         if (length<=.1 || length>=1) continue;
-        const yaw=Math.atan2(z,x), spin=random()*Math.PI*2;
+        const yaw=Math.atan2(z,x), spin=(bits(26)*134217728+bits(27))/9007199254740992*Math.PI*2;
         const center=[x/length,y/length,z/length];
         const right=[-Math.sin(yaw),0,Math.cos(yaw)];
         const up=[-center[1]*right[2],Math.hypot(x,z)/length,center[1]*right[0]];
@@ -2584,6 +2625,7 @@ function renderStructure(model, pixels) {
   function applyLighting() {
     gl.uniform1i(loc.environment,dimension);
     gl.uniform1i(loc.skyMode,skyType);
+    gl.uniform1f(loc.aurora,auroraVisible() ? auroraTime : 0);
     gl.uniform1i(loc.sourceSky,followSource?1:0);
     gl.uniform1i(loc.sourceLight,useSource?1:0);
     if (!sunlight.checked) {
@@ -2712,8 +2754,18 @@ function renderStructure(model, pixels) {
   displayTime();
 
 
-  const animateDisplays = model.motion
-    ? startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, cooling}) : null;
+  let auroraTime=1;
+  const hasAurora=validProfile && profile.aurora===true;
+  function auroraVisible() {
+    return hasAurora && followSource && skyType===0 && sunlight.checked;
+  }
+  function skyTick(tick) {
+    if (!auroraVisible()) return false;
+    auroraTime=1+tick/20;
+    return true;
+  }
+  const animateDisplays = model.motion || (hasAurora && typeof startMotion==='function')
+    ? startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, cooling, skyTick}) : null;
   function setTouchInput(touch) {
     if (touch===isTouch) return;
     isTouch=touch;

@@ -1136,7 +1136,7 @@ public final class StructureModelBuilder {
             atlasJson.addProperty("h", atlasImage.getHeight());
             root.add("atlas", atlasJson);
             JsonObject sky = new JsonObject();
-            if (data.skyProfile != null) sky.add("profile", data.skyProfile);
+            if (data.skyProfile != null) sky.add("profile", SkyEffects.resolve(data.skyProfile, resources));
             addSkyTexture(sky, resources, "sun", "celestial/sun.png");
             addSkyTexture(sky, resources, "moon", "celestial/moon/full_moon.png");
             if (sky.entrySet().size() != 0) root.add("sky", sky);

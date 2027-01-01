@@ -556,7 +556,9 @@ public final class StructureCapture {
         }
         ExporterLog.LOG.info("结构 {} 放置调用 {}/{}，失败尝试 {}，读回 {} 格，范围 {}x{}x{}，生成环境 {}",
                 id, placed, totalPieces, failed, data.nonAirCount, sx, sy, sz, data.generation);
-        return resolveMarker(server, start.getPieces(), data);
+        StructureData result = resolveMarker(server, start.getPieces(), data);
+        DimensionSky.attach(server, result, result.generation, null);
+        return result;
     }
 
 
@@ -1030,6 +1032,7 @@ public final class StructureCapture {
         List<Entity> present = new ArrayList<>();
         readRegion(level, origin, sx, sy, sz, data, present, includeEntities);
         scanBorder(level, origin, sx, sy, sz, data);
+        DimensionSky.attach(data, level, level.getBiome(origin.offset(sx / 2, sy / 2, sz / 2)));
         return data;
     }
 

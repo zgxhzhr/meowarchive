@@ -37,7 +37,9 @@ public final class StructureHtmlWriter {
     static String writePacked(Path html, Path jsonFile, StructureModelBuilder.Result result) throws IOException {
         String blobText = StructureHtmlPacker.pack(result.json, result.atlas);
         // 静态资源只读取一次，按原文内联。只有模型和图集进入压缩数据段。
-        Page page = page(result.json.has("motion"), result.json.has("terrainTiles"));
+        var sky = result.json.getAsJsonObject("sky");
+        boolean aurora = sky != null && sky.has("profile") && sky.getAsJsonObject("profile").has("aurora");
+        Page page = page(result.json.has("motion") || aurora, result.json.has("terrainTiles"));
         ExportFiles.writeText(html, writer -> {
             writer.write(page.beforeData());
             writer.write(blobText);

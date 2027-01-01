@@ -159,6 +159,7 @@ public final class WorldCapture {
 
         StructureData data = biomeTerrain(server, id, biome, meta);
         data.meta = meta;
+        DimensionSky.attachOverworld(server, data, biome);
         data.colors = colors;
         return data;
     }
@@ -228,6 +229,7 @@ public final class WorldCapture {
                 meta.addProperty("terrain", "未取得该维度的地形样本");
             }
         }
+        DimensionSky.attach(data, id, type, dimension, null);
         data.meta = meta;
         return data;
     }

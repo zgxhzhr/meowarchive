@@ -303,7 +303,9 @@ public final class StructureCapture {
         }
         try {
             var data = generate(server, id, structure);
-            DimensionSky.attach(server, data, data.generation, null);
+            // 在异地重放结构时，宿主坐标可能属于完全不同的群系。
+            var allowed = structure.value().biomes();
+            DimensionSky.attach(server, data, data.generation, allowed.size() == 1 ? allowed.get(0) : null);
             return data;
         } catch (RuntimeException failure) {
             // 展开失败或没有临时维度时仍可读取同名模板或起始池。输出沿用结构 ID。
@@ -1137,7 +1139,7 @@ public final class StructureCapture {
         readRegion(level, origin, sx, sy, sz, data, present, includeEntities);
         scanBorder(level, origin, sx, sy, sz, data);
         DimensionSky.attach(data, level.dimension().identifier(), level.dimensionType(),
-                level.getBiome(origin.offset(sx / 2, sy / 2, sz / 2)).value());
+                level.getBiome(origin.offset(sx / 2, sy / 2, sz / 2)));
         return data;
     }
 

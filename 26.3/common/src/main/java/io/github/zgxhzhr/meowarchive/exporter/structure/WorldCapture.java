@@ -229,7 +229,7 @@ public final class WorldCapture {
             }
         }
         data.meta = meta;
-        DimensionSky.attach(server, data, meta.getAsJsonObject("terrainSource"), holder.value());
+        DimensionSky.attach(server, data, meta.getAsJsonObject("terrainSource"), holder);
         data.colors = sampleLevel == null ? new JsonObject() : colors(holder.value(), sampleLevel, samplePos);
         return data;
     }

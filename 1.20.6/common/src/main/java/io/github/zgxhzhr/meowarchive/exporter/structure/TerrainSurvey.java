@@ -137,6 +137,7 @@ final class TerrainSurvey {
         region.terrainBiomes=biomes;
         region.tintBiomes=new BiomeManager(biomes, BiomeManager.obfuscateSeed(level.getSeed()));
         region.colors = fallback.colors;
+        region.skyProfile = fallback.skyProfile;
         region.meta = fallback.meta.deepCopy();
         var source = region.meta.getAsJsonObject("terrainSource");
         source.addProperty("x", region.tintOrigin.getX());
@@ -240,6 +241,7 @@ final class TerrainSurvey {
                 }
             }
             region.terrainRegion = true;
+            if (target == null) DimensionSky.attach(region, level.dimension().location(), level.dimensionType(), null);
             return region;
         } catch (RuntimeException | LinkageError failure) {
             ExporterLog.LOG.warn("{} {} 失败，保留中心切片", fallback.id, progress(), failure);

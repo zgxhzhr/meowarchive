@@ -180,9 +180,18 @@ function renderStructure(model, pixels) {
   const VS = `#version 300 es
   in vec3 aPos; in vec2 aUV; in vec3 aCol; in vec3 aOff;
   uniform mat4 uVP; uniform float uCutLayer; uniform float uBlockMode; uniform vec2 uSpin;
+  uniform vec2 uStarRotation;
   out vec3 vWorld;
   centroid out vec2 vUV; out vec3 vCol; out float vY; out float vLayer;
   void main() {
+    if (uBlockMode < -2.5) {
+      vec3 dir=aPos;
+      dir.yz=mat2(uStarRotation.x,uStarRotation.y,-uStarRotation.y,uStarRotation.x)*dir.yz;
+      gl_Position=uVP*vec4(dir,0.);
+      gl_Position.z=0.;
+      vWorld=dir; vLayer=-3.; vY=0.; vUV=aUV; vCol=vec3(1.);
+      return;
+    }
     if (uBlockMode < -1.5) {
       vec2 pos=vec2(gl_VertexID==1 ? 3. : -1.,gl_VertexID==2 ? 3. : -1.);
       vWorld=vec3(pos,0.); vLayer=-2.; vY=0.; vUV=vec2(0.); vCol=vec3(1.);
@@ -206,6 +215,9 @@ function renderStructure(model, pixels) {
   in vec3 vWorld; uniform float uCutLayer;
   uniform vec4 uSun;
   uniform int uEnvironment, uSkyMode;
+  uniform bool uSourceSky, uSourceLight;
+  uniform vec3 uSkyColor, uFogColor;
+  uniform float uStars, uAurora;
   uniform vec3 uCamera;
   uniform float uFogRange;
   uniform bool uCave;
@@ -235,8 +247,41 @@ function renderStructure(model, pixels) {
   centroid in vec2 vUV; in vec3 vCol; in float vY; in float vLayer;
   uniform sampler2D uTex; uniform float uCut; uniform float uAlpha;
   out vec4 fragColor;
+  // 对球面方位求连续光带。主带下缘较锐、上侧漫散，低空两层随距离收窄。
+  vec4 auroraLight(vec3 ray, float t) {
+    vec2 d=ray.xz/max(length(ray.xz),.001);
+    float a=t*.025;
+    vec2 axis=vec2(cos(a+.68),sin(a+.68));
+    float x=dot(d,axis), z=dot(d,vec2(axis.y,-axis.x));
+    float fold=sin(3.1*x-1.8*z+t*.061);
+    float arc=.28+.105*fold+.054*sin(2.4*z+t*.1)+.016*sin(6.*x+z+t*.086);
+    float teal=smoothstep(-.85,.91,x+.23*sin(z*4.+t*.075));
+    float width=.095+.105*teal+.024*sin(3.*z+t*.09);
+    float h=(ray.y-arc)/width;
+    float mainBand=exp(-h*h*mix(6.,.62,smoothstep(-.42,.36,h)));
+    float edge=exp(-26.*h*h);
+    float back=ray.y-(.095-.029*sin(x*3.+t*.056)+.012*fold);
+    float low=ray.y-(.038+.012*sin(z*6.+t*.09));
+    float thin=.26*exp(-abs(back)*175.)+.20*exp(-abs(low)*230.);
+    float veil=.15*exp(-abs(back-.045)*14.)+.048*exp(-abs(low-.024)*19.);
+    float alpha=(.25+.49*teal)*mainBand+.055*edge;
+    vec3 color=mix(vec3(.006,.44,.66),vec3(.0,.96,.72),teal);
+    vec3 light=color*alpha+mix(vec3(.01,.32,.8),vec3(.0,.54,.58),.5+.5*sin(4.*x+t*.1))*(thin+veil);
+    float fade=smoothstep(-.02,.025,ray.y)*(1.-smoothstep(.76,.98,ray.y));
+    return vec4(light,min(.91,alpha+thin+veil))*fade;
+  }
   void main() {
     const vec3 caveFog=vec3(.082,.075,.103);
+    if (vLayer < -2.5) {
+      // 对方形星点按像素覆盖率抗锯齿，细小星点随分辨率变暗。
+      vec2 span=max(fwidth(vUV),vec2(.001));
+      vec2 hi=min(vUV+.5*span,vec2(1.)), lo=max(vUV-.5*span,vec2(-1.));
+      vec2 coverage=max(hi-lo,vec2(0.))/span;
+      float transmission=1.;
+      if (uAurora>0.) transmission-=auroraLight(normalize(vWorld),uAurora).a;
+      fragColor=vec4(vec3(coverage.x*coverage.y*uStars*transmission),0.);
+      return;
+    }
     if (vLayer < -1.5) {
       if(uCave) {fragColor=vec4(caveFog,1.);return;}
       vec3 ray=normalize(uRays*vec3(vWorld.xy,1.));
@@ -245,7 +290,8 @@ function renderStructure(model, pixels) {
         float ceiling=smoothstep(.01,.40,ray.y);
         float floorFade=smoothstep(0.,.85,-ray.y);
         vec3 fog=mix(vec3(.36,.108,.062),vec3(.115,.035,.028),floorFade);
-        fragColor=vec4(mix(fog,vec3(.069,.024,.022),ceiling),1.);
+        if (uSourceSky) fog=uFogColor*(1.-.5*floorFade);
+        fragColor=vec4(mix(fog,uSourceSky ? uFogColor*.25 : vec3(.069,.024,.022),ceiling),1.);
         return;
       }
       if (uSkyMode==2) {
@@ -255,7 +301,7 @@ function renderStructure(model, pixels) {
         vec3 p=fract(cell*vec3(.1031,.11369,.13787));
         p+=dot(p,p.yzx+19.19);
         float grain=fract((p.x+p.y)*p.z);
-        fragColor=vec4(vec3(.059,.045,.080)*(.88+.24*grain),1.);
+        fragColor=vec4((uSourceSky ? uFogColor*.62 : vec3(.059,.045,.080))*(.88+.24*grain),1.);
         return;
       }
       vec3 axis=normalize(uSun.xyz);
@@ -263,11 +309,20 @@ function renderStructure(model, pixels) {
       vec3 horizon=mix(vec3(.08,.13,.24),vec3(.77,.88,.98),uSky.x);
       horizon=mix(horizon,vec3(1.,.57,.32),uSky.y*(.62+.38*sun));
       vec3 zenith=mix(vec3(.013,.027,.09),vec3(.18,.48,.84),uSky.x);
+      if (uSourceSky) {
+        horizon=uFogColor;
+        zenith=uSkyColor;
+      }
       vec3 sky=mix(horizon,zenith,smoothstep(0.,.86,ray.y));
+      if (uAurora>0.) sky=mix(horizon,zenith,smoothstep(.0,.45,ray.y));
       sky*=1.-.56*smoothstep(0.,1.,-ray.y);
+      if (uAurora>0. && ray.y>-.02) {
+        vec4 light=auroraLight(ray,uAurora);
+        sky=sky*(1.-light.a)+light.rgb;
+      }
       vec3 glow=mix(vec3(1.,.86,.54),vec3(.58,.75,1.),uSky.z);
       // 以天体方向为中心投影方形贴图。黑底用加色混合，透明像素不影响天空。
-      if (sun>.9) {
+      if (sun>.9 && uBodyRadius>=0.) {
         vec3 right=normalize(cross(axis,vec3(0.,1.,0.)));
         vec3 up=cross(right,axis);
         vec2 offset=vec2(dot(ray,right),-dot(ray,up))/sun;
@@ -304,7 +359,7 @@ function renderStructure(model, pixels) {
       rgb*=max(skyLight,warm)+.23*min(skyLight,warm);
       if (uEnvironment==1) {
         float distanceFog=smoothstep(.24,1.,length(vWorld-uCamera)/uFogRange);
-        rgb=mix(rgb,vec3(.36,.108,.062),.48*distanceFog);
+        rgb=mix(rgb,uSourceLight ? uFogColor : vec3(.36,.108,.062),.48*distanceFog);
       }
     }
     if(uCave) rgb=mix(rgb,caveFog,smoothstep(24.,112.,length(vWorld-uCamera)));
@@ -341,6 +396,13 @@ function renderStructure(model, pixels) {
     sun: gl.getUniformLocation(program,'uSun'),
     environment: gl.getUniformLocation(program,'uEnvironment'),
     skyMode: gl.getUniformLocation(program,'uSkyMode'),
+    sourceSky: gl.getUniformLocation(program,'uSourceSky'),
+    sourceLight: gl.getUniformLocation(program,'uSourceLight'),
+    skyColor: gl.getUniformLocation(program,'uSkyColor'),
+    fogColor: gl.getUniformLocation(program,'uFogColor'),
+    starRotation: gl.getUniformLocation(program,'uStarRotation'),
+    aurora: gl.getUniformLocation(program,'uAurora'),
+    stars: gl.getUniformLocation(program,'uStars'),
     camera: gl.getUniformLocation(program,'uCamera'),
     fogRange: gl.getUniformLocation(program,'uFogRange'),
     cave: gl.getUniformLocation(program,'uCave'),
@@ -891,6 +953,13 @@ function renderStructure(model, pixels) {
   const initAspect = (canvas.clientWidth || window.innerWidth || 1)
       / (canvas.clientHeight || window.innerHeight || 1);
   let yaw = -0.7, pitch = 0.6, dist = maxDim * Math.max(1.9, 1.25 / initAspect);
+  // 带极光的结构从略低的视角打开，让光幕和主体同时入镜。地形仍使用原有取景。
+  const scenicView=!region && model.sky?.profile?.aurora===true;
+  const fieldOfView=scenicView ? 70*Math.PI/180 : Math.PI/4;
+  if (scenicView) {
+    pitch=-.22;
+    dist*=.68;
+  }
   const target = center.slice();
   if(region) {
     const start=terrainView(model);
@@ -1168,7 +1237,7 @@ function renderStructure(model, pixels) {
     gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.CULL_FACE);
 
-    const proj = perspective(mat4(), Math.PI / 4, cw / ch, 0.1, maxDim * 12);
+    const proj = perspective(mat4(), fieldOfView, cw / ch, 0.1, maxDim * 12);
     const cam = camera();
     gl.uniform3fv(loc.camera,cam.eye);
     const underground=region && model.meta?.terrainSource?.view==='cave' && mode==='free'
@@ -1193,6 +1262,8 @@ function renderStructure(model, pixels) {
       gl.uniform1f(loc.blockMode,-2);
       gl.disable(gl.DEPTH_TEST);
       gl.drawArrays(gl.TRIANGLES,0,3);
+      if (!underground && followSource && skyType===0 && sampleSky(minutes).stars>0)
+        drawStarField(sampleSky(minutes).starAngle);
       gl.enable(gl.DEPTH_TEST);
     }
     drawOutline(vp,cw,ch);
@@ -1930,7 +2001,7 @@ function renderStructure(model, pixels) {
     const rect=canvas.getBoundingClientRect();
     const nx=2*(e.clientX-rect.left)/rect.width-1, ny=1-2*(e.clientY-rect.top)/rect.height;
     const {eye,at}=camera(), view=lookAt(mat4(),eye,at,[0,1,0]);
-    const f=Math.tan(Math.PI/8);
+    const f=Math.tan(fieldOfView/2);
     const dir=[0,4,8].map(i=>f*(nx*rect.width/rect.height*view[i]+ny*view[i+1])-view[i+2]);
     let hit=null, far=maxDim*12;
     for (const entity of entities) {
@@ -2402,11 +2473,39 @@ function renderStructure(model, pixels) {
   const clock=$('clock'), sunlight=$('sunlight');
   const environment=$('environment'), skyMode=$('skyMode');
   const dimensions=['overworld','the_nether','the_end'];
-  let dimension=0, skyType=0;
+  let dimension=0, skyType=0, useSource=false, followSource=false;
+  const profile=model.sky?.profile;
+  const validProfile=Array.isArray(profile?.frames) && profile.frames.length>0
+      && Number.isFinite(profile.periodTicks) && profile.periodTicks>=0
+      && profile.frames.every(f=>f && ['sky','fog','light','stars','factor','sun','moon'].every(k=>Number.isFinite(f[k])));
   if (environment) {
     const source=region && model.meta?.terrainSource?.dimension;
-    environment.value=source==='minecraft:the_nether' ? 'the_nether'
-        : source==='minecraft:the_end' ? 'the_end' : 'overworld';
+    if (validProfile) {
+      const option=new Option('来源 · '+profile.dimension+(!profile.periodTicks?'（固定）':''),'source');
+      environment.style.maxWidth='70%';
+      environment.add(option,0);
+      environment.value='source';
+    } else {
+      environment.value=source==='minecraft:the_nether' ? 'the_nether'
+          : source==='minecraft:the_end' ? 'the_end' : 'overworld';
+    }
+  }
+  // 时间轴从游戏刻 0（06:00）起算，颜色分通道插值，角度沿最短方向跨越 360°。
+  let cachedTime, cachedSky;
+  function sampleSky(time) {
+    if (cachedTime===time) return cachedSky;
+    cachedTime=time;
+    const frames=profile.frames, step=((time+1080)%1440)*frames.length/1440;
+    const i=Math.floor(step), a=frames[i], b=frames[(i+1)%frames.length], t=step-i;
+    const mix=(x,y)=>x+(y-x)*t;
+    const color=k=>[16,8,0].map(n=>mix((a[k]>>n)&255,(b[k]>>n)&255)/255);
+    const angle=k=>(a[k]+((b[k]-a[k]+540)%360-180)*t)*Math.PI/180;
+    return cachedSky={sky:color('sky'),fog:color('fog'),light:color('light'),stars:mix(a.stars,b.stars),
+      starAngle:angle(Number.isFinite(a.starAngle)&&Number.isFinite(b.starAngle)?'starAngle':'sun'),
+      factor:mix(a.factor,b.factor),sun:angle('sun'),moon:angle('moon')};
+  }
+  function cycleSeconds() {
+    return useSource && profile.periodTicks>0 ? profile.periodTicks/20 : 1200;
   }
   if (skyMode) skyMode.value='follow';
   const cycle=$('cycle'), cycleRate=$('cycleRate');
@@ -2499,21 +2598,79 @@ function renderStructure(model, pixels) {
     gl.uniform1f(gl.getUniformLocation(program,'uSkyScale'),scale);
     gl.activeTexture(gl.TEXTURE0);
   }
+  // 球面星空仅在首次可见时建网。与相机共用投影，平移不会改变星位。
+  let starField;
+  function drawStarField(angle) {
+    if (!starField) {
+      // 使用游戏采用的 48 位随机序列，星空只在第一次显示时生成。
+      let seed=10842n^25214903917n;
+      function bits(n) {
+        seed=BigInt.asUintN(48,seed*25214903917n+11n);
+        return Number(seed>>BigInt(48-n));
+      }
+      const random=()=>bits(24)/16777216;
+      const vertices=[];
+      const attempts=hasAurora ? 3000 : 1500;
+      for (let i=0;i<attempts;i++) {
+        const x=random()*2-1, y=random()*2-1, z=random()*2-1;
+        const length=Math.hypot(x,y,z), radius=.0015+.001*random();
+        if (length<=.1 || length>=1) continue;
+        const yaw=Math.atan2(z,x), spin=(bits(26)*134217728+bits(27))/9007199254740992*Math.PI*2;
+        const center=[x/length,y/length,z/length];
+        const right=[-Math.sin(yaw),0,Math.cos(yaw)];
+        const up=[-center[1]*right[2],Math.hypot(x,z)/length,center[1]*right[0]];
+        const c=Math.cos(spin)*radius, s=Math.sin(spin)*radius;
+        // 四周留出半个星宽，供边缘采样。
+        for (const [u,v] of [[-2,-2],[2,-2],[2,2],[-2,-2],[2,2],[-2,2]]) {
+          for (let k=0;k<3;k++) vertices.push(center[k]+right[k]*(u*c-v*s)+up[k]*(u*s+v*c));
+          vertices.push(u,v);
+        }
+      }
+      starField={vao:gl.createVertexArray(),count:vertices.length/5};
+      gl.bindVertexArray(starField.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc.pos);
+      gl.vertexAttribPointer(loc.pos,3,gl.FLOAT,false,20,0);
+      gl.enableVertexAttribArray(loc.uv);
+      gl.vertexAttribPointer(loc.uv,2,gl.FLOAT,false,20,12);
+    }
+    gl.bindVertexArray(starField.vao);
+    gl.uniform1f(loc.blockMode,-3);
+    gl.uniform2f(loc.starRotation,Math.cos(angle),Math.sin(angle));
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE,gl.ONE);
+    gl.drawArrays(gl.TRIANGLES,0,starField.count);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+  }
   function applyLighting() {
     gl.uniform1i(loc.environment,dimension);
     gl.uniform1i(loc.skyMode,skyType);
+    gl.uniform1f(loc.aurora,auroraVisible() ? auroraTime : 0);
+    gl.uniform1i(loc.sourceSky,followSource?1:0);
+    gl.uniform1i(loc.sourceLight,useSource?1:0);
     if (!sunlight.checked) {
       gl.clearColor(.078,.094,.113,1);
       gl.uniform4f(loc.sun,0,0,0,0);
       return;
     }
     prepareSky();
-    const angle=(minutes-360)*Math.PI/720;
+    const frame=useSource ? sampleSky(minutes) : null;
+    if (frame) {
+      gl.uniform3fv(loc.skyColor,frame.sky);
+      gl.uniform3fv(loc.fogColor,frame.fog);
+      gl.uniform1f(loc.stars,frame.stars);
+    }
+    const angle=followSource ? Math.PI/2+frame.sun : (minutes-360)*Math.PI/720;
     const altitude=Math.sin(angle), sun=Math.max(0,altitude), moon=Math.max(0,-altitude);
     const day=Math.min(1,Math.max(0,altitude*3+.5)), dusk=Math.exp(-24*altitude*altitude);
-    const night=isNight(), x=Math.cos(angle)*(night?-1:1), y=Math.abs(altitude);
+    const night=followSource ? Math.cos(frame.moon)>altitude : isNight();
+    const x=followSource && night ? -Math.sin(frame.moon) : Math.cos(angle)*(night?-1:1);
+    const y=followSource && night ? Math.cos(frame.moon) : Math.abs(altitude);
     const body=bodies[night?'moon':'sun'];
-    gl.uniform1f(loc.radius,body ? (night ? .2 : .3) : 0);
+    const hideBody=followSource && (!profile.skylight || (profile.periodTicks===0 && frame.sun===frame.moon));
+    gl.uniform1f(loc.radius,hideBody ? -1 : body ? (night ? .2 : .3) : 0);
     gl.uniform1i(loc.body,body?2:0);
     if (body) {
       gl.activeTexture(gl.TEXTURE2);
@@ -2524,7 +2681,13 @@ function renderStructure(model, pixels) {
     gl.uniform3f(loc.ambient,.31+.46*day+.14*dusk,.39+.42*day,.59+.26*day);
     gl.uniform3f(loc.direct,.54*Math.sqrt(sun)+.11*moon+.46*dusk,.47*sun+.16*moon+.2*dusk,.38*sun+.29*moon+.08*dusk);
     gl.uniform3f(loc.sky,day,dusk,moon);
-    if (dimension!==0) {
+    if (frame) {
+      const floor=Math.max(0,Math.min(1,Number(profile.ambient)||0));
+      const brightness=profile.skylight ? frame.factor : 0;
+      const base=dimension===1 ? [.73,.61,.56] : dimension===2 ? [.64,.58,.70] : [.29,.32,.39];
+      gl.uniform3fv(loc.ambient,base.map((v,i)=>Math.min(1,v+floor*.35+brightness*frame.light[i]*.46)));
+      gl.uniform3fv(loc.direct,frame.light.map(c=>brightness*c*.46));
+    } else if (dimension!==0) {
       if (dimension===1) gl.uniform3f(loc.ambient,.86,.71,.62);
       else gl.uniform3f(loc.ambient,.71,.67,.79);
       gl.uniform3f(loc.direct,0,0,0);
@@ -2544,16 +2707,17 @@ function renderStructure(model, pixels) {
     }
     draw();
   }
-  // 1× 时一昼夜 20 分钟。独立于材质动画，按可见时间推进，静止时不占用逐帧循环。
+  // 来源维度按周期刻数计时，缺省一昼夜 20 分钟。独立于材质动画，按可见时间推进，静止时不占用逐帧循环。
   function advanceClock() {
     const now=performance.now();
-    minutes=(minutes+(now-lastClock)*rate*1.2/1000)%1440;
+    minutes=(minutes+(now-lastClock)*rate*1440/(1000*cycleSeconds()))%1440;
     lastClock=now;
     displayTime();
   }
   function scheduleClock() {
     clearTimeout(cycleTimer);
-    if (!cycle.checked || !sunlight.checked || document.hidden || (dimension && skyType)) return;
+    lastClock=0;
+    if (!cycle.checked || !sunlight.checked || document.hidden || $('dayControls').hidden) return;
     lastClock=performance.now();
     const delay=Math.max(isTouch ? 100 : 50,Math.min(500,250/rate));
     function tick() {
@@ -2570,24 +2734,30 @@ function renderStructure(model, pixels) {
     displayTime();
   }
   function changeRate() {
-    if (cycle.checked && lastClock && !document.hidden) advanceClock();
+    if (cycle.checked && lastClock && !document.hidden && sunlight.checked) advanceClock();
     rate=Number(cycleRate.value);
-    const seconds=1200/rate;
-    $('dayLength').textContent='一昼夜 '+(seconds>=60 ? seconds/60+' 分钟' : seconds+' 秒');
+    const seconds=cycleSeconds()/rate;
+    $('dayLength').textContent='一昼夜 '+(seconds>=60 ? +((seconds/60).toFixed(2))+' 分钟' : +seconds.toFixed(2)+' 秒');
     scheduleClock();
   }
   cycleRate.onchange=changeRate;
   function updateEnvironment() {
-    dimension=dimensions.indexOf(environment.value);
+    useSource=validProfile && environment.value==='source';
+    followSource=useSource && skyMode.value==='follow';
+    dimension=useSource ? (profile.skybox==='none'?1:profile.skybox==='end'?2:0)
+        : dimensions.indexOf(environment.value);
     skyType=skyMode.value==='follow'?dimension:dimensions.indexOf(skyMode.value);
-    $('dayControls').hidden=dimension!==0 && skyType!==0;
+    $('dayControls').hidden=useSource ? !profile.periodTicks && (followSource || skyType!==0)
+        : dimension!==0 && skyType!==0;
+    if ($('dayControls').hidden) cycle.checked=false;
+    lastClock=0;
     sunlight.checked=true;
-    scheduleClock();
+    changeRate();
     displayTime();
   }
   if (environment && skyMode) {
     environment.onchange=skyMode.onchange=updateEnvironment;
-    if(region && environment.value!=='overworld') updateEnvironment();
+    if(environment.value!=='overworld') updateEnvironment();
   }
   cycle.onchange=()=>{
     if (cycle.checked) sunlight.checked=true;
@@ -2606,8 +2776,18 @@ function renderStructure(model, pixels) {
   displayTime();
 
 
-  const animateDisplays = model.motion
-    ? startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, cooling}) : null;
+  let auroraTime=1;
+  const hasAurora=validProfile && profile.aurora===true;
+  function auroraVisible() {
+    return hasAurora && followSource && skyType===0 && sunlight.checked;
+  }
+  function skyTick(tick) {
+    if (!auroraVisible()) return false;
+    auroraTime=1+tick/20;
+    return true;
+  }
+  const animateDisplays = model.motion || (hasAurora && typeof startMotion==='function')
+    ? startMotion({model, gl, texture, extraMeshes, makeMesh, draw, camera, cooling, skyTick}) : null;
   function setTouchInput(touch) {
     if (touch===isTouch) return;
     isTouch=touch;
