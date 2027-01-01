@@ -22,7 +22,9 @@ final class StructureMotion {
     int bubble = -1;
     int overlay = -1;
     private final JsonArray spawners = new JsonArray();
-    private final JsonArray shapes = new JsonArray();
+    /** 状态索引 → 碰撞/遮挡标志；变体可能跳号，按索引扩展而不是假定连续追加。 */
+    final JsonArray shapes = new JsonArray();
+    private final java.util.List<int[]> pendingAliases = new java.util.ArrayList<>();
     private final JsonObject fluids = new JsonObject();
 
     void capture(int index, ResourceLocation file, int width, int height, int tint, int opacity) {
@@ -110,6 +112,13 @@ final class StructureMotion {
             if (StructureFluids.waterOverlay(state)) flags |= 8192;
             shapes.add(flags);
         }
+        // 上下文模型可能在形状表采样前就追加了调色板变体，此时先登记，采样完成后按索引回填。
+        if (!pendingAliases.isEmpty()) {
+            var pending = new java.util.ArrayList<>(pendingAliases);
+            pendingAliases.clear();
+            pending.sort(java.util.Comparator.comparingInt(entry -> entry[1]));
+            for (var entry : pending) growShapes(entry[0], entry[1]);
+        }
     }
 
     void fluid(String name, int state, int level, int still, int flow) {
@@ -124,13 +133,28 @@ final class StructureMotion {
     }
 
     void alias(int base, int variant) {
-        if (shapes.isEmpty() || variant < shapes.size()) return;
-        if (variant != shapes.size()) throw new IllegalStateException("非连续染色索引");
-        shapes.add(shapes.get(base));
+        if (variant < 0 || variant < shapes.size()) return;
+        // 形状表还没采样（例如上下文模型在 appendFluidCells 之前追加变体）时先登记。
+        if (shapes.isEmpty()) {
+            pendingAliases.add(new int[]{base, variant});
+            return;
+        }
+        growShapes(base, variant);
+    }
+
+    /**
+     * 把形状表扩展到包含 variant。染色或上下文变体可能跳过若干索引：
+     * 中间空缺沿用 base 的形状，保持 shapes 下标与状态表对齐。
+     */
+    private void growShapes(int base, int variant) {
+        if (variant < shapes.size()) return;
+        int flags = base >= 0 && base < shapes.size() ? shapes.get(base).getAsInt() : 8191;
+        while (shapes.size() < variant) shapes.add(flags);
+        shapes.add(flags);
         for (var entry : fluids.entrySet()) {
-            var levels=entry.getValue().getAsJsonObject().getAsJsonObject("levels");
-            var value=levels.get(Integer.toString(base));
-            if (value!=null) levels.add(Integer.toString(variant), value);
+            var levels = entry.getValue().getAsJsonObject().getAsJsonObject("levels");
+            var value = levels.get(Integer.toString(base));
+            if (value != null) levels.add(Integer.toString(variant), value);
         }
     }
 
