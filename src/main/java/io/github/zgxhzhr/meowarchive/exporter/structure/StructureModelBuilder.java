@@ -552,8 +552,8 @@ public final class StructureModelBuilder {
         Map<Integer, NBTTagCompound> stateTags = new HashMap<>();
         for (Map.Entry<Integer, NBTTagCompound> entry : data.blockEntities.entrySet()) {
             int cell = entry.getKey();
-            if (cell >= 0 && cell < data.cells.length) {
-                stateTags.putIfAbsent(data.cells[cell], entry.getValue());
+            if (cell >= 0 && cell < data.cellCount()) {
+                stateTags.putIfAbsent(data.cell(cell), entry.getValue());
             }
         }
 
@@ -589,6 +589,7 @@ public final class StructureModelBuilder {
             stateQuads.add(quads);
             JsonObject stateJson = new JsonObject();
             stateJson.addProperty("id", String.valueOf(state));
+            StructureNames.apply(stateJson, state);
             try {
                 stateJson.addProperty("emission", state.getLightValue());
             } catch (RuntimeException | LinkageError ignored) {
@@ -655,7 +656,7 @@ public final class StructureModelBuilder {
             for (int z = 0; z < data.sizeZ; z++) {
                 for (int x = 0; x < data.sizeX; x++) {
                     int cell = data.index(x, y, z);
-                    int state = data.cells[cell];
+                    int state = data.cell(cell);
                     if (state < 0) {
                         continue;
                     }
@@ -687,6 +688,7 @@ public final class StructureModelBuilder {
         atlasJson.addProperty("h", atlasImage.getHeight());
         root.add("atlas", atlasJson);
         JsonObject sky = new JsonObject();
+        if (data.skyProfile != null) sky.add("profile", data.skyProfile);
         addSkyTexture(sky, mc, "sun", "sun.png");
         addSkyTexture(sky, mc, "moon", "moon_phases.png");
         if (sky.entrySet().size() != 0) root.add("sky", sky);
@@ -707,6 +709,7 @@ public final class StructureModelBuilder {
         for (StructureData.EntitySnap snap : data.entities) {
             JsonObject entity = new JsonObject();
             entity.addProperty("type", snap.type.toString());
+            StructureNames.applyEntity(entity, snap.type.toString());
             JsonArray pos = new JsonArray();
             pos.add(round((float) snap.x));
             pos.add(round((float) snap.y));
