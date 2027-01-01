@@ -228,6 +228,7 @@ public final class WorldCapture {
             }
         }
         data.meta = meta;
+        DimensionSky.attach(server, data, meta.getAsJsonObject("terrainSource"), holder);
         data.colors = sampleLevel == null ? new JsonObject() : colors(holder.value(), sampleLevel, samplePos);
         return data;
     }
@@ -270,6 +271,7 @@ public final class WorldCapture {
             }
             if (data == null) data = empty(id, meta);
         }
+        DimensionSky.attach(data, id, stem.type().value(), null);
         data.meta = meta;
         return data;
     }
