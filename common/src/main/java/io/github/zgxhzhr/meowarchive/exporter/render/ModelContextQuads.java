@@ -46,11 +46,19 @@ public final class ModelContextQuads {
      * @return 这一格按真实邻居烘焙出的四边形；当前加载器不支持或出错时返回 null
      */
     public static List<BakedQuad> capture(BakedModel model, BlockState state, BlockPos pos) {
-        if (model == null || state == null) {
-            return null;
-        }
         var level = Minecraft.getInstance().level;
-        if (level == null) {
+        // 走真实世界上下文；结构导出路径没有实时世界，由调用方传入快照 view。
+        return capture(model, level, state, pos);
+    }
+
+    /**
+     * 在给定视图（实时世界或导出快照）上按邻居烘焙模型。
+     * 快照 view 同样实现 {@link net.minecraft.world.level.BlockAndTintGetter}，
+     * 反射找到的 {@code getModelData}/{@code getQuads} 都能直接接受它。
+     */
+    public static List<BakedQuad> capture(BakedModel model, net.minecraft.world.level.BlockAndTintGetter view,
+                                          BlockState state, BlockPos pos) {
+        if (model == null || state == null || view == null) {
             return null;
         }
         Hook hook = hook();
@@ -60,7 +68,7 @@ public final class ModelContextQuads {
         try {
             Object modelData = hook.emptyData;
             if (hook.modelData != null) {
-                modelData = hook.modelData.invoke(model, level, pos, state, modelData);
+                modelData = hook.modelData.invoke(model, view, pos, state, modelData);
             }
             // 与按状态构建几何时使用同一随机种子，静态模型才能被判定为几何一致，
             // 不被误搬到逐格附加几何里（那样既撑大输出，又会失去按层剖切和双面剔除）。
