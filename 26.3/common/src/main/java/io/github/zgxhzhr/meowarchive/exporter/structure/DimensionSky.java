@@ -62,7 +62,7 @@ final class DimensionSky {
             builder.addTimelineLayer(holder, ignored -> clock);
             var attrs = timeline.attributes();
             if (attrs.contains(SUN_ANGLE) || (period == 0 && (attrs.contains(SKY_LIGHT_FACTOR)
-                    || attrs.contains(SKY_COLOR) || attrs.contains(STAR_BRIGHTNESS) || attrs.contains(MOON_ANGLE)))) {
+                    || attrs.contains(SKY_COLOR) || attrs.contains(STAR_ANGLE) || attrs.contains(STAR_BRIGHTNESS) || attrs.contains(MOON_ANGLE)))) {
                 period = timeline.periodTicks().orElse(period);
             }
         }
@@ -87,6 +87,7 @@ final class DimensionSky {
             frame.addProperty("light", rgb(env.getValue(SKY_LIGHT_COLOR, Vec3.ZERO, null)));
             frame.addProperty("factor", env.getValue(SKY_LIGHT_FACTOR, Vec3.ZERO, null));
             frame.addProperty("stars", env.getValue(STAR_BRIGHTNESS, Vec3.ZERO, null));
+            frame.addProperty("starAngle", env.getValue(STAR_ANGLE, Vec3.ZERO, null));
             frame.addProperty("sun", env.getValue(SUN_ANGLE, Vec3.ZERO, null));
             frame.addProperty("moon", env.getValue(MOON_ANGLE, Vec3.ZERO, null));
             frames.add(frame);

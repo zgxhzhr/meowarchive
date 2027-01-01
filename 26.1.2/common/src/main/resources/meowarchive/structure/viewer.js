@@ -180,9 +180,18 @@ function renderStructure(model, pixels) {
   const VS = `#version 300 es
   in vec3 aPos; in vec2 aUV; in vec3 aCol; in vec3 aOff;
   uniform mat4 uVP; uniform float uCutLayer; uniform float uBlockMode; uniform vec2 uSpin;
+  uniform vec2 uStarRotation;
   out vec3 vWorld;
   centroid out vec2 vUV; out vec3 vCol; out float vY; out float vLayer;
   void main() {
+    if (uBlockMode < -2.5) {
+      vec3 dir=aPos;
+      dir.yz=mat2(uStarRotation.x,uStarRotation.y,-uStarRotation.y,uStarRotation.x)*dir.yz;
+      gl_Position=uVP*vec4(dir,0.);
+      gl_Position.z=0.;
+      vWorld=dir; vLayer=-3.; vY=0.; vUV=aUV; vCol=vec3(1.);
+      return;
+    }
     if (uBlockMode < -1.5) {
       vec2 pos=vec2(gl_VertexID==1 ? 3. : -1.,gl_VertexID==2 ? 3. : -1.);
       vWorld=vec3(pos,0.); vLayer=-2.; vY=0.; vUV=vec2(0.); vCol=vec3(1.);
@@ -246,6 +255,14 @@ function renderStructure(model, pixels) {
   out vec4 fragColor;
   void main() {
     const vec3 caveFog=vec3(.082,.075,.103);
+    if (vLayer < -2.5) {
+      // 对方形星点按像素覆盖率抗锯齿，细小星点随分辨率变暗。
+      vec2 span=max(fwidth(vUV),vec2(.001));
+      vec2 hi=min(vUV+.5*span,vec2(1.)), lo=max(vUV-.5*span,vec2(-1.));
+      vec2 coverage=max(hi-lo,vec2(0.))/span;
+      fragColor=vec4(vec3(coverage.x*coverage.y*uStars),0.);
+      return;
+    }
     if (vLayer < -1.5) {
       if(uCave) {fragColor=vec4(caveFog,1.);return;}
       vec3 ray=normalize(uRays*vec3(vWorld.xy,1.));
@@ -281,12 +298,6 @@ function renderStructure(model, pixels) {
       sky*=1.-.56*smoothstep(0.,1.,-ray.y);
       vec3 glow=mix(vec3(1.,.86,.54),vec3(.58,.75,1.),uSky.z);
       // 以天体方向为中心投影方形贴图。黑底用加色混合，透明像素不影响天空。
-      if (uSourceSky && uStars>0. && ray.y>0.) {
-        vec3 p=fract(floor(ray*175.)*vec3(.1031,.11369,.13787));
-        p+=dot(p,p.yzx+19.19);
-        float star=smoothstep(.998,1.,fract((p.x+p.y)*p.z));
-        sky+=vec3(star*uStars*.78*smoothstep(0.,.2,ray.y));
-      }
       if (sun>.9 && uBodyRadius>=0.) {
         vec3 right=normalize(cross(axis,vec3(0.,1.,0.)));
         vec3 up=cross(right,axis);
@@ -365,6 +376,7 @@ function renderStructure(model, pixels) {
     sourceLight: gl.getUniformLocation(program,'uSourceLight'),
     skyColor: gl.getUniformLocation(program,'uSkyColor'),
     fogColor: gl.getUniformLocation(program,'uFogColor'),
+    starRotation: gl.getUniformLocation(program,'uStarRotation'),
     stars: gl.getUniformLocation(program,'uStars'),
     camera: gl.getUniformLocation(program,'uCamera'),
     fogRange: gl.getUniformLocation(program,'uFogRange'),
@@ -1214,6 +1226,8 @@ function renderStructure(model, pixels) {
       gl.uniform1f(loc.blockMode,-2);
       gl.disable(gl.DEPTH_TEST);
       gl.drawArrays(gl.TRIANGLES,0,3);
+      if (!underground && followSource && skyType===0 && sampleSky(minutes).stars>0)
+        drawStarField(sampleSky(minutes).starAngle);
       gl.enable(gl.DEPTH_TEST);
     }
     drawOutline(vp,cw,ch);
@@ -2427,6 +2441,7 @@ function renderStructure(model, pixels) {
     const color=k=>[16,8,0].map(n=>mix((a[k]>>n)&255,(b[k]>>n)&255)/255);
     const angle=k=>(a[k]+((b[k]-a[k]+540)%360-180)*t)*Math.PI/180;
     return cachedSky={sky:color('sky'),fog:color('fog'),light:color('light'),stars:mix(a.stars,b.stars),
+      starAngle:angle(Number.isFinite(a.starAngle)&&Number.isFinite(b.starAngle)?'starAngle':'sun'),
       factor:mix(a.factor,b.factor),sun:angle('sun'),moon:angle('moon')};
   }
   function cycleSeconds() {
@@ -2522,6 +2537,49 @@ function renderStructure(model, pixels) {
     gl.uniform1i(loc.heights,1);
     gl.uniform1f(gl.getUniformLocation(program,'uSkyScale'),scale);
     gl.activeTexture(gl.TEXTURE0);
+  }
+  // 球面星空仅在首次可见时建网。与相机共用投影，平移不会改变星位。
+  let starField;
+  function drawStarField(angle) {
+    if (!starField) {
+      let seed=10842;
+      function random() {
+        seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+        return seed/4294967296;
+      }
+      const vertices=[];
+      for (let i=0;i<1500;i++) {
+        const x=random()*2-1, y=random()*2-1, z=random()*2-1;
+        const length=Math.hypot(x,y,z), radius=.0015+.001*random();
+        if (length<=.1 || length>=1) continue;
+        const yaw=Math.atan2(z,x), spin=random()*Math.PI*2;
+        const center=[x/length,y/length,z/length];
+        const right=[-Math.sin(yaw),0,Math.cos(yaw)];
+        const up=[-center[1]*right[2],Math.hypot(x,z)/length,center[1]*right[0]];
+        const c=Math.cos(spin)*radius, s=Math.sin(spin)*radius;
+        // 四周留出半个星宽，供边缘采样。
+        for (const [u,v] of [[-2,-2],[2,-2],[2,2],[-2,-2],[2,2],[-2,2]]) {
+          for (let k=0;k<3;k++) vertices.push(center[k]+right[k]*(u*c-v*s)+up[k]*(u*s+v*c));
+          vertices.push(u,v);
+        }
+      }
+      starField={vao:gl.createVertexArray(),count:vertices.length/5};
+      gl.bindVertexArray(starField.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc.pos);
+      gl.vertexAttribPointer(loc.pos,3,gl.FLOAT,false,20,0);
+      gl.enableVertexAttribArray(loc.uv);
+      gl.vertexAttribPointer(loc.uv,2,gl.FLOAT,false,20,12);
+    }
+    gl.bindVertexArray(starField.vao);
+    gl.uniform1f(loc.blockMode,-3);
+    gl.uniform2f(loc.starRotation,Math.cos(angle),Math.sin(angle));
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE,gl.ONE);
+    gl.drawArrays(gl.TRIANGLES,0,starField.count);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
   }
   function applyLighting() {
     gl.uniform1i(loc.environment,dimension);
