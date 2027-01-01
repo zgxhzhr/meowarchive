@@ -134,7 +134,9 @@ body:not(.touch) #tools [aria-keyshortcuts] svg { transform:translateX(3px); }
 #results label { display:grid; grid-template-columns:minmax(0,1fr) auto 22px; gap:10px; align-items:center; cursor:pointer;
   border-top:1px solid #ffffff12; min-height:42px; padding:2px 5px; }
 #results label:hover { background:#ffffff09; }
-#results span { font:12px/1.5 Consolas,monospace; overflow-wrap:anywhere; }
+#results .entry { display:flex; flex-direction:column; gap:1px; min-width:0; }
+#results .entry-name { font:12px/1.45 Consolas,monospace; overflow-wrap:anywhere; }
+#results .entry-alt { color:#8fa3b8; font:11px/1.35 Consolas,monospace; overflow-wrap:anywhere; }
 #results b { color:var(--accent); font-variant-numeric:tabular-nums; }
 #drawer input { accent-color:#83d8ff; }
 #drawer input[type=checkbox] { width:19px; height:19px; cursor:pointer; margin:0; }
