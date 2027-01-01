@@ -171,6 +171,8 @@ public final class WorldCapture {
 
         StructureData data = biomeTerrain(server, id, biome, meta);
         data.meta = meta;
+        DimensionSky.attach(server, data, meta.getAsJsonObject("terrainSource"), biome);
+        if (data.skyProfile == null) DimensionSky.attachOverworld(server, data, biome);
         data.colors = colors;
         return data;
     }
@@ -214,6 +216,7 @@ public final class WorldCapture {
                 data = empty(id, meta);
             }
         }
+        DimensionSky.attach(data, id, stem.typeSupplier().get());
         data.meta = meta;
         return data;
     }
