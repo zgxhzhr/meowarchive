@@ -77,14 +77,8 @@ final class StructureTerrain {
     static StructureTerrain generate(RegistryAccess access, StructureGeneration context, BoundingBox box,
                                      ServerLevel workspace, ServerLevel source) {
         var generator = context.generator();
-        LevelHeightAccessor height;
-        if (generator instanceof NoiseBasedChunkGenerator noise) {
-            var settings = noise.generatorSettings().value().noiseSettings();
-            height = LevelHeightAccessor.create(settings.minY(), settings.height());
-        } else {
-            if (!usesRegion(generator) || source == null || workspace == null) return null;
-            height = LevelHeightAccessor.create(source.getMinY(), source.getHeight());
-        }
+        var height = terrainHeight(generator, source);
+        if (height == null || (usesRegion(generator) && workspace == null)) return null;
         var empty = manager(access, null);
         var placed = manager(access, context.start());
         boolean shape = useBurial(context.start().getStructure(), generator);
@@ -204,6 +198,24 @@ final class StructureTerrain {
         return solid;
     }
 
+    static LevelHeightAccessor terrainHeight(ChunkGenerator generator, LevelHeightAccessor source) {
+        if (generator instanceof NoiseBasedChunkGenerator noise) {
+            var settings = noise.generatorSettings().value().noiseSettings();
+            return LevelHeightAccessor.create(settings.minY(), settings.height());
+        }
+        if (!usesRegion(generator) || source == null) return null;
+        return LevelHeightAccessor.create(source.getMinY(), source.getHeight());
+    }
+
+    /** 按需背景用：噪声 + 地表与该版本密集地形路径保持一致。 */
+    static ProtoChunk terrainChunk(RegistryAccess access, StructureGeneration context, LevelHeightAccessor height,
+                                   ChunkPos pos, StructureManager manager,
+                                   ServerLevel workspace, ServerLevel sourceLevel) {
+        var chunk = noiseChunk(access, context, height, pos, manager);
+        surface(access, context, chunk, height, context.biomes(), manager, workspace, sourceLevel);
+        return chunk;
+    }
+
     private static ProtoChunk noiseChunk(RegistryAccess access, StructureGeneration context,
                                          LevelHeightAccessor height, ChunkPos pos, StructureManager manager) {
         var chunk = new ProtoChunk(pos, UpgradeData.EMPTY, height, access.lookupOrThrow(Registries.BIOME), null);
@@ -256,7 +268,7 @@ final class StructureTerrain {
         int plane = width * depth;
         var keep = (BitSet) changed.clone();
         for (int i = 0; i < ground.length; i++) {
-            int state = data.cells[i];
+            int state = data.cell(i);
             if (state >= 0) {
                 if (data.states.get(state) != ground[i] || data.blockEntities.containsKey(i)) placed.set(i);
             } else if (changed.get(i) || (ground[i] != null && !surfaceFill.get(i))) {
@@ -270,7 +282,7 @@ final class StructureTerrain {
         }
         keep.or(placed);
         for (int i = keep.nextSetBit(0); i >= 0; i = keep.nextSetBit(i + 1)) {
-            if (data.cells[i] < 0 || (surfaceFill.get(i) && !changed.get(i) && !placed.get(i))) keep.clear(i);
+            if (data.cell(i) < 0 || (surfaceFill.get(i) && !changed.get(i) && !placed.get(i))) keep.clear(i);
         }
         if (adjustment == TerrainAdjustment.BEARD_THIN || adjustment == TerrainAdjustment.BEARD_BOX) {
             retainLevelSurface(keep, data);
@@ -279,8 +291,8 @@ final class StructureTerrain {
         // 最后再保护重合格，不能让一格同材质地板把整片相邻环境层也带回来。
         if (comparison != null) comparison.protect(keep);
         for (int i = 0; i < ground.length; i++) {
-            if (data.cells[i] >= 0 && !keep.get(i)) {
-                data.cells[i] = -1;
+            if (data.cell(i) >= 0 && !keep.get(i)) {
+                data.setCell(i, -1);
                 data.nonAirCount--;
                 if (!data.blockEntities.isEmpty()) data.blockEntities.remove(i);
             }
@@ -308,7 +320,7 @@ final class StructureTerrain {
     private void span(BitSet keep, StructureData data, int start, int length, int step, BitSet out, BitSet rows) {
         int last = -1;
         for (int n = 0, i = start; n < length; n++, i += step) {
-            if (ground[i] == null || data.cells[i] < 0 || data.cells[i + width * depth] >= 0
+            if (ground[i] == null || data.cell(i) < 0 || data.cell(i + width * depth) >= 0
                     || (surfaceFill.get(i) && !changed.get(i))) {
                 last = -1;
                 continue;
