@@ -594,20 +594,33 @@ public final class StructureModelBuilder {
         return false;
     }
 
+    static boolean withinRenderRange(float[] xyz, float limit) {
+        for (float coordinate : xyz) {
+            if (!Float.isFinite(coordinate) || Math.abs(coordinate) > limit) return false;
+        }
+        return true;
+    }
+
     /** 录制一个候选实体的模型并拼进目标列表；缺图、面数不符或异常都会整次回滚。 */
     private static boolean appendModel(List<Quad> out, Entity entity, StructureAtlas atlas,
                                        StructureData.EntitySnap snap) {
         int before = out.size();
         try {
             List<BlockEntityModelCapture.Quad> quads = BlockEntityModelCapture.captureEntity(entity);
-            if (quads.isEmpty()) return false;
+            // 部分模型将隐藏骨骼移到数千格外。避免这些面把定位中心拉出结构。
+            float limit = Math.max(64f, Math.max(entity.getBbWidth(), entity.getBbHeight()) * 16f);
+            List<BlockEntityModelCapture.Quad> kept = new ArrayList<>();
+            for (BlockEntityModelCapture.Quad face : quads) {
+                if (withinRenderRange(face.xyz, limit)) kept.add(face);
+            }
+            if (kept.isEmpty()) return false;
             List<TextureAtlasSprite> preferred = entity instanceof Painting
                     ? StructureSprites.paintingSprites((Painting) entity)
                     : java.util.Collections.emptyList();
             return appendRollback(out, before, () -> {
-                StructureMesh.appendCaptured(out, quads, atlas,
+                StructureMesh.appendCaptured(out, kept, atlas,
                         (float) snap.x, (float) snap.y, (float) snap.z, preferred);
-                return out.size() - before == quads.size();
+                return out.size() - before == kept.size();
             });
         } catch (RuntimeException | LinkageError ex) {
             out.subList(before, out.size()).clear();
@@ -670,6 +683,15 @@ public final class StructureModelBuilder {
             try {
                 CompoundTag tag = net.minecraft.nbt.TagParser.parseTag(snap.nbt);
                 entity = net.minecraft.world.entity.EntityType.create(tag, level).orElse(null);
+                // 动画控制器首次渲染才开始从默认姿势过渡。只推进离线副本的渲染时钟，
+                // 不运行实体逻辑，不改现场实体，也不把副本加入世界。
+                if (entity instanceof net.minecraft.world.entity.TamableAnimal) {
+                    net.minecraft.world.entity.TamableAnimal pet = (net.minecraft.world.entity.TamableAnimal) entity;
+                    if (pet.isSitting()) {
+                        BlockEntityModelCapture.captureEntity(pet);
+                        pet.tickCount += 12;
+                    }
+                }
             } catch (Throwable ignored) {
                 // NBT 复原失败时退回现场的客户端实体
             }
