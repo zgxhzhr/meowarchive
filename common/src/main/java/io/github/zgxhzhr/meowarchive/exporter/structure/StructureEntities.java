@@ -169,6 +169,12 @@ final class StructureEntities {
                                     net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess(), tag);
                     entity = net.minecraft.world.entity.EntityType.create(input, level,
                             EntitySpawnReason.COMMAND).orElse(null);
+                    // 动画控制器首次渲染才开始从默认姿势过渡。只推进离线副本的渲染时钟，
+                    // 不运行实体逻辑，不改现场实体，也不把副本加入世界。
+                    if (entity instanceof net.minecraft.world.entity.TamableAnimal pet && pet.isInSittingPose()) {
+                        BlockEntityModelCapture.captureEntity(pet);
+                        pet.tickCount += 12;
+                    }
                 } catch (Exception | LinkageError ignored) {
                     // NBT 复原失败时退回现场的客户端实体
                 }
@@ -204,6 +210,13 @@ final class StructureEntities {
         int before = out.size();
         try {
             var quads = modelOnly ? EntityModelFallback.capture(entity) : BlockEntityModelCapture.captureEntity(entity);
+            // 部分模型将隐藏骨骼移到数千格外。避免这些面把定位中心拉出结构。
+            float limit = Math.max(64f, Math.max(entity.getBbWidth(), entity.getBbHeight()) * 16f);
+            List<BlockEntityModelCapture.Quad> kept = new ArrayList<>();
+            for (BlockEntityModelCapture.Quad face : quads) {
+                if (withinRenderRange(face.xyz, limit)) kept.add(face);
+            }
+            quads = kept;
             if (quads.isEmpty()) return false;
             List<TextureAtlasSprite> preferred = entity instanceof Painting painting
                     ? StructureSprites.paintingSprites(painting) : List.of();
@@ -218,6 +231,13 @@ final class StructureEntities {
         // 贴图缺失时不能把残缺图层叠到下一次尝试的结果上。
         out.subList(before, out.size()).clear();
         return false;
+    }
+
+    static boolean withinRenderRange(float[] xyz, float limit) {
+        for (float coordinate : xyz) {
+            if (!Float.isFinite(coordinate) || Math.abs(coordinate) > limit) return false;
+        }
+        return true;
     }
 
     private static JsonArray meshBounds(List<Quad> out, int before) {
