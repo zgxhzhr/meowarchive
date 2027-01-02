@@ -485,7 +485,8 @@ public final class StructureCapture {
         int placed = 0;
         int failed = 0;
         StructureData data = null;
-        try {
+        try (var registration = new PreviewStructureIndex()) {
+            registration.install(level, start, box);
             StructureFeatureManager structureManager = level.structureFeatureManager();
             // 放置方式按可靠性依次尝试，哪种真的留下了方块就用哪种：
             // 0 = 原版 placeInChunk（轴心取首个部件包围盒中心）
