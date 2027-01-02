@@ -271,8 +271,49 @@ public final class StructureModelBuilder {
             if (image == null && !normalized.equals(texture.getPath())) {
                 image = readTexture(texture);
             }
-            return image;
+            return image != null ? image : readRegisteredTexture(texture);
         }
+
+    /** 自定义模型包可能只向纹理管理器注册皮肤。只读已有纹理，避免主动加载并缓存缺失占位图。 */
+    private static BufferedImage readRegisteredTexture(Identifier key) {
+        if (!com.mojang.blaze3d.systems.RenderSystem.isOnRenderThread()) return null;
+        try {
+            var manager = Minecraft.getInstance().getTextureManager();
+            if (!(manager instanceof io.github.zgxhzhr.meowarchive.exporter.mixin.TextureManagerAccess access)) return null;
+            var texture = access.meowarchive$textures().get(key);
+            if (texture == null || texture == access.meowarchive$textures().get(net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation())) return null;
+            // 动态生成的皮肤保留 CPU 像素副本，直接复制；不使用会触发加载的 getTexture。
+            if (texture instanceof net.minecraft.client.renderer.texture.DynamicTexture dynamic) {
+                return copyDynamicPixels(dynamic);
+            }
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.debug("无法读取已注册的模型纹理 {}", key, e);
+        }
+        return null;
+    }
+
+    private static BufferedImage copyDynamicPixels(net.minecraft.client.renderer.texture.DynamicTexture dynamic) {
+        try {
+            var pixels = dynamic.getPixels();
+            if (pixels == null || pixels.isClosed()) return null;
+            int w = pixels.getWidth(), h = pixels.getHeight();
+            if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || (long) w * h > 4194304) return null;
+            BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+            boolean visible = false;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int argb = pixels.getPixel(x, y);
+                    image.setRGB(x, y, argb);
+                    if ((argb >>> 24) != 0) visible = true;
+                }
+            }
+            return visible ? image : null;
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.debug("动态纹理像素不可读", e);
+            return null;
+        }
+    }
+
 
         int indexOf(TextureAtlasSprite sprite) {
             Integer existing = indices.get(sprite);
