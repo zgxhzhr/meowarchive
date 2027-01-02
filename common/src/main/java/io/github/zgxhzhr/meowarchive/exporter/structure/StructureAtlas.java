@@ -1,5 +1,6 @@
 package io.github.zgxhzhr.meowarchive.exporter.structure;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.zgxhzhr.meowarchive.exporter.ExporterLog;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -179,8 +180,48 @@ final class StructureAtlas {
         if (image == null && !normalized.equals(texture.getPath())) {
             image = readTexture(texture);
         }
-        return image;
+        return image != null ? image : readRegisteredTexture(texture);
     }
+
+    /** 自定义模型包可能只向纹理管理器注册皮肤。只读已有纹理，避免主动加载并缓存缺失占位图。 */
+    private static BufferedImage readRegisteredTexture(ResourceLocation key) {
+        if (!RenderSystem.isOnRenderThread()) return null;
+        try {
+            net.minecraft.client.renderer.texture.TextureManager manager = Minecraft.getInstance().getTextureManager();
+            net.minecraft.client.renderer.texture.AbstractTexture texture = manager.getTexture(key);
+            net.minecraft.client.renderer.texture.AbstractTexture missing = manager.getTexture(new ResourceLocation("minecraft", "missingno"));
+            if (texture == null || texture == missing) return null;
+            int id = texture.getId();
+            if (!org.lwjgl.opengl.GL11.glIsTexture(id) || org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL21.GL_PIXEL_PACK_BUFFER_BINDING) != 0
+                    || org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_PACK_ROW_LENGTH) != 0
+                    || org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_PACK_SKIP_ROWS) != 0
+                    || org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_PACK_SKIP_PIXELS) != 0
+                    || org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_PACK_SWAP_BYTES) != 0) return null;
+            int previous = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_TEXTURE_BINDING_2D);
+            int alignment = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_PACK_ALIGNMENT);
+            try {
+                org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, id);
+                int w = org.lwjgl.opengl.GL11.glGetTexLevelParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_TEXTURE_WIDTH);
+                int h = org.lwjgl.opengl.GL11.glGetTexLevelParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_TEXTURE_HEIGHT);
+                if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || (long) w * h > 4194304) return null;
+                BufferedImage image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+                int[] pixels = ((java.awt.image.DataBufferInt) image.getRaster().getDataBuffer()).getData();
+                org.lwjgl.opengl.GL11.glPixelStorei(org.lwjgl.opengl.GL11.GL_PACK_ALIGNMENT, 4);
+                // 使用模型本身的 UV，纹理数据不做屏幕截图的上下翻转。
+                org.lwjgl.opengl.GL11.glGetTexImage(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL12.GL_BGRA, org.lwjgl.opengl.GL12.GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+                for (int pixel : pixels) {
+                    if ((pixel >>> 24) != 0) return image;
+                }
+            } finally {
+                org.lwjgl.opengl.GL11.glPixelStorei(org.lwjgl.opengl.GL11.GL_PACK_ALIGNMENT, alignment);
+                org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, previous);
+            }
+        } catch (RuntimeException | LinkageError e) {
+            ExporterLog.LOG.debug("无法读取已注册的模型纹理 {}", key, e);
+        }
+        return null;
+    }
+
 
     int indexOf(TextureAtlasSprite sprite) {
         Integer existing = indices.get(sprite);
