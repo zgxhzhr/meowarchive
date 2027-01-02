@@ -416,7 +416,8 @@ public final class StructureCapture {
         StructureData data = null;
         ServerLevel source = generation != null && StructureTerrain.usesRegion(generator)
                 && generation.level() instanceof ServerLevel ? (ServerLevel) generation.level() : null;
-        try {
+        try (PreviewStructureIndex registration = new PreviewStructureIndex()) {
+            registration.install(level, start, box);
             // 放置方式按可靠性依次尝试，哪种真的留下了方块就用哪种：
             // 0 = 整体 postProcess（StructureStart 转发给各部件）
             // 1 = 逐部件 postProcess，每个部件用自己那圈包围盒

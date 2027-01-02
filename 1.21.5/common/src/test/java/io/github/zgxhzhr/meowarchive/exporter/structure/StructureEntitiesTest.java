@@ -18,6 +18,15 @@ import static org.junit.jupiter.api.Assertions.*;
  * 「无图标/空图不建 tile」与统计计数在 addSprite/writeSprites/capture 的同步路径上验证。
  */
 class StructureEntitiesTest {
+    @Test
+    void hiddenBonesCannotStretchSelectionAcrossThousandsOfBlocks() {
+        assertTrue(StructureEntities.withinRenderRange(new float[]{-1, 2, 0.5f}, 64));
+        assertFalse(StructureEntities.withinRenderRange(new float[]{0, 1, -7187}, 64));
+        assertFalse(StructureEntities.withinRenderRange(new float[]{Float.NaN, 0, 0}, 64));
+        assertFalse(StructureEntities.withinRenderRange(new float[]{Float.POSITIVE_INFINITY, 0, 0}, 64));
+        assertFalse(StructureEntities.withinRenderRange(new float[]{0, 65, 0}, 64));
+    }
+
     private final StructureAtlas atlas = new StructureAtlas();
     private final StructureEntities capture = new StructureEntities(atlas, () -> { });
     private final StructureData.EntitySnap entity = new StructureData.EntitySnap(

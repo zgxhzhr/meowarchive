@@ -504,7 +504,8 @@ public final class StructureCapture {
         int placed = 0;
         int failed = 0;
         StructureData data = null;
-        try {
+        try (var registration = new PreviewStructureIndex()) {
+            registration.install(level, start, box);
             StructureManager structureManager = level.structureManager();
             // 原地形放置成功时先和同布局兜底核对。无有效结果时再逐级重试。
             // 0 = 原版 placeInChunk（轴心取首个部件包围盒中心）

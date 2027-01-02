@@ -13,6 +13,15 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StructureEntitiesTest {
+    @Test
+    void hiddenBonesCannotStretchSelectionAcrossThousandsOfBlocks() {
+        assertTrue(StructureEntities.withinRenderRange(new float[]{-1, 2, 0.5f}, 64));
+        assertFalse(StructureEntities.withinRenderRange(new float[]{0, 1, -7187}, 64));
+        assertFalse(StructureEntities.withinRenderRange(new float[]{Float.NaN, 0, 0}, 64));
+        assertFalse(StructureEntities.withinRenderRange(new float[]{Float.POSITIVE_INFINITY, 0, 0}, 64));
+        assertFalse(StructureEntities.withinRenderRange(new float[]{0, 65, 0}, 64));
+    }
+
     private final StructureAtlas atlas = new StructureAtlas();
     private final StructureEntities capture = new StructureEntities(atlas);
     private final StructureData.EntitySnap entity = new StructureData.EntitySnap(

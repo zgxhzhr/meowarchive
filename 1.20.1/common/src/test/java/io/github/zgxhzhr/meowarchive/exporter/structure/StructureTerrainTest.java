@@ -17,6 +17,8 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.levelgen.DebugLevelSource;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.level.block.Blocks;
@@ -45,6 +47,29 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StructureTerrainTest {
+    @Test void temporaryStructureReferencesAreScopedAcrossChunks() {
+        var access = TestRegistries.vanilla();
+        var biomes = access.registryOrThrow(Registries.BIOME);
+        var height = LevelHeightAccessor.create(-64, 384);
+        var origin = new ProtoChunk(new ChunkPos(-1, 0), UpgradeData.EMPTY, height, biomes, null);
+        var neighbor = new ProtoChunk(new ChunkPos(0, 0), UpgradeData.EMPTY, height, biomes, null);
+        var structure = access.registryOrThrow(Registries.STRUCTURE)
+                .get(new ResourceLocation("minecraft", "buried_treasure"));
+        var start = new StructureStart(structure, origin.getPos(), 0,
+                new PiecesContainer(List.of(new BuriedTreasurePieces.BuriedTreasurePiece(new BlockPos(0, 50, 0)))));
+        neighbor.addReferenceForStructure(structure, 123L);
+        var previous = neighbor.getReferencesForStructure(structure);
+        try (var index = new PreviewStructureIndex()) {
+            index.install((x, z) -> x == -1 ? origin : neighbor, start, new BoundingBox(-1, 0, 0, 0, 60, 0));
+            assertSame(start, origin.getStartForStructure(structure));
+            assertTrue(neighbor.getReferencesForStructure(structure).contains(origin.getPos().toLong()));
+            assertEquals(1, previous.size());
+        }
+        assertNull(origin.getStartForStructure(structure));
+        assertTrue(origin.getAllReferences().isEmpty());
+        assertSame(previous, neighbor.getReferencesForStructure(structure));
+    }
+
     @Test void nearbyTerrainKeepsNoiseContextEvenWithoutTerrainAdaptation() {
         checkTerrainSearch(3);
     }
