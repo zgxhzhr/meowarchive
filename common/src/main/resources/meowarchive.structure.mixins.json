@@ -4,5 +4,5 @@
   "package": "io.github.zgxhzhr.meowarchive.exporter.mixin",
   "compatibilityLevel": "JAVA_21",
   "refmap": "meowarchive.refmap.json",
-  "client": ["TemplateAccess", "SpriteAccess", "AtlasAccess"]
+  "client": ["TemplateAccess", "SpriteAccess", "AtlasAccess", "TextureManagerAccess"]
 }
