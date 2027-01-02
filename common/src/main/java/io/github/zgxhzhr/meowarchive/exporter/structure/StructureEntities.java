@@ -217,6 +217,12 @@ final class StructureEntities {
                 // 26.x 的活体渲染会读取实体 id 做物品模型随机种子，未加入世界时 id 为 -1 会抛异常。
                 entity.setPos(0.0, 0.0, 0.0);
                 entity.setId(1);
+                // 动画控制器首次渲染才开始从默认姿势过渡。只推进离线副本的渲染时钟，
+                // 不运行实体逻辑，不改现场实体，也不把副本加入世界。
+                if (entity instanceof net.minecraft.world.entity.TamableAnimal pet && pet.isInSittingPose()) {
+                    BlockEntityModelCapture.captureEntity(pet);
+                    pet.tickCount += 12;
+                }
             }
             Entity preferred = actual != null ? actual : entity;
             if (preferred == null) {
@@ -336,6 +342,13 @@ final class StructureEntities {
             List<BlockEntityModelCapture.Quad> quads = modelOnly
                     ? EntityModelFallback.capture(entity)
                     : BlockEntityModelCapture.captureEntity(entity);
+            // 部分模型将隐藏骨骼移到数千格外。避免这些面把定位中心拉出结构。
+            float limit = Math.max(64f, Math.max(entity.getBbWidth(), entity.getBbHeight()) * 16f);
+            List<BlockEntityModelCapture.Quad> kept = new ArrayList<>();
+            for (BlockEntityModelCapture.Quad face : quads) {
+                if (withinRenderRange(face.xyz, limit)) kept.add(face);
+            }
+            quads = kept;
             if (quads.isEmpty()) {
                 return false;
             }
@@ -444,6 +457,13 @@ final class StructureEntities {
             result.add(value);
         }
         return result;
+    }
+
+    static boolean withinRenderRange(float[] xyz, float limit) {
+        for (float coordinate : xyz) {
+            if (!Float.isFinite(coordinate) || Math.abs(coordinate) > limit) return false;
+        }
+        return true;
     }
 
     private static float round(float value) {
