@@ -391,6 +391,8 @@ public final class StructureModelBuilder {
         final List<Quad> out;
         final TextureAtlasSprite particle;
         boolean cube;
+        // 烘焙模型本身零面片（非缺失模型）：只尝试方块实体投影 / 交叉竖面，不补粒子外壳。
+        boolean blank;
         BufferedImage[] images = new BufferedImage[6];
         int expected;
         int received;
@@ -539,15 +541,19 @@ public final class StructureModelBuilder {
             }
             BlockStateModel model = null;
             boolean skipRest = false;
+            boolean blankModel = false;
             try {
                 BlockStateModelSet models = modelSet(mc);
                 model = models == null ? null : models.get(state);
-                if (models != null && model == models.missingModel() && appendResourceCube(state, quads)) return null;
+                boolean missing = models != null && model == models.missingModel();
+                if (missing && appendResourceCube(state, quads)) return null;
                 if (model != null) {
                     RandomSource random = RandomSource.create(42L);
                     List<BlockStateModelPart> parts = new ArrayList<>();
                     model.collectParts(random, parts);
                     appendParts(mc, state, tintPos, parts, quads);
+                    // 烘焙模型本身没有面片（且不是缺失模型）：游戏用空模型表示这格不画方块（如隐形光源）。
+                    blankModel = !missing && quads.isEmpty();
                     // 方块实体渲染器画出来的几何（箱子、头颅、旗帜、告示牌、附魔台的书等）：
                     // 方块模型里没有这些面片，靠现场录制补进来；录制不到时下面再兜底。
                     // 刷怪笼笼体由方块模型绘制，展示生物另按生成数据分组录制并旋转。
@@ -578,6 +584,7 @@ public final class StructureModelBuilder {
                 return null;
             }
             Pending job = new Pending(state, stateTags.get(stateIndex), quads, particleSprite(model));
+            job.blank = blankModel;
             if (prefersBillboard(state)) {
                 startBillboard(job);
             } else {
@@ -940,7 +947,7 @@ public final class StructureModelBuilder {
                     return false;
                 }
             }
-            if (!appendBlockEntityCube(job.out, job.state, job.images, atlas)) {
+            if (!appendBlockEntityCube(job.out, job.state, job.images, atlas) && !job.blank) {
                 appendFallbackCube(job.out, job.particle, atlas);
             }
             return true;

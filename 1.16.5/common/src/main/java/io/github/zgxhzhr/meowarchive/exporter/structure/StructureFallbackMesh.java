@@ -28,9 +28,11 @@ final class StructureFallbackMesh {
     }
 
     static void append(List<Quad> out, BlockState state, CompoundTag tag,
-                       TextureAtlasSprite particle, StructureAtlas atlas) {
+                       TextureAtlasSprite particle, StructureAtlas atlas, boolean blankModel) {
         if (prefersBillboard(state) && appendBillboard(out, state, tag, atlas)) return;
-        if (!appendBlockEntityCube(out, state, tag, atlas)) appendFallbackCube(out, particle, atlas);
+        // blankModel：烘焙模型本身没有任何面片（游戏用空模型表示这格不画方块，如隐形光源、
+        // 结构空位）。仍然尝试一次方块实体投影，但没有渲染器时不能再拿粒子贴图造外壳。
+        if (!appendBlockEntityCube(out, state, tag, atlas) && !blankModel) appendFallbackCube(out, particle, atlas);
     }
 
     /**

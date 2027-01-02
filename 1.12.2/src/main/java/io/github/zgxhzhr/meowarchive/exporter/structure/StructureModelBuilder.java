@@ -643,6 +643,9 @@ public final class StructureModelBuilder {
                     for (EnumFacing direction : EnumFacing.values()) {
                         addAll(all, model.getQuads(state, direction, 42L));
                     }
+                    // 烘焙模型本身一个面片都没有（且不是缺失模型）：游戏用空模型表示这格不画方块，
+                    // 例如隐形光源这类只有粒子贴图的方块；此时不再补粒子立方体外壳。
+                    boolean blankModel = all.isEmpty();
                     for (BakedQuad quad : all) {
                         appendQuad(quads, quad, atlas);
                     }
@@ -650,7 +653,8 @@ public final class StructureModelBuilder {
                         if (BlockIconRenderer.isExplicitlyEmpty(state, stateTag)) {
                             // 方块明确不为该状态创建实体：保留普通烘焙几何（这里为空），不补投影或粒子。
                         } else if (!appendFluidCube(quads, state, atlas)
-                                && !appendOffscreenIcon(quads, state, stateTag, atlas, blockColors, mc, tintPos)) {
+                                && !appendOffscreenIcon(quads, state, stateTag, atlas, blockColors, mc, tintPos)
+                                && !blankModel) {
                             appendFallbackCube(quads, particleIcon(model, state), atlas);
                         }
                     }

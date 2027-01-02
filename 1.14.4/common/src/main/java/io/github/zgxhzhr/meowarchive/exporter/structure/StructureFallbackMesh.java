@@ -29,13 +29,15 @@ final class StructureFallbackMesh {
     }
 
     static void append(List<Quad> out, BlockState state, CompoundTag tag,
-                       TextureAtlasSprite particle, StructureAtlas atlas) {
+                       TextureAtlasSprite particle, StructureAtlas atlas, boolean blankModel) {
         // 方块明确不为该状态创建实体时，既不补六面投影，也不补粒子立方体。
         if (!BlockEntityModelCapture.capturePart(state, tag).isPresent()) {
             return;
         }
         if (prefersBillboard(state) && appendBillboard(out, state, tag, atlas)) return;
-        if (!appendBlockEntityCube(out, state, tag, atlas)) appendFallbackCube(out, particle, atlas);
+        // blankModel：烘焙模型本身没有任何面片（游戏用空模型表示这格不画方块，如隐形光源、
+        // 结构空位）。仍然尝试一次方块实体投影，但没有渲染器时不能再拿粒子贴图造外壳。
+        if (!appendBlockEntityCube(out, state, tag, atlas) && !blankModel) appendFallbackCube(out, particle, atlas);
     }
 
     /**

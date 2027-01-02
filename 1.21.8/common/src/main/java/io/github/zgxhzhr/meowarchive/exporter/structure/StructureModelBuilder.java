@@ -178,6 +178,8 @@ public final class StructureModelBuilder {
         private int stage;
         private List<Quad> currentQuads;
         private BlockStateModel currentModel;
+        // 当前状态的烘焙模型本身是否零面片（且不是缺失模型）：游戏用空模型表示这格不画方块。
+        private boolean blankModel;
         private int pendingFaces;
         private boolean entitiesStarted;
         private BufferedImage billboardFront;
@@ -389,6 +391,7 @@ public final class StructureModelBuilder {
             if (stage == 0) {
                 currentQuads = new ArrayList<>();
                 currentModel = null;
+                blankModel = false;
                 FluidState fluid = state.getFluidState();
                 if (!fluid.isEmpty()) {
                     fluids[si] = fluid;
@@ -397,12 +400,14 @@ public final class StructureModelBuilder {
                 boolean pureFluid = StructureFluids.fluidOnly(state);
                 try {
                     BlockStateModel model = pureFluid ? null : dispatcher.getBlockModel(state);
-                    boolean skipRest = model != null
-                            && model == mc.getModelManager().getMissingBlockStateModel()
-                            && appendResourceCube(state, currentQuads);
+                    boolean missing = model != null
+                            && model == mc.getModelManager().getMissingBlockStateModel();
+                    boolean skipRest = missing && appendResourceCube(state, currentQuads);
                     if (!skipRest && model != null) {
                         currentModel = model;
                         List<BakedQuad> all = allQuads(model);
+                        // 烘焙模型一个面片都没有（且不是缺失模型）：游戏用空模型表示这格不画方块。
+                        blankModel = !missing && all.isEmpty();
                         for (BakedQuad quad : all) {
                             appendQuad(currentQuads, quad, state, blockColors, mc, tintPos, atlas);
                         }
@@ -471,7 +476,7 @@ public final class StructureModelBuilder {
                     ExporterLog.LOG.warn("结构方块实体渲染失败 {}: {}", state, t.toString());
                 }
                 cubeImages = null;
-                if (!ok) {
+                if (!ok && !blankModel) {
                     appendFallbackCube(currentQuads, currentModel != null ? currentModel.particleIcon()
                             : null, atlas);
                 }

@@ -180,9 +180,13 @@ public final class StructureModelBuilder {
             } else {
                 BakedModel model = null;
                 boolean skipRest = false;
+                // 烘焙模型本身一个面片都没有（且不是缺失模型）：游戏用空模型表达「这格不画方块」，
+                // 例如隐形光源、结构空位这类只有粒子贴图的方块。
+                boolean blankModel = false;
                 try {
                     model = fluidOnly ? null : dispatcher.getBlockModel(state);
-                    if (model != null && model == mc.getModelManager().getMissingModel()
+                    boolean missing = model == mc.getModelManager().getMissingModel();
+                    if (model != null && missing
                             && appendResourceCube(quads, state, atlas, resources, resourceModels)) {
                         skipRest = true;
                     }
@@ -193,6 +197,7 @@ public final class StructureModelBuilder {
                         for (Direction direction : Direction.values()) {
                             addAll(all, model.getQuads(state, direction, random));
                         }
+                        blankModel = !missing && all.isEmpty();
                         for (BakedQuad quad : all) {
                             appendQuad(quads, quad, state, blockColors, mc, tintPos, atlas);
                         }
@@ -218,8 +223,10 @@ public final class StructureModelBuilder {
                             if (model == null) {
                                 missingModels.add(si);
                             } else {
+                                // blankModel：烘焙模型本身为空（隐形光源、结构空位等），
+                                // 即使挂了渲染器也只做投影录制，不再用粒子贴图补整块外壳。
                                 StructureFallbackMesh.append(quads, state, stateTags.get(si),
-                                        model.getParticleIcon(), atlas);
+                                        model.getParticleIcon(), atlas, blankModel);
                             }
                         }
                     }
@@ -683,6 +690,12 @@ public final class StructureModelBuilder {
             try {
                 CompoundTag tag = net.minecraft.nbt.TagParser.parseTag(snap.nbt);
                 entity = net.minecraft.world.entity.EntityType.create(tag, level).orElse(null);
+                // 模板 NBT 里的 Pos 是放置前坐标，不是预览位置。渲染在局部原点进行；
+                // 若保留旧坐标，用 query.position() 驱动的动画（如女仆模型的跟随光环）
+                // 会按该坐标偏移，光环被甩到离本体很高的地方。与实体图标渲染一致，归零。
+                if (entity != null) {
+                    entity.setPos(0.0, 0.0, 0.0);
+                }
                 // 动画控制器首次渲染才开始从默认姿势过渡。只推进离线副本的渲染时钟，
                 // 不运行实体逻辑，不改现场实体，也不把副本加入世界。
                 if (entity instanceof net.minecraft.world.entity.TamableAnimal) {

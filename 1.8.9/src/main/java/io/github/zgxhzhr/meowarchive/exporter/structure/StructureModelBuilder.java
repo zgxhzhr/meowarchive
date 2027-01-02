@@ -498,14 +498,22 @@ public final class StructureModelBuilder {
                 fallback = null;
             }
         }
+        // 烘焙模型本身是否一个面片都没有（空模型，如隐形光源）：这种方块游戏里不画本体。
+        boolean bakedEmpty = true;
         try {
-            appendBaked(out, model.getGeneralQuads(), atlas, mc, fallback, uploaded);
+            List<BakedQuad> general = model.getGeneralQuads();
+            bakedEmpty = general == null || general.isEmpty();
+            appendBaked(out, general, atlas, mc, fallback, uploaded);
         } catch (Throwable ignored) {
             // 单个模型失败不影响其余面
         }
         for (EnumFacing face : EnumFacing.values()) {
             try {
-                appendBaked(out, model.getFaceQuads(face), atlas, mc, fallback, uploaded);
+                List<BakedQuad> faceQuads = model.getFaceQuads(face);
+                if (faceQuads != null && !faceQuads.isEmpty()) {
+                    bakedEmpty = false;
+                }
+                appendBaked(out, faceQuads, atlas, mc, fallback, uploaded);
             } catch (Throwable ignored) {
                 // 忽略单个面的失败
             }
@@ -516,6 +524,10 @@ public final class StructureModelBuilder {
         // 无烘焙四边形（流体等）：优先使用流体静置贴图，其次模型粒子贴图
         TextureAtlasSprite cubeSprite = fluidSprite(block, textureMap);
         if (cubeSprite == null) {
+            // 流体静置贴图仍可拼立方体；模型本身零面片时不能再拿粒子贴图补整块外壳。
+            if (bakedEmpty) {
+                return;
+            }
             cubeSprite = fallback;
         }
         if (cubeSprite == null) {

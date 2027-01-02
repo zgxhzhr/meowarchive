@@ -97,6 +97,12 @@ final class StructureEntities {
                 CompoundTag tag = net.minecraft.nbt.TagParser.parseTag(snap.nbt);
                 entity = net.minecraft.world.entity.EntityType.create(tag, level,
                         EntitySpawnReason.COMMAND).orElse(null);
+                // 模板 NBT 里的 Pos 是放置前坐标，不是预览位置。渲染在局部原点进行；
+                // 若保留旧坐标，用 query.position() 驱动的动画（如女仆模型的跟随光环）
+                // 会按该坐标偏移，光环被甩到离本体很高的地方。与实体图标渲染一致，归零。
+                if (entity != null) {
+                    entity.setPos(0.0, 0.0, 0.0);
+                }
                 // 动画控制器首次渲染才开始从默认姿势过渡。只推进离线副本的渲染时钟，
                 // 不运行实体逻辑，不改现场实体，也不把副本加入世界。
                 if (entity instanceof net.minecraft.world.entity.TamableAnimal pet && pet.isInSittingPose()) {
